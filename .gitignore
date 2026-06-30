@@ -7,6 +7,10 @@
 *.sqlite
 *.sqlite3
 
+# Per-user uploaded files & extracted assets (Document Input module storage)
+storage/
+backend/storage/
+
 # --- Python ---
 __pycache__/
 *.py[cod]

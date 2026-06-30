@@ -1,0 +1,170 @@
+"""File endpoints for the Document Input module (UploadController, §10.2).
+
+All routes require ``CurrentUser``; every read/delete is scoped to the caller's
+``id`` so another user's ``file_id`` returns ``404`` — never ``403`` — so the
+API does not leak whether a file exists (SRS 2.4.6 / 2.4.7).
+
+``POST /upload`` does the synchronous validate -> save -> create-record work and
+then schedules background extraction; it returns immediately with the record at
+status ``UPLOADED``.
+"""
+
+from __future__ import annotations
+
+import os
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
+
+from app.api.deps import CurrentUser, DbSession
+from app.core.config import settings
+from app.crud import file as file_crud
+from app.schemas.file import FileDetail, FileRead, FileStatus
+from app.services import storage
+from app.services.extraction import detector
+from app.services.extraction.detector import (
+    InvalidFileError,
+    UnsupportedFileTypeError,
+)
+from app.services.extraction.pipeline import run_extraction
+
+router = APIRouter(prefix="/files", tags=["files"])
+
+
+@router.post(
+    "/upload",
+    response_model=FileRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a file for processing",
+)
+async def upload_file(
+    current_user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+) -> FileRead:
+    """Validate, store, create the record, and schedule background extraction."""
+    filename = file.filename or ""
+
+    # 1a. Extension must be in the locked supported set (else 415).
+    try:
+        detector.file_type_for_filename(filename)
+    except UnsupportedFileTypeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)
+        ) from exc
+
+    content = await file.read()
+
+    # 1b. Non-empty (else 400).
+    if len(content) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty."
+        )
+
+    # 1c. Within the size limit (else 413).
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"File exceeds the {settings.MAX_UPLOAD_SIZE_MB} MB limit.",
+        )
+
+    # 1d. Signature/MIME must agree with the extension (else 400).
+    try:
+        detection = detector.detect(filename, content)
+    except UnsupportedFileTypeError as exc:  # pragma: no cover - caught above
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)
+        ) from exc
+    except InvalidFileError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+
+    # 2-3. Persist record (flush for id) -> save bytes -> commit atomically.
+    uf = file_crud.create_file_record(
+        db,
+        user_id=current_user.id,
+        original_filename=filename,
+        file_type=detection.file_type,
+        category=detection.category,
+        mime_type=detection.mime_type,
+        size_bytes=len(content),
+    )
+    ext = os.path.splitext(filename)[1]
+    uf.stored_path = storage.save_upload(current_user.id, uf.id, ext, content)
+    db.commit()
+    db.refresh(uf)
+
+    # 4. Schedule extraction on the SAME engine this request is bound to (so it
+    #    works against the real DB and the in-memory test DB alike).
+    background_tasks.add_task(run_extraction, db.get_bind(), uf.processed_content.id)
+
+    return FileRead.from_orm_file(uf)
+
+
+@router.get("", response_model=list[FileRead], summary="List my files")
+def list_files(current_user: CurrentUser, db: DbSession) -> list[FileRead]:
+    """The current user's files, newest first."""
+    files = file_crud.get_user_files(db, current_user.id)
+    return [FileRead.from_orm_file(uf) for uf in files]
+
+
+@router.get("/{file_id}", response_model=FileDetail, summary="File detail")
+def get_file(file_id: int, current_user: CurrentUser, db: DbSession) -> FileDetail:
+    """Metadata + status + extracted text. 404 if not owned by the caller."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+    return FileDetail.from_orm_file(uf)
+
+
+@router.get(
+    "/{file_id}/status",
+    response_model=FileStatus,
+    summary="Lightweight status poll",
+)
+def get_file_status(
+    file_id: int, current_user: CurrentUser, db: DbSession
+) -> FileStatus:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+    pc = uf.processed_content
+    return FileStatus(
+        status=pc.status,
+        error_message=pc.error_message,
+    )
+
+
+@router.delete(
+    "/{file_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a file and its stored data",
+)
+def delete_file(
+    file_id: int, current_user: CurrentUser, db: DbSession
+) -> Response:
+    """Delete the record and its on-disk directory. 404 if not owned."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+    user_id = uf.user_id
+    file_crud.delete_file(db, uf)
+    storage.delete_file_dir(user_id, file_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _not_found() -> HTTPException:
+    """404 for both missing and not-owned files (never leak existence)."""
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="File not found."
+    )

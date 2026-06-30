@@ -12,7 +12,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, users
+from app.api.routes import auth, files, users
 from app.core.config import settings
 
 app = FastAPI(
@@ -36,6 +36,7 @@ app.add_middleware(
 # Mount feature routers under the API prefix (e.g. /api/auth, /api/users).
 app.include_router(auth.router, prefix=settings.API_PREFIX)
 app.include_router(users.router, prefix=settings.API_PREFIX)
+app.include_router(files.router, prefix=settings.API_PREFIX)
 
 
 @app.get("/health", tags=["health"], summary="Service health check")

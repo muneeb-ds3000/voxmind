@@ -45,6 +45,23 @@ class Settings(BaseSettings):
     # complex types; parsed to a list via ``cors_origins`` below.
     BACKEND_CORS_ORIGINS: str = "http://localhost:3000"
 
+    # --- File storage (Document Input module) -------------------------------
+    # Private, per-user storage root. Files live on disk under this directory
+    # and are NEVER served as public/static assets (SRS 2.4.6 / 2.4.7) — raw
+    # bytes are only ever reachable through authenticated endpoints. Gitignored
+    # alongside the .db file so uploads are never committed.
+    STORAGE_DIR: str = "./storage"
+
+    # Reject uploads larger than this (SRS 2.3.2 file validation). The SRS says
+    # "within acceptable limits"; 50 MB is the chosen default, configurable.
+    MAX_UPLOAD_SIZE_MB: int = 50
+
+    # A PDF whose average extractable characters-per-page falls below this is
+    # treated as a scanned/image PDF and routed to OCR (PENDING_OCR) instead of
+    # being extracted here. The Impl. Reference routes scanned PDFs to OCR but
+    # gives no cutoff; 10 is the chosen default, configurable.
+    SCANNED_PDF_MIN_CHARS_PER_PAGE: int = 10
+
     @field_validator("SECRET_KEY")
     @classmethod
     def _secret_key_must_be_set(cls, v: str) -> str:

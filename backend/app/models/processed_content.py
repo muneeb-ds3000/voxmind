@@ -1,0 +1,96 @@
+"""ProcessedContent ORM model — table ``processed_content``.
+
+The one-to-one companion of an ``UploadedFile`` (Impl. Ref. §10.1). It carries
+the processing ``status`` and the ``extracted_text`` produced by this module.
+
+The ``summary`` and ``explanation`` columns are created here but left NULL: the
+Text Understanding module fills them later. Defining them now means no schema
+change is needed when that module is built (Impl. Ref. §10.1 implementation
+note — the three-output-mode design requires no migration).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+
+from sqlalchemy import (
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+from app.models.enums import ProcessingStatus
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from app.models.uploaded_file import UploadedFile
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ProcessedContent(Base):
+    __tablename__ = "processed_content"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    # One-to-one with UploadedFile: unique + not null.
+    uploaded_file_id: Mapped[int] = mapped_column(
+        ForeignKey("uploaded_files.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+
+    status: Mapped[ProcessingStatus] = mapped_column(
+        Enum(ProcessingStatus, name="processingstatus"),
+        nullable=False,
+        default=ProcessingStatus.UPLOADED,
+        server_default=ProcessingStatus.UPLOADED.value,
+    )
+
+    # Raw extracted text (this module returns RAW text; cleaning/normalization
+    # is the Text Understanding module's job — FR-04/FR-10).
+    extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Filled later by the Text Understanding module — left NULL here.
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    embedded_image_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
+    # Sanitized, user-facing message on failure (FR-21 — never a stack trace).
+    error_message: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+    # --- relationship ---
+    uploaded_file: Mapped["UploadedFile"] = relationship(
+        back_populates="processed_content"
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return (
+            f"<ProcessedContent id={self.id} "
+            f"uploaded_file_id={self.uploaded_file_id} status={self.status}>"
+        )

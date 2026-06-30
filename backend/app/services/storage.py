@@ -1,0 +1,80 @@
+"""Private, per-user file storage on the local disk.
+
+Layout under ``settings.STORAGE_DIR`` (Document Input brief):
+
+    {STORAGE_DIR}/uploads/{user_id}/{file_id}/original{ext}
+    {STORAGE_DIR}/uploads/{user_id}/{file_id}/embedded/img_{n}{ext}
+
+Files are NEVER served as static/public assets — there is no path-to-URL mapping
+anywhere. Raw bytes are reachable only through authenticated endpoints, and the
+DB stores a path RELATIVE to ``STORAGE_DIR`` (so the install can be relocated).
+
+``settings.STORAGE_DIR`` is read on every call (not cached at import) so tests
+can point it at a temp directory via monkeypatch.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from app.core.config import settings
+
+
+def _root() -> Path:
+    """Absolute storage root (created lazily by callers that write)."""
+    return Path(settings.STORAGE_DIR).resolve()
+
+
+def file_dir(user_id: int, file_id: int) -> Path:
+    """Absolute directory holding one uploaded file and its assets."""
+    return _root() / "uploads" / str(user_id) / str(file_id)
+
+
+def embedded_dir(user_id: int, file_id: int) -> Path:
+    """Absolute directory for images extracted out of a document."""
+    return file_dir(user_id, file_id) / "embedded"
+
+
+def relative_original_path(user_id: int, file_id: int, ext: str) -> str:
+    """Path to the original file, RELATIVE to STORAGE_DIR (forward slashes)."""
+    ext = _normalize_ext(ext)
+    return f"uploads/{user_id}/{file_id}/original{ext}"
+
+
+def absolute_path(relative_path: str) -> Path:
+    """Resolve a stored (relative) path back to an absolute filesystem path."""
+    return _root() / relative_path
+
+
+def save_upload(user_id: int, file_id: int, ext: str, content: bytes) -> str:
+    """Persist the uploaded bytes; return the stored path relative to STORAGE_DIR."""
+    target_dir = file_dir(user_id, file_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    ext = _normalize_ext(ext)
+    (target_dir / f"original{ext}").write_bytes(content)
+    return relative_original_path(user_id, file_id, ext)
+
+
+def delete_file_dir(user_id: int, file_id: int) -> None:
+    """Remove a file's on-disk directory (and prune the user dir if now empty).
+
+    Idempotent: a missing directory is not an error, so deleting a record whose
+    bytes were never written (or already cleaned) still succeeds.
+    """
+    target = file_dir(user_id, file_id)
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)
+    user_dir = target.parent
+    try:
+        if user_dir.exists() and not any(user_dir.iterdir()):
+            user_dir.rmdir()
+    except OSError:  # pragma: no cover - best-effort cleanup only
+        pass
+
+
+def _normalize_ext(ext: str) -> str:
+    """Lowercase the extension and guarantee a single leading dot (or empty)."""
+    if not ext:
+        return ""
+    return ("." + ext.lstrip(".")).lower()

@@ -1,0 +1,99 @@
+"""Pydantic schemas for the Document Input module.
+
+Request/response shapes only — never the ORM models. The ``status`` lives on the
+one-to-one ``ProcessedContent`` row, so these views flatten it onto the file
+representation. Builder classmethods (``from_orm``) keep the route layer thin.
+
+These responses never include ``stored_path`` or any on-disk location: raw bytes
+are reachable only through authenticated endpoints, never a path or public URL
+(SRS 2.4.6 / 2.4.7).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from app.models.enums import FileCategory, FileType, ProcessingStatus
+from app.models.uploaded_file import UploadedFile
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    """Attach UTC to naive timestamps (SQLite returns naive; we store UTC)."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+class FileRead(BaseModel):
+    """List/upload view: metadata + current processing status."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    original_filename: str
+    file_type: FileType
+    category: FileCategory
+    mime_type: str
+    size_bytes: int
+    status: ProcessingStatus
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def _ensure_aware(cls, v: datetime) -> datetime:
+        return _aware(v)
+
+    @classmethod
+    def from_orm_file(cls, uf: UploadedFile) -> "FileRead":
+        pc = uf.processed_content
+        return cls(
+            id=uf.id,
+            original_filename=uf.original_filename,
+            file_type=uf.file_type,
+            category=uf.category,
+            mime_type=uf.mime_type,
+            size_bytes=uf.size_bytes,
+            status=pc.status if pc is not None else ProcessingStatus.UPLOADED,
+            created_at=uf.created_at,
+        )
+
+
+class FileDetail(FileRead):
+    """Detail view: adds the extracted text and processing outcome fields."""
+
+    extracted_text: str | None
+    embedded_image_count: int
+    error_message: str | None
+    updated_at: datetime | None
+
+    @field_validator("updated_at")
+    @classmethod
+    def _ensure_aware_updated(cls, v: datetime | None) -> datetime | None:
+        return _aware(v)
+
+    @classmethod
+    def from_orm_file(cls, uf: UploadedFile) -> "FileDetail":
+        pc = uf.processed_content
+        return cls(
+            id=uf.id,
+            original_filename=uf.original_filename,
+            file_type=uf.file_type,
+            category=uf.category,
+            mime_type=uf.mime_type,
+            size_bytes=uf.size_bytes,
+            status=pc.status if pc is not None else ProcessingStatus.UPLOADED,
+            created_at=uf.created_at,
+            extracted_text=pc.extracted_text if pc is not None else None,
+            embedded_image_count=pc.embedded_image_count if pc is not None else 0,
+            error_message=pc.error_message if pc is not None else None,
+            updated_at=pc.updated_at if pc is not None else None,
+        )
+
+
+class FileStatus(BaseModel):
+    """Lightweight polling view for ``GET /{id}/status``."""
+
+    status: ProcessingStatus
+    error_message: str | None = None

@@ -1,0 +1,65 @@
+"""Enumerations shared across the processing pipeline.
+
+These are plain ``str`` enums so the value stored in the database and the value
+serialized in API responses are identical, human-readable strings — which keeps
+the schema Postgres-portable (a native ENUM there, a VARCHAR + CHECK on SQLite)
+and makes records readable when inspecting the DB directly.
+
+``ProcessingStatus`` is the **full pipeline lifecycle**, shared by every module.
+The Document Input module only ever drives the prefix:
+
+    UPLOADED -> EXTRACTING -> {EXTRACTED | PENDING_OCR | FAILED}
+
+The remaining states (SUMMARIZING, GENERATING_AUDIO, COMPLETED) are owned by the
+later Text Understanding / Audio modules — matching the FYP state-transition
+diagram (§4.8) up to the "extracted/understood" point.
+"""
+
+from __future__ import annotations
+
+import enum
+
+
+class FileType(str, enum.Enum):
+    """Concrete uploaded-file type, after signature detection (Impl. Ref. §4)."""
+
+    # Digital documents (text extracted directly in this module).
+    PDF = "PDF"
+    DOCX = "DOCX"
+    TXT = "TXT"
+    EPUB = "EPUB"
+    PPTX = "PPTX"
+    DOC = "DOC"          # legacy binary -> LibreOffice shim -> DOCX
+    PPT = "PPT"          # legacy binary -> LibreOffice shim -> PPTX
+    RTF = "RTF"
+    MARKDOWN = "MARKDOWN"
+
+    # Image-based content (detected here, OCR'd later by the Image module).
+    JPG = "JPG"
+    PNG = "PNG"
+    TIFF = "TIFF"
+    HEIC = "HEIC"        # HEIC/HEIF -> pillow-heif shim -> PNG
+    WEBP = "WEBP"
+
+
+class FileCategory(str, enum.Enum):
+    """Routing category. PDF starts as DOCUMENT and may be reclassified to
+    SCANNED_PDF during extraction when its text yield is too low."""
+
+    DOCUMENT = "DOCUMENT"
+    IMAGE = "IMAGE"
+    SCANNED_PDF = "SCANNED_PDF"
+
+
+class ProcessingStatus(str, enum.Enum):
+    """Full pipeline lifecycle (shared across all five modules)."""
+
+    UPLOADED = "UPLOADED"
+    EXTRACTING = "EXTRACTING"
+    EXTRACTED = "EXTRACTED"
+    PENDING_OCR = "PENDING_OCR"
+    # --- owned by later modules; never set by Document Input ---
+    SUMMARIZING = "SUMMARIZING"
+    GENERATING_AUDIO = "GENERATING_AUDIO"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"

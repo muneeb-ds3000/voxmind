@@ -6,6 +6,9 @@
 *.sqlite
 *.sqlite3
 
+# Per-user uploaded files & extracted assets (never committed — privacy)
+storage/
+
 __pycache__/
 *.py[cod]
 .venv/
