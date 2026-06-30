@@ -1,0 +1,79 @@
+"""Security primitives: bcrypt password hashing and JWT create/decode.
+
+This module is the single source of truth for:
+  * the 72-byte bcrypt input cap (brief / Impl. Reference §5.2), and
+  * how JWTs are signed and validated (PyJWT, HS256, ``sub`` = user id).
+
+Plain-text passwords are never stored or returned anywhere (SRS 2.4.6).
+No network calls — all cryptography is local.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import jwt
+from jwt import InvalidTokenError
+
+from app.core.config import settings
+
+# bcrypt only considers the first 72 bytes of input; we truncate explicitly so
+# behaviour is well-defined and never raises on long passwords.
+_BCRYPT_MAX_BYTES = 72
+
+
+def _to_truncated_bytes(password: str) -> bytes:
+    """Encode to UTF-8 and cap at bcrypt's 72-byte limit."""
+    return password.encode("utf-8")[:_BCRYPT_MAX_BYTES]
+
+
+def hash_password(password: str) -> str:
+    """Return a bcrypt hash for ``password`` (input capped at 72 bytes)."""
+    hashed = bcrypt.hashpw(_to_truncated_bytes(password), bcrypt.gensalt())
+    return hashed.decode("utf-8")
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Check a plain password against a stored bcrypt hash."""
+    try:
+        return bcrypt.checkpw(
+            _to_truncated_bytes(plain_password),
+            hashed_password.encode("utf-8"),
+        )
+    except (ValueError, TypeError):
+        # Malformed/empty stored hash — treat as a failed check, never crash.
+        return False
+
+
+def create_access_token(
+    subject: str | int,
+    expires_delta: timedelta | None = None,
+) -> str:
+    """Create a signed JWT whose ``sub`` claim carries the user id."""
+    expire = datetime.now(timezone.utc) + (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+    payload = {
+        "sub": str(subject),
+        "exp": expire,
+        "iat": datetime.now(timezone.utc),
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_access_token(token: str) -> dict | None:
+    """Decode and validate a JWT. Returns the claims, or ``None`` if invalid.
+
+    Signature, expiry, and format are all validated by PyJWT.
+    """
+    try:
+        return jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+        )
+    except InvalidTokenError:
+        return None
