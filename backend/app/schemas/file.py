@@ -15,7 +15,12 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from app.models.enums import FileCategory, FileType, ProcessingStatus
+from app.models.enums import (
+    ExtractionMethod,
+    FileCategory,
+    FileType,
+    ProcessingStatus,
+)
 from app.models.uploaded_file import UploadedFile
 
 
@@ -65,6 +70,10 @@ class FileDetail(FileRead):
 
     extracted_text: str | None
     embedded_image_count: int
+    # How the text was produced (Image Understanding). NULL until OCR/description
+    # runs (or a Document Input follow-up sets DOCUMENT_PARSE).
+    extraction_method: ExtractionMethod | None
+    embedded_images_described: bool
     error_message: str | None
     updated_at: datetime | None
 
@@ -87,6 +96,10 @@ class FileDetail(FileRead):
             created_at=uf.created_at,
             extracted_text=pc.extracted_text if pc is not None else None,
             embedded_image_count=pc.embedded_image_count if pc is not None else 0,
+            extraction_method=pc.extraction_method if pc is not None else None,
+            embedded_images_described=(
+                pc.embedded_images_described if pc is not None else False
+            ),
             error_message=pc.error_message if pc is not None else None,
             updated_at=pc.updated_at if pc is not None else None,
         )

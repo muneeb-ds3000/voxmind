@@ -62,6 +62,34 @@ class Settings(BaseSettings):
     # gives no cutoff; 10 is the chosen default, configurable.
     SCANNED_PDF_MIN_CHARS_PER_PAGE: int = 10
 
+    # --- Tier system (Image Understanding module — Impl. Ref. §6/§7) --------
+    # Force a hardware tier instead of auto-detecting. Accepts "A" / "B" / "C"
+    # (or "BELOW_MIN"); leave unset for auto-detection (§7.2 manual override).
+    TIER_OVERRIDE: str | None = None
+
+    # --- Ollama / Gemma (model runtime — Impl. Ref. §7, §8.1) ----------------
+    # The ONLY network endpoint the app ever talks to is this LOCAL Ollama
+    # server (localhost). No cloud APIs — the offline principle is preserved.
+    OLLAMA_HOST: str = "http://localhost:11434"
+    # Gemma 3 is multimodal at 4B/12B — same model does OCR-fallback and image
+    # description; only the prompt differs (§8.5, §8.7). Tier C has no Gemma.
+    OLLAMA_MODEL_TIER_A: str = "gemma3:12b"
+    OLLAMA_MODEL_TIER_B: str = "gemma3:4b"
+
+    # --- OCR quality check (FR-08, §2.3.8/§3.2) -----------------------------
+    # "Meaningful text" heuristic (the docs require it but give no metric — this
+    # concrete, configurable heuristic is an implementation decision). OCR text
+    # is useful iff it clears ALL of these gates.
+    OCR_MIN_CHARS: int = 15                  # minimum non-whitespace-trimmed length
+    OCR_MIN_WORDS: int = 3                    # minimum whitespace-separated tokens
+    OCR_MIN_ALNUM_RATIO: float = 0.5         # alphanumeric / non-whitespace chars
+    OCR_MIN_CONFIDENCE: float = 60.0         # only when the engine reports it (0–100)
+
+    # --- Scanned PDF -------------------------------------------------------
+    # DPI to rasterize scanned/image-PDF pages before OCR (PyMuPDF). Higher =
+    # sharper glyphs but slower/larger; 200 is a good default, configurable.
+    SCANNED_PDF_DPI: int = 200
+
     @field_validator("SECRET_KEY")
     @classmethod
     def _secret_key_must_be_set(cls, v: str) -> str:

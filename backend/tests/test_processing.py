@@ -1,0 +1,320 @@
+"""End-to-end tests for Phase 4: /process orchestration + /system/tier.
+
+Reuses the in-memory-SQLite ``client`` fixture (unchanged) and redirects
+STORAGE_DIR to a temp dir, mirroring the Document Input tests. The OCR service
+and the image-description service are faked, but the OCR **quality check** and
+PDF **rasterization** run for real, so routing decisions are exercised genuinely.
+TestClient runs BackgroundTasks synchronously, so the final status is settled by
+the time ``/process`` returns; a follow-up GET reads the outcome.
+"""
+
+from __future__ import annotations
+
+import io
+
+import fitz  # PyMuPDF
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.core.config import settings
+from app.core.tiers import reset_tier_cache
+from app.services.image_understanding import description
+from app.services.models import runtime
+from app.services.models.errors import ModelUnavailableError
+from app.services.ocr import ocr_service
+from app.services.ocr.engines import OCRResult
+
+PASSWORD = "supersecret"
+EMAIL_A = "alice@example.com"
+EMAIL_B = "bob@example.com"
+
+
+# --------------------------------------------------------------------------- #
+# Fixtures & helpers
+# --------------------------------------------------------------------------- #
+@pytest.fixture(autouse=True)
+def _tmp_storage(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "STORAGE_DIR", str(tmp_path / "storage"))
+
+
+@pytest.fixture(autouse=True)
+def _reset_tier_and_runtime():
+    """Keep the cached tier + resident models from leaking across tests."""
+    reset_tier_cache()
+    runtime.reset_runtime()
+    yield
+    reset_tier_cache()
+    runtime.reset_runtime()
+
+
+def _register(client: TestClient, email: str) -> dict[str, str]:
+    client.post(
+        "/api/auth/signup",
+        json={"name": email.split("@")[0], "email": email, "password": PASSWORD},
+    )
+    token = client.post(
+        "/api/auth/login", data={"username": email, "password": PASSWORD}
+    ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _upload(client: TestClient, headers, filename: str, content: bytes):
+    return client.post(
+        "/api/files/upload",
+        headers=headers,
+        files={"file": (filename, content, "application/octet-stream")},
+    )
+
+
+def _png_bytes() -> bytes:
+    img = Image.new("RGB", (16, 16), (200, 30, 30))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _blank_pdf_bytes() -> bytes:
+    doc = fitz.open()
+    doc.new_page()
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _pdf_with_image_bytes() -> bytes:
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Document text alongside an embedded image. VoxMind.")
+    page.insert_image(fitz.Rect(100, 120, 160, 180), stream=_png_bytes())
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _detail(client, headers, fid):
+    return client.get(f"/api/files/{fid}", headers=headers).json()
+
+
+# --------------------------------------------------------------------------- #
+# Standalone image → OCR / description / sentinel
+# --------------------------------------------------------------------------- #
+def test_image_with_useful_text_extracts_via_ocr(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+    assert _detail(client, auth, fid)["status"] == "PENDING_OCR"
+
+    monkeypatch.setattr(
+        ocr_service,
+        "run_ocr",
+        lambda paths, tier: OCRResult(
+            text="This sign clearly reads exit ahead now.",
+            avg_confidence=95.0,
+            engine="fake",
+        ),
+    )
+    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 200
+
+    detail = _detail(client, auth, fid)
+    assert detail["status"] == "EXTRACTED"
+    assert detail["extraction_method"] == "OCR"
+    assert "exit ahead" in detail["extracted_text"]
+    assert detail["error_message"] is None
+
+
+def test_textless_image_is_described_on_tier_a(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+
+    # OCR yields nothing useful -> A/B fall back to a VLM description.
+    monkeypatch.setattr(
+        ocr_service, "run_ocr",
+        lambda paths, tier: OCRResult(text="", avg_confidence=None, engine="fake"),
+    )
+    monkeypatch.setattr(
+        description, "describe_image",
+        lambda path, tier: "A red square on a white background.",
+    )
+    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    detail = _detail(client, auth, fid)
+    assert detail["status"] == "EXTRACTED"
+    assert detail["extraction_method"] == "IMAGE_DESCRIPTION"
+    assert "red square" in detail["extracted_text"]
+
+
+def test_textless_image_returns_sentinel_on_tier_c(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    reset_tier_cache()
+    monkeypatch.setattr(
+        ocr_service, "run_ocr",
+        lambda paths, tier: OCRResult(text="", engine="fake"),
+    )
+    monkeypatch.setattr(
+        description, "describe_image",
+        lambda *a, **k: pytest.fail("Tier C must not call the image model"),
+    )
+    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    detail = _detail(client, auth, fid)
+    assert detail["extraction_method"] == "NONE"
+    assert detail["extracted_text"] == description.TIER_C_IMAGE_SENTINEL
+
+
+# --------------------------------------------------------------------------- #
+# Scanned PDF → rasterize + OCR (OCR-only)
+# --------------------------------------------------------------------------- #
+def test_scanned_pdf_extracts_via_ocr(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
+    pre = _detail(client, auth, fid)
+    assert pre["category"] == "SCANNED_PDF" and pre["status"] == "PENDING_OCR"
+
+    # Rasterization runs for real; OCR is faked to return useful text.
+    monkeypatch.setattr(
+        ocr_service,
+        "run_ocr",
+        lambda paths, tier: OCRResult(
+            text="Recovered scanned document text with plenty of words here.",
+            avg_confidence=88.0,
+            engine="fake",
+        ),
+    )
+    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    detail = _detail(client, auth, fid)
+    assert detail["status"] == "EXTRACTED"
+    assert detail["extraction_method"] == "OCR"
+    assert "Recovered scanned" in detail["extracted_text"]
+
+
+def test_scanned_pdf_without_text_records_sentinel(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
+
+    monkeypatch.setattr(
+        ocr_service, "run_ocr", lambda paths, tier: OCRResult(text="", engine="fake")
+    )
+    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    detail = _detail(client, auth, fid)
+    assert detail["extraction_method"] == "NONE"
+    assert "No readable text could be extracted" in detail["extracted_text"]
+
+
+# --------------------------------------------------------------------------- #
+# Embedded images in a document (A/B) — appended once, idempotent
+# --------------------------------------------------------------------------- #
+def test_embedded_images_described_once_and_idempotent(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "withimg.pdf", _pdf_with_image_bytes()).json()["id"]
+    pre = _detail(client, auth, fid)
+    assert pre["status"] == "EXTRACTED"
+    assert pre["embedded_image_count"] >= 1
+    assert pre["embedded_images_described"] is False
+
+    monkeypatch.setattr(
+        description, "describe_embedded_images", lambda d, tier: ["A small red icon."]
+    )
+    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 200
+
+    detail = _detail(client, auth, fid)
+    assert detail["embedded_images_described"] is True
+    assert "[Embedded image 1: A small red icon.]" in detail["extracted_text"]
+    text_after_first = detail["extracted_text"]
+
+    # A second /process is rejected (already described) -> no double-append.
+    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 409
+    assert _detail(client, auth, fid)["extracted_text"] == text_after_first
+
+
+# --------------------------------------------------------------------------- #
+# Failure handling (FR-21): sanitized message, no crash
+# --------------------------------------------------------------------------- #
+def test_unexpected_error_is_sanitized(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+
+    def boom(paths, tier):
+        raise RuntimeError("Traceback: secret internal detail at line 42")
+
+    monkeypatch.setattr(ocr_service, "run_ocr", boom)
+    # The request itself still succeeds (failure happens in the background task).
+    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 200
+
+    st = client.get(f"/api/files/{fid}/status", headers=auth).json()
+    assert st["status"] == "FAILED"
+    assert st["error_message"]
+    assert "Traceback" not in st["error_message"]
+    assert "secret internal detail" not in st["error_message"]
+
+
+def test_model_unavailable_surfaces_actionable_message(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+
+    def boom(paths, tier):
+        raise ModelUnavailableError(
+            "Ollama server is not reachable at http://localhost:11434. "
+            "Start it with `ollama serve`."
+        )
+
+    monkeypatch.setattr(ocr_service, "run_ocr", boom)
+    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    st = client.get(f"/api/files/{fid}/status", headers=auth).json()
+    assert st["status"] == "FAILED"
+    assert "ollama serve" in st["error_message"]  # actionable, deliberately surfaced
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint validity, auth, and per-user isolation
+# --------------------------------------------------------------------------- #
+def test_process_on_already_extracted_document_is_409(client: TestClient):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "note.txt", b"Hello VoxMind plain text body.").json()["id"]
+    assert _detail(client, auth, fid)["status"] == "EXTRACTED"
+    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 409
+
+
+def test_process_without_token_401(client: TestClient):
+    assert client.post("/api/files/1/process").status_code == 401
+
+
+def test_process_other_users_file_404(client: TestClient):
+    alice = _register(client, EMAIL_A)
+    fid = _upload(client, alice, "pic.png", _png_bytes()).json()["id"]
+    bob = _register(client, EMAIL_B)
+    assert client.post(f"/api/files/{fid}/process", headers=bob).status_code == 404
+
+
+def test_process_missing_file_404(client: TestClient):
+    auth = _register(client, EMAIL_A)
+    assert client.post("/api/files/9999/process", headers=auth).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# GET /api/system/tier
+# --------------------------------------------------------------------------- #
+def test_system_tier_requires_auth(client: TestClient):
+    assert client.get("/api/system/tier").status_code == 401
+
+
+def test_system_tier_returns_tier_and_signals(client: TestClient):
+    auth = _register(client, EMAIL_A)
+    body = client.get("/api/system/tier", headers=auth).json()
+    assert body["tier"] in ("A", "B", "C", "BELOW_MIN")
+    assert isinstance(body["usable_gpu"], bool)
+    assert "signals" in body and "ram_gb" in body["signals"]
+
+
+def test_system_tier_respects_override(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "B")
+    reset_tier_cache()
+    body = client.get("/api/system/tier", headers=auth).json()
+    assert body["tier"] == "B"
+    assert body["overridden"] is True

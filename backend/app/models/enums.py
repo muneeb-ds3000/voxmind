@@ -63,3 +63,23 @@ class ProcessingStatus(str, enum.Enum):
     GENERATING_AUDIO = "GENERATING_AUDIO"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+
+
+class ExtractionMethod(str, enum.Enum):
+    """How a record's ``extracted_text`` was produced (Image Understanding).
+
+    All of OCR text, image descriptions, and the Tier-C sentinel converge into
+    the single ``extracted_text`` column; this enum records *which* path filled
+    it so downstream modules and the UI can tell them apart.
+
+      * DOCUMENT_PARSE   — digital-document text (Document Input; may stay NULL
+                           on existing rows — setting it there is optional).
+      * OCR              — text read from an image / scanned PDF by an OCR engine.
+      * IMAGE_DESCRIPTION— a VLM description of a text-less image (Tiers A/B).
+      * NONE             — no text/description produced (e.g. Tier-C sentinel).
+    """
+
+    DOCUMENT_PARSE = "DOCUMENT_PARSE"
+    OCR = "OCR"
+    IMAGE_DESCRIPTION = "IMAGE_DESCRIPTION"
+    NONE = "NONE"

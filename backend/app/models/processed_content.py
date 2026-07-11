@@ -15,18 +15,20 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
     Integer,
     String,
     Text,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
-from app.models.enums import ProcessingStatus
+from app.models.enums import ExtractionMethod, ProcessingStatus
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.models.uploaded_file import UploadedFile
@@ -65,6 +67,19 @@ class ProcessedContent(Base):
 
     embedded_image_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
+    )
+
+    # How ``extracted_text`` was produced (Image Understanding). Nullable: NULL
+    # until this module (or a later optional Document Input follow-up) sets it.
+    extraction_method: Mapped[ExtractionMethod | None] = mapped_column(
+        Enum(ExtractionMethod, name="extractionmethod"), nullable=True
+    )
+
+    # Idempotency guard for the embedded-image description pass (§3.3): set True
+    # once a DOCUMENT's embedded images have been described (or skipped on Tier C)
+    # so a re-run never double-appends.
+    embedded_images_described: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
 
     # Sanitized, user-facing message on failure (FR-21 — never a stack trace).

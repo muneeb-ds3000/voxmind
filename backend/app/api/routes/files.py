@@ -26,6 +26,9 @@ from fastapi import (
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
 from app.crud import file as file_crud
+from app.models.enums import FileCategory, ProcessingStatus
+from app.models.processed_content import ProcessedContent
+from app.models.uploaded_file import UploadedFile
 from app.schemas.file import FileDetail, FileRead, FileStatus
 from app.services import storage
 from app.services.extraction import detector
@@ -34,6 +37,7 @@ from app.services.extraction.detector import (
     UnsupportedFileTypeError,
 )
 from app.services.extraction.pipeline import run_extraction
+from app.services.image_understanding.pipeline import process_file
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -142,6 +146,51 @@ def get_file_status(
     return FileStatus(
         status=pc.status,
         error_message=pc.error_message,
+    )
+
+
+@router.post(
+    "/{file_id}/process",
+    response_model=FileDetail,
+    summary="Run OCR / image understanding for a file",
+)
+def process_file_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+) -> FileDetail:
+    """Schedule OCR / image processing for the caller's file (Image Understanding).
+
+    Valid when the record is ``PENDING_OCR`` (a standalone image or scanned PDF),
+    or a ``DOCUMENT`` with embedded images not yet described. Runs ``process_file``
+    as a BackgroundTask on the same engine this request is bound to and returns
+    the record immediately. ``404`` if not owned; ``409`` if not processable.
+    """
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    if pc is None or not _is_processable(uf, pc):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This file is not in a processable state.",
+        )
+
+    background_tasks.add_task(process_file, db.get_bind(), pc.id)
+    return FileDetail.from_orm_file(uf)
+
+
+def _is_processable(uf: UploadedFile, pc: ProcessedContent) -> bool:
+    """A file is processable when it is awaiting OCR, or is a DOCUMENT with
+    embedded images not yet described (the embedded-image pass)."""
+    if pc.status is ProcessingStatus.PENDING_OCR:
+        return True
+    return (
+        uf.category is FileCategory.DOCUMENT
+        and pc.embedded_image_count > 0
+        and not pc.embedded_images_described
     )
 
 

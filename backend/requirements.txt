@@ -36,6 +36,25 @@ pillow-heif>=0.16            # HEIC/HEIF -> PNG ingest shim
 # on the host (invoked as `soffice --headless`). If LibreOffice is absent,
 # every other format still works and only DOC/PPT uploads fail gracefully.
 
+# --- Image Understanding module: hardware tier detection (Impl. Ref. §6/§7) ---
+# Lightweight signal probes only — deliberately NO torch (a multi-GB dependency
+# this module doesn't otherwise need). All pure-local; none make network calls.
+psutil>=5.9                  # total RAM + physical/logical CPU core counts
+py-cpuinfo>=9.0              # AVX2 / SIMD CPU flags (import name: cpuinfo)
+nvidia-ml-py>=12.0           # NVIDIA GPU presence + VRAM via NVML (import: pynvml)
+
+# --- Image Understanding module: model stack (install ONLY your detected tier) --
+# Tier-adaptive by design (Impl. Ref. §6/§7): a machine installs just the engines
+# its tier needs, so these are intentionally NOT hard requirements. The app
+# presence-checks them and fails with a clear, actionable error if the tier's
+# engine is missing. All run locally; the only network endpoint is the LOCAL
+# Ollama server (localhost). Install per tier:
+#   Tier A : pip install paddleocr paddlepaddle ollama   + `ollama pull gemma3:12b`
+#   Tier B : pip install paddleocr paddlepaddle ollama   + `ollama pull gemma3:4b`
+#   Tier C : pip install pytesseract   + system Tesseract 5 (UB-Mannheim on Windows)
+#   Emergency OCR fallback (optional) : pip install rapidocr-onnxruntime
+# (PDF rasterization for scanned PDFs uses PyMuPDF, already a hard requirement.)
+
 # --- Tests ---
 pytest>=8.0
 httpx>=0.27                  # FastAPI TestClient transport

@@ -10,7 +10,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.enums import FileCategory, ProcessingStatus
+from app.models.enums import ExtractionMethod, FileCategory, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 
@@ -128,6 +128,71 @@ def mark_failed(
     """Mark FAILED with a sanitized, user-facing message (FR-21)."""
     pc.status = ProcessingStatus.FAILED
     pc.error_message = error_message
+    db.add(pc)
+    db.commit()
+    db.refresh(pc)
+    return pc
+
+
+# --------------------------------------------------------------------------- #
+# Image Understanding module: OCR / description outcomes.
+# All of OCR text, image descriptions, and the sentinel land in the single
+# ``extracted_text`` column (convergence design); ``extraction_method`` records
+# which path produced it. Each helper marks the record EXTRACTED and clears any
+# prior error, mirroring ``set_extracted_text`` above.
+# --------------------------------------------------------------------------- #
+def set_ocr_result(
+    db: Session, pc: ProcessedContent, text: str
+) -> ProcessedContent:
+    """Store OCR-read text (extraction_method = OCR)."""
+    return _set_extraction_outcome(db, pc, text, ExtractionMethod.OCR)
+
+
+def set_description(
+    db: Session, pc: ProcessedContent, text: str
+) -> ProcessedContent:
+    """Store a VLM image description (extraction_method = IMAGE_DESCRIPTION)."""
+    return _set_extraction_outcome(db, pc, text, ExtractionMethod.IMAGE_DESCRIPTION)
+
+
+def set_no_text(
+    db: Session, pc: ProcessedContent, sentinel: str
+) -> ProcessedContent:
+    """Store a sentinel message when no text/description was produced (NONE)."""
+    return _set_extraction_outcome(db, pc, sentinel, ExtractionMethod.NONE)
+
+
+def _set_extraction_outcome(
+    db: Session,
+    pc: ProcessedContent,
+    text: str,
+    method: ExtractionMethod,
+) -> ProcessedContent:
+    pc.extracted_text = text
+    pc.extraction_method = method
+    pc.status = ProcessingStatus.EXTRACTED
+    pc.error_message = None
+    db.add(pc)
+    db.commit()
+    db.refresh(pc)
+    return pc
+
+
+def mark_embedded_done(
+    db: Session, pc: ProcessedContent, text: str | None = None
+) -> ProcessedContent:
+    """Flip the embedded-image idempotency guard (§3.3), optionally updating text.
+
+    On Tiers A/B ``text`` is the document text with the embedded-image
+    descriptions folded in; on Tier C (no image model) ``text`` is ``None`` and
+    only the flag is set. Either way the record stays EXTRACTED. Setting the flag
+    is what stops a re-run from double-appending.
+    """
+    if text is not None:
+        pc.extracted_text = text
+    pc.embedded_images_described = True
+    pc.status = ProcessingStatus.EXTRACTED
+    pc.error_message = None
     db.add(pc)
     db.commit()
     db.refresh(pc)

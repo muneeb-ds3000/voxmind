@@ -1,0 +1,191 @@
+"""Image Understanding orchestrator — the FastAPI BackgroundTask (§3, §8).
+
+``process_file`` is scheduled after ``POST /api/files/{id}/process`` returns
+(BackgroundTasks is the locked v1 async mechanism). It consumes the records the
+Document Input module parked and drives the terminal status transitions this
+module owns:
+
+    PENDING_OCR -> EXTRACTING -> {EXTRACTED | FAILED}
+
+Routing (brief / §3.2-3.3):
+  * IMAGE       -> OCR -> quality check -> useful text (OCR) | describe (A/B) |
+                   sentinel (Tier C).
+  * SCANNED_PDF -> rasterize pages (PyMuPDF @ SCANNED_PDF_DPI) -> OCR -> combine ->
+                   quality check -> useful (OCR) | sentinel. OCR-only, never
+                   image-described (multi-page rule).
+  * DOCUMENT    -> embedded-image description pass (A/B) folded into the existing
+                   text once; Tier C just flips the idempotency flag.
+
+Like the Document Input task, it opens its OWN session bound to the same engine
+as the request, so it works identically against the real DB and the in-memory
+test DB. Any failure is logged in full server-side and surfaced to the user only
+as a short, sanitized message (FR-21) — never a stack trace.
+
+The OCR service and the image-description service sit behind seams, so tests
+drive the whole pipeline end-to-end without the real model stack.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from pathlib import Path
+
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.tiers import Tier, get_active_tier
+from app.crud import file as file_crud
+from app.models.enums import FileCategory, FileType, ProcessingStatus
+from app.models.processed_content import ProcessedContent
+from app.models.uploaded_file import UploadedFile
+from app.services import storage
+from app.services.image_understanding import description
+from app.services.models.errors import ModelUnavailableError
+from app.services.ocr import ocr_service, quality
+
+logger = logging.getLogger(__name__)
+
+# No-text sentinel for a scanned PDF (distinct from the image sentinel: a
+# multi-page document is OCR-only, never image-described).
+_SCANNED_PDF_SENTINEL = "No readable text could be extracted from this document."
+
+# Fallback message for any unexpected error (never leaks internals — FR-21).
+_GENERIC_FAILURE = (
+    "We couldn't process this file. It may be corrupt, or the required model "
+    "engine may be unavailable."
+)
+
+
+def process_file(engine: Engine, processed_content_id: int) -> None:
+    """BackgroundTask entrypoint: process one file and record the outcome."""
+    with Session(bind=engine, expire_on_commit=False) as db:
+        pc = file_crud.get_processed_content(db, processed_content_id)
+        if pc is None:  # pragma: no cover - record vanished (e.g. deleted)
+            return
+        uf = pc.uploaded_file
+
+        file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
+        try:
+            tier = get_active_tier().tier
+            _route(db, uf, pc, tier)
+        except ModelUnavailableError as exc:
+            # These messages are already short + actionable (what to install/start).
+            logger.exception(
+                "Model unavailable processing uploaded_file_id=%s (%s)",
+                uf.id,
+                uf.category,
+            )
+            file_crud.mark_failed(db, pc, str(exc))
+        except Exception:  # noqa: BLE001 - sanitize everything else, never re-raise
+            logger.exception(
+                "Processing failed for uploaded_file_id=%s (%s)",
+                uf.id,
+                uf.category,
+            )
+            file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
+
+
+def _route(
+    db: Session, uf: UploadedFile, pc: ProcessedContent, tier: Tier
+) -> None:
+    """Dispatch by category and drive the terminal status."""
+    if uf.category is FileCategory.IMAGE:
+        _process_image(db, uf, pc, tier)
+    elif uf.category is FileCategory.SCANNED_PDF:
+        _process_scanned_pdf(db, uf, pc, tier)
+    elif uf.category is FileCategory.DOCUMENT:
+        _process_embedded_images(db, uf, pc, tier)
+    else:  # pragma: no cover - FileCategory is exhaustive
+        raise ValueError(f"Unroutable category: {uf.category!r}")
+
+
+def _process_image(
+    db: Session, uf: UploadedFile, pc: ProcessedContent, tier: Tier
+) -> None:
+    """Standalone image: OCR, then quality-gated describe/sentinel fallback."""
+    image_path = _image_path_for(uf)
+    result = ocr_service.run_ocr([image_path], tier)
+    useful, reason = quality.is_useful_text(result)
+
+    if useful:
+        file_crud.set_ocr_result(db, pc, result.text)
+        return
+
+    logger.info("Image OCR not useful (%s); falling back by tier %s.", reason, tier)
+    if tier in (Tier.A, Tier.B):
+        desc = description.describe_image(image_path, tier)
+        file_crud.set_description(db, pc, desc)
+    else:
+        # Tier C has no image model → the honest sentinel (§8.5).
+        file_crud.set_no_text(db, pc, description.TIER_C_IMAGE_SENTINEL)
+
+
+def _process_scanned_pdf(
+    db: Session, uf: UploadedFile, pc: ProcessedContent, tier: Tier
+) -> None:
+    """Scanned/image PDF: rasterize every page, OCR, combine — OCR-only."""
+    pdf_path = storage.absolute_path(uf.stored_path)
+    pages_dir = storage.file_dir(uf.user_id, uf.id) / "ocr_pages"
+    try:
+        pages = _rasterize_pdf(pdf_path, settings.SCANNED_PDF_DPI, pages_dir)
+        result = ocr_service.run_ocr(pages, tier)
+    finally:
+        shutil.rmtree(pages_dir, ignore_errors=True)
+
+    useful, reason = quality.is_useful_text(result)
+    if useful:
+        file_crud.set_ocr_result(db, pc, result.text)
+    else:
+        logger.info("Scanned-PDF OCR not useful (%s); recording sentinel.", reason)
+        file_crud.set_no_text(db, pc, _SCANNED_PDF_SENTINEL)
+
+
+def _process_embedded_images(
+    db: Session, uf: UploadedFile, pc: ProcessedContent, tier: Tier
+) -> None:
+    """Describe a document's embedded images and fold them into its text once."""
+    if description.should_describe_embedded(
+        category=uf.category,
+        embedded_image_count=pc.embedded_image_count,
+        already_described=pc.embedded_images_described,
+        tier=tier,
+    ):
+        embedded_dir = storage.embedded_dir(uf.user_id, uf.id)
+        descriptions = description.describe_embedded_images(embedded_dir, tier)
+        new_text = description.append_embedded_descriptions(
+            pc.extracted_text, descriptions
+        )
+        file_crud.mark_embedded_done(db, pc, new_text)
+    else:
+        # Tier C (no image model) or nothing to describe: flip the guard only.
+        file_crud.mark_embedded_done(db, pc)
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+def _image_path_for(uf: UploadedFile) -> Path:
+    """Resolve the on-disk image to OCR/describe (HEIC was normalized to PNG)."""
+    path = storage.absolute_path(uf.stored_path)
+    if uf.file_type is FileType.HEIC:
+        normalized = path.with_name("normalized.png")
+        if normalized.exists():
+            return normalized
+    return path
+
+
+def _rasterize_pdf(pdf_path: Path, dpi: int, out_dir: Path) -> list[Path]:
+    """Render each PDF page to a PNG at ``dpi`` for OCR (PyMuPDF)."""
+    import fitz  # PyMuPDF (already a project dependency)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pages: list[Path] = []
+    with fitz.open(pdf_path) as doc:
+        for index, page in enumerate(doc, start=1):
+            pixmap = page.get_pixmap(dpi=dpi)
+            page_path = out_dir / f"page_{index}.png"
+            pixmap.save(str(page_path))
+            pages.append(page_path)
+    return pages

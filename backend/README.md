@@ -9,9 +9,16 @@ Management module — backend only.
 > Authentication runs 100% locally. See `voxmind_auth_brief.md` and the
 > Implementation Reference (§5.1–5.8).
 
+## Requirements
+
+> **This project requires Python 3.12.** It is pinned in `.python-version`.
+> Newer runtimes (e.g. 3.14) are **not** supported: several ML libraries used by
+> later modules — notably **PaddlePaddle/PaddleOCR** — do not yet publish wheels
+> for them. Create the virtual environment with Python 3.12 specifically.
+
 ## Tech stack
 
-- **FastAPI** (Python 3.11+) + **Uvicorn**
+- **FastAPI** (**Python 3.12**) + **Uvicorn**
 - **SQLAlchemy 2.0** ORM, **Alembic** migrations
 - **SQLite** now, schema kept **Postgres-portable** (change only `DATABASE_URL`)
 - **JWT** (PyJWT) over the OAuth2 password flow, **bcrypt** password hashing
@@ -37,9 +44,12 @@ backend/
 
 ```bash
 cd backend
-python -m venv .venv
+# Must be Python 3.12 (see Requirements above)
+py -3.12 -m venv .venv          # Windows
+# python3.12 -m venv .venv      # Unix
 # Windows:  .venv\Scripts\activate
 # Unix:     source .venv/bin/activate
+python --version                # should print Python 3.12.x
 pip install -r requirements.txt
 
 # Configure the environment (the app refuses to start without SECRET_KEY)
