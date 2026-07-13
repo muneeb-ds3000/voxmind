@@ -25,6 +25,7 @@ from fastapi import (
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
+from app.core.tiers import Tier, get_active_tier
 from app.crud import file as file_crud
 from app.models.enums import FileCategory, ProcessingStatus
 from app.models.processed_content import ProcessedContent
@@ -38,6 +39,7 @@ from app.services.extraction.detector import (
 )
 from app.services.extraction.pipeline import run_extraction
 from app.services.image_understanding.pipeline import process_file
+from app.services.text_understanding.pipeline import run_explain, run_summarize
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -192,6 +194,95 @@ def _is_processable(uf: UploadedFile, pc: ProcessedContent) -> bool:
         and pc.embedded_image_count > 0
         and not pc.embedded_images_described
     )
+
+
+# --------------------------------------------------------------------------- #
+# Text Understanding: Summarize (all tiers) and Explain (Tiers A/B only).
+# Two SEPARATE endpoints for two distinct features — never one mode-parameterized
+# endpoint. Full Text has no endpoint (it is the raw extracted_text, selected at
+# the Audio stage). Both run as BackgroundTasks and reuse GET /{id}[/status].
+# --------------------------------------------------------------------------- #
+@router.post(
+    "/{file_id}/summarize",
+    response_model=FileDetail,
+    summary="Summarize a file's text (all tiers)",
+)
+def summarize_file_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+) -> FileDetail:
+    """Schedule Summarize for the caller's file. 404 if not owned; 409 if a job
+    is already running or the file is not ready. Returns the record (SUMMARIZING).
+    """
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    _ensure_text_job_allowed(pc)
+
+    # Flip to SUMMARIZING synchronously so a concurrent request 409s race-free
+    # and the response reflects the in-progress state; the task reverts it.
+    file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    background_tasks.add_task(run_summarize, db.get_bind(), pc.id)
+    return FileDetail.from_orm_file(uf)
+
+
+@router.post(
+    "/{file_id}/explain",
+    response_model=FileDetail,
+    summary="Explain a file's text in plain language (Tiers A/B only)",
+)
+def explain_file_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+) -> FileDetail:
+    """Schedule Explain for the caller's file. 404 if not owned; **400 on Tier C**
+    (Explain is unavailable there); 409 if a job is already running or not ready.
+    """
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    # Explain needs an instruction-following LLM, which Tier C cannot run (§8.4).
+    if get_active_tier().tier not in (Tier.A, Tier.B):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Explain is not available on this device tier (Tier C). "
+                "Use Summarize instead."
+            ),
+        )
+
+    pc = uf.processed_content
+    _ensure_text_job_allowed(pc)
+
+    file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    background_tasks.add_task(run_explain, db.get_bind(), pc.id)
+    return FileDetail.from_orm_file(uf)
+
+
+def _ensure_text_job_allowed(pc: ProcessedContent | None) -> None:
+    """Guard the Summarize/Explain trigger: 409 if a text job is already running,
+    or the file is not ready (no extracted_text / not in the EXTRACTED state)."""
+    if pc is not None and pc.status is ProcessingStatus.SUMMARIZING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A processing job is already running for this file.",
+        )
+    if (
+        pc is None
+        or pc.status is not ProcessingStatus.EXTRACTED
+        or not (pc.extracted_text and pc.extracted_text.strip())
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="File is not ready for text processing.",
+        )
 
 
 @router.delete(

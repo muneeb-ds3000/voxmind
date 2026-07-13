@@ -11,6 +11,13 @@
 storage/
 backend/storage/
 
+# Locally-downloaded model data (never committed) — e.g. the NLTK `punkt`
+# tokenizer for the Tier C `sumy` summarizer (NLTK_DATA_DIR = ./models/nltk).
+# Anchored (leading slash) so it never matches the tracked source package
+# backend/app/services/models/.
+/models/
+/backend/models/
+
 # --- Python ---
 __pycache__/
 *.py[cod]

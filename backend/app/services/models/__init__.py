@@ -21,6 +21,7 @@ from app.services.models.registry import (
     ModelSpec,
     Task,
     check_available,
+    check_text_available,
     ocr_fallback_spec,
     resolve,
 )
@@ -38,6 +39,7 @@ __all__ = [
     "resolve",
     "ocr_fallback_spec",
     "check_available",
+    "check_text_available",
     "load_model",
     "reset_runtime",
     "should_keep_resident",

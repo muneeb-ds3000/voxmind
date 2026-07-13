@@ -1,0 +1,64 @@
+"""Explain (``explain.py``, FR-13) — rewrite in simple, plain language.
+
+Explain is DISTINCT from Summarize: it keeps all the meaning but rewrites the
+content in everyday words for someone with no background. Engine per tier (§8.4):
+
+* **Tier A/B (LLM):** preprocess → chunk → Gemma with the Explain prompt. For
+  multiple chunks each is explained and the results are concatenated in order
+  (no reduce step — kept simple per the brief).
+* **Tier C:** **not available** — an instruction-following LLM is required and a
+  4 GB device cannot fit one; the extractive Tier C summarizer can only pull
+  existing sentences, not rewrite them. ``explain_text`` raises
+  ``ExplainNotAvailableError`` (there is deliberately no extractive fallback).
+
+The endpoint blocks Tier C Explain with a 400 before scheduling; the pipeline
+also guards it as defense-in-depth. The LLM seam (``ollama_client``) is mockable.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from app.core.tiers.tier import Tier
+from app.services.models import ollama_client, registry
+from app.services.models.registry import Engine, Task
+from app.services.text_understanding import chunker, preprocess
+from app.services.text_understanding.prompts import EXPLAIN_PROMPT
+
+logger = logging.getLogger(__name__)
+
+# Sanitized, user-facing message when Explain is requested on an unsupported tier.
+EXPLAIN_UNAVAILABLE_MESSAGE = "Explain is not available on this device tier."
+
+
+class ExplainNotAvailableError(RuntimeError):
+    """Explain requested on a tier with no instruction-following LLM (Tier C).
+
+    Carries a short, user-facing message (never a stack trace). The endpoint
+    surfaces this as a clear rejection; the pipeline records it without failing
+    the record (the content stays available for Summarize / Full Text).
+    """
+
+
+def explain_text(text: str, tier: Tier) -> str:
+    """Explain ``text`` for ``tier`` in plain language (Tiers A/B only).
+
+    Raises ``ExplainNotAvailableError`` on Tier C / BELOW_MIN. Result is written
+    to ``ProcessedContent.explanation`` by the pipeline.
+    """
+    spec = registry.resolve(tier, Task.EXPLAIN)
+    if spec.engine is not Engine.OLLAMA or not spec.model:
+        raise ExplainNotAvailableError(EXPLAIN_UNAVAILABLE_MESSAGE)
+
+    cleaned = preprocess.clean_text(text)
+    return _explain_llm(cleaned, spec.model)
+
+
+def _explain_llm(text: str, model: str) -> str:
+    chunks = chunker.chunk_text(text)
+    ollama_client.ensure_ready(model)
+    parts = [
+        ollama_client.generate_text(model, EXPLAIN_PROMPT.format(text=chunk)).strip()
+        for chunk in chunks
+    ]
+    return "\n\n".join(part for part in parts if part).strip()

@@ -90,6 +90,26 @@ class Settings(BaseSettings):
     # sharper glyphs but slower/larger; 200 is a good default, configurable.
     SCANNED_PDF_DPI: int = 200
 
+    # --- Text Understanding module (Impl. Ref. §8.3/§8.4/§12.3) -------------
+    # Chunking for the LLM (Gemma) Summarize/Explain path. Gemma's large context
+    # window means most documents are a single chunk (§8.7); text longer than
+    # TEXT_MAX_CHUNK_CHARS is split on sentence/paragraph boundaries with a small
+    # overlap so context is preserved across chunks. The reference mandates
+    # chunking but gives no numbers (§8.7) — these are the chosen defaults.
+    TEXT_MAX_CHUNK_CHARS: int = 12000        # split text longer than this before the LLM
+    TEXT_CHUNK_OVERLAP_CHARS: int = 200      # small overlap to preserve cross-chunk context
+
+    # Tier C extractive summarizer (sumy) — no AI model, pure sentence ranking
+    # (§8.3). The reference locks `sumy` for Tier C but not the algorithm or the
+    # target length; these are the chosen, configurable defaults.
+    SUMY_ALGORITHM: str = "lexrank"          # "lexrank" | "textrank"
+    SUMY_SENTENCE_RATIO: float = 0.3         # keep ~30% of the sentences
+    SUMY_MIN_SENTENCES: int = 3
+    SUMY_MAX_SENTENCES: int = 40
+    # Project-local NLTK data dir for sumy's `punkt` tokenizer, pulled once at
+    # setup (runtime stays offline). Gitignored alongside ./models.
+    NLTK_DATA_DIR: str = "./models/nltk"
+
     @field_validator("SECRET_KEY")
     @classmethod
     def _secret_key_must_be_set(cls, v: str) -> str:

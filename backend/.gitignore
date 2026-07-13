@@ -9,6 +9,11 @@
 # Per-user uploaded files & extracted assets (never committed — privacy)
 storage/
 
+# Locally-downloaded model data (NLTK `punkt` for Tier C `sumy`, ./models/nltk).
+# Anchored (leading slash) so it matches backend/models/ only — NOT the tracked
+# source package app/services/models/.
+/models/
+
 __pycache__/
 *.py[cod]
 .venv/

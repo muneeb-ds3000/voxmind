@@ -199,6 +199,55 @@ def mark_embedded_done(
     return pc
 
 
+# --------------------------------------------------------------------------- #
+# Text Understanding module: Summarize / Explain outcomes.
+# Both write to their OWN column (summary vs explanation — two distinct
+# features) and return the record to EXTRACTED (the content stays available
+# throughout). The transient SUMMARIZING state is driven via ``update_status``.
+# --------------------------------------------------------------------------- #
+def set_summary(
+    db: Session, pc: ProcessedContent, summary: str
+) -> ProcessedContent:
+    """Store the Summarize result and return the record to EXTRACTED."""
+    pc.summary = summary
+    pc.status = ProcessingStatus.EXTRACTED
+    pc.error_message = None
+    db.add(pc)
+    db.commit()
+    db.refresh(pc)
+    return pc
+
+
+def set_explanation(
+    db: Session, pc: ProcessedContent, explanation: str
+) -> ProcessedContent:
+    """Store the Explain result and return the record to EXTRACTED."""
+    pc.explanation = explanation
+    pc.status = ProcessingStatus.EXTRACTED
+    pc.error_message = None
+    db.add(pc)
+    db.commit()
+    db.refresh(pc)
+    return pc
+
+
+def set_text_unavailable(
+    db: Session, pc: ProcessedContent, message: str
+) -> ProcessedContent:
+    """Record that a text op isn't available on this tier (e.g. Tier C Explain).
+
+    Leaves the record EXTRACTED with the target column NULL — this is NOT a
+    processing failure, so the content stays usable for Summarize / Full Text.
+    Defense-in-depth for the endpoint's tier gate (which returns 400 first).
+    """
+    pc.error_message = message
+    pc.status = ProcessingStatus.EXTRACTED
+    db.add(pc)
+    db.commit()
+    db.refresh(pc)
+    return pc
+
+
 def delete_file(db: Session, uf: UploadedFile) -> None:
     """Delete the file row; the ORM cascade removes its ProcessedContent too."""
     db.delete(uf)
