@@ -4,8 +4,9 @@ Both Alembic (``target_metadata``) and the test suite (``Base.metadata.create_al
 rely on importing this package so every table is known.
 """
 
+from app.models.generated_audio import GeneratedAudio
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.models.user import User
 
-__all__ = ["User", "UploadedFile", "ProcessedContent"]
+__all__ = ["User", "UploadedFile", "ProcessedContent", "GeneratedAudio"]

@@ -1,0 +1,714 @@
+"""Tests for the Audio Generation module (Audio brief; §2.3 / §8.6, FR-14–FR-17).
+
+Model-free by construction (mirrors the existing suites): the TTS engine is a
+fake injected through the ``factory.get_tts_engine`` seam, and the Text
+Understanding functions are mocked through ``summarize_text`` / ``explain_text`` —
+so nothing here needs a real TTS package, a GPU, Ollama, or sumy. The stdlib
+``wave`` path runs for real, so segmentation/concatenation/duration are exercised
+genuinely. ``TestClient`` runs BackgroundTasks synchronously, so the final status
+is settled by the time the trigger returns; a follow-up GET reads the outcome.
+
+Sections mirror the build order and the brief's test list: registry ("tts role"),
+TTS factory, audio_file / long text, OutputModeController, crud upsert (1:1),
+pipeline, endpoints / auth, and an optional skippable real-Piper integration test.
+"""
+
+from __future__ import annotations
+
+import io
+import itertools
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.api.routes.audio as audio_routes
+import app.models  # noqa: F401  (registers tables on Base.metadata)
+from app.core.config import settings
+from app.core.tiers import reset_tier_cache
+from app.core.tiers.tier import Tier
+from app.crud import audio as audio_crud
+from app.db.base import Base
+from app.models.enums import OutputMode, ProcessingStatus
+from app.models.processed_content import ProcessedContent
+from app.services.audio import audio_file
+from app.services.audio.output_mode import (
+    ExplainNotAvailableError,
+    OutputModeController,
+)
+from app.services.audio.tts import factory as tts_factory
+from app.services.audio.tts.base import AudioData
+from app.services.audio.tts.chatterbox import ChatterboxEngine
+from app.services.audio.tts.kokoro import KokoroEngine
+from app.services.audio.tts.piper import PiperEngine
+from app.services.models import registry, runtime
+from app.services.models.errors import ModelUnavailableError
+from app.services.models.registry import Engine
+from app.services.text_understanding import explain as explain_service
+from app.services.text_understanding import summarize as summarize_service
+
+PASSWORD = "supersecret"
+EMAIL_A = "alice@example.com"
+EMAIL_B = "bob@example.com"
+
+
+# --------------------------------------------------------------------------- #
+# Fixtures & helpers
+# --------------------------------------------------------------------------- #
+@pytest.fixture(autouse=True)
+def _tmp_storage(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "STORAGE_DIR", str(tmp_path / "storage"))
+
+
+@pytest.fixture(autouse=True)
+def _reset_tier_and_runtime():
+    """Keep the cached tier + resident models from leaking across tests."""
+    reset_tier_cache()
+    runtime.reset_runtime()
+    yield
+    reset_tier_cache()
+    runtime.reset_runtime()
+
+
+@pytest.fixture()
+def db_session() -> Session:
+    """A standalone in-memory DB session for the controller/crud unit tests."""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSessionLocal = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, expire_on_commit=False
+    )
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+_pc_counter = itertools.count(1)
+
+
+def _make_pc(
+    db: Session,
+    *,
+    extracted_text: str = "Body text.",
+    summary: str | None = None,
+    explanation: str | None = None,
+    status: ProcessingStatus = ProcessingStatus.EXTRACTED,
+) -> ProcessedContent:
+    """Persist a ProcessedContent (dangling FK; SQLite FK enforcement is off, as in
+    conftest) for the controller/crud unit tests."""
+    pc = ProcessedContent(
+        uploaded_file_id=next(_pc_counter),
+        status=status,
+        extracted_text=extracted_text,
+        summary=summary,
+        explanation=explanation,
+    )
+    db.add(pc)
+    db.commit()
+    db.refresh(pc)
+    return pc
+
+
+class _FakeTTS:
+    """Fake engine: emits a fixed-size PCM block per call (a valid tiny WAV once
+    written), and records how many times it was called."""
+
+    name = "faketts"
+    sample_rate = 16000
+
+    def __init__(self, frames: int = 240) -> None:
+        self._frames = frames
+        self.calls = 0
+
+    def synthesize(self, text: str) -> AudioData:
+        self.calls += 1
+        return AudioData(pcm=b"\x04\x00" * self._frames, sample_rate=self.sample_rate)
+
+
+class _BoomTTS:
+    name = "boom"
+    sample_rate = 16000
+
+    def synthesize(self, text: str) -> AudioData:
+        raise RuntimeError("Traceback: secret internal detail at line 5")
+
+
+def _mock_tts(monkeypatch, engine=None):
+    """Inject a fake TTS engine through the factory seam the pipeline uses."""
+    engine = engine or _FakeTTS()
+    monkeypatch.setattr(tts_factory, "get_tts_engine", lambda tier, gpu: engine)
+    return engine
+
+
+def _register(client: TestClient, email: str) -> dict[str, str]:
+    client.post(
+        "/api/auth/signup",
+        json={"name": email.split("@")[0], "email": email, "password": PASSWORD},
+    )
+    token = client.post(
+        "/api/auth/login", data={"username": email, "password": PASSWORD}
+    ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _force_tier(monkeypatch, tier: str) -> None:
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", tier)
+    reset_tier_cache()
+
+
+def _upload(client: TestClient, headers, filename: str, content: bytes):
+    return client.post(
+        "/api/files/upload",
+        headers=headers,
+        files={"file": (filename, content, "application/octet-stream")},
+    )
+
+
+def _extracted_txt(client: TestClient, headers, text: str) -> int:
+    """Upload a .txt (extraction runs synchronously) → an EXTRACTED record."""
+    fid = _upload(client, headers, "doc.txt", text.encode("utf-8")).json()["id"]
+    assert _detail(client, headers, fid)["status"] == "EXTRACTED"
+    return fid
+
+
+def _png_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (200, 30, 30)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _detail(client, headers, fid):
+    return client.get(f"/api/files/{fid}", headers=headers).json()
+
+
+def _generate(client, headers, monkeypatch, fid, mode="full_text"):
+    """Generate audio for a file (installs the fake TTS + mocks summarize/explain)."""
+    _mock_tts(monkeypatch)
+    if mode == "summarize":
+        monkeypatch.setattr(summarize_service, "summarize_text", lambda t, tier: "Sum.")
+    if mode == "explain":
+        monkeypatch.setattr(explain_service, "explain_text", lambda t, tier: "Plain.")
+    return client.post(f"/api/files/{fid}/audio", headers=headers, json={"mode": mode})
+
+
+def _list_wavs() -> list[Path]:
+    return sorted(Path(settings.STORAGE_DIR).glob("audio/*/*/*.wav"))
+
+
+# --------------------------------------------------------------------------- #
+# Registry — the "tts role" per tier (§8.6)
+# --------------------------------------------------------------------------- #
+def test_resolve_tts_selection_table():
+    """A+GPU→Chatterbox; A+no-GPU→Kokoro; B→Kokoro; C→Piper (BELOW_MIN→Piper)."""
+    assert registry.resolve_tts(Tier.A, True).engine is Engine.CHATTERBOX
+    assert registry.resolve_tts(Tier.A, False).engine is Engine.KOKORO
+    assert registry.resolve_tts(Tier.B, True).engine is Engine.KOKORO
+    assert registry.resolve_tts(Tier.B, False).engine is Engine.KOKORO
+    assert registry.resolve_tts(Tier.C, False).engine is Engine.PIPER
+    assert registry.resolve_tts(Tier.BELOW_MIN, False).engine is Engine.PIPER
+    # No Ollama tag — each engine wrapper carries its own voice-model id.
+    assert registry.resolve_tts(Tier.A, True).model is None
+
+
+def test_check_tts_available_raises_when_engine_missing(monkeypatch):
+    monkeypatch.setattr(registry, "_piper_present", lambda: False)
+    with pytest.raises(ModelUnavailableError) as exc:
+        registry.check_tts_available(Tier.C, False)
+    assert "Piper" in str(exc.value)  # actionable install hint
+
+
+def test_check_tts_available_ok_when_present(monkeypatch):
+    monkeypatch.setattr(registry, "_kokoro_present", lambda: True)
+    registry.check_tts_available(Tier.B, False)      # must not raise
+    monkeypatch.setattr(registry, "_chatterbox_present", lambda: True)
+    registry.check_tts_available(Tier.A, True)        # must not raise (GPU → Chatterbox)
+
+
+# --------------------------------------------------------------------------- #
+# TTS factory — the exact selection/fallback table
+# --------------------------------------------------------------------------- #
+def test_factory_returns_engine_per_tier_and_gpu():
+    assert isinstance(tts_factory.get_tts_engine(Tier.A, True), ChatterboxEngine)
+    assert isinstance(tts_factory.get_tts_engine(Tier.A, False), KokoroEngine)
+    assert isinstance(tts_factory.get_tts_engine(Tier.B, False), KokoroEngine)
+    assert isinstance(tts_factory.get_tts_engine(Tier.C, False), PiperEngine)
+    assert isinstance(tts_factory.get_tts_engine(Tier.BELOW_MIN, False), PiperEngine)
+
+
+def test_factory_instantiation_is_cheap_no_package_import():
+    """Building an engine must not import its TTS package (lazy model load)."""
+    engine = tts_factory.get_tts_engine(Tier.A, True)
+    assert engine.name == "chatterbox" and engine.sample_rate == 24000
+
+
+# --------------------------------------------------------------------------- #
+# Audio file / segmentation / long text (stdlib wave — no soundfile/numpy)
+# --------------------------------------------------------------------------- #
+def test_segment_short_text_is_single_segment():
+    assert audio_file.segment_text("A short line to speak.", 2000) == [
+        "A short line to speak."
+    ]
+
+
+def test_segment_long_text_splits_on_sentences_within_max():
+    text = ("Sentence number one is here. " * 30).strip()
+    segments = audio_file.segment_text(text, 100)
+    assert len(segments) > 1
+    assert all(len(s) <= 100 for s in segments)
+    # Boundaries fall after sentence-ending punctuation.
+    for seg in segments[:-1]:
+        assert seg.endswith(".")
+
+
+def test_segment_hard_splits_a_too_long_sentence():
+    # One sentence with no internal boundary, longer than the limit.
+    text = "word " * 60  # 300 chars, single "sentence"
+    segments = audio_file.segment_text(text.strip(), 50)
+    assert len(segments) > 1
+    assert all(len(s) <= 50 for s in segments)
+
+
+def test_render_long_text_multiple_calls_concatenated_duration_matches(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(settings, "TTS_MAX_CHARS_PER_SEGMENT", 40)
+    engine = _FakeTTS(frames=80)  # 80 frames @ 16 kHz per call
+    text = (
+        "First sentence here now. Second sentence here now. "
+        "Third sentence here now. Fourth sentence ends it."
+    )
+    out = tmp_path / "long.wav"
+    name, duration = audio_file.render(engine, text, out)
+
+    assert name == "faketts"
+    assert engine.calls > 1                                  # multiple synth calls
+    expected = (80 * engine.calls) / 16000                   # concatenated frames
+    assert abs(duration - expected) < 1e-9
+    # Duration is derived by reading the WAV back with the stdlib wave module.
+    assert abs(audio_file.wav_duration_seconds(out) - expected) < 1e-9
+    # A real, valid RIFF/WAVE file was written.
+    head = out.read_bytes()[:12]
+    assert head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+
+
+def test_synthesize_blank_text_raises():
+    with pytest.raises(ValueError):
+        audio_file.synthesize(_FakeTTS(), "   ")
+
+
+def test_audio_relpath_shape():
+    assert (
+        audio_file.audio_relpath(7, 42, OutputMode.SUMMARIZE)
+        == "audio/7/42/summarize.wav"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# OutputModeController (§10.2)
+# --------------------------------------------------------------------------- #
+def test_full_text_returns_extracted_verbatim(db_session):
+    pc = _make_pc(db_session, extracted_text="The complete body, read aloud.")
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A
+    )
+    assert out == "The complete body, read aloud."
+
+
+def test_full_text_blank_raises(db_session):
+    pc = _make_pc(db_session, extracted_text="   ")
+    with pytest.raises(ValueError):
+        OutputModeController.resolve_source_text(
+            db_session, pc, OutputMode.FULL_TEXT, Tier.A
+        )
+
+
+def test_summarize_uses_existing_summary_without_regenerating(db_session, monkeypatch):
+    monkeypatch.setattr(
+        summarize_service, "summarize_text",
+        lambda *a, **k: pytest.fail("must not regenerate when summary present"),
+    )
+    pc = _make_pc(db_session, extracted_text="body", summary="Existing summary.")
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.SUMMARIZE, Tier.A
+    )
+    assert out == "Existing summary."
+
+
+def test_summarize_generates_and_stores_when_absent(db_session, monkeypatch):
+    monkeypatch.setattr(
+        summarize_service, "summarize_text", lambda text, tier: "Fresh summary."
+    )
+    pc = _make_pc(db_session, extracted_text="a fairly long body", summary=None)
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.SUMMARIZE, Tier.B
+    )
+    assert out == "Fresh summary."
+    assert pc.summary == "Fresh summary."               # stored in the column
+    assert pc.status is ProcessingStatus.EXTRACTED       # status NOT changed here
+
+
+def test_explain_generates_and_stores_on_a_and_b(db_session, monkeypatch):
+    monkeypatch.setattr(explain_service, "explain_text", lambda text, tier: "Plain words.")
+    pc = _make_pc(db_session, extracted_text="body", explanation=None)
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.EXPLAIN, Tier.A
+    )
+    assert out == "Plain words."
+    assert pc.explanation == "Plain words."
+
+
+def test_explain_uses_existing_explanation(db_session, monkeypatch):
+    monkeypatch.setattr(
+        explain_service, "explain_text",
+        lambda *a, **k: pytest.fail("must not regenerate when explanation present"),
+    )
+    pc = _make_pc(db_session, extracted_text="body", explanation="Already explained.")
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.EXPLAIN, Tier.B
+    )
+    assert out == "Already explained."
+
+
+def test_explain_raises_on_tier_c(db_session):
+    pc = _make_pc(db_session, extracted_text="body")
+    for tier in (Tier.C, Tier.BELOW_MIN):
+        with pytest.raises(ExplainNotAvailableError):
+            OutputModeController.resolve_source_text(
+                db_session, pc, OutputMode.EXPLAIN, tier
+            )
+
+
+# --------------------------------------------------------------------------- #
+# crud.audio — one-to-one upsert
+# --------------------------------------------------------------------------- #
+def test_upsert_creates_then_updates_in_place(db_session):
+    pc = _make_pc(db_session, extracted_text="body")
+    first = audio_crud.upsert(
+        db_session, pc.id,
+        output_mode=OutputMode.FULL_TEXT,
+        file_path="audio/1/1/full_text.wav",
+        duration_seconds=1.0,
+        engine="piper",
+    )
+    assert first.id is not None and first.audio_format == "wav"
+
+    second = audio_crud.upsert(
+        db_session, pc.id,
+        output_mode=OutputMode.SUMMARIZE,
+        file_path="audio/1/1/summarize.wav",
+        duration_seconds=2.5,
+        engine="kokoro",
+    )
+    assert second.id == first.id                         # same row (1:1)
+    assert second.output_mode is OutputMode.SUMMARIZE
+    got = audio_crud.get_by_processed_content(db_session, pc.id)
+    assert got.id == first.id and got.file_path.endswith("summarize.wav")
+    assert got.duration_seconds == 2.5 and got.engine == "kokoro"
+
+
+# --------------------------------------------------------------------------- #
+# Pipeline (fake TTS engine writing a small WAV)
+# --------------------------------------------------------------------------- #
+def test_full_text_audio_created_and_completed(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "First sentence. Second sentence.")
+    _mock_tts(monkeypatch)
+
+    r = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
+    assert r.status_code == 200
+    assert r.json()["status"] == "GENERATING_AUDIO"      # response reflects in-progress
+
+    assert client.get(f"/api/files/{fid}/status", headers=auth).json()["status"] == "COMPLETED"
+    info = client.get(f"/api/files/{fid}/audio/info", headers=auth).json()
+    assert info["available"] is True
+    assert info["mode"] == "full_text"
+    assert info["format"] == "wav"
+    assert info["engine"] == "faketts"
+    assert info["duration_seconds"] > 0
+
+
+def test_summarize_audio_generates_summary_then_speaks(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Body text to be summarized and spoken.")
+    _mock_tts(monkeypatch)
+    monkeypatch.setattr(summarize_service, "summarize_text", lambda text, tier: "Generated summary.")
+
+    client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "summarize"})
+
+    assert client.get(f"/api/files/{fid}/status", headers=auth).json()["status"] == "COMPLETED"
+    detail = _detail(client, auth, fid)
+    assert detail["summary"] == "Generated summary."      # generated + stored
+    assert detail["explanation"] is None                  # distinct feature untouched
+    assert client.get(f"/api/files/{fid}/audio/info", headers=auth).json()["mode"] == "summarize"
+
+
+def test_regenerate_different_mode_updates_single_audio(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Alpha sentence. Beta sentence.")
+    _mock_tts(monkeypatch)
+    monkeypatch.setattr(summarize_service, "summarize_text", lambda t, tier: "A summary.")
+
+    client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
+    assert {p.name for p in _list_wavs()} == {"full_text.wav"}
+
+    # Switch mode → the single row is updated, the old file is deleted.
+    client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "summarize"})
+    assert {p.name for p in _list_wavs()} == {"summarize.wav"}   # exactly one, replaced
+    assert client.get(f"/api/files/{fid}/audio/info", headers=auth).json()["mode"] == "summarize"
+
+
+def test_tts_failure_is_sanitized(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Some body text.")
+    _mock_tts(monkeypatch, _BoomTTS())
+
+    # The request itself still succeeds (failure happens in the background task).
+    assert client.post(
+        f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"}
+    ).status_code == 200
+
+    st = client.get(f"/api/files/{fid}/status", headers=auth).json()
+    assert st["status"] == "FAILED"
+    assert st["error_message"]
+    assert "Traceback" not in st["error_message"]
+    assert "secret internal detail" not in st["error_message"]
+
+
+def test_model_unavailable_surfaces_actionable_message(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Some body text.")
+
+    class _Unavailable:
+        name = "x"
+        sample_rate = 16000
+
+        def synthesize(self, text):
+            raise ModelUnavailableError(
+                "The premium Tier A voice requires Chatterbox (with PyTorch + CUDA) "
+                "— run `pip install chatterbox-tts soundfile`."
+            )
+
+    _mock_tts(monkeypatch, _Unavailable())
+    client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
+
+    st = client.get(f"/api/files/{fid}/status", headers=auth).json()
+    assert st["status"] == "FAILED"
+    assert "pip install chatterbox-tts" in st["error_message"]  # actionable, surfaced
+
+
+# --------------------------------------------------------------------------- #
+# Endpoints / auth / ownership
+# --------------------------------------------------------------------------- #
+def test_generate_without_token_401(client: TestClient):
+    assert client.post("/api/files/1/audio", json={"mode": "full_text"}).status_code == 401
+
+
+def test_generate_missing_file_404(client: TestClient):
+    auth = _register(client, EMAIL_A)
+    assert client.post(
+        "/api/files/9999/audio", headers=auth, json={"mode": "full_text"}
+    ).status_code == 404
+
+
+def test_generate_other_users_file_404(client: TestClient, monkeypatch):
+    alice = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, alice, "Alice's private body text.")
+    bob = _register(client, EMAIL_B)
+    assert client.post(
+        f"/api/files/{fid}/audio", headers=bob, json={"mode": "full_text"}
+    ).status_code == 404
+
+
+def test_generate_not_ready_returns_409(client: TestClient):
+    auth = _register(client, EMAIL_A)
+    # An image is PENDING_OCR with no extracted_text → not ready for audio.
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+    assert _detail(client, auth, fid)["status"] == "PENDING_OCR"
+    r = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
+    assert r.status_code == 409
+    assert "not ready" in r.json()["detail"].lower()
+
+
+def test_generate_conflict_when_already_running(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Body text for audio generation.")
+    # No-op the background task so the record stays at GENERATING_AUDIO.
+    monkeypatch.setattr(audio_routes, "run_audio_generation", lambda *a, **k: None)
+
+    first = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
+    assert first.status_code == 200 and first.json()["status"] == "GENERATING_AUDIO"
+
+    second = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
+    assert second.status_code == 409
+    assert "already running" in second.json()["detail"].lower()
+
+
+def test_explain_audio_rejected_400_on_tier_c(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "C")
+    fid = _extracted_txt(client, auth, "Some content that would need explaining.")
+    monkeypatch.setattr(
+        tts_factory, "get_tts_engine",
+        lambda *a, **k: pytest.fail("Tier C explain must be rejected before TTS"),
+    )
+    r = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "explain"})
+    assert r.status_code == 400
+    assert "not available" in r.json()["detail"].lower()
+    # The record is untouched — still usable for Full Text / Summarize.
+    assert _detail(client, auth, fid)["status"] == "EXTRACTED"
+
+
+def test_generate_invalid_mode_422(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Body text.")
+    assert client.post(
+        f"/api/files/{fid}/audio", headers=auth, json={"mode": "nonsense"}
+    ).status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Playback (stream, Range) + download
+# --------------------------------------------------------------------------- #
+def test_stream_serves_wav_owner_only(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "First sentence. Second sentence.")
+    _generate(client, auth, monkeypatch, fid)
+
+    r = client.get(f"/api/files/{fid}/audio", headers=auth)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "audio/wav"
+    assert r.headers.get("accept-ranges") == "bytes"
+    assert r.content[:4] == b"RIFF" and r.content[8:12] == b"WAVE"
+
+    bob = _register(client, EMAIL_B)
+    assert client.get(f"/api/files/{fid}/audio", headers=bob).status_code == 404
+
+
+def test_stream_404_when_no_audio_yet(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Body text, no audio generated.")
+    assert client.get(f"/api/files/{fid}/audio", headers=auth).status_code == 404
+
+
+def test_stream_honors_range_request(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "First sentence. Second sentence.")
+    _generate(client, auth, monkeypatch, fid)
+
+    total = len(client.get(f"/api/files/{fid}/audio", headers=auth).content)
+    r = client.get(f"/api/files/{fid}/audio", headers={**auth, "Range": "bytes=0-9"})
+    assert r.status_code == 206
+    assert r.headers["content-range"] == f"bytes 0-9/{total}"
+    assert r.headers.get("accept-ranges") == "bytes"
+    assert len(r.content) == 10
+
+
+def test_stream_unsatisfiable_range_416(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "First sentence. Second sentence.")
+    _generate(client, auth, monkeypatch, fid)
+    r = client.get(f"/api/files/{fid}/audio", headers={**auth, "Range": "bytes=99999999-"})
+    assert r.status_code == 416
+
+
+def test_download_has_attachment_disposition(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "First sentence. Second sentence.")
+    _generate(client, auth, monkeypatch, fid)
+
+    r = client.get(f"/api/files/{fid}/audio/download", headers=auth)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "audio/wav"
+    disposition = r.headers.get("content-disposition", "")
+    assert "attachment" in disposition and ".wav" in disposition
+
+
+def test_download_404_when_no_audio_yet(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "Body text, no audio generated.")
+    assert client.get(f"/api/files/{fid}/audio/download", headers=auth).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# GET /audio/info — the additive "audio block"
+# --------------------------------------------------------------------------- #
+def test_audio_info_requires_auth(client: TestClient):
+    assert client.get("/api/files/1/audio/info").status_code == 401
+
+
+def test_audio_info_reports_availability(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "First sentence. Second sentence.")
+
+    before = client.get(f"/api/files/{fid}/audio/info", headers=auth).json()
+    assert before == {
+        "available": False, "mode": None, "duration_seconds": None,
+        "format": None, "engine": None,
+    }
+
+    _generate(client, auth, monkeypatch, fid)
+    after = client.get(f"/api/files/{fid}/audio/info", headers=auth).json()
+    assert after["available"] is True
+    assert after["mode"] == "full_text" and after["format"] == "wav"
+
+
+def test_audio_info_other_users_file_404(client: TestClient, monkeypatch):
+    alice = _register(client, EMAIL_A)
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, alice, "Alice's body text.")
+    bob = _register(client, EMAIL_B)
+    assert client.get(f"/api/files/{fid}/audio/info", headers=bob).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Optional integration test (skippable): one real Piper synthesis
+# --------------------------------------------------------------------------- #
+def _piper_installed() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("piper") is not None
+
+
+@pytest.mark.skipif(not _piper_installed(), reason="piper-tts not installed")
+def test_real_piper_synthesizes_valid_wav(tmp_path):
+    """Lightest real engine: synthesize a short phrase and assert a valid WAV.
+
+    Auto-skips if the Piper voice model isn't downloaded, so CI stays green.
+    """
+    engine = PiperEngine()
+    out = tmp_path / "piper.wav"
+    try:
+        name, duration = audio_file.render(engine, "Hello from VoxMind.", out)
+    except ModelUnavailableError:
+        pytest.skip("Piper voice model not downloaded")
+    assert name == "piper"
+    assert out.exists() and out.stat().st_size > 44   # more than a bare WAV header
+    assert duration > 0
+    assert abs(audio_file.wav_duration_seconds(out) - duration) < 1e-6

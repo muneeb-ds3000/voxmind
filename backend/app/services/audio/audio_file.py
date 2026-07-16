@@ -1,0 +1,211 @@
+"""Audio file handling — segment, synthesize, concatenate, write, measure, store.
+
+Pure domain logic over a ``TTSEngine``; it never touches the database. Everything
+here is **stdlib only** (``wave`` for WAV I/O, ``re`` for segmentation), so the
+module and its tests need no ``soundfile``/``numpy`` and no real TTS package — the
+engine is the only injected dependency (Audio brief Gap note 1 / testing section).
+
+Responsibilities:
+* **Segment** long source text into pieces ``<= TTS_MAX_CHARS_PER_SEGMENT`` on
+  sentence boundaries (TTS engines have practical per-call length limits).
+* **Synthesize + concatenate** each segment into one continuous ``AudioData``
+  (16-bit PCM byte-join — the segments share the engine's native rate, no resample).
+* **Write** the WAV via the stdlib ``wave`` module (no encoder needed) and
+  **measure** its duration by reading the frame count back (``n_frames / rate``).
+* **Storage**: per-user audio paths under ``STORAGE_DIR/{AUDIO_STORAGE_SUBDIR}/``,
+  and deletion of a previous file when regenerating (kept out of ``storage.py`` so
+  no prior-module file is modified).
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import wave
+from pathlib import Path
+
+from app.core.config import settings
+from app.models.enums import OutputMode
+from app.services.audio.tts.base import AudioData, TTSEngine
+
+# Sentence-ending punctuation (optionally a closing quote/bracket) + whitespace —
+# the natural place to break speech between calls. Matched forward (not a
+# lookbehind) so the optional closing quote is allowed (variable width).
+_SENTENCE_END = re.compile(r"[.!?][\"')\]]?\s+")
+
+
+# --------------------------------------------------------------------------- #
+# Segmentation
+# --------------------------------------------------------------------------- #
+def segment_text(text: str, max_chars: int | None = None) -> list[str]:
+    """Split ``text`` into segments no longer than ``max_chars`` on sentence bounds.
+
+    Returns ``[text]`` unchanged when it already fits (the common case). Sentences
+    are greedily packed into segments; a single sentence longer than ``max_chars``
+    is hard-split on whitespace so every returned segment respects the limit. No
+    overlap is applied (unlike the LLM chunker) — overlap would repeat speech.
+    """
+    max_chars = max_chars or settings.TTS_MAX_CHARS_PER_SEGMENT
+    text = (text or "").strip()
+    if not text:
+        return []
+    if len(text) <= max_chars:
+        return [text]
+
+    segments: list[str] = []
+    current = ""
+    for sentence in _split_sentences(text):
+        if not sentence:
+            continue
+        if len(sentence) > max_chars:
+            if current:
+                segments.append(current)
+                current = ""
+            segments.extend(_hard_split(sentence, max_chars))
+            continue
+        if not current:
+            current = sentence
+        elif len(current) + 1 + len(sentence) <= max_chars:
+            current = f"{current} {sentence}"
+        else:
+            segments.append(current)
+            current = sentence
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _split_sentences(text: str) -> list[str]:
+    """Split into sentences, keeping each sentence's terminating punctuation."""
+    sentences: list[str] = []
+    start = 0
+    for match in _SENTENCE_END.finditer(text):
+        sentences.append(text[start:match.end()].strip())
+        start = match.end()
+    if start < len(text):
+        sentences.append(text[start:].strip())
+    return [s for s in sentences if s]
+
+
+def _hard_split(chunk: str, max_chars: int) -> list[str]:
+    """Split an over-long span into ``<= max_chars`` pieces, preferring whitespace."""
+    pieces: list[str] = []
+    start, n = 0, len(chunk)
+    while start < n:
+        end = min(start + max_chars, n)
+        if end < n:
+            space = chunk.rfind(" ", start, end)
+            if space > start:
+                end = space
+        piece = chunk[start:end].strip()
+        if piece:
+            pieces.append(piece)
+        start = max(end, start + 1)
+        while start < n and chunk[start] == " ":
+            start += 1
+    return pieces
+
+
+# --------------------------------------------------------------------------- #
+# Synthesis + concatenation
+# --------------------------------------------------------------------------- #
+def synthesize(engine: TTSEngine, text: str) -> AudioData:
+    """Segment ``text``, synthesize each segment, and concatenate into one block.
+
+    Raises ``ValueError`` if there is nothing to speak (blank text) — the pipeline
+    turns that into a sanitized FAILED, though the endpoint guards readiness first.
+    """
+    segments = segment_text(text)
+    if not segments:
+        raise ValueError("No text to synthesize.")
+    return concatenate([engine.synthesize(segment) for segment in segments])
+
+
+def concatenate(parts: list[AudioData]) -> AudioData:
+    """Join same-rate PCM blocks into one continuous ``AudioData``."""
+    if not parts:
+        raise ValueError("No audio to concatenate.")
+    first = parts[0]
+    pcm = b"".join(part.pcm for part in parts)
+    return AudioData(
+        pcm=pcm,
+        sample_rate=first.sample_rate,
+        sample_width=first.sample_width,
+        channels=first.channels,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# WAV write + duration (stdlib ``wave`` — no encoder)
+# --------------------------------------------------------------------------- #
+def write_wav(audio: AudioData, path: str | Path) -> Path:
+    """Write ``audio`` to a WAV file at ``path`` (creating parent dirs)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(audio.channels)
+        wav.setsampwidth(audio.sample_width)
+        wav.setframerate(audio.sample_rate)
+        wav.writeframes(audio.pcm)
+    return path
+
+
+def wav_duration_seconds(path: str | Path) -> float:
+    """Duration of a WAV file in seconds, read back via the stdlib ``wave`` module."""
+    with wave.open(str(path), "rb") as wav:
+        frames = wav.getnframes()
+        rate = wav.getframerate()
+        return frames / rate if rate else 0.0
+
+
+def render(engine: TTSEngine, text: str, out_path: str | Path) -> tuple[str, float]:
+    """Full flow: synthesize ``text``, write the WAV, return ``(engine_name, duration)``."""
+    audio = synthesize(engine, text)
+    out_path = write_wav(audio, out_path)
+    return engine.name, wav_duration_seconds(out_path)
+
+
+# --------------------------------------------------------------------------- #
+# Per-user audio storage (kept here so app/services/storage.py is untouched)
+# --------------------------------------------------------------------------- #
+def _storage_root() -> Path:
+    return Path(settings.STORAGE_DIR).resolve()
+
+
+def audio_dir(user_id: int, processed_content_id: int) -> Path:
+    """Absolute directory holding one file's generated audio."""
+    return (
+        _storage_root()
+        / settings.AUDIO_STORAGE_SUBDIR
+        / str(user_id)
+        / str(processed_content_id)
+    )
+
+
+def audio_relpath(user_id: int, processed_content_id: int, mode: OutputMode) -> str:
+    """Audio path RELATIVE to STORAGE_DIR (stored in the DB; forward slashes)."""
+    return (
+        f"{settings.AUDIO_STORAGE_SUBDIR}/{user_id}/{processed_content_id}/"
+        f"{mode.value}.{settings.AUDIO_FORMAT}"
+    )
+
+
+def absolute_audio_path(relative_path: str) -> Path:
+    """Resolve a stored (relative) audio path back to an absolute filesystem path."""
+    return _storage_root() / relative_path
+
+
+def delete_audio_relpath(relative_path: str | None) -> None:
+    """Delete one audio file by its stored relative path (idempotent)."""
+    if not relative_path:
+        return
+    target = absolute_audio_path(relative_path)
+    if target.exists():
+        target.unlink()
+
+
+def delete_audio_dir(user_id: int, processed_content_id: int) -> None:
+    """Remove all generated audio for one file (idempotent best-effort)."""
+    target = audio_dir(user_id, processed_content_id)
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)

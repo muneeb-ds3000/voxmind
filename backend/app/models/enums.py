@@ -65,6 +65,25 @@ class ProcessingStatus(str, enum.Enum):
     FAILED = "FAILED"
 
 
+class OutputMode(str, enum.Enum):
+    """Which of the three user-selectable output modes a generated audio speaks
+    (Impl. Ref. §3.4 / §10.2 — the ``OutputModeController``).
+
+    Values are the lowercase strings the API accepts in the ``POST /{id}/audio``
+    body (``{"mode": "full_text" | "summarize" | "explain"}``) and are stored
+    verbatim in ``generated_audio.output_mode`` (Postgres-portable VARCHAR/ENUM).
+
+      * FULL_TEXT — the complete extracted/understood content, read verbatim.
+      * SUMMARIZE — the condensed summary (all tiers).
+      * EXPLAIN   — the plain-language explanation (Tiers A/B only; Tier C is
+                    rejected, since it has no instruction-following LLM — §8.4).
+    """
+
+    FULL_TEXT = "full_text"
+    SUMMARIZE = "summarize"
+    EXPLAIN = "explain"
+
+
 class ExtractionMethod(str, enum.Enum):
     """How a record's ``extracted_text`` was produced (Image Understanding).
 

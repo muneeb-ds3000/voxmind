@@ -1,0 +1,63 @@
+"""Pydantic schemas for the Audio Generation module.
+
+Kept in their own module (no prior-module schema file is modified). ``OutputMode``
+serializes as its lowercase value ("full_text", ...), matching the model column
+and the documented API body.
+
+``AudioInfo`` is the additive equivalent of the brief's "audio block on
+FileDetail" — served by ``GET /api/files/{id}/audio/info`` so the result page can
+learn whether audio exists and its metadata without probing the stream endpoint,
+and without altering the finalized ``FileDetail`` schema.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict
+
+from app.models.enums import OutputMode, ProcessingStatus
+
+
+class AudioGenerateRequest(BaseModel):
+    """Body of ``POST /api/files/{id}/audio``."""
+
+    mode: OutputMode
+
+
+class AudioJobResponse(BaseModel):
+    """Response of ``POST /api/files/{id}/audio`` — the scheduled job's state.
+
+    Poll ``GET /api/files/{id}/status`` for completion (GENERATING_AUDIO ->
+    COMPLETED | FAILED) and ``GET /api/files/{id}/audio/info`` for the result.
+    """
+
+    status: ProcessingStatus
+    mode: OutputMode
+    error_message: str | None = None
+
+
+class AudioInfo(BaseModel):
+    """Availability + metadata of the current generated audio for a file."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    available: bool
+    mode: OutputMode | None = None
+    duration_seconds: float | None = None
+    format: str | None = None
+    engine: str | None = None
+
+    @classmethod
+    def unavailable(cls) -> "AudioInfo":
+        """No audio generated yet."""
+        return cls(available=False)
+
+    @classmethod
+    def from_orm_audio(cls, audio) -> "AudioInfo":
+        """Build from a ``GeneratedAudio`` row."""
+        return cls(
+            available=True,
+            mode=audio.output_mode,
+            duration_seconds=audio.duration_seconds,
+            format=audio.audio_format,
+            engine=audio.engine,
+        )

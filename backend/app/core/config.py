@@ -110,6 +110,19 @@ class Settings(BaseSettings):
     # setup (runtime stays offline). Gitignored alongside ./models.
     NLTK_DATA_DIR: str = "./models/nltk"
 
+    # --- Audio Generation module (Impl. Ref. §2.3/§8.6, brief) --------------
+    # Generated audio lives, per user, under STORAGE_DIR/{AUDIO_STORAGE_SUBDIR}/
+    # {user_id}/{processed_content_id}/{mode}.wav — private, gitignored like the
+    # rest of STORAGE_DIR, and never served as a public/static asset.
+    AUDIO_STORAGE_SUBDIR: str = "audio"      # under STORAGE_DIR
+    # WAV is the v1 format: universal, dependency-free, needs no encoder (FR-17).
+    AUDIO_FORMAT: str = "wav"
+    # TTS engines have practical per-call length limits, so long source text is
+    # split into segments no larger than this (on sentence boundaries), each
+    # synthesized separately and concatenated into one continuous file. The brief
+    # mandates segmentation but the size is an implementation choice (default).
+    TTS_MAX_CHARS_PER_SEGMENT: int = 2000
+
     @field_validator("SECRET_KEY")
     @classmethod
     def _secret_key_must_be_set(cls, v: str) -> str:

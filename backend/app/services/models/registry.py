@@ -34,13 +34,15 @@ logger = logging.getLogger(__name__)
 
 class Task(str, enum.Enum):
     """A model-consuming stage. Image Understanding uses OCR / IMAGE_DESCRIPTION;
-    Text Understanding adds SUMMARIZE / EXPLAIN on the same registry (TTS later)."""
+    Text Understanding adds SUMMARIZE / EXPLAIN; Audio Generation adds TTS."""
 
     OCR = "OCR"
     IMAGE_DESCRIPTION = "IMAGE_DESCRIPTION"
     # --- Text Understanding module (§8.3/§8.4) — the "text role" per tier ---
     SUMMARIZE = "SUMMARIZE"
     EXPLAIN = "EXPLAIN"
+    # --- Audio Generation module (§8.6) — the "tts role" per tier -----------
+    TTS = "TTS"
 
 
 class Engine(str, enum.Enum):
@@ -52,6 +54,10 @@ class Engine(str, enum.Enum):
     OLLAMA = "OLLAMA"          # Gemma over the local Ollama server
     SUMY = "SUMY"             # extractive summarizer (Tier C Summarize — no model)
     NONE = "NONE"             # no model (Tier C image/Explain → sentinel/reject)
+    # --- TTS engines (§8.6, XTTS excluded for licensing — §8.8) -------------
+    PIPER = "PIPER"           # Tier C — pure-CPU ONNX neural voice, tiny
+    KOKORO = "KOKORO"         # Tier B, and Tier A CPU-only fallback
+    CHATTERBOX = "CHATTERBOX"  # Tier A + usable GPU — premium voice (GPU-bound)
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,20 @@ _EXPLAIN_ENGINE: dict[Tier, Engine] = {
     Tier.BELOW_MIN: Engine.NONE,
 }
 
+# TTS voice per tier — the locked matrix (§8.6, XTTS dropped §8.8). Every tier
+# has a primary voice that already runs on the weakest hardware it guarantees; a
+# fallback exists only where the primary is GPU-bound (§8.6's rule → Tier A only,
+# because Chatterbox needs a usable GPU and Tier A includes CPU-only machines).
+_TTS_PRIMARY: dict[Tier, Engine] = {
+    Tier.A: Engine.CHATTERBOX,
+    Tier.B: Engine.KOKORO,
+    Tier.C: Engine.PIPER,
+    Tier.BELOW_MIN: Engine.PIPER,   # degrade to the lightest voice, don't crash
+}
+_TTS_FALLBACK: dict[Tier, Engine] = {
+    Tier.A: Engine.KOKORO,          # CPU-only Tier A → Kokoro (still excellent)
+}
+
 
 def _gemma_model_for_tier(tier: Tier) -> str | None:
     if tier is Tier.A:
@@ -138,6 +158,24 @@ def ocr_fallback_spec(tier: Tier) -> ModelSpec | None:
     return None
 
 
+def resolve_tts(tier: Tier, gpu_usable: bool) -> ModelSpec:
+    """Return the TTS engine for a tier, honoring Tier A's GPU-gated fallback.
+
+    The selection is the locked table (§8.6): **Tier A + usable GPU → Chatterbox;
+    Tier A + no usable GPU → Kokoro; Tier B → Kokoro; Tier C → Piper.** ``model``
+    stays ``None`` — each TTS engine wrapper isolates its own package API and
+    voice-model id (the single place to confirm at build time, per the brief),
+    exactly as the OCR engines carry no ``model`` here.
+
+    Unlike ``resolve(tier, task)`` this takes ``gpu_usable`` because it is the
+    only task whose engine depends on a hardware modifier, not just the tier.
+    """
+    engine = _TTS_PRIMARY[tier]
+    if tier is Tier.A and not gpu_usable:
+        engine = _TTS_FALLBACK[Tier.A]
+    return ModelSpec(tier=tier, task=Task.TTS, engine=engine, model=None)
+
+
 # --------------------------------------------------------------------------- #
 # Presence checks — actionable startup errors (mockable in tests)
 # --------------------------------------------------------------------------- #
@@ -171,6 +209,17 @@ def check_text_available(tier: Tier) -> None:
 
     # Explain on A/B reuses the same Gemma checked above; on C/BELOW_MIN it is
     # NONE (not available) and needs no engine.
+
+
+def check_tts_available(tier: Tier, gpu_usable: bool) -> None:
+    """Raise ``ModelUnavailableError`` if this machine's TTS voice is not
+    installed; return ``None`` when the selected engine is present.
+
+    Checks only the ONE engine the tier + GPU flag selects (§7's "install only
+    what this machine needs"): Chatterbox on GPU Tier A, else Kokoro on Tier A/B,
+    Piper on Tier C. Mirrors ``check_available`` and is mockable in tests.
+    """
+    _require_tts_engine(resolve_tts(tier, gpu_usable).engine)
 
 
 def _require_engine(engine: Engine) -> None:
@@ -208,6 +257,24 @@ def _require_sumy() -> None:
             "The NLTK `punkt` tokenizer for `sumy` is missing. Download it once "
             'with: python -c "import nltk; '
             "nltk.download('punkt', download_dir='./models/nltk')\""
+        )
+
+
+def _require_tts_engine(engine: Engine) -> None:
+    """Actionable install hint for a missing TTS voice package (§8.6)."""
+    if engine is Engine.PIPER and not _piper_present():
+        raise ModelUnavailableError(
+            "Tier C text-to-speech requires Piper — run `pip install piper-tts`."
+        )
+    if engine is Engine.KOKORO and not _kokoro_present():
+        raise ModelUnavailableError(
+            "This tier's voice requires Kokoro-82M — run `pip install kokoro "
+            "soundfile`."
+        )
+    if engine is Engine.CHATTERBOX and not _chatterbox_present():
+        raise ModelUnavailableError(
+            "The premium Tier A voice requires Chatterbox (with PyTorch + CUDA) — "
+            "run `pip install chatterbox-tts soundfile`."
         )
 
 
@@ -263,4 +330,31 @@ def _punkt_present() -> bool:
         nltk.data.find("tokenizers/punkt")
         return True
     except Exception:  # noqa: BLE001 - LookupError, missing package, etc.
+        return False
+
+
+def _piper_present() -> bool:
+    try:
+        import piper  # noqa: F401
+
+        return True
+    except Exception:  # noqa: BLE001 - import may fail for reasons beyond ImportError
+        return False
+
+
+def _kokoro_present() -> bool:
+    try:
+        import kokoro  # noqa: F401
+
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _chatterbox_present() -> bool:
+    try:
+        import chatterbox  # noqa: F401
+
+        return True
+    except Exception:  # noqa: BLE001
         return False

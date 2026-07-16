@@ -1,0 +1,124 @@
+"""Audio Generation orchestrator — the FastAPI BackgroundTask (§2.3, brief).
+
+``run_audio_generation`` is scheduled after ``POST /api/files/{id}/audio`` returns
+(BackgroundTasks is the locked v1 async mechanism). It drives the status
+transitions this module owns:
+
+    EXTRACTED → GENERATING_AUDIO → {COMPLETED | FAILED}
+
+reusing existing ``ProcessingStatus`` values (no new value). Steps (brief):
+1. Load the ``ProcessedContent``; bail if it vanished or has no extracted text.
+2. Resolve the tier (+ ``gpu_usable``); reject Explain on Tier C (defense-in-depth).
+3. Set ``GENERATING_AUDIO``.
+4. ``OutputModeController.resolve_source_text`` → the text to speak (may generate +
+   store the summary/explanation on demand).
+5. Load the tier's TTS engine via the **sequential loader** (load → synth → free),
+   segment + synthesize + concatenate, write the WAV, compute the duration.
+6. Upsert the one-to-one ``GeneratedAudio`` (deleting any prior file when the path
+   changes — so exactly one audio exists per file, tagged with its mode).
+7. Set ``COMPLETED``. On failure: ``FAILED`` with a sanitized ``error_message``
+   (FR-21); the full error is logged server-side.
+
+Like the other pipelines it opens its OWN session bound to the same engine as the
+request, so it works identically against the real DB and the in-memory test DB.
+The TTS engine sits behind the mockable factory seam, so tests drive the whole
+pipeline end-to-end with a fake engine — no real TTS model, GPU, or Ollama.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from app.core.tiers import Tier, get_active_tier
+from app.crud import audio as audio_crud
+from app.crud import file as file_crud
+from app.models.enums import OutputMode, ProcessingStatus
+from app.models.processed_content import ProcessedContent
+from app.services.audio import audio_file
+from app.services.audio.output_mode import (
+    EXPLAIN_UNAVAILABLE_MESSAGE,
+    ExplainNotAvailableError,
+    OutputModeController,
+)
+from app.services.audio.tts import factory
+from app.services.models import registry, runtime
+from app.services.models.errors import ModelUnavailableError
+
+logger = logging.getLogger(__name__)
+
+# Fallback message for any unexpected error (never leaks internals — FR-21).
+_GENERIC_FAILURE = (
+    "We couldn't generate audio for this file. The text may be unreadable, or the "
+    "required text-to-speech engine may be unavailable."
+)
+
+
+def run_audio_generation(
+    engine: Engine, processed_content_id: int, mode: OutputMode
+) -> None:
+    """BackgroundTask: generate audio for one file in ``mode`` and record the outcome."""
+    with Session(bind=engine, expire_on_commit=False) as db:
+        pc = file_crud.get_processed_content(db, processed_content_id)
+        if pc is None or not _has_extracted_text(pc):  # pragma: no cover - endpoint guards
+            return
+        uf = pc.uploaded_file
+
+        try:
+            decision = get_active_tier()
+            tier = decision.tier
+
+            # Defense-in-depth: Explain on Tier C is rejected at the endpoint (400)
+            # and never scheduled; guard again in case of a tier flip mid-flight.
+            if mode is OutputMode.EXPLAIN and tier in (Tier.C, Tier.BELOW_MIN):
+                file_crud.mark_failed(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
+                return
+
+            file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
+
+            text = OutputModeController.resolve_source_text(db, pc, mode, tier)
+
+            new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)
+            out_path = audio_file.absolute_audio_path(new_relpath)
+
+            # Sequential loader (§6.4): load the voice → synthesize → free it.
+            spec = registry.resolve_tts(tier, decision.usable_gpu)
+            with runtime.load_model(
+                spec,
+                loader=lambda: factory.get_tts_engine(tier, decision.usable_gpu),
+            ) as tts_engine:
+                engine_name, duration = audio_file.render(tts_engine, text, out_path)
+
+            # One-to-one upsert: delete the previous file first if the mode (and so
+            # the path) changed, then update the single row in place.
+            existing = audio_crud.get_by_processed_content(db, pc.id)
+            if existing is not None and existing.file_path != new_relpath:
+                audio_file.delete_audio_relpath(existing.file_path)
+            audio_crud.upsert(
+                db,
+                pc.id,
+                output_mode=mode,
+                file_path=new_relpath,
+                duration_seconds=duration,
+                engine=engine_name,
+            )
+
+            file_crud.update_status(db, pc, ProcessingStatus.COMPLETED)
+
+        except ExplainNotAvailableError as exc:
+            # A tier flip between the endpoint check and here — sanitized message.
+            logger.info("Explain not available generating audio for pc_id=%s: %s", pc.id, exc)
+            file_crud.mark_failed(db, pc, str(exc))
+        except ModelUnavailableError as exc:
+            logger.exception("TTS engine unavailable for pc_id=%s", pc.id)
+            file_crud.mark_failed(db, pc, str(exc))  # already short + actionable
+        except Exception:  # noqa: BLE001 - sanitize everything else, never re-raise
+            logger.exception("Audio generation failed for pc_id=%s (mode=%s)", pc.id, mode)
+            file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
+
+
+def _has_extracted_text(pc: ProcessedContent) -> bool:
+    """True when the record has text to speak / derive summary or explanation from."""
+    return bool(pc.extracted_text and pc.extracted_text.strip())
