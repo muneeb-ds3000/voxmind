@@ -12,7 +12,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import audio, auth, files, system, users
+from app.api.routes import audio, auth, files, history, system, users
 from app.core.config import settings
 
 app = FastAPI(
@@ -38,6 +38,7 @@ app.include_router(auth.router, prefix=settings.API_PREFIX)
 app.include_router(users.router, prefix=settings.API_PREFIX)
 app.include_router(files.router, prefix=settings.API_PREFIX)
 app.include_router(audio.router, prefix=settings.API_PREFIX)
+app.include_router(history.router, prefix=settings.API_PREFIX)
 app.include_router(system.router, prefix=settings.API_PREFIX)
 
 

@@ -32,6 +32,7 @@ from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.schemas.file import FileDetail, FileRead, FileStatus
 from app.services import storage
+from app.services.audio import audio_file
 from app.services.extraction import detector
 from app.services.extraction.detector import (
     InvalidFileError,
@@ -293,13 +294,25 @@ def _ensure_text_job_allowed(pc: ProcessedContent | None) -> None:
 def delete_file(
     file_id: int, current_user: CurrentUser, db: DbSession
 ) -> Response:
-    """Delete the record and its on-disk directory. 404 if not owned."""
+    """Delete the record and all its on-disk data. 404 if not owned.
+
+    Removes the DB rows (file + ProcessedContent + GeneratedAudio, in the crud
+    layer) and both on-disk locations: the upload directory and — the History
+    module's integration touch — the generated-audio directory (keyed by
+    ``processed_content_id``, a separate path from the upload). So a deleted file
+    also disappears from history, with nothing left behind on disk.
+    """
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
     user_id = uf.user_id
+    # Capture the ProcessedContent id BEFORE deletion — the audio directory is
+    # keyed by it, and the row is gone (cascade) once we delete.
+    pc_id = uf.processed_content.id if uf.processed_content is not None else None
     file_crud.delete_file(db, uf)
     storage.delete_file_dir(user_id, file_id)
+    if pc_id is not None:
+        audio_file.delete_audio_dir(user_id, pc_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

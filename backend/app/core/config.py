@@ -123,6 +123,14 @@ class Settings(BaseSettings):
     # mandates segmentation but the size is an implementation choice (default).
     TTS_MAX_CHARS_PER_SEGMENT: int = 2000
 
+    # --- History Management module (Impl. Ref. §2.3/§10.1, brief) -----------
+    # The history page is a reverse-chronological, paginated list. The docs
+    # specify the list but no page size (FR-20); these are the chosen defaults.
+    # A request may ask for more than the max — the endpoint CAPS ``limit`` at
+    # HISTORY_MAX_PAGE_SIZE rather than rejecting it.
+    HISTORY_DEFAULT_PAGE_SIZE: int = 20
+    HISTORY_MAX_PAGE_SIZE: int = 100
+
     @field_validator("SECRET_KEY")
     @classmethod
     def _secret_key_must_be_set(cls, v: str) -> str:

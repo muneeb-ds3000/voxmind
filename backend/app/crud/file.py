@@ -10,6 +10,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.crud import audio as audio_crud
 from app.models.enums import ExtractionMethod, FileCategory, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
@@ -249,6 +250,20 @@ def set_text_unavailable(
 
 
 def delete_file(db: Session, uf: UploadedFile) -> None:
-    """Delete the file row; the ORM cascade removes its ProcessedContent too."""
+    """Delete the file and everything hanging off it, in one transaction.
+
+    ``UploadedFile -> ProcessedContent`` is removed by the ORM cascade
+    (``delete-orphan`` on that relationship). ``GeneratedAudio``, however, is
+    forward-only (no back-reference / ORM cascade from the finalized
+    ``ProcessedContent``) and SQLite leaves FK enforcement off, so its row would
+    otherwise be orphaned — the History module's integration touch. We therefore
+    delete it explicitly **first**, then the file (the on-disk audio bytes are
+    removed by the route, mirroring how it removes the upload directory).
+    """
+    pc = uf.processed_content
+    if pc is not None:
+        audio = audio_crud.get_by_processed_content(db, pc.id)
+        if audio is not None:
+            db.delete(audio)
     db.delete(uf)
     db.commit()
