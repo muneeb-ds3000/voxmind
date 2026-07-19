@@ -320,6 +320,12 @@ def _sumy_present() -> bool:
         return False
 
 
+def nltk_punkt_present() -> bool:
+    """Public alias — the provisioning/setup layer reuses this readiness check so
+    the `punkt` presence logic lives in exactly one place."""
+    return _punkt_present()
+
+
 def _punkt_present() -> bool:
     """True if NLTK can locate the `punkt` tokenizer (project-local dir first)."""
     try:

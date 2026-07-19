@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     )
 
     # --- Identity -----------------------------------------------------------
-    PROJECT_NAME: str = "VoxMind — Auth & User Management"
+    PROJECT_NAME: str = "VoxMind — Multimodal Content Understanding & Audio Generation"
     API_PREFIX: str = "/api"
 
     # --- Security (REQUIRED, no default) ------------------------------------
@@ -66,6 +66,15 @@ class Settings(BaseSettings):
     # Force a hardware tier instead of auto-detecting. Accepts "A" / "B" / "C"
     # (or "BELOW_MIN"); leave unset for auto-detection (§7.2 manual override).
     TIER_OVERRIDE: str | None = None
+
+    # --- Model provisioning / first-run setup (Impl. Ref. §7.1–7.4) ---------
+    # Root for locally-downloaded model WEIGHTS (Hugging Face snapshots, Piper
+    # voices) and the small provisioning state file that records the selected
+    # install tier. Gitignored (``/models``) alongside NLTK_DATA_DIR below, so
+    # nothing here is ever committed. The download manager fetches ONLY the
+    # selected tier's weights into this directory (§7.3); Ollama-hosted models
+    # (Gemma) live in Ollama's own store, not here.
+    MODELS_DIR: str = "./models"
 
     # --- Ollama / Gemma (model runtime — Impl. Ref. §7, §8.1) ----------------
     # The ONLY network endpoint the app ever talks to is this LOCAL Ollama
