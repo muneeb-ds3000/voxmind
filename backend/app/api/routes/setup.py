@@ -1,0 +1,120 @@
+"""First-run setup / model-provisioning endpoints (Impl. Ref. §7.1–7.4).
+
+Drives the first-run flow: report the detected tier and which tiers this machine
+may install (its own and every lighter one; heavier tiers are blocked), let the
+user pick one, then download ONLY that tier's model weights while reporting
+progress. Pip/system prerequisites the app cannot install for itself are surfaced
+as readiness items with exact commands (the "weights-only" scope).
+
+Like ``/system/tier``, every route requires ``CurrentUser`` — setup exposes system
+info and triggers downloads, so it is not left open. Downloads run as a
+BackgroundTask; poll ``GET /system/setup/progress``.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status
+
+from app.api.deps import CurrentUser
+from app.schemas.setup import (
+    DownloadProgress,
+    SelectTierRequest,
+    SelectTierResponse,
+    SetupOverview,
+    TierOptionOut,
+    TierReadinessOut,
+)
+from app.services.provisioning import provisioner, selection
+
+router = APIRouter(prefix="/system", tags=["setup"])
+
+
+@router.get("/setup", response_model=SetupOverview, summary="First-run setup overview")
+def get_setup_overview(current_user: CurrentUser) -> SetupOverview:
+    """Detected tier, installable/blocked tiers, current selection, and readiness."""
+    detected = selection.detected_tier()
+    selected = selection.get_selected_tier()
+    effective = selected or detected
+    return SetupOverview(
+        detected_tier=detected,
+        selected_tier=selected,
+        options=[TierOptionOut.from_dc(o) for o in selection.tier_options(detected)],
+        readiness=TierReadinessOut.from_dc(provisioner.tier_readiness(effective)),
+    )
+
+
+@router.post(
+    "/setup/select",
+    response_model=SelectTierResponse,
+    summary="Choose the install tier (detected or lighter)",
+)
+def select_tier(body: SelectTierRequest, current_user: CurrentUser) -> SelectTierResponse:
+    """Persist the chosen tier. ``400`` if it is heavier than the hardware supports."""
+    detected = selection.detected_tier()
+    try:
+        selection.set_selected_tier(body.tier, ceiling=detected)
+    except selection.SelectionNotAllowedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    return SelectTierResponse(
+        selected_tier=body.tier,
+        detected_tier=detected,
+        readiness=TierReadinessOut.from_dc(provisioner.tier_readiness(body.tier)),
+    )
+
+
+@router.post(
+    "/setup/download",
+    response_model=DownloadProgress,
+    summary="Download the selected tier's model weights (background)",
+)
+def start_download(
+    current_user: CurrentUser, background_tasks: BackgroundTasks
+) -> DownloadProgress:
+    """Fetch the selected tier's missing weights. ``400`` if no tier is selected;
+    ``409`` if a download is already running. Poll ``/system/setup/progress``."""
+    selected = selection.get_selected_tier()
+    if selected is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Select an install tier first (POST /system/setup/select).",
+        )
+    try:
+        state = provisioner.begin_download(selected)
+    except provisioner.DownloadInProgressError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    background_tasks.add_task(provisioner.run_download)
+    return DownloadProgress.from_state(state)
+
+
+@router.get(
+    "/setup/progress",
+    response_model=DownloadProgress,
+    summary="Model-download progress",
+)
+def download_progress(current_user: CurrentUser) -> DownloadProgress:
+    """The current/last download job's progress. ``404`` if none has run."""
+    state = provisioner.get_download_state()
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No model download has been started.",
+        )
+    return DownloadProgress.from_state(state)
+
+
+@router.post("/setup/cleanup", summary="Remove other tiers' downloaded weights")
+def cleanup(current_user: CurrentUser) -> dict:
+    """Free disk by deleting weights for tiers other than the selected one (§7.4).
+    ``400`` if no tier is selected."""
+    selected = selection.get_selected_tier()
+    if selected is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Select an install tier first (POST /system/setup/select).",
+        )
+    removed = provisioner.cleanup_other_tiers(selected)
+    return {"kept_tier": selected.value, "removed": removed}

@@ -84,6 +84,15 @@ def map_to_tier(
     )
 
 
+def ram_tier(ram_bytes: int) -> Tier:
+    """Public: the RAM-gated hardware tier for a byte count (§6.5).
+
+    This is the true hardware **ceiling**, independent of any override or the
+    persisted install selection — the provisioning layer uses it to decide which
+    tiers a machine may install (its own tier and every lighter one)."""
+    return _tier_from_ram(ram_bytes)
+
+
 def _tier_from_ram(ram_bytes: int) -> Tier:
     if ram_bytes >= TIER_A_MIN_RAM:
         return Tier.A

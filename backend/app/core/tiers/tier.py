@@ -44,9 +44,17 @@ def get_active_tier() -> "TierDecision":
         from app.core.tiers.detection import detect_hardware
         from app.core.tiers.mapping import map_to_tier
 
-        _cached_decision = map_to_tier(
-            detect_hardware(), override=settings.TIER_OVERRIDE
-        )
+        # Precedence (§7.2): an explicit TIER_OVERRIDE env var wins (dev/test escape
+        # hatch), then the first-run install selection persisted by the setup flow
+        # (already capped at the hardware ceiling when it was written, so it can
+        # never exceed what the machine supports), then pure auto-detection.
+        override = settings.TIER_OVERRIDE
+        if not override:
+            from app.services.provisioning.selection import get_selected_tier_value
+
+            override = get_selected_tier_value()
+
+        _cached_decision = map_to_tier(detect_hardware(), override=override)
     return _cached_decision
 
 

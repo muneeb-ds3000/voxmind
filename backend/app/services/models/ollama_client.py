@@ -58,6 +58,18 @@ def is_server_reachable(host: str | None = None) -> bool:
         return False
 
 
+def list_models(host: str | None = None) -> list[str]:
+    """Names of models present in the local Ollama store, or ``[]``. Never raises.
+
+    Used by the provisioning/setup layer to report whether a tier's Gemma model
+    is already pulled (§7.4 readiness) without triggering a download.
+    """
+    try:
+        return _model_names(_get_client(host).list())
+    except Exception:  # noqa: BLE001 - unreachable / package missing → nothing present
+        return []
+
+
 def ensure_ready(model: str, host: str | None = None) -> None:
     """Verify the server is up and ``model`` is present, pulling it if missing.
 
