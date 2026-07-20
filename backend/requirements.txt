@@ -43,6 +43,13 @@ psutil>=5.9                  # total RAM + physical/logical CPU core counts
 py-cpuinfo>=9.0              # AVX2 / SIMD CPU flags (import name: cpuinfo)
 nvidia-ml-py>=12.0           # NVIDIA GPU presence + VRAM via NVML (import: pynvml)
 
+# --- Model provisioning / first-run setup (Impl. Ref. §7.3) -----------------
+# The download manager fetches non-LLM model weights from Hugging Face. Kept a
+# HARD requirement (it is small and pure-Python) so the setup/download endpoint
+# works on a fresh install, before any tier-specific engine is installed —
+# otherwise it would only arrive transitively with `kokoro`/`chatterbox-tts`.
+huggingface-hub>=0.23        # snapshot_download for tier model weights
+
 # --- Image Understanding module: model stack (install ONLY your detected tier) --
 # Tier-adaptive by design (Impl. Ref. §6/§7): a machine installs just the engines
 # its tier needs, so these are intentionally NOT hard requirements. The app
