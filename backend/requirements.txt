@@ -71,6 +71,8 @@ huggingface-hub>=0.23        # snapshot_download for tier model weights
 #   python -c "import nltk; nltk.download('punkt', download_dir='./models/nltk')"
 sumy>=0.11                   # extractive (LexRank/TextRank) Tier C summarizer
 nltk>=3.8                    # `punkt` sentence tokenizer backing sumy (offline after setup)
+numpy>=1.24                  # REQUIRED by sumy's LexRank/TextRank (both raise without
+                             # it) — so it backs the Tier C summarizer, not just TTS
 
 # --- Audio Generation module: TTS voices (install ONLY your detected tier) ----
 # Tier-adaptive by design (§7): install just the voice your tier needs. XTTS-v2
@@ -83,8 +85,9 @@ nltk>=3.8                    # `punkt` sentence tokenizer backing sumy (offline 
 #   Tier C : pip install piper-tts                     (pure-CPU ONNX, tiny)
 #   Tier B : pip install kokoro soundfile              (+ Tier A CPU-only fallback)
 #   Tier A : pip install chatterbox-tts soundfile      (requires PyTorch + CUDA)
-# `soundfile` (+ numpy) is only needed by the real Kokoro/Chatterbox engines to
-# turn their float audio arrays into PCM; Piper yields PCM directly.
+# `soundfile` is only needed by the real Kokoro/Chatterbox engines to turn their
+# float audio arrays into PCM; Piper yields PCM directly. (numpy is already a hard
+# requirement above — the Tier C summarizer needs it, not only these engines.)
 
 # --- Tests ---
 pytest>=8.0
