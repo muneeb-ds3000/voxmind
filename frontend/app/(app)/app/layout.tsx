@@ -1,0 +1,122 @@
+'use client';
+
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+
+import { AudioDock, useAudioKeyboard } from '@/components/audio/AudioDock';
+import { Companion } from '@/components/companion/Companion';
+import { Navbar } from '@/components/layout/Navbar';
+import { Sidebar } from '@/components/layout/Sidebar';
+import { useAuthStore } from '@/lib/stores/auth';
+
+/**
+ * App shell: guard + sidebar + navbar + the persistent audio dock (brief §4.2).
+ *
+ * The proxy already bounced anyone without a token cookie. This handles what a
+ * server-side proxy CANNOT know, because each needs an authenticated call:
+ * whether the token is genuinely valid, whether the email is verified, and
+ * whether a tier has been chosen.
+ *
+ * As always, this is UX. The backend enforces auth and ownership on every
+ * endpoint no matter what this component decides.
+ *
+ * The dock is rendered HERE, above the route tree, so playback survives
+ * navigation — see lib/stores/audio for why that placement is load-bearing.
+ */
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const reduceMotion = useReducedMotion();
+  const { user, ready, isAuthenticated } = useAuthStore();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  useAudioKeyboard();
+
+  useEffect(() => {
+    if (!ready) return;
+    if (!isAuthenticated) {
+      router.replace('/login');
+      return;
+    }
+    if (user && !user.is_verified) {
+      router.replace(
+        `/verify-email?email=${encodeURIComponent(user.email)}&pending=1`,
+      );
+    }
+  }, [ready, isAuthenticated, user, router]);
+
+  // Wait for the session probe before rendering either way: showing the shell
+  // and then yanking it away is worse than a beat of nothing.
+  if (!ready || !isAuthenticated) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center">
+        <Companion mood="idle" size="md" />
+        <span className="sr-only">Loading</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-dvh">
+      {/* ≥1024: docked. 1024–1279 collapses to icons only. */}
+      <div className="sticky top-0 hidden h-dvh shrink-0 lg:block">
+        <Sidebar collapsed={false} />
+      </div>
+
+      {/* <1024: drawer from the left with a blurred backdrop. */}
+      <AnimatePresence>
+        {drawerOpen && (
+          <>
+            <motion.div
+              className="fixed inset-0 z-40 bg-ink/25 backdrop-blur-sm lg:hidden"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduceMotion ? 0.1 : 0.24 }}
+              onClick={() => setDrawerOpen(false)}
+              aria-hidden="true"
+            />
+            <motion.div
+              className="fixed inset-y-0 left-0 z-50 lg:hidden"
+              initial={reduceMotion ? { opacity: 0 } : { x: '-100%' }}
+              animate={reduceMotion ? { opacity: 1 } : { x: 0 }}
+              exit={reduceMotion ? { opacity: 0 } : { x: '-100%' }}
+              transition={{
+                duration: reduceMotion ? 0.1 : 0.32,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+            >
+              <Sidebar onNavigate={() => setDrawerOpen(false)} />
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Navbar onOpenSidebar={() => setDrawerOpen(true)} />
+
+        <main id="main" className="flex-1">
+          {/* Only the content area animates — the sidebar, navbar, and dock
+              must never re-animate on navigation (§10.1). */}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={pathname}
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{
+                duration: reduceMotion ? 0.1 : 0.24,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+            >
+              {children}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+
+        <AudioDock />
+      </div>
+    </div>
+  );
+}

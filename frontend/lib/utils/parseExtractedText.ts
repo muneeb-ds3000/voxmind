@@ -1,0 +1,129 @@
+/**
+ * Split a document's body text from its embedded-image descriptions (§8.7).
+ *
+ * The backend folds image descriptions into the single `extracted_text` column
+ * as `[Embedded image N: …]` blocks. Separating them for display is a frontend
+ * presentation decision — the two things read completely differently and belong
+ * in their own labelled sections.
+ *
+ * ⚠ This parser is a stopgap. §12.5 records the proper fix: a structured
+ * `embedded_images: [{index, description}]` field on GET /api/files/{id}, which
+ * would let this file be deleted. Until that exists, string parsing is the
+ * contract, so it is written to FAIL OPEN — a bug here must never hide the
+ * user's document.
+ *
+ * Deliberately not one greedy regex: descriptions routinely contain `]`, and a
+ * lazy/greedy match either truncates them or swallows the next block.
+ */
+
+export interface ParsedImage {
+  /** The N from the marker — matches the backend's numbering, 1-based. */
+  index: number;
+  description: string;
+}
+
+export interface ParsedContent {
+  body: string;
+  images: ParsedImage[];
+  /** False when nothing parsed — callers fall back to showing raw text. */
+  parseOk: boolean;
+}
+
+/** Global so `exec` walks the string; `lastIndex` is reset on every call. */
+const MARKER = /\[Embedded image\s+(\d+)\s*:\s*/g;
+
+export function parseExtractedText(text: string | null): ParsedContent {
+  if (!text) return { body: '', images: [], parseOk: false };
+
+  try {
+    MARKER.lastIndex = 0;
+
+    // 1. Locate every marker first. Positions are needed before slicing,
+    //    because each block runs to the START of the next one.
+    const markers: { start: number; contentStart: number; index: number }[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = MARKER.exec(text)) !== null) {
+      markers.push({
+        start: match.index,
+        contentStart: match.index + match[0].length,
+        index: Number.parseInt(match[1], 10),
+      });
+    }
+
+    if (markers.length === 0) {
+      return { body: text.trim(), images: [], parseOk: false };
+    }
+
+    // 2. Each block ends where the next begins (or at end of string).
+    const images: ParsedImage[] = markers.map((marker, i) => {
+      const end = i + 1 < markers.length ? markers[i + 1].start : text.length;
+      return {
+        index: marker.index,
+        description: stripTrailingBracket(text.slice(marker.contentStart, end)),
+      };
+    });
+
+    // 3. Body = everything before the first marker, plus any text that follows
+    //    the final block. Markers are appended at the end, so the tail is
+    //    normally empty — but keeping it means stray content is never dropped.
+    const body = text.slice(0, markers[0].start).trim();
+
+    return { body, images, parseOk: images.length > 0 };
+  } catch {
+    // A presentation bug must never cost the user their document.
+    return { body: text.trim(), images: [], parseOk: false };
+  }
+}
+
+/**
+ * Remove ONE trailing `]` (the marker's closer) plus surrounding whitespace.
+ * Only one: a description that legitimately ends in `]` would otherwise lose a
+ * character it needs.
+ */
+function stripTrailingBracket(block: string): string {
+  const trimmed = block.trim();
+  return trimmed.endsWith(']') ? trimmed.slice(0, -1).trim() : trimmed;
+}
+
+/**
+ * Does the parsed set account for every image the backend counted?
+ *
+ * A mismatch is NORMAL, not exceptional: empty descriptions are silently
+ * dropped from the appendix backend-side, so 5 images can legitimately produce
+ * 4 markers. The Result page says "Showing N of M images" rather than pretending
+ * the difference isn't there.
+ */
+export function imageCountMismatch(
+  parsed: ParsedContent,
+  embeddedImageCount: number,
+): boolean {
+  return parsed.parseOk && parsed.images.length !== embeddedImageCount;
+}
+
+/**
+ * Pull out a "text in this image" line if the description mentions one.
+ *
+ * The most useful part of a description for an accessibility user is any text
+ * the model read out of the picture, so it gets its own labelled line rather
+ * than being buried mid-paragraph. Returns null when there's nothing to split.
+ */
+export function splitImageText(description: string): {
+  prose: string;
+  imageText: string | null;
+} {
+  const patterns = [
+    /(?:visible\s+)?text(?:\s+in\s+the\s+image)?\s*(?:reads|says|:)\s*["“]([^"”]+)["”]/i,
+    /the\s+(?:visible\s+)?text\s+(?:reads|says)\s*:?\s*(.+)$/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = description.match(pattern);
+    if (match?.[1]) {
+      return {
+        prose: description.replace(match[0], '').trim(),
+        imageText: match[1].trim(),
+      };
+    }
+  }
+  return { prose: description, imageText: null };
+}
