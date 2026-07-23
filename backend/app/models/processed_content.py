@@ -69,6 +69,12 @@ class ProcessedContent(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
 
+    # Pages in the source document. Recorded during extraction (PDF) or from the
+    # rasterized page count (scanned PDF); NULL for formats without a page model
+    # (DOCX/TXT/EPUB/Markdown) and for standalone images, where "pages" is not a
+    # meaningful number to show.
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     # How ``extracted_text`` was produced (Image Understanding). Nullable: NULL
     # until this module (or a later optional Document Input follow-up) sets it.
     extraction_method: Mapped[ExtractionMethod | None] = mapped_column(
@@ -80,6 +86,26 @@ class ProcessedContent(Base):
     # so a re-run never double-appends.
     embedded_images_described: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
+    )
+
+    # --- Freshness timestamps -------------------------------------------- #
+    # Summarize and Explain are derived from ``extracted_text``, and the image
+    # pass REWRITES that text (it folds descriptions in). An output produced
+    # before the latest image pass therefore describes a document that no longer
+    # matches what the user sees.
+    #
+    # A single ``updated_at`` cannot express this — it is bumped by every write,
+    # so it can never say which of two things happened first. These three
+    # per-event stamps make the comparison exact rather than inferred: an output
+    # is stale iff its stamp predates ``image_analysis_completed_at``.
+    image_analysis_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    summary_generated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    explanation_generated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     # Sanitized, user-facing message on failure (FR-21 — never a stack trace).

@@ -1,7 +1,8 @@
-"""Security primitives: bcrypt password hashing and JWT create/decode.
+"""Security primitives: bcrypt password hashing, OTP codes, and JWT create/decode.
 
 This module is the single source of truth for:
-  * the 72-byte bcrypt input cap (brief / Impl. Reference §5.2), and
+  * the 72-byte bcrypt input cap (brief / Impl. Reference §5.2),
+  * how one-time codes are generated and hashed (frontend brief §7), and
   * how JWTs are signed and validated (PyJWT, HS256, ``sub`` = user id).
 
 Plain-text passwords are never stored or returned anywhere (SRS 2.4.6).
@@ -10,6 +11,9 @@ No network calls — all cryptography is local.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
@@ -44,6 +48,40 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except (ValueError, TypeError):
         # Malformed/empty stored hash — treat as a failed check, never crash.
         return False
+
+
+def generate_otp_code(length: int | None = None) -> str:
+    """Generate a cryptographically random numeric OTP of ``length`` digits.
+
+    Uses ``secrets`` (not ``random``) — these codes gate account access, so the
+    generator must not be predictable from prior outputs. Leading zeros are
+    preserved, so every code is exactly ``length`` characters.
+    """
+    digits = length if length is not None else settings.OTP_LENGTH
+    upper = 10**digits
+    return str(secrets.randbelow(upper)).zfill(digits)
+
+
+def hash_otp_code(code: str) -> str:
+    """Return a keyed HMAC-SHA256 of an OTP code, for storage.
+
+    Deliberately **not** bcrypt, which is what passwords use. A six-digit code
+    has only a million possible values, so an unkeyed hash — however slow — is
+    brute-forceable by anyone who reads the table. Keying the digest with
+    ``SECRET_KEY`` means the stored value is worthless without the application
+    secret, which is the property that actually matters here. It is also fast,
+    which keeps verification cheap on the rate-limited path.
+    """
+    return hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        code.strip().encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def verify_otp_code(code: str, code_hash: str) -> bool:
+    """Constant-time comparison of a submitted code against its stored HMAC."""
+    return hmac.compare_digest(hash_otp_code(code), code_hash)
 
 
 def create_access_token(

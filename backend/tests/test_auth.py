@@ -6,6 +6,11 @@ Covers the brief's required cases plus the profile/change-password loop:
   * wrong password -> 401
   * duplicate email -> 409
   * protected route without a token -> 401
+
+These run with ``AUTH_OTP_ENABLED=false`` (set in ``conftest``), which is the
+documented demo fallback: signup verifies the account immediately, so a new user
+can log in straight away. The verification flows themselves live in
+``test_otp.py``, which turns the switch back on.
 """
 
 from __future__ import annotations
@@ -48,17 +53,27 @@ def test_health(client: TestClient):
 
 def test_signup_success_and_no_hash_leak(client: TestClient):
     r = _signup(client)
-    assert r.status_code == 201
+    # 202, not 201: signup starts a flow, it doesn't hand back a session.
+    assert r.status_code == 202
     data = r.json()
     assert data["email"] == EMAIL
-    assert data["name"] == "Alice"
-    assert data["role"] == "user"
-    assert data["is_active"] is True
-    assert isinstance(data["id"], int)
-    assert "created_at" in data
+    # OTP is off here, so no code is needed and no token is issued either way.
+    assert data["otp_required"] is False
+    # Signup never returns a token — one is issued only by login or verify-email.
+    assert "access_token" not in data
     # The password hash must never be returned (SRS 2.4.6).
     assert "hashed_password" not in data
     assert "password" not in data
+
+    # The user record itself is intact and readable once signed in.
+    me = client.get("/api/auth/me", headers=_auth_header(client)).json()
+    assert me["name"] == "Alice"
+    assert me["role"] == "user"
+    assert me["is_active"] is True
+    assert me["is_verified"] is True
+    assert isinstance(me["id"], int)
+    assert "created_at" in me
+    assert "hashed_password" not in me
 
 
 def test_signup_password_too_short_422(client: TestClient):
@@ -67,7 +82,7 @@ def test_signup_password_too_short_422(client: TestClient):
 
 
 def test_duplicate_email_409(client: TestClient):
-    assert _signup(client).status_code == 201
+    assert _signup(client).status_code == 202
     r = _signup(client)  # same email again
     assert r.status_code == 409
 

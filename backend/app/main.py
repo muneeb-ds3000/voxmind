@@ -3,8 +3,14 @@
 Run with:  uvicorn app.main:app --reload
 
 Importing ``app.core.config`` here means the process refuses to start if
-``SECRET_KEY`` is missing — there is no insecure default. This module makes no
-outbound network calls; CORS simply permits the local Next.js frontend.
+``SECRET_KEY`` is missing — there is no insecure default. CORS simply permits
+the local Next.js frontend.
+
+Network posture: every processing stage (OCR, summarization, explanation, image
+description, TTS) runs locally and makes no outbound calls. The single
+documented exception is OTP email delivery (Impl. Ref. §5.9), which is sent
+server-side by ``services.email`` and can be switched off entirely with
+``AUTH_OTP_ENABLED=false``.
 """
 
 from __future__ import annotations
@@ -12,7 +18,16 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import audio, auth, files, history, setup, system, users
+from app.api.routes import (
+    audio,
+    auth,
+    contact,
+    files,
+    history,
+    setup,
+    system,
+    users,
+)
 from app.core.config import settings
 
 app = FastAPI(
@@ -43,6 +58,7 @@ app.include_router(audio.router, prefix=settings.API_PREFIX)
 app.include_router(history.router, prefix=settings.API_PREFIX)
 app.include_router(system.router, prefix=settings.API_PREFIX)
 app.include_router(setup.router, prefix=settings.API_PREFIX)
+app.include_router(contact.router, prefix=settings.API_PREFIX)
 
 
 @app.get("/health", tags=["health"], summary="Service health check")

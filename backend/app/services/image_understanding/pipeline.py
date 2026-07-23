@@ -130,16 +130,19 @@ def _process_scanned_pdf(
     pages_dir = storage.file_dir(uf.user_id, uf.id) / "ocr_pages"
     try:
         pages = _rasterize_pdf(pdf_path, settings.SCANNED_PDF_DPI, pages_dir)
+        page_count = len(pages)
         result = ocr_service.run_ocr(pages, tier)
     finally:
         shutil.rmtree(pages_dir, ignore_errors=True)
 
     useful, reason = quality.is_useful_text(result)
     if useful:
-        file_crud.set_ocr_result(db, pc, result.text)
+        # The rasterized page total is the only page count this path ever sees —
+        # a scanned PDF never goes through a document extractor.
+        file_crud.set_ocr_result(db, pc, result.text, page_count=page_count)
     else:
         logger.info("Scanned-PDF OCR not useful (%s); recording sentinel.", reason)
-        file_crud.set_no_text(db, pc, _SCANNED_PDF_SENTINEL)
+        file_crud.set_no_text(db, pc, _SCANNED_PDF_SENTINEL, page_count=page_count)
 
 
 def _process_embedded_images(

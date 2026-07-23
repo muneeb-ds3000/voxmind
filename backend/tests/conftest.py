@@ -13,6 +13,13 @@ import os
 # time and refuses to start without it. Use throwaway values for tests.
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production-use")
 os.environ.setdefault("DATABASE_URL", "sqlite://")
+# The suite's shared helpers sign up and then log straight in. OTP verification
+# is therefore OFF by default here — the same switch the demo fallback uses
+# (brief §7.2) — so every module that just needs an authenticated client stays
+# simple. ``test_otp.py`` turns it back on to exercise the real flows.
+os.environ.setdefault("AUTH_OTP_ENABLED", "false")
+# No test may open a socket: console delivery writes to a file instead.
+os.environ.setdefault("OTP_DELIVERY", "console")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -21,9 +28,26 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import app.models  # noqa: E402,F401  (registers tables on Base.metadata)
+from app.api.otp_http import otp_limiter  # noqa: E402
+from app.api.routes.contact import contact_limiter  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    """Rate limiters are process-wide singletons with hour-long windows.
+
+    Without this, tests would leak throttle state into each other and the
+    failure would look like a random 429 in whichever test happened to run
+    tenth — so clear the windows around every test.
+    """
+    otp_limiter.reset()
+    contact_limiter.reset()
+    yield
+    otp_limiter.reset()
+    contact_limiter.reset()
 
 
 @pytest.fixture()

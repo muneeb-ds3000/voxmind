@@ -24,6 +24,7 @@ from app.services.models import runtime
 from app.services.models.errors import ModelUnavailableError
 from app.services.ocr import ocr_service
 from app.services.ocr.engines import OCRResult
+from app.services.text_understanding import summarize
 
 PASSWORD = "supersecret"
 EMAIL_A = "alice@example.com"
@@ -229,6 +230,137 @@ def test_embedded_images_described_once_and_idempotent(client: TestClient, monke
     # A second /process is rejected (already described) -> no double-append.
     assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 409
     assert _detail(client, auth, fid)["extracted_text"] == text_after_first
+
+
+def test_embedded_images_rejected_on_tier_c(client: TestClient, monkeypatch):
+    """Tier C declines the embedded pass instead of silently settling the guard.
+
+    Running it as a no-op there would leave ``embedded_images_described`` True
+    with nothing described (the record would misreport itself), and would block
+    the pass for good if the machine later moved up to Tier A/B.
+    """
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "withimg.pdf", _pdf_with_image_bytes()).json()["id"]
+    assert _detail(client, auth, fid)["embedded_image_count"] >= 1
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    reset_tier_cache()
+    monkeypatch.setattr(
+        description,
+        "describe_embedded_images",
+        lambda *a, **k: pytest.fail("Tier C must not call the image model"),
+    )
+
+    resp = client.post(f"/api/files/{fid}/process", headers=auth)
+    assert resp.status_code == 400
+    assert "Tier C" in resp.json()["detail"]
+
+    # The guard is untouched, so the pass stays available after a tier upgrade.
+    detail = _detail(client, auth, fid)
+    assert detail["embedded_images_described"] is False
+    assert detail["status"] == "EXTRACTED"
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    reset_tier_cache()
+    monkeypatch.setattr(
+        description, "describe_embedded_images", lambda d, tier: ["A small red icon."]
+    )
+    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 200
+    assert _detail(client, auth, fid)["embedded_images_described"] is True
+
+
+# --------------------------------------------------------------------------- #
+# page_count + freshness stamps (the Result page's header and stale warning)
+# --------------------------------------------------------------------------- #
+def test_page_count_recorded_for_pdf(client: TestClient):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "withimg.pdf", _pdf_with_image_bytes()).json()["id"]
+
+    assert _detail(client, auth, fid)["page_count"] == 1
+    # Also on the list view, so cards render without fetching each detail.
+    listed = client.get("/api/files", headers=auth).json()[0]
+    assert listed["page_count"] == 1
+    assert listed["embedded_image_count"] >= 1
+
+
+def test_page_count_is_null_for_pageless_formats(client: TestClient):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "notes.txt", b"Plain text has no pages.").json()["id"]
+
+    # NULL, not 0 — the UI omits the figure rather than claiming "0 pages".
+    assert _detail(client, auth, fid)["page_count"] is None
+
+
+def test_scanned_pdf_records_rasterized_page_count(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
+
+    monkeypatch.setattr(
+        ocr_service,
+        "run_ocr",
+        lambda paths, tier: OCRResult(
+            text="Recovered scanned document text with plenty of words here.",
+            avg_confidence=88.0,
+            engine="fake",
+        ),
+    )
+    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    assert _detail(client, auth, fid)["page_count"] == 1
+
+
+def test_summary_is_flagged_stale_after_later_image_analysis(
+    client: TestClient, monkeypatch
+):
+    """The comparison the Result page's stale warning is built on."""
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "withimg.pdf", _pdf_with_image_bytes()).json()["id"]
+
+    # 1. Summarize first, while the images are still undescribed.
+    monkeypatch.setattr(
+        summarize, "summarize_text", lambda text, tier: "A short summary."
+    )
+    assert client.post(f"/api/files/{fid}/summarize", headers=auth).status_code == 200
+
+    detail = _detail(client, auth, fid)
+    assert detail["summary_generated_at"] is not None
+    # Nothing to compare against yet, so nothing is stale.
+    assert detail["image_analysis_completed_at"] is None
+
+    # 2. Now analyze the images, which rewrites the text the summary came from.
+    monkeypatch.setattr(
+        description, "describe_embedded_images", lambda d, tier: ["A red icon."]
+    )
+    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 200
+
+    detail = _detail(client, auth, fid)
+    assert detail["image_analysis_completed_at"] is not None
+    # The summary now predates the image pass — exactly what the UI warns about.
+    assert detail["summary_generated_at"] < detail["image_analysis_completed_at"]
+
+    # 3. Regenerating clears it.
+    assert client.post(f"/api/files/{fid}/summarize", headers=auth).status_code == 200
+    detail = _detail(client, auth, fid)
+    assert detail["summary_generated_at"] > detail["image_analysis_completed_at"]
+
+
+def test_ocr_outcome_stamps_image_analysis_time(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+    assert _detail(client, auth, fid)["image_analysis_completed_at"] is None
+
+    monkeypatch.setattr(
+        ocr_service,
+        "run_ocr",
+        lambda paths, tier: OCRResult(
+            text="This sign clearly reads exit ahead now.",
+            avg_confidence=95.0,
+            engine="fake",
+        ),
+    )
+    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    assert _detail(client, auth, fid)["image_analysis_completed_at"] is not None
 
 
 # --------------------------------------------------------------------------- #
