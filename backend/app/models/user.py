@@ -3,7 +3,8 @@
 Exact columns per the brief and Implementation Reference §5.5:
 ``id``, ``name``, ``email`` (unique, indexed), ``hashed_password``,
 ``role`` (default "user"), ``is_active`` (default true), ``created_at``
-(timezone-aware).
+(timezone-aware), plus ``is_verified`` / ``verified_at`` added for the
+supervisor-mandated OTP email verification (Impl. Ref. §5.9).
 
 The ``role`` column always holds "user" and gates nothing today; it exists only
 so roles could be added later without a redesign. Column types are deliberately
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, String, func, true
+from sqlalchemy import Boolean, DateTime, String, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -32,7 +33,7 @@ class User(Base):
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    # Login identifier. Unique + indexed; no email verification (offline).
+    # Login identifier. Unique + indexed; verified via OTP (see is_verified).
     email: Mapped[str] = mapped_column(
         String(255), unique=True, index=True, nullable=False
     )
@@ -47,6 +48,19 @@ class User(Base):
 
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
+    )
+
+    # Email verification (frontend brief §7 / Impl. Ref. §5.9). Sections 5.3–5.4
+    # recorded auth as 100% offline with no email verification; that decision is
+    # overridden by supervisor request, scoped to three flows. An unverified
+    # account cannot log in at all (brief §7.0 Q8) — there is no partial state.
+    # Defaults false so existing rows keep the stricter setting explicitly; the
+    # migration backfills already-registered users to true.
+    is_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     # Timezone-aware. Python-side default guarantees an aware value on every

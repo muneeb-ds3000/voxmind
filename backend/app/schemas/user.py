@@ -38,6 +38,9 @@ class UserRead(UserBase):
     id: int
     role: str
     is_active: bool
+    # Email verification state (Impl. Ref. §5.9). The frontend gates the whole
+    # /app area on this, so it must be on the canonical user shape.
+    is_verified: bool
     created_at: datetime
 
     @field_validator("created_at")
@@ -60,8 +63,29 @@ class UserUpdate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
 
 
-class PasswordChange(BaseModel):
-    """Change-password request: verify the current password, then set the new."""
+class PasswordChangeRequest(BaseModel):
+    """Step 1 of the change-password panel: prove you know the current password.
+
+    Verifying it *before* mailing a code means an attacker at an unlocked
+    machine cannot spam the owner's inbox with change requests.
+    """
 
     current_password: str = Field(..., min_length=1)
+
+
+class PasswordChange(BaseModel):
+    """Step 3: the current password, the mailed code, and the new password.
+
+    The current password is re-sent rather than trusted from step 1 — the steps
+    are separate stateless requests, and re-checking it here means a code alone
+    can never change a password (brief §7.0 Q11).
+
+    ``code`` is optional at the schema level because the demo fallback
+    (``AUTH_OTP_ENABLED=false``) has no way to deliver one. When OTP is on, the
+    route treats a missing code exactly like a wrong one — so making it optional
+    here weakens nothing.
+    """
+
+    current_password: str = Field(..., min_length=1)
+    code: str | None = Field(default=None, min_length=4, max_length=12)
     new_password: str = _Password

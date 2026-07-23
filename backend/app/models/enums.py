@@ -84,6 +84,19 @@ class OutputMode(str, enum.Enum):
     EXPLAIN = "explain"
 
 
+class OtpPurpose(str, enum.Enum):
+    """Which flow a one-time code was issued for (frontend brief §7.3).
+
+    The scope is deliberately closed: exactly three flows, no login OTP and no
+    2FA (brief §7.0 Q13). Binding a code to its purpose means a code mailed for
+    a password reset can never be replayed to verify an email, or vice versa.
+    """
+
+    SIGNUP_VERIFY = "SIGNUP_VERIFY"
+    PASSWORD_RESET = "PASSWORD_RESET"
+    PASSWORD_CHANGE = "PASSWORD_CHANGE"
+
+
 class ExtractionMethod(str, enum.Enum):
     """How a record's ``extracted_text`` was produced (Image Understanding).
 

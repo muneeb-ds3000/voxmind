@@ -140,6 +140,54 @@ class Settings(BaseSettings):
     HISTORY_DEFAULT_PAGE_SIZE: int = 20
     HISTORY_MAX_PAGE_SIZE: int = 100
 
+    # --- OTP email verification (frontend brief §7, §12.1) ------------------
+    # The ONE documented exception to the offline principle (Impl. Ref. §5.9):
+    # supervisor-mandated email verification, scoped to exactly three flows —
+    # signup verification, forgot password, and change password. It moves one
+    # email address and one six-digit code; no document content ever leaves the
+    # device. Every AI stage remains local.
+    #
+    # Demo safety net (brief §7.2): with AUTH_OTP_ENABLED=false, signup marks the
+    # account verified immediately and the OTP screens are skipped entirely, so a
+    # room with no working network can still create accounts live.
+    AUTH_OTP_ENABLED: bool = True
+    # "smtp" sends real mail; "console" writes the code to the log and to
+    # OTP_CONSOLE_FILE, so the real screens are fully demonstrable offline.
+    OTP_DELIVERY: str = "smtp"
+    OTP_CONSOLE_FILE: str = "./storage/otp_codes.log"
+
+    OTP_LENGTH: int = 6
+    OTP_TTL_MINUTES: int = 10
+    OTP_MAX_ATTEMPTS: int = 5
+    OTP_RESEND_COOLDOWN_SECONDS: int = 60
+    OTP_LOCKOUT_MINUTES: int = 15
+
+    # --- SMTP (only used when OTP_DELIVERY="smtp") --------------------------
+    SMTP_HOST: str = "localhost"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = "VoxMind <no-reply@voxmind.local>"
+    SMTP_STARTTLS: bool = True
+    SMTP_TIMEOUT_SECONDS: int = 15
+
+    # --- Rate limiting (in-process; no Redis — local-first) -----------------
+    # Guards the public/unauthenticated surface: OTP issuance and the contact
+    # form. Windows are per-identity (email or client IP).
+    OTP_RATE_LIMIT_PER_HOUR: int = 10
+    CONTACT_RATE_LIMIT_PER_HOUR: int = 5
+
+    # --- Contact form (frontend brief §5.4, §12.2) --------------------------
+    CONTACT_MESSAGE_MAX_LENGTH: int = 2000
+
+    @field_validator("OTP_DELIVERY")
+    @classmethod
+    def _known_delivery_mode(cls, v: str) -> str:
+        mode = v.strip().lower()
+        if mode not in ("smtp", "console"):
+            raise ValueError('OTP_DELIVERY must be "smtp" or "console".')
+        return mode
+
     @field_validator("SECRET_KEY")
     @classmethod
     def _secret_key_must_be_set(cls, v: str) -> str:

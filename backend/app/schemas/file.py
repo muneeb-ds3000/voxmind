@@ -43,6 +43,10 @@ class FileRead(BaseModel):
     mime_type: str
     size_bytes: int
     status: ProcessingStatus
+    # Cheap scalars the library list needs for its cards (page/image chips), so
+    # the list view doesn't have to fetch every file's detail to render them.
+    page_count: int | None
+    embedded_image_count: int
     created_at: datetime
 
     @field_validator("created_at")
@@ -61,6 +65,8 @@ class FileRead(BaseModel):
             mime_type=uf.mime_type,
             size_bytes=uf.size_bytes,
             status=pc.status if pc is not None else ProcessingStatus.UPLOADED,
+            page_count=pc.page_count if pc is not None else None,
+            embedded_image_count=pc.embedded_image_count if pc is not None else 0,
             created_at=uf.created_at,
         )
 
@@ -74,17 +80,28 @@ class FileDetail(FileRead):
     # Explain (Tiers A/B only). This is a response-shape addition, not a DB change.
     summary: str | None
     explanation: str | None
-    embedded_image_count: int
     # How the text was produced (Image Understanding). NULL until OCR/description
     # runs (or a Document Input follow-up sets DOCUMENT_PARSE).
     extraction_method: ExtractionMethod | None
     embedded_images_described: bool
+    # Freshness stamps. The image pass rewrites ``extracted_text``, so an output
+    # whose stamp predates ``image_analysis_completed_at`` was derived from text
+    # the user is no longer looking at — that comparison is what lets the Result
+    # page warn instead of quietly serving a stale summary.
+    image_analysis_completed_at: datetime | None
+    summary_generated_at: datetime | None
+    explanation_generated_at: datetime | None
     error_message: str | None
     updated_at: datetime | None
 
-    @field_validator("updated_at")
+    @field_validator(
+        "updated_at",
+        "image_analysis_completed_at",
+        "summary_generated_at",
+        "explanation_generated_at",
+    )
     @classmethod
-    def _ensure_aware_updated(cls, v: datetime | None) -> datetime | None:
+    def _ensure_aware_optional(cls, v: datetime | None) -> datetime | None:
         return _aware(v)
 
     @classmethod
@@ -98,14 +115,24 @@ class FileDetail(FileRead):
             mime_type=uf.mime_type,
             size_bytes=uf.size_bytes,
             status=pc.status if pc is not None else ProcessingStatus.UPLOADED,
+            page_count=pc.page_count if pc is not None else None,
+            embedded_image_count=pc.embedded_image_count if pc is not None else 0,
             created_at=uf.created_at,
             extracted_text=pc.extracted_text if pc is not None else None,
             summary=pc.summary if pc is not None else None,
             explanation=pc.explanation if pc is not None else None,
-            embedded_image_count=pc.embedded_image_count if pc is not None else 0,
             extraction_method=pc.extraction_method if pc is not None else None,
             embedded_images_described=(
                 pc.embedded_images_described if pc is not None else False
+            ),
+            image_analysis_completed_at=(
+                pc.image_analysis_completed_at if pc is not None else None
+            ),
+            summary_generated_at=(
+                pc.summary_generated_at if pc is not None else None
+            ),
+            explanation_generated_at=(
+                pc.explanation_generated_at if pc is not None else None
             ),
             error_message=pc.error_message if pc is not None else None,
             updated_at=pc.updated_at if pc is not None else None,

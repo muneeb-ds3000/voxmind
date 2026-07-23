@@ -168,7 +168,8 @@ def process_file_endpoint(
     Valid when the record is ``PENDING_OCR`` (a standalone image or scanned PDF),
     or a ``DOCUMENT`` with embedded images not yet described. Runs ``process_file``
     as a BackgroundTask on the same engine this request is bound to and returns
-    the record immediately. ``404`` if not owned; ``409`` if not processable.
+    the record immediately. ``404`` if not owned; ``400`` for the embedded-image
+    pass on Tier C; ``409`` if not processable.
     """
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
@@ -179,6 +180,24 @@ def process_file_endpoint(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This file is not in a processable state.",
+        )
+
+    # The embedded-image pass needs an image model, which Tier C does not have
+    # (§8.5) — so reject it here rather than scheduling a no-op. Letting it run
+    # would flip ``embedded_images_described`` to True having described nothing:
+    # the record would then claim its images were analyzed, AND the guard would
+    # permanently block the pass if this machine later moves to Tier A/B.
+    # OCR (PENDING_OCR) is unaffected — it runs on every tier.
+    if (
+        pc.status is not ProcessingStatus.PENDING_OCR
+        and get_active_tier().tier not in (Tier.A, Tier.B)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Image description is not available on this device tier (Tier C). "
+                "The document's text is fully available."
+            ),
         )
 
     background_tasks.add_task(process_file, db.get_bind(), pc.id)

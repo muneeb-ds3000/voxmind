@@ -130,7 +130,11 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         return
 
     file_crud.set_extracted_text(
-        db, pc, result.text, embedded_image_count=result.embedded_image_count
+        db,
+        pc,
+        result.text,
+        embedded_image_count=result.embedded_image_count,
+        page_count=result.page_count,
     )
 
 

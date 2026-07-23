@@ -7,6 +7,8 @@ routes/services -> crud -> models). Every user-facing lookup is scoped to a
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -100,10 +102,17 @@ def set_extracted_text(
     pc: ProcessedContent,
     text: str,
     embedded_image_count: int = 0,
+    page_count: int | None = None,
 ) -> ProcessedContent:
-    """Store extracted text + embedded-image count and mark EXTRACTED."""
+    """Store extracted text + embedded-image count and mark EXTRACTED.
+
+    ``page_count`` stays NULL for formats with no page model (DOCX, TXT, EPUB,
+    Markdown), so the UI can omit a page figure rather than invent one.
+    """
     pc.extracted_text = text
     pc.embedded_image_count = embedded_image_count
+    if page_count:
+        pc.page_count = page_count
     pc.status = ProcessingStatus.EXTRACTED
     pc.error_message = None
     db.add(pc)
@@ -143,10 +152,17 @@ def mark_failed(
 # prior error, mirroring ``set_extracted_text`` above.
 # --------------------------------------------------------------------------- #
 def set_ocr_result(
-    db: Session, pc: ProcessedContent, text: str
+    db: Session, pc: ProcessedContent, text: str, page_count: int | None = None
 ) -> ProcessedContent:
-    """Store OCR-read text (extraction_method = OCR)."""
-    return _set_extraction_outcome(db, pc, text, ExtractionMethod.OCR)
+    """Store OCR-read text (extraction_method = OCR).
+
+    ``page_count`` carries the rasterized page total for a scanned PDF, which is
+    the only place that number is known — the file never went through a
+    document extractor.
+    """
+    return _set_extraction_outcome(
+        db, pc, text, ExtractionMethod.OCR, page_count=page_count
+    )
 
 
 def set_description(
@@ -157,10 +173,17 @@ def set_description(
 
 
 def set_no_text(
-    db: Session, pc: ProcessedContent, sentinel: str
+    db: Session, pc: ProcessedContent, sentinel: str, page_count: int | None = None
 ) -> ProcessedContent:
-    """Store a sentinel message when no text/description was produced (NONE)."""
-    return _set_extraction_outcome(db, pc, sentinel, ExtractionMethod.NONE)
+    """Store a sentinel message when no text/description was produced (NONE).
+
+    The sentinel is a *status*, not content: ``extraction_method == NONE`` is the
+    machine-readable signal the UI keys off to render an empty state rather than
+    printing the message as if it were the document's text.
+    """
+    return _set_extraction_outcome(
+        db, pc, sentinel, ExtractionMethod.NONE, page_count=page_count
+    )
 
 
 def _set_extraction_outcome(
@@ -168,9 +191,16 @@ def _set_extraction_outcome(
     pc: ProcessedContent,
     text: str,
     method: ExtractionMethod,
+    page_count: int | None = None,
 ) -> ProcessedContent:
     pc.extracted_text = text
     pc.extraction_method = method
+    if page_count:
+        pc.page_count = page_count
+    # This IS the image-analysis pass for a standalone image or scanned PDF —
+    # every one of these outcomes replaces the record's text, so any earlier
+    # summary is now stale by the same rule as the embedded pass.
+    pc.image_analysis_completed_at = datetime.now(timezone.utc)
     pc.status = ProcessingStatus.EXTRACTED
     pc.error_message = None
     db.add(pc)
@@ -192,6 +222,7 @@ def mark_embedded_done(
     if text is not None:
         pc.extracted_text = text
     pc.embedded_images_described = True
+    pc.image_analysis_completed_at = datetime.now(timezone.utc)
     pc.status = ProcessingStatus.EXTRACTED
     pc.error_message = None
     db.add(pc)
@@ -211,6 +242,7 @@ def set_summary(
 ) -> ProcessedContent:
     """Store the Summarize result and return the record to EXTRACTED."""
     pc.summary = summary
+    pc.summary_generated_at = datetime.now(timezone.utc)
     pc.status = ProcessingStatus.EXTRACTED
     pc.error_message = None
     db.add(pc)
@@ -224,6 +256,7 @@ def set_explanation(
 ) -> ProcessedContent:
     """Store the Explain result and return the record to EXTRACTED."""
     pc.explanation = explanation
+    pc.explanation_generated_at = datetime.now(timezone.utc)
     pc.status = ProcessingStatus.EXTRACTED
     pc.error_message = None
     db.add(pc)
