@@ -1,0 +1,433 @@
+/**
+ * The API contract — SINGLE SOURCE for every backend response shape.
+ *
+ * Transcribed from the live OpenAPI schema (`GET /openapi.json`), not from
+ * documentation. Brief §8.2b required this verification; three assumptions in
+ * the brief turned out to be wrong, which is exactly why field names live in
+ * one file: correcting them cost a rename here instead of a hunt through a
+ * dozen components.
+ *
+ * RULES
+ *  1. No component, hook, or view reads a raw response field inline. Screens
+ *     import these types and the derived selectors below — nothing else.
+ *  2. Enum casing is NOT uniform (see below). Always compare against these
+ *     unions, never a hand-typed string literal; TypeScript cannot catch a
+ *     typo'd string compared against `string`.
+ */
+
+/* ==========================================================================
+   Enums — note the inconsistent casing. This is real, and it bites.
+   ========================================================================== */
+
+/** UPPERCASE. Full pipeline lifecycle, shared by every module. */
+export type ProcessingStatus =
+  | 'UPLOADED'
+  | 'EXTRACTING'
+  | 'EXTRACTED'
+  | 'PENDING_OCR'
+  | 'SUMMARIZING'
+  | 'GENERATING_AUDIO'
+  | 'COMPLETED'
+  | 'FAILED';
+
+/** UPPERCASE. A PDF may be reclassified DOCUMENT -> SCANNED_PDF mid-extraction. */
+export type FileCategory = 'DOCUMENT' | 'IMAGE' | 'SCANNED_PDF';
+
+/** UPPERCASE. How `extracted_text` was produced — the provenance discriminator. */
+export type ExtractionMethod =
+  | 'DOCUMENT_PARSE'
+  | 'OCR'
+  | 'IMAGE_DESCRIPTION'
+  | 'NONE';
+
+/** UPPERCASE. */
+export type FileType =
+  | 'PDF' | 'DOCX' | 'TXT' | 'EPUB' | 'PPTX' | 'DOC' | 'PPT' | 'RTF' | 'MARKDOWN'
+  | 'JPG' | 'PNG' | 'TIFF' | 'HEIC' | 'WEBP';
+
+/** lowercase — the ONE lowercase enum in the API. Sent in the audio request body. */
+export type OutputMode = 'full_text' | 'summarize' | 'explain';
+
+/** UPPERCASE. `BELOW_MIN` = under the 4 GB floor; no tier is offered at all. */
+export type Tier = 'A' | 'B' | 'C' | 'BELOW_MIN';
+
+/** UPPERCASE. Which flow a one-time code belongs to. */
+export type OtpPurpose = 'SIGNUP_VERIFY' | 'PASSWORD_RESET' | 'PASSWORD_CHANGE';
+
+/* ==========================================================================
+   Auth & user
+   ========================================================================== */
+
+export interface UserRead {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  /** The whole /app area is gated on this (brief §3.2). */
+  is_verified: boolean;
+  created_at: string;
+}
+
+export interface Token {
+  access_token: string;
+  token_type: string;
+}
+
+/**
+ * 202 from POST /api/auth/signup. Deliberately carries NO token — one is issued
+ * only by verify-email or login. When `otp_required` is false the demo fallback
+ * (`AUTH_OTP_ENABLED=false`) is active and the client routes to /login instead
+ * of /verify-email.
+ */
+export interface SignupResponse {
+  detail: string;
+  email: string;
+  otp_required: boolean;
+  expires_in: number | null;
+  resend_available_in: number | null;
+}
+
+/**
+ * 202 from any "we've sent you a code" endpoint. The two numbers drive the OTP
+ * screen's timers — render these, never hard-coded values, since both are
+ * backend configuration and the two copies would drift (brief §7.4).
+ */
+export interface OtpStatusResponse {
+  detail: string;
+  email: string;
+  expires_in: number;
+  resend_available_in: number;
+}
+
+/* ==========================================================================
+   Files — the mixed-content contract (brief §8.2a)
+   ========================================================================== */
+
+/** GET /api/files — the library list view. */
+export interface FileRead {
+  id: number;
+  original_filename: string;
+  file_type: FileType;
+  category: FileCategory;
+  mime_type: string;
+  size_bytes: number;
+  status: ProcessingStatus;
+  /**
+   * NULL for formats with no page model (DOCX/TXT/EPUB/Markdown) and for
+   * standalone images. Omit the segment entirely — never render "0 pages".
+   */
+  page_count: number | null;
+  /** Images written to disk during extraction, so it matches what /process iterates. */
+  embedded_image_count: number;
+  created_at: string;
+}
+
+/** GET /api/files/{id} — extends the list shape. */
+export interface FileDetail extends FileRead {
+  /** May contain `[Embedded image N: …]` blocks — see lib/utils/parseExtractedText. */
+  extracted_text: string | null;
+  summary: string | null;
+  explanation: string | null;
+  extraction_method: ExtractionMethod | null;
+  /**
+   * ⚠ Means "the embedded-image pass has been SETTLED", not "images were
+   * described". Never read it without also checking the tier — that is what
+   * `canEnrichWithImages` exists for.
+   */
+  embedded_images_described: boolean;
+  /** Set by the embedded pass AND by standalone-image / scanned-PDF outcomes. */
+  image_analysis_completed_at: string | null;
+  summary_generated_at: string | null;
+  explanation_generated_at: string | null;
+  error_message: string | null;
+  updated_at: string | null;
+}
+
+/** GET /api/files/{id}/status — status and error ONLY. There is no progress field. */
+export interface FileStatus {
+  status: ProcessingStatus;
+  error_message: string | null;
+}
+
+/* ==========================================================================
+   Audio
+   ========================================================================== */
+
+export interface AudioInfo {
+  available: boolean;
+  mode: OutputMode | null;
+  duration_seconds: number | null;
+  format: string | null;
+  engine: string | null;
+}
+
+export interface AudioJobResponse {
+  status: ProcessingStatus;
+  mode: OutputMode;
+  error_message: string | null;
+}
+
+/* ==========================================================================
+   History
+   ========================================================================== */
+
+export interface HistoryEntryAudio {
+  available: boolean;
+  output_mode: OutputMode;
+  duration_seconds: number;
+}
+
+export interface HistoryDetailAudio extends HistoryEntryAudio {
+  format: string;
+}
+
+export interface HistoryEntry {
+  file_id: number;
+  original_filename: string;
+  created_at: string;
+  status: ProcessingStatus;
+  file_type: FileType;
+  category: FileCategory;
+  /** Presence flags, not content — the list stays lightweight. */
+  has_extracted_text: boolean;
+  has_summary: boolean;
+  has_explanation: boolean;
+  audio: HistoryEntryAudio | null;
+}
+
+export interface HistoryList {
+  items: HistoryEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface HistoryDetail {
+  file_id: number;
+  original_filename: string;
+  created_at: string;
+  updated_at: string | null;
+  status: ProcessingStatus;
+  file_type: FileType;
+  category: FileCategory;
+  extracted_text: string | null;
+  summary: string | null;
+  explanation: string | null;
+  extraction_method: ExtractionMethod | null;
+  audio: HistoryDetailAudio | null;
+}
+
+/* ==========================================================================
+   System & first-run setup
+   ========================================================================== */
+
+export interface TierSignals {
+  ram_gb: number;
+  cpu_cores_physical: number | null;
+  cpu_cores_logical: number | null;
+  has_avx2: boolean;
+  usable_gpu: boolean;
+  gpu_name: string | null;
+  vram_gb: number | null;
+  is_apple_silicon: boolean;
+  free_disk_gb: number | null;
+}
+
+export interface TierInfo {
+  tier: Tier;
+  usable_gpu: boolean;
+  is_apple_silicon: boolean;
+  /** 16 GB+ but weak CPU on the no-GPU path — capable, just slower. */
+  cpu_limited: boolean;
+  /** True when TIER_OVERRIDE or a persisted selection is in force. */
+  overridden: boolean;
+  signals: TierSignals;
+}
+
+/** pending | downloading | done | skipped | failed — reported per artifact. */
+export type ArtifactStatus =
+  | 'pending'
+  | 'downloading'
+  | 'done'
+  | 'skipped'
+  | 'failed';
+
+export interface ArtifactReadiness {
+  name: string;
+  label: string;
+  /** "weights" are downloaded for you; "prerequisite" is reported, never installed. */
+  kind: string;
+  task: string;
+  downloadable: boolean;
+  present: boolean;
+  approx_size_mb: number;
+  /** The exact install command for a prerequisite. Show it; never run it. */
+  action: string | null;
+}
+
+export interface TierReadiness {
+  tier: Tier;
+  ready: boolean;
+  total_download_mb: number;
+  missing_download_mb: number;
+  artifacts: ArtifactReadiness[];
+}
+
+export interface TierOption {
+  tier: Tier;
+  /** False for tiers heavier than the hardware supports — shown, but blocked. */
+  allowed: boolean;
+  recommended: boolean;
+  total_download_mb: number;
+  /** Why it's blocked, in plain language. Render this, don't invent copy. */
+  reason: string | null;
+}
+
+export interface SetupOverview {
+  detected_tier: Tier;
+  selected_tier: Tier | null;
+  options: TierOption[];
+  readiness: TierReadiness;
+}
+
+export interface SelectTierResponse {
+  selected_tier: Tier;
+  detected_tier: Tier;
+  readiness: TierReadiness;
+}
+
+export interface ArtifactProgress {
+  name: string;
+  label: string;
+  kind: string;
+  total_mb: number;
+  status: ArtifactStatus;
+  error: string | null;
+}
+
+export interface DownloadProgress {
+  tier: Tier;
+  running: boolean;
+  finished: boolean;
+  failed: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  artifacts: ArtifactProgress[];
+}
+
+/* ==========================================================================
+   Contact
+   ========================================================================== */
+
+export interface ContactCreate {
+  name: string;
+  email: string;
+  subject?: string | null;
+  message: string;
+  /** Honeypot. Rendered hidden, always submitted empty by a real browser. */
+  website?: string | null;
+}
+
+/* ==========================================================================
+   Derived selectors — the ONLY place the mixed-content rules are computed.
+   Screens call these; they never reassemble the conditions themselves.
+   ========================================================================== */
+
+/**
+ * The REQUIRED path: a standalone image or scanned PDF has no text at all until
+ * /process runs. Auto-triggered on upload (brief §8.4, Decision 3).
+ */
+export const needsImageAnalysis = (f: Pick<FileDetail, 'status'>): boolean =>
+  f.status === 'PENDING_OCR';
+
+/**
+ * The OPTIONAL path: a document whose embedded images could still be described.
+ *
+ * `tier` is a parameter, not a field — omitting it is precisely the mistake that
+ * would make the UI claim Tier C had analyzed images it never looked at. On
+ * Tier C the backend returns 400 here, so this must gate the button too.
+ */
+export const canEnrichWithImages = (
+  f: Pick<FileDetail, 'category' | 'embedded_image_count' | 'embedded_images_described'>,
+  tier: Tier | null,
+): boolean =>
+  f.category === 'DOCUMENT' &&
+  f.embedded_image_count > 0 &&
+  !f.embedded_images_described &&
+  (tier === 'A' || tier === 'B');
+
+/**
+ * Images exist, aren't described, and this machine can't describe them.
+ *
+ * The `!embedded_images_described` clause matters: a document analyzed on
+ * Tier A and then opened on a machine switched to Tier C still HAS its
+ * descriptions, and telling that user the feature is unavailable would
+ * contradict the descriptions sitting on screen right below the message.
+ */
+export const imagesUnavailableOnTier = (
+  f: Pick<FileDetail, 'category' | 'embedded_image_count' | 'embedded_images_described'>,
+  tier: Tier | null,
+): boolean =>
+  f.category === 'DOCUMENT' &&
+  f.embedded_image_count > 0 &&
+  !f.embedded_images_described &&
+  tier === 'C';
+
+/**
+ * True once images have genuinely been described — safe for the 🟢 badge.
+ *
+ * No tier check, and that is deliberate. The flag used to be settable on Tier C
+ * with nothing described, which is why earlier drafts of this guarded on tier —
+ * but the backend now REJECTS the embedded pass on Tier C (400) instead of
+ * running a no-op, so the flag can only be set by a pass that actually
+ * described something. Reading tier here would now under-claim instead of
+ * over-claiming: it would deny image content that is demonstrably present.
+ */
+export const includesImageContent = (
+  f: Pick<FileDetail, 'embedded_image_count' | 'embedded_images_described'>,
+): boolean => f.embedded_image_count > 0 && f.embedded_images_described;
+
+/**
+ * The file produced no readable content. `extraction_method === 'NONE'` is the
+ * machine-readable signal — the sentinel text in `extracted_text` is a STATUS,
+ * not content, and rendering it as document body would show the user a message
+ * as though their file had said it.
+ */
+export const isEmptyResult = (
+  f: Pick<FileDetail, 'extraction_method'>,
+): boolean => f.extraction_method === 'NONE';
+
+/**
+ * The image pass is running, as opposed to the initial extraction. `EXTRACTING`
+ * is shared by both; the record already having text is what separates them.
+ */
+export const isImagePassRunning = (
+  f: Pick<FileDetail, 'status' | 'extracted_text'>,
+): boolean => f.status === 'EXTRACTING' && f.extracted_text !== null;
+
+/** Non-terminal statuses keep the poller alive. */
+export const isTerminalStatus = (status: ProcessingStatus): boolean =>
+  status === 'EXTRACTED' || status === 'COMPLETED' || status === 'FAILED';
+
+const isStale = (generatedAt: string | null, analyzedAt: string | null): boolean =>
+  generatedAt !== null &&
+  analyzedAt !== null &&
+  new Date(generatedAt).getTime() < new Date(analyzedAt).getTime();
+
+/**
+ * The image pass REWRITES `extracted_text`, so an output generated beforehand
+ * describes a document the user is no longer looking at. Both stamps are null
+ * until their event happens, so a fresh upload is never flagged.
+ */
+export const isSummaryStale = (
+  f: Pick<FileDetail, 'summary_generated_at' | 'image_analysis_completed_at'>,
+): boolean => isStale(f.summary_generated_at, f.image_analysis_completed_at);
+
+export const isExplanationStale = (
+  f: Pick<FileDetail, 'explanation_generated_at' | 'image_analysis_completed_at'>,
+): boolean => isStale(f.explanation_generated_at, f.image_analysis_completed_at);
+
+/** Explain needs an instruction-following LLM, which Tier C cannot run. */
+export const canExplain = (tier: Tier | null): boolean =>
+  tier === 'A' || tier === 'B';

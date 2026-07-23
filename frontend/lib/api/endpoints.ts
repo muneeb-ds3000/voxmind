@@ -1,0 +1,215 @@
+/**
+ * Every backend endpoint, typed, in one place.
+ *
+ * Screens call these functions — they never build a URL or pick an HTTP verb.
+ * That keeps path changes to one file and means the request shape is checked
+ * against `types/api.ts` at the only point where a mistake is possible.
+ */
+
+import { api, type RequestOptions } from '@/lib/api/client';
+import type {
+  AudioInfo,
+  AudioJobResponse,
+  ContactCreate,
+  DownloadProgress,
+  FileDetail,
+  FileRead,
+  FileStatus,
+  HistoryDetail,
+  HistoryList,
+  OtpPurpose,
+  OtpStatusResponse,
+  OutputMode,
+  ProcessingStatus,
+  SelectTierResponse,
+  SetupOverview,
+  SignupResponse,
+  Tier,
+  TierInfo,
+  Token,
+  UserRead,
+} from '@/types/api';
+
+/** Public endpoints must not send a stale bearer token. */
+const PUBLIC: RequestOptions = { skipAuth: true };
+
+/* ==========================================================================
+   Auth
+   ========================================================================== */
+
+export const authApi = {
+  /** 202, NO token. Route on `otp_required`: true -> /verify-email, false -> /login. */
+  signup: (data: { name: string; email: string; password: string }) =>
+    api.post<SignupResponse>('/api/auth/signup', data, PUBLIC),
+
+  /**
+   * OAuth2 password flow — form-encoded, and `username` carries the email.
+   * Throws ApiError with code `EMAIL_NOT_VERIFIED` (403) for an unverified
+   * account; the caller routes to /verify-email instead of showing an error.
+   */
+  login: (email: string, password: string) =>
+    api.postForm<Token>('/api/auth/login', { username: email, password }, PUBLIC),
+
+  /** Where a newly verified account's FIRST token comes from. */
+  verifyEmail: (email: string, code: string) =>
+    api.post<Token>('/api/auth/verify-email', { email, code }, PUBLIC),
+
+  /** 429 inside the cooldown, with retry_after. */
+  resendOtp: (email: string, purpose: OtpPurpose = 'SIGNUP_VERIFY') =>
+    api.post<OtpStatusResponse>('/api/auth/resend-otp', { email, purpose }, PUBLIC),
+
+  /** Always 202, account or not — never reveals whether the address exists. */
+  forgotPassword: (email: string) =>
+    api.post<OtpStatusResponse>('/api/auth/forgot-password', { email }, PUBLIC),
+
+  resetPassword: (email: string, code: string, newPassword: string) =>
+    api.post<{ detail: string }>(
+      '/api/auth/reset-password',
+      { email, code, new_password: newPassword },
+      PUBLIC,
+    ),
+
+  /** Server-side no-op; the client discarding its token is what logs you out. */
+  logout: () => api.post<{ detail: string }>('/api/auth/logout'),
+
+  /**
+   * Also the session probe on cold load, which is why it takes options: an
+   * expired token there is an ordinary logged-out state, not a session that
+   * ended under the user, so the caller passes `skipUnauthorizedHandler`.
+   */
+  me: (options?: RequestOptions) => api.get<UserRead>('/api/auth/me', options),
+};
+
+/* ==========================================================================
+   User
+   ========================================================================== */
+
+export const userApi = {
+  profile: () => api.get<UserRead>('/api/users/me'),
+
+  /** Only the display name is editable; email is read-only in v1 (Q14). */
+  updateName: (name: string) => api.patch<UserRead>('/api/users/me', { name }),
+
+  /** Step 1 of 3: verifies the current password, THEN mails a code. */
+  requestPasswordChange: (currentPassword: string) =>
+    api.post<OtpStatusResponse>('/api/users/me/change-password/request', {
+      current_password: currentPassword,
+    }),
+
+  /** Step 3 of 3: needs the password AND the code — a code alone is not enough. */
+  changePassword: (currentPassword: string, code: string, newPassword: string) =>
+    api.post<{ detail: string }>('/api/users/me/change-password', {
+      current_password: currentPassword,
+      code,
+      new_password: newPassword,
+    }),
+};
+
+/* ==========================================================================
+   Files
+   ========================================================================== */
+
+export const filesApi = {
+  list: () => api.get<FileRead[]>('/api/files'),
+
+  detail: (id: number) => api.get<FileDetail>(`/api/files/${id}`),
+
+  /** Lightweight poll. Status + error ONLY — no progress field exists. */
+  status: (id: number) => api.get<FileStatus>(`/api/files/${id}/status`),
+
+  upload: (file: File, handlers?: { onProgress?: (p: number) => void; signal?: AbortSignal }) =>
+    api.upload<FileRead>('/api/files/upload', file, handlers ?? {}),
+
+  /**
+   * OCR / image understanding.
+   *
+   * Auto-triggered for PENDING_OCR (nothing works without it). For the optional
+   * embedded-image path this is user-initiated, and MUST NOT be called on
+   * Tier C — the backend returns 400 there, by design.
+   */
+  process: (id: number) => api.post<FileDetail>(`/api/files/${id}/process`),
+
+  /** All tiers. 409 if a job is running or the file isn't ready. */
+  summarize: (id: number) => api.post<FileDetail>(`/api/files/${id}/summarize`),
+
+  /** Tiers A/B only — 400 on Tier C. Gate with `canExplain(tier)` first. */
+  explain: (id: number) => api.post<FileDetail>(`/api/files/${id}/explain`),
+
+  /** Cascades: deletes the record, the upload, and any generated audio. */
+  remove: (id: number) => api.delete<void>(`/api/files/${id}`),
+};
+
+/* ==========================================================================
+   Audio
+   ========================================================================== */
+
+export const audioApi = {
+  generate: (id: number, mode: OutputMode) =>
+    api.post<AudioJobResponse>(`/api/files/${id}/audio`, { mode }),
+
+  info: (id: number) => api.get<AudioInfo>(`/api/files/${id}/audio/info`),
+
+  /**
+   * Playback source. Fetched as a blob because a bearer token cannot ride on a
+   * raw `<audio src>`. The caller owns the returned URL and must revoke it.
+   */
+  streamUrl: (id: number) => api.blobUrl(`/api/files/${id}/audio`),
+
+  downloadUrl: (id: number) => api.blobUrl(`/api/files/${id}/audio/download`),
+};
+
+/* ==========================================================================
+   History
+   ========================================================================== */
+
+export const historyApi = {
+  /** `limit` is CAPPED server-side rather than rejected, so over-asking is safe. */
+  list: (params: {
+    limit?: number;
+    offset?: number;
+    status?: ProcessingStatus;
+    search?: string;
+  } = {}) => {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    if (params.offset !== undefined) query.set('offset', String(params.offset));
+    if (params.status) query.set('status', params.status);
+    if (params.search) query.set('search', params.search);
+    const suffix = query.toString();
+    return api.get<HistoryList>(`/api/history${suffix ? `?${suffix}` : ''}`);
+  },
+
+  detail: (fileId: number) => api.get<HistoryDetail>(`/api/history/${fileId}`),
+};
+
+/* ==========================================================================
+   System & first-run setup
+   ========================================================================== */
+
+export const systemApi = {
+  tier: () => api.get<TierInfo>('/api/system/tier'),
+
+  setup: () => api.get<SetupOverview>('/api/system/setup'),
+
+  /** 400 if the tier is heavier than the hardware supports. */
+  selectTier: (tier: Tier) =>
+    api.post<SelectTierResponse>('/api/system/setup/select', { tier }),
+
+  /** 400 if no tier is selected, 409 if a download is already running. */
+  startDownload: () => api.post<DownloadProgress>('/api/system/setup/download'),
+
+  /** 404 until a download has been started at least once. */
+  progress: () => api.get<DownloadProgress>('/api/system/setup/progress'),
+
+  /** Removes other tiers' weights after a switch. */
+  cleanup: () => api.post<{ detail: string }>('/api/system/setup/cleanup'),
+};
+
+/* ==========================================================================
+   Contact (public)
+   ========================================================================== */
+
+export const contactApi = {
+  send: (data: ContactCreate) =>
+    api.post<{ detail: string }>('/api/contact', data, PUBLIC),
+};

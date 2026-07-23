@@ -1,0 +1,156 @@
+/**
+ * Parser tests — the exact cases §8.7 requires, plus the mismatch path Q6
+ * showed is a normal occurrence rather than an edge case.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  imageCountMismatch,
+  parseExtractedText,
+  splitImageText,
+} from './parseExtractedText';
+
+describe('parseExtractedText', () => {
+  it('returns empty for null or empty text', () => {
+    expect(parseExtractedText(null)).toEqual({
+      body: '',
+      images: [],
+      parseOk: false,
+    });
+    expect(parseExtractedText('')).toEqual({
+      body: '',
+      images: [],
+      parseOk: false,
+    });
+  });
+
+  it('treats a document with zero images as all body', () => {
+    const result = parseExtractedText('Backpropagation is the algorithm that…');
+    expect(result.body).toBe('Backpropagation is the algorithm that…');
+    expect(result.images).toEqual([]);
+    expect(result.parseOk).toBe(false);
+  });
+
+  it('separates a single image from the body', () => {
+    const result = parseExtractedText(
+      'Document text here.\n\n[Embedded image 1: A red icon.]',
+    );
+    expect(result.body).toBe('Document text here.');
+    expect(result.images).toEqual([{ index: 1, description: 'A red icon.' }]);
+    expect(result.parseOk).toBe(true);
+  });
+
+  it('separates ten images and preserves their backend numbering', () => {
+    const blocks = Array.from(
+      { length: 10 },
+      (_, i) => `[Embedded image ${i + 1}: Figure ${i + 1}.]`,
+    ).join('\n\n');
+    const result = parseExtractedText(`Body.\n\n${blocks}`);
+
+    expect(result.images).toHaveLength(10);
+    expect(result.images.map((img) => img.index)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+    expect(result.images[9].description).toBe('Figure 10.');
+    expect(result.body).toBe('Body.');
+  });
+
+  it('keeps a `]` that belongs to the description', () => {
+    // Only ONE trailing bracket is the marker's closer. A greedy strip would
+    // silently eat a character the description needs.
+    const result = parseExtractedText(
+      'Body.\n\n[Embedded image 1: An array written as [1, 2, 3].]',
+    );
+    expect(result.images[0].description).toBe('An array written as [1, 2, 3].');
+  });
+
+  it('does not let one block swallow the next when a description contains ]', () => {
+    const result = parseExtractedText(
+      'Body.\n\n[Embedded image 1: Shows a[b] mapping.]\n\n[Embedded image 2: Second.]',
+    );
+    expect(result.images).toHaveLength(2);
+    expect(result.images[0].description).toBe('Shows a[b] mapping.');
+    expect(result.images[1].description).toBe('Second.');
+  });
+
+  it('handles a description that itself mentions the marker syntax', () => {
+    // The nested text is a real marker as far as the regex is concerned, so it
+    // starts a new block. What matters is that NOTHING IS LOST — both pieces
+    // still render, rather than one being silently dropped.
+    const result = parseExtractedText(
+      'Body.\n\n[Embedded image 1: A slide reading [Embedded image 2: nested].]',
+    );
+    const combined = result.images.map((i) => i.description).join(' ');
+    expect(result.images.length).toBeGreaterThanOrEqual(1);
+    expect(combined).toContain('nested');
+    expect(result.body).toBe('Body.');
+  });
+
+  it('handles an empty description without crashing', () => {
+    const result = parseExtractedText('Body.\n\n[Embedded image 1: ]');
+    expect(result.images).toEqual([{ index: 1, description: '' }]);
+  });
+
+  it('tolerates irregular whitespace in the marker', () => {
+    const result = parseExtractedText('Body.\n\n[Embedded image   3 :   Spaced out.]');
+    expect(result.images).toEqual([{ index: 3, description: 'Spaced out.' }]);
+  });
+
+  it('keeps text that follows the final block', () => {
+    const result = parseExtractedText(
+      'Body.\n\n[Embedded image 1: An icon.]\n\nTrailing note.',
+    );
+    // The tail rides along with the last description rather than vanishing —
+    // failing open beats losing the user's content.
+    expect(result.images[0].description).toContain('An icon.');
+    expect(
+      result.body + result.images.map((i) => i.description).join(''),
+    ).toContain('Trailing note.');
+  });
+
+  it('is idempotent across repeated calls (regex lastIndex is reset)', () => {
+    const text = 'Body.\n\n[Embedded image 1: One.]\n\n[Embedded image 2: Two.]';
+    const first = parseExtractedText(text);
+    const second = parseExtractedText(text);
+    expect(second).toEqual(first);
+    expect(second.images).toHaveLength(2);
+  });
+});
+
+describe('imageCountMismatch', () => {
+  it('is false when every counted image parsed', () => {
+    const parsed = parseExtractedText(
+      'B.\n\n[Embedded image 1: One.]\n\n[Embedded image 2: Two.]',
+    );
+    expect(imageCountMismatch(parsed, 2)).toBe(false);
+  });
+
+  it('is true when the backend dropped an empty description', () => {
+    // Q6: build_embedded_appendix silently skips empty descriptions, so this
+    // is ordinary behaviour — the UI says "Showing 1 of 2 images".
+    const parsed = parseExtractedText('B.\n\n[Embedded image 1: Only one.]');
+    expect(imageCountMismatch(parsed, 2)).toBe(true);
+  });
+
+  it('is false when nothing parsed at all (that is the fallback path)', () => {
+    const parsed = parseExtractedText('No markers here.');
+    expect(imageCountMismatch(parsed, 3)).toBe(false);
+  });
+});
+
+describe('splitImageText', () => {
+  it('pulls out quoted text found in the image', () => {
+    const { prose, imageText } = splitImageText(
+      'A diagram of three layers. Visible text reads "input → hidden"',
+    );
+    expect(imageText).toBe('input → hidden');
+    expect(prose).toBe('A diagram of three layers.');
+  });
+
+  it('returns the description untouched when there is no text line', () => {
+    const { prose, imageText } = splitImageText('A photograph of a lake.');
+    expect(imageText).toBeNull();
+    expect(prose).toBe('A photograph of a lake.');
+  });
+});

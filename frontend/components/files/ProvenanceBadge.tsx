@@ -1,0 +1,126 @@
+'use client';
+
+/**
+ * The honesty mechanism (brief §8.6).
+ *
+ * Appears on Summarize, Explain, and the audio dock whenever an output was
+ * derived from `extracted_text`. Its whole job is preventing a quiet lie: a
+ * summary that silently omitted half a document is exactly the failure §8
+ * exists to stop.
+ *
+ * `StaleWarning` is separate because it answers a different question — not
+ * "what went into this?" but "is this still current?".
+ */
+
+import { RefreshCw } from 'lucide-react';
+import Link from 'next/link';
+
+import { Button } from '@/components/ui/Button';
+import { Chip } from '@/components/ui/Card';
+import {
+  canEnrichWithImages,
+  imagesUnavailableOnTier,
+  includesImageContent,
+  type FileDetail,
+  type Tier,
+} from '@/types/api';
+
+export function ProvenanceBadge({
+  file,
+  tier,
+  onAnalyze,
+}: {
+  file: FileDetail;
+  tier: Tier | null;
+  onAnalyze?: () => void;
+}) {
+  // No images: no badge. Saying "text only" about a document that never had
+  // pictures would invent a caveat that doesn't apply.
+  if (file.embedded_image_count === 0) return null;
+
+  if (includesImageContent(file)) {
+    return <Chip tone="mint">🟢 Includes image content</Chip>;
+  }
+
+  if (imagesUnavailableOnTier(file, tier)) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip tone="neutral">
+          ⚪ Text only — image analysis isn&rsquo;t available on this tier
+        </Chip>
+        <Link
+          href="/app/system"
+          className="rounded-sm text-caption font-semibold text-blue-ink underline-offset-2 hover:underline"
+        >
+          Why?
+        </Link>
+      </div>
+    );
+  }
+
+  if (canEnrichWithImages(file, tier)) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip tone="amber">
+          🟡 Text only — {file.embedded_image_count} image
+          {file.embedded_image_count === 1 ? '' : 's'} not included
+        </Chip>
+        {onAnalyze && (
+          <button
+            type="button"
+            onClick={onAnalyze}
+            className="rounded-sm text-caption font-semibold text-blue-ink underline-offset-2 hover:underline"
+          >
+            Analyze images and redo
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Stale-output warning (brief §8.6, Decision 7).
+ *
+ * The image pass REWRITES `extracted_text`, so an output generated before it
+ * describes a document the reader is no longer looking at. This became exactly
+ * checkable once the backend gained per-event timestamps — before that it could
+ * only have been guessed at, and a guess here is worse than nothing.
+ *
+ * Never auto-regenerates: that costs real local compute and would discard work
+ * the user may still want.
+ */
+export function StaleWarning({
+  kind,
+  onRegenerate,
+  regenerating,
+}: {
+  kind: 'summary' | 'explanation';
+  onRegenerate: () => void;
+  regenerating: boolean;
+}) {
+  const noun = kind === 'summary' ? 'summary' : 'explanation';
+
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-md border-[1.5px] border-sunny/45 bg-sunny-wash px-4 py-3"
+    >
+      <p className="flex-1 text-caption font-medium text-amber-ink">
+        <span aria-hidden="true">🟡 </span>
+        {`Your ${noun} was made before the images were analyzed. It doesn’t include what’s in them.`}
+      </p>
+      <Button
+        size="sm"
+        variant="secondary"
+        loading={regenerating}
+        leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+        onClick={onRegenerate}
+      >
+        Regenerate {noun}
+      </Button>
+    </div>
+  );
+}

@@ -1,0 +1,226 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   VoxMind — the Companion design system (frontend brief §2)
+
+   This file is the SINGLE SOURCE for every token. Values live once in :root as
+   plain custom properties, then map into Tailwind's @theme so utilities
+   (bg-paper, text-ink, rounded-lg…) are generated from the same numbers. A
+   component must never hard-code a hex, a radius, or a duration — if it isn't
+   here, it isn't in the system.
+
+   Note there is no dark theme. VoxMind is a reading tool with a deliberately
+   warm paper surface; a second palette would need its own contrast audit
+   (§2.2) and is not in scope for v1.
+   ========================================================================== */
+
+:root {
+  /* --- Surfaces (§2.1) ------------------------------------------------- */
+  --paper:      #FFFDF7;  /* app background — warm white, not clinical */
+  --card:       #FFFFFF;  /* raised surfaces */
+  --paper-alt:  #FBFDFF;  /* subtle blue-tinted wells (drop zones, players) */
+  --line:       #EFEAE0;  /* hairlines, card borders */
+
+  /* --- Text ------------------------------------------------------------ */
+  --ink:        #2A2A32;  /* primary text */
+  --muted:      #7A7A85;  /* secondary text, labels */
+
+  /* --- Accents — one per meaning, never decorative --------------------- */
+  --blue:       #4D96FF;  /* PRIMARY: actions, active state, the orb */
+  --mint:       #63C89B;  /* SUCCESS: complete, ready, verified */
+  --sunny:      #FFD23F;  /* WORKING: in progress, attention, tier badge */
+  --coral:      #FF6B6B;  /* ERROR / brand dot */
+
+  /* --- Accessible text variants of the accents (§2.2) ------------------ */
+  --blue-ink:   #1F62D6;
+  --mint-ink:   #1F8A5F;
+  --amber-ink:  #A16207;
+  --coral-ink:  #D6455B;
+
+  /* --- Accent washes — backgrounds only -------------------------------- */
+  --blue-wash:  #EEF5FF;
+  --mint-wash:  #E9F8F0;
+  --sunny-wash: #FFF9E9;
+  --coral-wash: #FFEFEF;
+
+  /* --- Radius (§2.4) ---------------------------------------------------- */
+  --r-sm:   10px;  /* chips, small buttons */
+  --r-md:   14px;  /* buttons, inputs, small cards */
+  --r-lg:   18px;  /* cards, players */
+  --r-xl:   24px;  /* page-level cards, modals */
+  --r-full: 999px; /* pills, avatar, orb container */
+
+  /* --- Elevation — exactly two shadows exist ---------------------------- */
+  --shadow-card:  0 10px 30px rgba(42, 42, 50, 0.05);
+  --shadow-float: 0 16px 40px rgba(42, 42, 50, 0.10); /* modals + audio dock ONLY */
+
+  /* --- Motion (§2.6) ---------------------------------------------------- */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-inout:  cubic-bezier(0.65, 0, 0.35, 1);
+
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 420ms;
+  --dur-orb:  3000ms;
+
+  /* --- Content widths --------------------------------------------------- */
+  --w-app:     1100px;  /* app content column */
+  --w-reading: 68ch;    /* the reading column — see §2.3 */
+  --w-public:  1140px;  /* public marketing sections */
+
+  /* --- Reading preferences (§9.6) --------------------------------------- */
+  /* Overwritten at runtime from localStorage `voxmind.prefs.v1`. They apply to
+     the reading column only, never to UI chrome — resizing the interface is
+     the browser's job; resizing the text you came to read is ours. */
+  --reading-size: 1.0625rem;
+  --reading-leading: 1.75;
+}
+
+@theme inline {
+  /* Colors — every utility (bg-*, text-*, border-*) derives from :root above */
+  --color-paper:      var(--paper);
+  --color-card:       var(--card);
+  --color-paper-alt:  var(--paper-alt);
+  --color-line:       var(--line);
+  --color-ink:        var(--ink);
+  --color-muted:      var(--muted);
+  --color-blue:       var(--blue);
+  --color-mint:       var(--mint);
+  --color-sunny:      var(--sunny);
+  --color-coral:      var(--coral);
+  --color-blue-ink:   var(--blue-ink);
+  --color-mint-ink:   var(--mint-ink);
+  --color-amber-ink:  var(--amber-ink);
+  --color-coral-ink:  var(--coral-ink);
+  --color-blue-wash:  var(--blue-wash);
+  --color-mint-wash:  var(--mint-wash);
+  --color-sunny-wash: var(--sunny-wash);
+  --color-coral-wash: var(--coral-wash);
+
+  /* Typography (§2.3) — Display = Bricolage, Body = Plus Jakarta Sans.
+     No third face: tabular numerals come from the body font, because a mono
+     face would fight the warmth the system is built on. */
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  --font-body:    var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-sans:    var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+
+  --text-hero:    2.875rem;   /* 46px */
+  --text-hero--line-height: 1.05;
+  --text-hero--letter-spacing: -0.02em;
+  --text-h1:      1.75rem;    /* 28px */
+  --text-h1--line-height: 1.15;
+  --text-h1--letter-spacing: -0.01em;
+  --text-h2:      1.375rem;   /* 22px */
+  --text-h2--line-height: 1.2;
+  --text-h2--letter-spacing: -0.01em;
+  --text-h3:      1.0625rem;  /* 17px */
+  --text-h3--line-height: 1.3;
+  --text-body:    0.9375rem;  /* 15px */
+  --text-body--line-height: 1.7;
+  --text-reading: 1.0625rem;  /* 17px — the text people are here to read */
+  --text-reading--line-height: 1.75;
+  --text-label:   0.8125rem;  /* 13px */
+  --text-label--line-height: 1.4;
+  --text-caption: 0.75rem;    /* 12px */
+  --text-caption--line-height: 1.5;
+
+  --radius-sm:   var(--r-sm);
+  --radius-md:   var(--r-md);
+  --radius-lg:   var(--r-lg);
+  --radius-xl:   var(--r-xl);
+  --radius-full: var(--r-full);
+
+  --shadow-card:  var(--shadow-card);
+  --shadow-float: var(--shadow-float);
+
+  --ease-spring: var(--ease-spring);
+  --ease-out:    var(--ease-out);
+  --ease-inout:  var(--ease-inout);
+
+  --container-app:     var(--w-app);
+  --container-public:  var(--w-public);
+}
+
+/* ==========================================================================
+   Base
+   ========================================================================== */
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.9375rem;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Visible focus on everything interactive (§14). Never remove an outline
+     without replacing it — keyboard users lose the interface otherwise. */
+  :focus-visible {
+    outline: 3px solid var(--blue);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  /* File metadata, timecodes, durations — digits that must not jitter as they
+     tick. Applied via the .tabular utility, not globally. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: var(--blue-wash);
+    color: var(--ink);
+  }
+}
+
+/* ==========================================================================
+   Reduced motion — global, non-negotiable (§2.6)
+
+   Every animation in the app collapses here, including the orb and the
+   carousels. This blanket rule is the safety net; components ALSO branch on
+   useReducedMotion() so their behaviour (autoplay, shake) changes rather than
+   just running instantly. Relying on either alone leaves gaps.
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Indeterminate progress sweep. Used wherever the backend reports no numeric
+   progress — which is every processing job (Decision 21: never fake a %). */
+@keyframes indeterminate {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(320%); }
+}
+
+/* ==========================================================================
+   The reading column (§2.3) — capped measure, user-resizable text
+   ========================================================================== */
+@layer components {
+  .reading-column {
+    max-width: var(--w-reading);
+    font-size: var(--reading-size);
+    line-height: var(--reading-leading);
+  }
+
+  .reading-column p + p {
+    margin-top: 1em;
+  }
+}
