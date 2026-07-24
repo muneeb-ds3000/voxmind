@@ -15,8 +15,11 @@ import { toast } from 'sonner';
 
 import { audioApi } from '@/lib/api/endpoints';
 import { useAudioStore } from '@/lib/stores/audio';
+import { usePrefs } from '@/lib/stores/prefs';
 import { formatDuration } from '@/lib/utils/format';
 import type { OutputMode } from '@/types/api';
+
+const SPEEDS = [0.75, 1, 1.5, 2] as const;
 
 const MODE_LABEL: Record<OutputMode, string> = {
   full_text: 'Full text',
@@ -35,9 +38,21 @@ export function AudioDock() {
     playbackRate,
     setPlaying,
     setProgress,
+    setPlaybackRate,
     clear,
   } = useAudioStore();
   const audioRef = useRef<HTMLAudioElement>(null);
+  const { playbackSpeed } = usePrefs();
+
+  // Seed the rate from the saved default the first time a track loads, so a
+  // user who prefers 1.5× doesn't reset it on every file.
+  const seededFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (track && seededFor.current !== track.fileId) {
+      seededFor.current = track.fileId;
+      setPlaybackRate(playbackSpeed);
+    }
+  }, [track, playbackSpeed, setPlaybackRate]);
 
   // Play/pause is driven by store state rather than by the element, so the
   // controls stay in sync no matter which screen triggered the change.
@@ -157,6 +172,17 @@ export function AudioDock() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              const i = SPEEDS.indexOf(playbackRate as (typeof SPEEDS)[number]);
+              setPlaybackRate(SPEEDS[(i + 1) % SPEEDS.length] ?? 1);
+            }}
+            aria-label={`Playback speed ${playbackRate}×`}
+            className="hidden rounded-sm px-2 py-1 text-caption font-semibold tabular text-muted transition-colors hover:text-ink sm:block"
+          >
+            {playbackRate}×
+          </button>
           <button
             type="button"
             onClick={handleDownload}

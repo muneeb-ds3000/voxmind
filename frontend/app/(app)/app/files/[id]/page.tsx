@@ -2,7 +2,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { Copy, Download, Headphones } from 'lucide-react';
-import { use, useState } from 'react';
+import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
@@ -26,6 +26,7 @@ import {
   useTierValue,
 } from '@/lib/hooks/queries';
 import { useAudioStore } from '@/lib/stores/audio';
+import { usePrefs } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
 import {
   formatFileType,
@@ -33,6 +34,7 @@ import {
   formatPageCount,
 } from '@/lib/utils/format';
 import {
+  canEnrichWithImages,
   canExplain,
   isEmptyResult,
   isExplanationStale,
@@ -63,7 +65,11 @@ export default function FileDetailPage({
   const audio = useAudioStore();
 
   const { data: file, isPending, error } = useFileDetail(fileId);
-  const [mode, setMode] = useState<OutputMode>('full_text');
+  const { defaultMode, autoAnalyzeImages } = usePrefs();
+  // Open on the user's preferred mode — but never on a mode this tier can't do.
+  const [mode, setMode] = useState<OutputMode>(
+    defaultMode === 'explain' && !canExplain(tier) ? 'full_text' : defaultMode,
+  );
   const [busyMode, setBusyMode] = useState<OutputMode | null>(null);
 
   const imagePassRunning = file ? isImagePassRunning(file) : false;
@@ -90,6 +96,22 @@ export default function FileDetailPage({
       }
     }
   };
+
+  // Auto-analyze escape hatch (§8.4): when the user has opted in, run the
+  // OPTIONAL embedded-image pass once the file is extracted and we know it has
+  // undescribed images on a tier that can describe them. Fires once per file —
+  // this is a side-effect to the backend, which is exactly what effects are for
+  // (it starts a job; it doesn't set component state from a prop).
+  const autoFired = useRef(false);
+  useEffect(() => {
+    if (!file || !autoAnalyzeImages || autoFired.current) return;
+    if (canEnrichWithImages(file, tier) && !job.isRunning) {
+      autoFired.current = true;
+      void handleAnalyze();
+    }
+    // handleAnalyze is stable enough for this one-shot guard; deps kept minimal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, tier, autoAnalyzeImages]);
 
   const handleGenerate = async (target: OutputMode) => {
     if (target === 'full_text') return;

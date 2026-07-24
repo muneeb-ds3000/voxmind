@@ -1,0 +1,582 @@
+'use client';
+
+import { useQueryClient } from '@tanstack/react-query';
+import { motion, useReducedMotion } from 'motion/react';
+import {
+  Check,
+  ChevronRight,
+  Cpu,
+  Download,
+  HardDrive,
+  Lock,
+  MemoryStick,
+  Monitor,
+  Terminal,
+  X,
+} from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+
+import { Companion } from '@/components/companion/Companion';
+import { Button } from '@/components/ui/Button';
+import { Card, Chip } from '@/components/ui/Card';
+import { Skeleton } from '@/components/ui/States';
+import { ApiError } from '@/lib/api/client';
+import { systemApi } from '@/lib/api/endpoints';
+import {
+  queryKeys,
+  useDownloadProgress,
+  useSetup,
+  useTier,
+} from '@/lib/hooks/queries';
+import { cn } from '@/lib/utils/cn';
+import type { Tier, TierOption } from '@/types/api';
+
+type StepIndex = 0 | 1 | 2 | 3;
+const STEP_TITLES = ['Welcome', 'Your computer', 'Choose setup', 'Download'];
+
+const TIER_NAME: Record<Tier, string> = {
+  A: 'High-end',
+  B: 'Mid-range',
+  C: 'Lightweight',
+  BELOW_MIN: 'Below minimum',
+};
+
+export default function SetupWizardPage() {
+  const router = useRouter();
+  const reduceMotion = useReducedMotion();
+  const queryClient = useQueryClient();
+
+  const [step, setStep] = useState<StepIndex>(0);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  // Only the user's explicit pick lives in state. The effective selection falls
+  // back to the detected tier from query data — computed, not stored, so there
+  // is no "copy query data into state" effect to go stale (or to trip the lint
+  // rule that rightly flags that pattern).
+  const [pickedTier, setPickedTier] = useState<Tier | null>(null);
+  const [downloadStarted, setDownloadStarted] = useState(false);
+
+  const setup = useSetup();
+  const tier = useTier();
+
+  const selectedTier =
+    pickedTier ?? setup.data?.selected_tier ?? setup.data?.detected_tier ?? null;
+
+  const go = (next: StepIndex) => {
+    setDirection(next > step ? 1 : -1);
+    setStep(next);
+  };
+
+  const confirmTier = async (chosen: Tier) => {
+    try {
+      await systemApi.selectTier(chosen);
+      setPickedTier(chosen);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tier });
+      go(3);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : 'Couldn’t select that tier.',
+      );
+    }
+  };
+
+  const startDownload = async () => {
+    try {
+      await systemApi.startDownload();
+      setDownloadStarted(true);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        // Already running (e.g. resumed after reload) — just start polling.
+        setDownloadStarted(true);
+      } else {
+        toast.error(
+          err instanceof ApiError ? err.message : 'Couldn’t start the download.',
+        );
+      }
+    }
+  };
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-paper">
+      {/* Minimal top bar with progress dots and an escape hatch. */}
+      <header className="flex items-center justify-between px-5 py-4 sm:px-8">
+        <div className="flex items-center gap-2">
+          <span className="size-2.5 rounded-full bg-coral" aria-hidden="true" />
+          <span className="font-display text-h3 font-extrabold text-ink">VoxMind</span>
+        </div>
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          {STEP_TITLES.map((title, i) => (
+            <span
+              key={title}
+              className={cn(
+                'h-1.5 rounded-full transition-all duration-[240ms]',
+                i === step ? 'w-6 bg-blue' : i < step ? 'w-1.5 bg-blue' : 'w-1.5 bg-line',
+              )}
+            />
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => router.push('/app')}
+          className="rounded-sm p-1.5 text-muted transition-colors hover:text-ink"
+          aria-label="Close setup"
+        >
+          <X className="size-5" aria-hidden="true" />
+        </button>
+      </header>
+
+      <main id="main" className="flex flex-1 items-center justify-center overflow-hidden px-5 py-8">
+        {/* Enter-only, keyed by step. An earlier version used
+            `AnimatePresence mode="wait"` with an x-exit and `custom` — motion
+            never fired exit-complete for it, so the old step stayed mounted and
+            the wizard froze on step 0. A keyed motion.div that just slides the
+            NEW step in has no exit to deadlock on. */}
+        <motion.div
+          key={step}
+          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: direction * 60 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: reduceMotion ? 0.12 : 0.42, ease: [0.65, 0, 0.35, 1] }}
+          className="w-full max-w-lg"
+        >
+          {step === 0 && <WelcomeStep onNext={() => go(1)} />}
+          {step === 1 && (
+            <DetectStep
+              loading={tier.isPending}
+              tierLetter={tier.data?.tier ?? null}
+              signals={tier.data?.signals}
+              onBack={() => go(0)}
+              onNext={() => go(2)}
+            />
+          )}
+          {step === 2 && (
+            <ChooseStep
+              loading={setup.isPending}
+              options={setup.data?.options ?? []}
+              detected={setup.data?.detected_tier ?? null}
+              selected={selectedTier}
+              onSelect={setPickedTier}
+              onBack={() => go(1)}
+              onConfirm={confirmTier}
+            />
+          )}
+          {step === 3 && (
+            <DownloadStep
+              started={downloadStarted}
+              onStart={startDownload}
+              onFinish={() => router.push('/app')}
+            />
+          )}
+        </motion.div>
+      </main>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Step 0 */
+function WelcomeStep({ onNext }: { onNext: () => void }) {
+  return (
+    <div className="text-center">
+      <Companion mood="happy" size="xl" className="mx-auto" />
+      <h1 className="mt-6 font-display text-hero font-extrabold text-ink">
+        Let’s set up VoxMind for your computer.
+      </h1>
+      <p className="mx-auto mt-3 max-w-md text-body text-muted">
+        We’ll check what your computer can run, then download only the models it
+        needs. It all stays on this device.
+      </p>
+      <Button
+        className="mt-7"
+        size="lg"
+        trailingIcon={<ChevronRight className="size-4" aria-hidden="true" />}
+        onClick={onNext}
+      >
+        Get started
+      </Button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Step 1 */
+function DetectStep({
+  loading,
+  tierLetter,
+  signals,
+  onBack,
+  onNext,
+}: {
+  loading: boolean;
+  tierLetter: Tier | null;
+  signals?: {
+    ram_gb: number;
+    gpu_name: string | null;
+    usable_gpu: boolean;
+    cpu_cores_physical: number | null;
+    has_avx2: boolean;
+    free_disk_gb: number | null;
+    vram_gb: number | null;
+  };
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const [revealed, setRevealed] = useState(0);
+
+  const rows = signals
+    ? [
+        {
+          icon: <MemoryStick className="size-4" aria-hidden="true" />,
+          label: 'Memory',
+          value: `${signals.ram_gb.toFixed(1)} GB`,
+        },
+        {
+          icon: <Monitor className="size-4" aria-hidden="true" />,
+          label: 'Graphics',
+          value:
+            signals.gpu_name ??
+            (signals.usable_gpu ? 'Accelerator' : 'Integrated / none'),
+        },
+        {
+          icon: <Cpu className="size-4" aria-hidden="true" />,
+          label: 'Processor',
+          value: `${signals.cpu_cores_physical ?? '?'} cores${signals.has_avx2 ? ' · AVX2' : ''}`,
+        },
+        {
+          icon: <HardDrive className="size-4" aria-hidden="true" />,
+          label: 'Free disk',
+          value: signals.free_disk_gb != null ? `${signals.free_disk_gb.toFixed(0)} GB` : '—',
+        },
+      ]
+    : [];
+
+  // Reveal rows one at a time (§9.7 step 2 — 180ms stagger).
+  useEffect(() => {
+    if (loading || rows.length === 0) return;
+    if (revealed >= rows.length) return;
+    const id = window.setTimeout(() => setRevealed((r) => r + 1), 180);
+    return () => window.clearTimeout(id);
+  }, [loading, revealed, rows.length]);
+
+  const done = !loading && revealed >= rows.length;
+
+  return (
+    <div>
+      <div className="text-center">
+        <Companion mood={done ? 'happy' : 'thinking'} size="lg" className="mx-auto" />
+        <h1 className="mt-5 font-display text-h1 font-bold text-ink">
+          {done ? 'Here’s what we found' : 'Checking your computer…'}
+        </h1>
+      </div>
+
+      <Card className="mt-6 divide-y divide-line p-0">
+        {loading
+          ? [0, 1, 2, 3].map((i) => <Skeleton key={i} className="m-4 h-6" />)
+          : rows.map((row, i) => (
+              <div
+                key={row.label}
+                className={cn(
+                  'flex items-center gap-3 px-4 py-3 transition-opacity duration-[240ms]',
+                  i < revealed ? 'opacity-100' : 'opacity-0',
+                )}
+              >
+                <span className="text-muted">{row.icon}</span>
+                <span className="flex-1 text-label font-semibold text-muted">
+                  {row.label}
+                </span>
+                <span className="font-display font-bold text-ink">{row.value}</span>
+              </div>
+            ))}
+      </Card>
+
+      {done && tierLetter && (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.24, ease: [0.34, 1.56, 0.64, 1] }}
+          className="mt-6 flex items-center gap-3 rounded-lg bg-blue-wash p-4"
+        >
+          <span className="flex size-11 items-center justify-center rounded-full bg-blue font-display text-h2 font-extrabold text-white">
+            {tierLetter === 'BELOW_MIN' ? '—' : tierLetter}
+          </span>
+          <div>
+            <p className="font-display text-h3 font-bold text-ink">
+              {tierLetter === 'BELOW_MIN' ? 'Below minimum' : `Tier ${tierLetter}`} ·{' '}
+              {TIER_NAME[tierLetter]}
+            </p>
+            <p className="text-caption text-muted">
+              This is what your computer can run best.
+            </p>
+          </div>
+        </motion.div>
+      )}
+
+      <div className="mt-7 flex justify-between">
+        <Button variant="ghost" onClick={onBack}>
+          Back
+        </Button>
+        <Button
+          disabled={!done}
+          trailingIcon={<ChevronRight className="size-4" aria-hidden="true" />}
+          onClick={onNext}
+        >
+          Choose your setup
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Step 2 */
+function ChooseStep({
+  loading,
+  options,
+  detected,
+  selected,
+  onSelect,
+  onBack,
+  onConfirm,
+}: {
+  loading: boolean;
+  options: TierOption[];
+  detected: Tier | null;
+  selected: Tier | null;
+  onSelect: (tier: Tier) => void;
+  onBack: () => void;
+  onConfirm: (tier: Tier) => void;
+}) {
+  return (
+    <div>
+      <h1 className="text-center font-display text-h1 font-bold text-ink">
+        Choose your setup
+      </h1>
+      <p className="mt-2 text-center text-body text-muted">
+        We recommend the setup that matches your computer. A lighter one is a
+        smaller download.
+      </p>
+
+      <div className="mt-6 space-y-3">
+        {loading
+          ? [0, 1, 2].map((i) => <Skeleton key={i} className="h-24 w-full rounded-lg" />)
+          : options.map((option) => (
+              <TierChoice
+                key={option.tier}
+                option={option}
+                recommended={option.tier === detected}
+                selected={option.tier === selected}
+                onSelect={() => option.allowed && onSelect(option.tier)}
+              />
+            ))}
+      </div>
+
+      <div className="mt-7 flex justify-between">
+        <Button variant="ghost" onClick={onBack}>
+          Back
+        </Button>
+        <Button
+          disabled={!selected}
+          trailingIcon={<ChevronRight className="size-4" aria-hidden="true" />}
+          onClick={() => selected && onConfirm(selected)}
+        >
+          Use this setup
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TierChoice({
+  option,
+  recommended,
+  selected,
+  onSelect,
+}: {
+  option: TierOption;
+  recommended: boolean;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const blocked = !option.allowed;
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      disabled={blocked}
+      aria-pressed={selected}
+      className={cn(
+        'flex w-full items-center gap-4 rounded-lg border-[1.5px] p-4 text-left transition-all duration-[140ms]',
+        selected ? 'border-blue bg-blue-wash' : 'border-line bg-card',
+        blocked ? 'cursor-not-allowed opacity-70' : 'hover:border-blue',
+      )}
+    >
+      <span
+        className={cn(
+          'flex size-11 shrink-0 items-center justify-center rounded-full font-display text-h2 font-extrabold',
+          blocked ? 'bg-line text-muted' : 'bg-blue text-white',
+        )}
+        aria-hidden="true"
+      >
+        {option.tier === 'BELOW_MIN' ? '—' : option.tier}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-display text-h3 font-bold text-ink">
+            Tier {option.tier} · {TIER_NAME[option.tier]}
+          </span>
+          {recommended && !blocked && <Chip tone="mint">Recommended</Chip>}
+          {blocked && (
+            <Chip tone="neutral">
+              <Lock className="size-3" aria-hidden="true" /> Not supported
+            </Chip>
+          )}
+        </div>
+        {/* The backend's honest reason, verbatim — don't invent copy. */}
+        {blocked && option.reason ? (
+          <p className="mt-1 text-caption text-muted">{option.reason}</p>
+        ) : (
+          <p className="mt-1 text-caption text-muted">
+            {option.total_download_mb > 0
+              ? `About ${(option.total_download_mb / 1024).toFixed(1)} GB to download`
+              : 'No large download needed'}
+          </p>
+        )}
+      </div>
+      {selected && <Check className="size-5 shrink-0 text-blue" aria-hidden="true" />}
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------ Step 3 */
+function DownloadStep({
+  started,
+  onStart,
+  onFinish,
+}: {
+  started: boolean;
+  onStart: () => void;
+  onFinish: () => void;
+}) {
+  const progress = useDownloadProgress(started);
+  const data = progress.data;
+
+  const artifacts = data?.artifacts ?? [];
+  const weights = artifacts.filter((a) => a.status !== 'skipped' || true);
+  const allDone = data?.finished ?? false;
+
+  return (
+    <div>
+      <div className="text-center">
+        <Companion
+          mood={allDone ? 'happy' : started ? 'thinking' : 'idle'}
+          size="lg"
+          className="mx-auto"
+        />
+        <h1 className="mt-5 font-display text-h1 font-bold text-ink">
+          {allDone ? 'All set!' : started ? 'Downloading models…' : 'Ready to download'}
+        </h1>
+        <p className="mt-2 text-body text-muted">
+          {allDone
+            ? 'Your models are ready. Everything runs on this computer from here.'
+            : 'We’ll fetch only the models your setup needs. You can keep using the app once it’s done.'}
+        </p>
+      </div>
+
+      {!started ? (
+        <div className="mt-7 text-center">
+          <Button
+            size="lg"
+            leadingIcon={<Download className="size-4" aria-hidden="true" />}
+            onClick={onStart}
+          >
+            Start download
+          </Button>
+        </div>
+      ) : (
+        <Card className="mt-6 divide-y divide-line p-0">
+          {progress.isPending && artifacts.length === 0 ? (
+            [0, 1].map((i) => <Skeleton key={i} className="m-4 h-6" />)
+          ) : artifacts.length === 0 ? (
+            <p className="p-4 text-center text-body text-muted">
+              Preparing…
+            </p>
+          ) : (
+            weights.map((artifact) => (
+              <div key={artifact.name} className="flex items-center gap-3 px-4 py-3">
+                <ArtifactStatusDot status={artifact.status} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-label font-semibold text-ink">
+                    {artifact.label}
+                  </p>
+                  {artifact.status === 'failed' && artifact.error && (
+                    <p className="truncate text-caption text-coral-ink">
+                      {artifact.error}
+                    </p>
+                  )}
+                </div>
+                <span className="shrink-0 text-caption text-muted">
+                  {artifact.total_mb > 0 ? `${artifact.total_mb} MB` : ''}
+                </span>
+              </div>
+            ))
+          )}
+        </Card>
+      )}
+
+      {/* Prerequisites: reported with their command, never auto-installed. */}
+      <PrereqNote />
+
+      <div className="mt-7 flex justify-end">
+        <Button
+          disabled={started && !allDone}
+          onClick={onFinish}
+          trailingIcon={allDone ? undefined : <ChevronRight className="size-4" aria-hidden="true" />}
+        >
+          {allDone ? 'Start using VoxMind' : started ? 'Downloading…' : 'Skip for now'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ArtifactStatusDot({ status }: { status: string }) {
+  if (status === 'done')
+    return (
+      <span className="flex size-6 items-center justify-center rounded-full bg-mint text-white">
+        <Check className="size-3.5" aria-hidden="true" />
+      </span>
+    );
+  if (status === 'failed')
+    return (
+      <span className="flex size-6 items-center justify-center rounded-full bg-coral text-white">
+        <X className="size-3.5" aria-hidden="true" />
+      </span>
+    );
+  if (status === 'downloading')
+    return <span className="size-6 animate-pulse rounded-full bg-sunny" aria-hidden="true" />;
+  if (status === 'skipped')
+    return <span className="size-6 rounded-full bg-line" aria-hidden="true" />;
+  return <span className="size-6 rounded-full border-[1.5px] border-line" aria-hidden="true" />;
+}
+
+function PrereqNote() {
+  const setup = useSetup();
+  const prereqs =
+    setup.data?.readiness.artifacts.filter((a) => !a.downloadable && a.action) ?? [];
+  if (prereqs.length === 0) return null;
+
+  return (
+    <div className="mt-4 rounded-lg border-[1.5px] border-line bg-paper-alt p-4">
+      <p className="text-label font-semibold text-ink">You’ll need to install these yourself</p>
+      <div className="mt-2 space-y-2">
+        {prereqs.map((p) => (
+          <div key={p.name}>
+            <p className="text-caption text-muted">{p.label}</p>
+            <div className="mt-1 flex items-center gap-2 rounded-md bg-ink/5 px-3 py-1.5 font-mono text-caption text-ink">
+              <Terminal className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+              <code className="overflow-x-auto whitespace-nowrap">{p.action}</code>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
