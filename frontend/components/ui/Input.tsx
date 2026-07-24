@@ -73,6 +73,63 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   );
 });
 
+export interface TextareaProps
+  extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label?: string;
+  error?: string | null;
+  hint?: string;
+}
+
+/** Multi-line input — same error/label wiring as Input (used by the contact form). */
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
+  function Textarea({ label, error, hint, className, id, ...props }, ref) {
+    const generatedId = useId();
+    const inputId = id ?? generatedId;
+    const errorId = `${inputId}-error`;
+    const hintId = `${inputId}-hint`;
+
+    return (
+      <div className="w-full">
+        {label && (
+          <label
+            htmlFor={inputId}
+            className="mb-1.5 block text-label font-semibold text-ink"
+          >
+            {label}
+          </label>
+        )}
+        <textarea
+          ref={ref}
+          id={inputId}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={
+            [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') ||
+            undefined
+          }
+          className={cn(
+            'w-full resize-y rounded-md border-[1.5px] bg-card px-3.5 py-2.5 text-body text-ink',
+            'placeholder:text-muted transition-colors duration-[140ms]',
+            'disabled:cursor-not-allowed disabled:opacity-60',
+            error ? 'border-coral' : 'border-line focus:border-blue',
+            className,
+          )}
+          {...props}
+        />
+        {hint && !error && (
+          <p id={hintId} className="mt-1.5 text-caption text-muted">
+            {hint}
+          </p>
+        )}
+        {error && (
+          <p id={errorId} className="mt-1.5 text-caption font-medium text-coral-ink">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  },
+);
+
 /**
  * Password field with a show/hide toggle.
  *

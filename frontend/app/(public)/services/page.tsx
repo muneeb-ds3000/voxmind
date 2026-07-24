@@ -1,0 +1,203 @@
+import type { Metadata } from 'next';
+import { Check, Minus } from 'lucide-react';
+
+import { CtaButton } from '@/components/marketing/CtaButton';
+import { HowItWorksStepper } from '@/components/marketing/HowItWorksStepper';
+import { Card, Chip } from '@/components/ui/Card';
+
+export const metadata: Metadata = {
+  title: 'Services',
+  description:
+    'What VoxMind accepts, what it produces, and how it adapts to your computer — stated honestly, including what each tier can and cannot do.',
+};
+
+const DOC_FORMATS = ['PDF', 'DOCX', 'TXT', 'EPUB', 'PPTX', 'DOC / PPT (legacy)', 'RTF', 'Markdown'];
+const IMAGE_FORMATS = ['JPG / JPEG', 'PNG', 'TIFF', 'HEIC / HEIF', 'WebP'];
+
+/** Feature × tier availability (Impl. Ref. §8). The honest Tier C row lives here. */
+const TIER_TABLE: { label: string; a: boolean; b: boolean; c: boolean }[] = [
+  { label: 'Summarize', a: true, b: true, c: true },
+  { label: 'Explain (plain language)', a: true, b: true, c: false },
+  { label: 'Describe images', a: true, b: true, c: false },
+  { label: 'Read text in images (OCR)', a: true, b: true, c: true },
+  { label: 'Spoken audio', a: true, b: true, c: true },
+];
+
+export default function ServicesPage() {
+  return (
+    <div className="mx-auto max-w-public px-5 py-14 sm:px-8">
+      <header className="max-w-2xl">
+        <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
+          What VoxMind does — and what it doesn&rsquo;t.
+        </h1>
+        <p className="mt-4 text-reading text-muted">
+          Everything here runs on your own computer. This page is deliberately
+          honest about the limits, because the right expectations matter more
+          than a longer feature list.
+        </p>
+      </header>
+
+      {/* 1 — What you can put in */}
+      <section className="mt-14" aria-labelledby="input-heading">
+        <h2 id="input-heading" className="font-display text-h1 font-bold text-ink">
+          What you can put in
+        </h2>
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          <Card className="p-6">
+            <h3 className="font-display text-h3 font-bold text-ink">Documents</h3>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {DOC_FORMATS.map((f) => (
+                <Chip key={f} tone="blue">
+                  {f}
+                </Chip>
+              ))}
+            </div>
+          </Card>
+          <Card className="p-6">
+            <h3 className="font-display text-h3 font-bold text-ink">Images</h3>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {IMAGE_FORMATS.map((f) => (
+                <Chip key={f} tone="mint">
+                  {f}
+                </Chip>
+              ))}
+            </div>
+          </Card>
+        </div>
+        <p className="mt-3 text-caption text-muted">Up to 50 MB per file.</p>
+      </section>
+
+      {/* 2 — What comes out */}
+      <section className="mt-16" aria-labelledby="output-heading">
+        <h2 id="output-heading" className="font-display text-h1 font-bold text-ink">
+          What comes out
+        </h2>
+        <p className="mt-2 max-w-2xl text-body text-muted">
+          Three output modes, each shown as text and playable as audio. Summarize
+          and Explain are genuinely different features, not two names for one.
+        </p>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          <OutputCard
+            title="Full text"
+            desc="Every word, read aloud exactly as written."
+          />
+          <OutputCard
+            title="Summarize"
+            desc="The key points, condensed. Available on every tier."
+          />
+          <OutputCard
+            title="Explain"
+            desc="The content rewritten in simple, plain language."
+            note="Needs Tier A or B."
+          />
+        </div>
+      </section>
+
+      {/* 3 — Tier table */}
+      <section className="mt-16" aria-labelledby="tier-heading">
+        <h2 id="tier-heading" className="font-display text-h1 font-bold text-ink">
+          How it adapts to your computer
+        </h2>
+        <p className="mt-2 max-w-2xl text-body text-muted">
+          On first run, VoxMind detects your hardware and picks a tier. Reading
+          text inside images works on every tier; plain-language explanations and
+          descriptions of pictures need a bit more power.
+        </p>
+        <Card className="mt-6 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="border-b-[1.5px] border-line">
+                  <th className="px-4 py-3 text-label font-semibold text-muted">Feature</th>
+                  <th className="px-4 py-3 text-center text-label font-semibold text-muted">Tier A</th>
+                  <th className="px-4 py-3 text-center text-label font-semibold text-muted">Tier B</th>
+                  <th className="px-4 py-3 text-center text-label font-semibold text-muted">Tier C</th>
+                </tr>
+              </thead>
+              <tbody>
+                {TIER_TABLE.map((row) => (
+                  <tr key={row.label} className="border-b-[1.5px] border-line last:border-0">
+                    <td className="px-4 py-3 text-body text-ink">{row.label}</td>
+                    <Cell on={row.a} />
+                    <Cell on={row.b} />
+                    <Cell on={row.c} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+        <p className="mt-3 text-caption text-muted">
+          Tier C is a genuinely useful, stripped-down experience for older or
+          budget machines — not a broken one.
+        </p>
+      </section>
+
+      {/* 4 — Pipeline */}
+      <section className="mt-16" aria-labelledby="pipeline-heading">
+        <h2 id="pipeline-heading" className="font-display text-h1 font-bold text-ink">
+          The pipeline
+        </h2>
+        <div className="mt-8">
+          <HowItWorksStepper />
+        </div>
+      </section>
+
+      {/* 5 — Privacy */}
+      <section className="mt-16" aria-labelledby="privacy-heading">
+        <Card className="bg-paper-alt p-6">
+          <h2 id="privacy-heading" className="font-display text-h1 font-bold text-ink">
+            What &ldquo;offline&rdquo; really means
+          </h2>
+          <p className="mt-3 max-w-2xl text-body text-muted">
+            VoxMind processes your documents entirely offline. OCR, summarizing,
+            explaining, image understanding, and speech all run on your computer,
+            and no document content ever leaves it.
+          </p>
+          <p className="mt-3 max-w-2xl text-body text-muted">
+            <span className="font-semibold text-ink">The one exception:</span>{' '}
+            verifying your account email sends a short code over the internet.
+            That&rsquo;s the only feature that uses the network — nothing else does.
+          </p>
+          <p className="mt-3 max-w-2xl text-caption text-muted">
+            Honest boundary: the login separates people who share one computer;
+            it is not encryption at rest. The real privacy guarantee comes from
+            processing staying on your device.
+          </p>
+        </Card>
+      </section>
+
+      <section className="mt-16 text-center">
+        <div className="flex justify-center">
+          <CtaButton size="lg">Try it out</CtaButton>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function OutputCard({ title, desc, note }: { title: string; desc: string; note?: string }) {
+  return (
+    <Card className="p-6">
+      <h3 className="font-display text-h3 font-bold text-ink">{title}</h3>
+      <p className="mt-2 text-body text-muted">{desc}</p>
+      {note && (
+        <Chip tone="amber" className="mt-3">
+          {note}
+        </Chip>
+      )}
+    </Card>
+  );
+}
+
+function Cell({ on }: { on: boolean }) {
+  return (
+    <td className="px-4 py-3 text-center">
+      {on ? (
+        <Check className="mx-auto size-4 text-mint-ink" aria-label="Available" />
+      ) : (
+        <Minus className="mx-auto size-4 text-muted" aria-label="Not available" />
+      )}
+    </td>
+  );
+}
