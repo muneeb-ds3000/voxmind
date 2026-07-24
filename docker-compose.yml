@@ -1,0 +1,39 @@
+# VoxMind — compose wiring (brief §13.6, Decision 23).
+#
+# Honest scope: this containerizes the FRONTEND. The backend service is included
+# but commented, because a real backend container needs the host's Ollama
+# server, GPU passthrough for Tier A TTS, and system binaries (Tesseract,
+# LibreOffice). For the demo the backend runs on the host; this file documents
+# the future scale-out path, consistent with the reference's SQLite->Postgres
+# framing.
+#
+# Run the frontend container against a host-run backend:
+#   docker compose up --build frontend
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the client bundle at build time. Point it at wherever the
+        # backend actually listens.
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    # The backend's CORS list allows http://localhost:3000, so keep this mapping.
+    restart: unless-stopped
+
+  # --- Future: containerized backend (NOT used for the demo) ----------------
+  # backend:
+  #   build:
+  #     context: ./backend
+  #   ports:
+  #     - "8000:8000"
+  #   environment:
+  #     - DATABASE_URL=sqlite:///./voxmind.db
+  #     - BACKEND_CORS_ORIGINS=http://localhost:3000
+  #     - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in your environment}
+  #     - AUTH_OTP_ENABLED=true
+  #     - OTP_DELIVERY=console
+  #   # Needs the host Ollama server, GPU passthrough, and system binaries
+  #   # (Tesseract, LibreOffice) — see the compose header. Host-run for the demo.
