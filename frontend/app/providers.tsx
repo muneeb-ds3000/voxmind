@@ -1,12 +1,14 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MotionConfig } from 'motion/react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 
 import { ApiError, setUnauthorizedHandler } from '@/lib/api/client';
 import { useAuthStore } from '@/lib/stores/auth';
+import { initPrefs, usePrefs } from '@/lib/stores/prefs';
 
 /**
  * App-wide providers.
@@ -19,6 +21,7 @@ import { useAuthStore } from '@/lib/stores/auth';
 export function Providers({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const hydrate = useAuthStore((s) => s.hydrate);
+  const { reduceMotion } = usePrefs();
 
   const [queryClient] = useState(
     () =>
@@ -42,6 +45,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void hydrate();
+    // Paint reading-size / line-spacing from localStorage before first content.
+    initPrefs();
   }, [hydrate]);
 
   useEffect(() => {
@@ -55,9 +60,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, [queryClient, router]);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      {children}
-      <Toaster
+    // 'user' respects the OS setting; 'always' is the explicit in-app override
+    // (§9.6). This drives every motion component; the CSS media rule in
+    // globals.css remains the OS-level backstop.
+    <MotionConfig reducedMotion={reduceMotion === 'reduced' ? 'always' : 'user'}>
+      <QueryClientProvider client={queryClient}>
+        {children}
+        <Toaster
         position="bottom-right"
         // Errors persist until dismissed; everything else auto-dismisses (§10.2).
         duration={5000}
@@ -69,7 +78,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
             description: 'text-muted',
           },
         }}
-      />
-    </QueryClientProvider>
+        />
+      </QueryClientProvider>
+    </MotionConfig>
   );
 }

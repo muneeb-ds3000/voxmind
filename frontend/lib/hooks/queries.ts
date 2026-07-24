@@ -9,6 +9,7 @@
  */
 
 import {
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -20,6 +21,7 @@ import { filesApi, historyApi, systemApi } from '@/lib/api/endpoints';
 import {
   isTerminalStatus,
   type FileDetail,
+  type FileRead,
   type ProcessingStatus,
   type Tier,
 } from '@/types/api';
@@ -42,6 +44,37 @@ export const queryKeys = {
  * backend caches its own detection too. Nearly every mixed-content decision
  * takes this as an input, so it must be cheap to read everywhere.
  */
+/**
+ * First-run setup overview: detected tier, installable/blocked tiers, and the
+ * per-artifact readiness list.
+ */
+export function useSetup() {
+  return useQuery({ queryKey: queryKeys.setup, queryFn: systemApi.setup });
+}
+
+/**
+ * Download progress, polled while a download is running (brief §9.7 step 4).
+ *
+ * The endpoint 404s until a download has been started at least once, so polling
+ * is gated on `enabled`. On reload mid-download the wizard resumes from here
+ * rather than restarting.
+ */
+export function useDownloadProgress(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.setupProgress,
+    queryFn: systemApi.progress,
+    enabled,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data && (data.finished || data.failed)) return false;
+      return 1500;
+    },
+    // A 404 (no download started) is an expected state here, not an error to
+    // retry into a spinner.
+    retry: false,
+  });
+}
+
 export function useTier() {
   return useQuery({
     queryKey: queryKeys.tier,
@@ -156,15 +189,35 @@ export function useOptimisticJob(realIsRunning: boolean) {
   return { isRunning: realIsRunning || optimistic, start, cancel: clear };
 }
 
+const HISTORY_PAGE_SIZE = 20;
+
+/**
+ * Paginated history with a "Load more" button (brief §9.4, Decision 10).
+ *
+ * useInfiniteQuery — NOT infinite scroll. The API returns `total`, so the next
+ * page is fetched by explicit button press and the UI can say "showing N of
+ * total". Infinite scroll was rejected because finding a known-old item in it
+ * is miserable. The status filter and filename search are part of the key, so
+ * changing either starts a fresh paginated set.
+ */
 export function useHistory(params: {
-  limit?: number;
-  offset?: number;
   status?: ProcessingStatus;
   search?: string;
 }) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: queryKeys.history(params),
-    queryFn: () => historyApi.list(params),
+    queryFn: ({ pageParam }) =>
+      historyApi.list({
+        limit: HISTORY_PAGE_SIZE,
+        offset: pageParam,
+        status: params.status,
+        search: params.search,
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => {
+      const loaded = lastPage.offset + lastPage.items.length;
+      return loaded < lastPage.total ? loaded : undefined;
+    },
     placeholderData: (previous) => previous,
   });
 }
@@ -178,4 +231,59 @@ export function useDeleteFile() {
       void queryClient.invalidateQueries({ queryKey: ['history'] });
     },
   });
+}
+
+/**
+ * Optimistic, undoable delete (brief §9.2).
+ *
+ * DELETE cascades the file, its audio, and its on-disk data, and there is no
+ * re-create endpoint — so "Undo" cannot un-delete after the fact. The only way
+ * to offer it honestly is to DEFER the real API call: remove the rows from the
+ * cache immediately, and fire the network delete only once the undo window has
+ * closed. Undo within that window just cancels the pending call and puts the
+ * rows back.
+ */
+export function useUndoableFileDelete() {
+  const queryClient = useQueryClient();
+
+  const removeFromCache = useCallback(
+    (ids: number[]) => {
+      queryClient.setQueryData<FileRead[]>(queryKeys.files, (current) =>
+        current?.filter((f) => !ids.includes(f.id)),
+      );
+    },
+    [queryClient],
+  );
+
+  /**
+   * @returns a `commit` that performs the real deletes, and an `undo` that
+   *          restores the cache. Exactly one should be called.
+   */
+  const stage = useCallback(
+    (ids: number[]) => {
+      const snapshot = queryClient.getQueryData<FileRead[]>(queryKeys.files);
+      removeFromCache(ids);
+
+      const commit = async () => {
+        // Settle all deletes; a single failure re-syncs from the server rather
+        // than leaving the cache lying about what still exists.
+        const results = await Promise.allSettled(ids.map((id) => filesApi.remove(id)));
+        void queryClient.invalidateQueries({ queryKey: ['history'] });
+        if (results.some((r) => r.status === 'rejected')) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.files });
+          return false;
+        }
+        return true;
+      };
+
+      const undo = () => {
+        if (snapshot) queryClient.setQueryData(queryKeys.files, snapshot);
+      };
+
+      return { commit, undo };
+    },
+    [queryClient, removeFromCache],
+  );
+
+  return { stage };
 }

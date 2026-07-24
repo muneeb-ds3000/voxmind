@@ -57,6 +57,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     );
   }
 
+  // The first-run wizard is full-screen with no chrome (§9.7) — it provides its
+  // own layout. Keep the guard above; drop the sidebar/navbar/dock for it.
+  if (pathname === '/app/setup') {
+    return <>{children}</>;
+  }
+
   return (
     <div className="flex min-h-dvh">
       {/* ≥1024: docked. 1024–1279 collapses to icons only. */}

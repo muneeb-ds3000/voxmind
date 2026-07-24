@@ -1,0 +1,338 @@
+'use client';
+
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Check,
+  Cpu,
+  HardDrive,
+  MemoryStick,
+  Minus,
+  Monitor,
+  RefreshCw,
+  Terminal,
+} from 'lucide-react';
+import Link from 'next/link';
+
+import { Companion } from '@/components/companion/Companion';
+import { Button } from '@/components/ui/Button';
+import { Card, Chip } from '@/components/ui/Card';
+import { ErrorState, Skeleton } from '@/components/ui/States';
+import { systemApi } from '@/lib/api/endpoints';
+import { queryKeys, useTier } from '@/lib/hooks/queries';
+import { useQuery } from '@tanstack/react-query';
+import { cn } from '@/lib/utils/cn';
+import type { ArtifactReadiness, Tier } from '@/types/api';
+
+/** Plain-language tier names and the companion's honest, never-apologetic voice. */
+const TIER_COPY: Record<Tier, { name: string; line: string; mood: 'happy' | 'idle' | 'resting' }> = {
+  A: { name: 'High-end', line: 'Your computer can do a lot!', mood: 'happy' },
+  B: { name: 'Mid-range', line: 'Your computer handles everything the demo needs.', mood: 'happy' },
+  C: { name: 'Lightweight', line: 'Your computer handles the essentials.', mood: 'idle' },
+  BELOW_MIN: {
+    name: 'Below minimum',
+    line: 'This computer is under the minimum for local AI models.',
+    mood: 'resting',
+  },
+};
+
+/**
+ * Feature availability per tier (Impl. Ref. §8). This is the canonical place
+ * the Tier C limits are explained — every "Why?" link in the app lands here.
+ * OCR runs on ALL tiers; only Explain and image DESCRIPTION are A/B-only.
+ */
+const FEATURES: { label: string; a: boolean; b: boolean; c: boolean }[] = [
+  { label: 'Read text aloud', a: true, b: true, c: true },
+  { label: 'Summarize', a: true, b: true, c: true },
+  { label: 'Explain in plain language', a: true, b: true, c: false },
+  { label: 'Describe images', a: true, b: true, c: false },
+  { label: 'Read text in images (OCR)', a: true, b: true, c: true },
+];
+
+export default function SystemPage() {
+  const queryClient = useQueryClient();
+  const { data: tier, isPending: tierPending, error: tierError, refetch } = useTier();
+  const setup = useQuery({ queryKey: queryKeys.setup, queryFn: systemApi.setup });
+
+  const refresh = () => {
+    void refetch();
+    void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
+  };
+
+  if (tierPending) return <SystemSkeleton />;
+  if (tierError || !tier) {
+    return (
+      <ErrorState
+        title="Couldn’t read your system"
+        description="Check that VoxMind is running and try again."
+        action={<Button onClick={refresh}>Try again</Button>}
+      />
+    );
+  }
+
+  const activeTier = tier.tier;
+  const copy = TIER_COPY[activeTier];
+
+  return (
+    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
+      {/* Tier hero */}
+      <Card className="flex flex-col gap-5 p-6 sm:flex-row sm:items-center">
+        <TierMedallion tier={activeTier} />
+        <div className="flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-h1 font-bold text-ink">
+              {activeTier === 'BELOW_MIN' ? 'Below minimum' : `Tier ${activeTier}`}
+            </h2>
+            <Chip tone="neutral">{copy.name}</Chip>
+            {tier.overridden && <Chip tone="amber">Manually set</Chip>}
+          </div>
+          <p className="mt-1 text-body text-muted">{copy.line}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <TierFlag on={tier.usable_gpu} onLabel="GPU accelerated" offLabel="CPU only" />
+            {tier.cpu_limited && <Chip tone="amber">CPU-limited</Chip>}
+            {tier.is_apple_silicon && <Chip tone="blue">Apple Silicon</Chip>}
+          </div>
+        </div>
+        <Companion mood={copy.mood} size="lg" className="hidden sm:block" />
+      </Card>
+
+      {/* Detected hardware */}
+      <h3 className="mt-8 font-display text-h2 font-bold text-ink">
+        What we detected
+      </h3>
+      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <HardwareCard
+          icon={<MemoryStick className="size-4" aria-hidden="true" />}
+          label="Memory"
+          value={`${tier.signals.ram_gb.toFixed(1)} GB`}
+        />
+        <HardwareCard
+          icon={<Monitor className="size-4" aria-hidden="true" />}
+          label="Graphics"
+          value={tier.signals.gpu_name ?? (tier.usable_gpu ? 'Accelerator' : 'Integrated / none')}
+          sub={tier.signals.vram_gb ? `${tier.signals.vram_gb.toFixed(0)} GB VRAM` : undefined}
+        />
+        <HardwareCard
+          icon={<Cpu className="size-4" aria-hidden="true" />}
+          label="Processor"
+          value={
+            tier.signals.cpu_cores_physical
+              ? `${tier.signals.cpu_cores_physical} cores`
+              : 'Detected'
+          }
+          sub={tier.signals.has_avx2 ? 'AVX2 ✓' : 'No AVX2'}
+        />
+        <HardwareCard
+          icon={<HardDrive className="size-4" aria-hidden="true" />}
+          label="Free disk"
+          value={
+            tier.signals.free_disk_gb != null
+              ? `${tier.signals.free_disk_gb.toFixed(0)} GB`
+              : '—'
+          }
+        />
+      </div>
+
+      {/* Feature availability */}
+      <h3 className="mt-8 font-display text-h2 font-bold text-ink">
+        What this means for you
+      </h3>
+      <Card className="mt-3 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="border-b-[1.5px] border-line">
+                <th className="px-4 py-3 text-label font-semibold text-muted">Feature</th>
+                {(['A', 'B', 'C'] as const).map((t) => (
+                  <th
+                    key={t}
+                    className={cn(
+                      'px-4 py-3 text-center text-label font-semibold',
+                      t === activeTier ? 'text-blue-ink' : 'text-muted',
+                    )}
+                  >
+                    Tier {t}
+                    {t === activeTier && <span className="block text-caption">you</span>}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {FEATURES.map((row) => (
+                <tr key={row.label} className="border-b-[1.5px] border-line last:border-0">
+                  <td className="px-4 py-3 text-body text-ink">{row.label}</td>
+                  <FeatureCell on={row.a} highlight={activeTier === 'A'} />
+                  <FeatureCell on={row.b} highlight={activeTier === 'B'} />
+                  <FeatureCell on={row.c} highlight={activeTier === 'C'} />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Models */}
+      <div className="mt-8 flex items-center justify-between">
+        <h3 className="font-display text-h2 font-bold text-ink">Models</h3>
+        <Link
+          href="/app/setup"
+          className="rounded-sm text-caption font-semibold text-blue-ink underline-offset-2 hover:underline"
+        >
+          Manage setup →
+        </Link>
+      </div>
+      <div className="mt-3 space-y-2">
+        {setup.isPending ? (
+          [0, 1, 2].map((i) => <Skeleton key={i} className="h-14 w-full rounded-lg" />)
+        ) : setup.error || !setup.data ? (
+          <Card className="p-5">
+            <p className="text-body text-muted">
+              Model readiness isn’t available yet.{' '}
+              <Link href="/app/setup" className="font-semibold text-blue-ink underline">
+                Open setup
+              </Link>{' '}
+              to choose a tier and download its models.
+            </p>
+          </Card>
+        ) : (
+          setup.data.readiness.artifacts.map((artifact) => (
+            <ModelArtifactRow key={artifact.name} artifact={artifact} />
+          ))
+        )}
+      </div>
+
+      {/* Actions */}
+      <div className="mt-8 flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          leadingIcon={<RefreshCw className="size-4" aria-hidden="true" />}
+          onClick={refresh}
+        >
+          Refresh
+        </Button>
+        <Link href="/app/setup">
+          <Button variant="secondary">Switch tier</Button>
+        </Link>
+      </div>
+
+      {/* Offline panel — the thesis, with the one honest exception (§7.1). */}
+      <Card className="mt-8 bg-paper-alt p-5">
+        <p className="font-display text-h3 font-bold text-ink">✦ Runs on your device</p>
+        <p className="mt-1.5 text-body text-muted">
+          Every document you process — reading, summarizing, explaining, image
+          understanding, and speech — happens on this computer. Nothing you upload
+          leaves it. The one exception is verifying your account email, which is
+          the single feature that uses the internet.
+        </p>
+      </Card>
+    </div>
+  );
+}
+
+function TierMedallion({ tier }: { tier: Tier }) {
+  const tone: Record<Tier, string> = {
+    A: 'bg-mint text-white',
+    B: 'bg-blue text-white',
+    C: 'bg-sunny text-ink',
+    BELOW_MIN: 'bg-coral text-white',
+  };
+  return (
+    <span
+      className={cn(
+        'flex size-16 shrink-0 items-center justify-center rounded-full font-display text-hero font-extrabold',
+        tone[tier],
+      )}
+      aria-hidden="true"
+    >
+      {tier === 'BELOW_MIN' ? '—' : tier}
+    </span>
+  );
+}
+
+function TierFlag({ on, onLabel, offLabel }: { on: boolean; onLabel: string; offLabel: string }) {
+  return <Chip tone={on ? 'mint' : 'neutral'}>{on ? onLabel : offLabel}</Chip>;
+}
+
+function HardwareCard({
+  icon,
+  label,
+  value,
+  sub,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  sub?: string;
+}) {
+  return (
+    <Card className="p-4">
+      <p className="flex items-center gap-1.5 text-caption font-semibold text-muted">
+        {icon}
+        {label}
+      </p>
+      <p className="mt-2 truncate font-display text-h3 font-bold text-ink" title={value}>
+        {value}
+      </p>
+      {sub && <p className="text-caption text-muted">{sub}</p>}
+    </Card>
+  );
+}
+
+function FeatureCell({ on, highlight }: { on: boolean; highlight: boolean }) {
+  return (
+    <td className={cn('px-4 py-3 text-center', highlight && 'bg-blue-wash/40')}>
+      {on ? (
+        <Check className="mx-auto size-4 text-mint-ink" aria-label="Available" />
+      ) : (
+        <Minus className="mx-auto size-4 text-muted" aria-label="Not available" />
+      )}
+    </td>
+  );
+}
+
+function ModelArtifactRow({ artifact }: { artifact: ArtifactReadiness }) {
+  return (
+    <Card className="flex flex-wrap items-center gap-3 p-4">
+      <div className="min-w-0 flex-1">
+        <p className="font-display text-h3 font-bold text-ink">{artifact.label}</p>
+        <p className="text-caption text-muted">
+          {artifact.task}
+          {artifact.approx_size_mb > 0 && ` · ~${artifact.approx_size_mb} MB`}
+        </p>
+      </div>
+
+      {artifact.present ? (
+        <Chip tone="mint">Installed</Chip>
+      ) : artifact.downloadable ? (
+        <Chip tone="amber">Not downloaded</Chip>
+      ) : (
+        <Chip tone="neutral">Needs installing</Chip>
+      )}
+
+      {/* Prerequisites are REPORTED with the exact command, never auto-run
+          (Decision 16 — matches the backend's install-scope decision). */}
+      {!artifact.present && artifact.action && (
+        <div className="w-full">
+          <div className="flex items-center gap-2 rounded-md bg-ink/5 px-3 py-2 font-mono text-caption text-ink">
+            <Terminal className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+            <code className="overflow-x-auto whitespace-nowrap">{artifact.action}</code>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function SystemSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
+      <Skeleton className="h-28 w-full rounded-xl" />
+      <Skeleton className="mt-8 h-6 w-48" />
+      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-24 w-full rounded-lg" />
+        ))}
+      </div>
+      <Skeleton className="mt-8 h-64 w-full rounded-lg" />
+    </div>
+  );
+}
