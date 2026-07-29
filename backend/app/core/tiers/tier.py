@@ -54,7 +54,14 @@ def get_active_tier() -> "TierDecision":
 
             override = get_selected_tier_value()
 
-        _cached_decision = map_to_tier(detect_hardware(), override=override)
+        # GPU_OVERRIDE is a pure dev/test modifier (§6.3) — it forces the
+        # usable-GPU flag (e.g. to exercise Tier A's CPU-only Kokoro fallback on a
+        # GPU machine) without touching the tier the RAM decides.
+        _cached_decision = map_to_tier(
+            detect_hardware(),
+            override=override,
+            gpu_override=settings.GPU_OVERRIDE,
+        )
     return _cached_decision
 
 

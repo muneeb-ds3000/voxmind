@@ -54,9 +54,17 @@ class TierDecision:
 
 
 def map_to_tier(
-    signals: HardwareSignals, override: str | None = None
+    signals: HardwareSignals,
+    override: str | None = None,
+    gpu_override: str | None = None,
 ) -> TierDecision:
-    """Apply the §6.5 thresholds to ``signals``; ``override`` wins when valid."""
+    """Apply the §6.5 thresholds to ``signals``; ``override`` wins when valid.
+
+    ``gpu_override`` is the dev/test escape hatch for the ``usable_gpu`` modifier
+    (§6.3): "on"/"off" forces it, otherwise the probed signal stands. It never
+    moves a machine between tiers (RAM alone does that) — it only flips the
+    GPU-gated fallback choices (e.g. Tier A → Chatterbox vs the CPU-only Kokoro).
+    """
     detected = _tier_from_ram(signals.ram_bytes)
 
     forced = _parse_override(override)
@@ -66,17 +74,26 @@ def map_to_tier(
             "Tier override in effect: detected=%s forced=%s", detected, forced
         )
 
+    forced_gpu = _parse_gpu_override(gpu_override)
+    usable_gpu = forced_gpu if forced_gpu is not None else signals.usable_gpu
+    if forced_gpu is not None and forced_gpu != signals.usable_gpu:
+        logger.info(
+            "GPU override in effect: detected usable_gpu=%s forced=%s",
+            signals.usable_gpu,
+            forced_gpu,
+        )
+
     cores = signals.cpu_cores_physical or signals.cpu_cores_logical
     cpu_limited = (
         tier is Tier.A
-        and not signals.usable_gpu
+        and not usable_gpu
         and cores is not None
         and cores < _CPU_LIMITED_CORE_THRESHOLD
     )
 
     return TierDecision(
         tier=tier,
-        usable_gpu=signals.usable_gpu,
+        usable_gpu=usable_gpu,
         is_apple_silicon=signals.is_apple_silicon,
         cpu_limited=cpu_limited,
         overridden=forced is not None,
@@ -116,3 +133,26 @@ def _parse_override(override: str | None) -> Tier | None:
             override,
         )
         return None
+
+
+_GPU_TRUE = {"on", "true", "1", "yes"}
+_GPU_FALSE = {"off", "false", "0", "no"}
+
+
+def _parse_gpu_override(override: str | None) -> bool | None:
+    """Return ``True``/``False`` for a valid GPU override, else ``None`` (auto).
+
+    Tolerant like ``_parse_override``: an unrecognized value is ignored (with a
+    warning) rather than raising, so a stray env value never breaks detection.
+    """
+    if not override or not override.strip():
+        return None
+    key = override.strip().lower()
+    if key in _GPU_TRUE:
+        return True
+    if key in _GPU_FALSE:
+        return False
+    logger.warning(
+        "Ignoring invalid GPU_OVERRIDE=%r (expected on/off).", override
+    )
+    return None

@@ -1,36 +1,99 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# VoxMind — Frontend
 
-## Getting Started
+Next.js 16 client for **VoxMind** (FYP-F25-04). See the [root README](../README.md)
+for the project overview.
 
-First, run the development server:
+Two surfaces in one app:
+
+- **Public site** — landing, about, services, contact
+- **The app** (`/app`) — upload, result view, documents, history, system & tier,
+  settings, and the first-run setup wizard
+
+## Setup
 
 ```bash
+npm install
+cp .env.example .env.local      # NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open <http://localhost:3000>.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+> **Keep the port at 3000.** The backend's CORS allowlist contains
+> `http://localhost:3000` and nothing else, so moving the port makes every request
+> fail with an opaque CORS error that looks like a frontend bug.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The backend must be running first — see [`../backend/README.md`](../backend/README.md).
 
-## Learn More
+## Stack
 
-To learn more about Next.js, take a look at the following resources:
+| | |
+|---|---|
+| Framework | **Next.js 16** (App Router) + React 19 |
+| Language | **TypeScript** — typed against the FastAPI OpenAPI contract |
+| Styling | **Tailwind CSS v4** (CSS-first: tokens live in `globals.css` under `@theme`) |
+| Server state | **TanStack Query** |
+| Client state | **Zustand** (audio player, preferences) |
+| Forms | **React Hook Form** + **Zod** |
+| Toasts | **sonner** |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Three version-specific details the code depends on:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. Route-level redirects live in **`proxy.ts`** — Next 16 renamed `middleware.ts`
+   and its exported function to `proxy`, and does not support the edge runtime there.
+2. `params` and `searchParams` are **async**, unwrapped with React `use()`.
+3. Tailwind v4 is CSS-first — there is deliberately **no `tailwind.config.js`**.
 
-## Deploy on Vercel
+Fonts are self-hosted at build time via `next/font/google`, so the running app — and
+its Docker container — makes **no outbound font request**, preserving the offline
+posture.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Structure
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+frontend/
+├── app/
+│   ├── (marketing)/    public site
+│   ├── (auth)/         login, signup, verify-email, forgot/reset password
+│   └── (app)/app/      the authenticated app
+├── components/         ui/, files/, marketing/, settings/, layout/
+├── lib/
+│   ├── api/            typed client + endpoint wrappers
+│   ├── hooks/          queries.ts (TanStack Query hooks)
+│   └── utils/
+└── types/api.ts        API contract types + status helpers
+```
+
+## Things worth knowing
+
+**Audio needs a blob, not a `src`.** The stream endpoint requires an
+`Authorization` header, which a bare `<audio src>` cannot send — so the player
+fetches the stream as a blob and sets it as an object URL.
+
+**Jobs are polled, not pushed.** The backend runs processing in `BackgroundTasks`,
+so `POST` returns *before* the work starts. The UI holds a brief optimistic
+"running" state, then polls the cheap `/status` endpoint and refetches the full
+record only when the status actually changes. Polling pauses while the tab is
+hidden and resumes on return — so a tab left open all afternoon doesn't hammer the
+backend.
+
+**The UI degrades with the tier.** Explain is disabled on Tier C rather than failing
+on click, and the result view explains *why* instead of surfacing an error.
+
+**Stale outputs are flagged.** The image pass rewrites `extracted_text`, so a
+summary generated beforehand describes content the user is no longer looking at.
+The API returns timestamps that let the UI warn instead of quietly serving a stale
+result.
+
+## Scripts
+
+```bash
+npm run dev      # dev server
+npm run build    # production build
+npm run lint     # eslint
+npm test         # vitest (16 tests)
+```
+
+> **Working on this codebase?** Read [`AGENTS.md`](AGENTS.md) first — Next.js 16
+> has breaking changes from earlier versions, and the guides in
+> `node_modules/next/dist/docs/` are the authority.

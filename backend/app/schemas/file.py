@@ -22,6 +22,7 @@ from app.models.enums import (
     ProcessingStatus,
 )
 from app.models.uploaded_file import UploadedFile
+from app.services.math_notation import math_notation_warning
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -93,6 +94,11 @@ class FileDetail(FileRead):
     explanation_generated_at: datetime | None
     error_message: str | None
     updated_at: datetime | None
+    # Honest disclosure that equation content may not survive extraction or read
+    # correctly as audio (§12.7). Computed from the text at read time — not a
+    # column — so it stays correct after any pass that rewrites ``extracted_text``.
+    # Null for ordinary prose; presence is the signal, as with ``error_message``.
+    math_notation_warning: str | None
 
     @field_validator(
         "updated_at",
@@ -136,6 +142,9 @@ class FileDetail(FileRead):
             ),
             error_message=pc.error_message if pc is not None else None,
             updated_at=pc.updated_at if pc is not None else None,
+            math_notation_warning=math_notation_warning(
+                pc.extracted_text if pc is not None else None
+            ),
         )
 
 

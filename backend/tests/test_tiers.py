@@ -140,6 +140,49 @@ def test_blank_override_is_ignored():
 
 
 # --------------------------------------------------------------------------- #
+# GPU override (§6.3 modifier) — dev/test escape hatch, never a tier gate
+# --------------------------------------------------------------------------- #
+def test_gpu_override_off_forces_cpu_path_on_a_gpu_machine():
+    # A GPU machine (usable_gpu=True) forced onto the CPU-only path.
+    decision = map_to_tier(_signals(ram_gb=16, usable_gpu=True), gpu_override="off")
+    assert decision.usable_gpu is False
+    # Tier is unchanged — RAM alone decides it (the modifier is not a gate).
+    assert decision.tier is Tier.A
+
+
+def test_gpu_override_on_forces_gpu_flag():
+    assert (
+        map_to_tier(_signals(ram_gb=16, usable_gpu=False), gpu_override="on").usable_gpu
+        is True
+    )
+
+
+def test_gpu_override_off_flips_cpu_limited_flag():
+    # 4-core GPU machine: not cpu_limited normally, but forced CPU-only it becomes so.
+    forced = map_to_tier(
+        _signals(ram_gb=16, cores=4, usable_gpu=True), gpu_override="off"
+    )
+    assert forced.cpu_limited is True
+
+
+def test_invalid_gpu_override_is_ignored():
+    # Unrecognized value falls back to the probed signal, never raises.
+    assert (
+        map_to_tier(_signals(ram_gb=16, usable_gpu=True), gpu_override="maybe").usable_gpu
+        is True
+    )
+
+
+def test_get_active_tier_respects_gpu_override(monkeypatch):
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    monkeypatch.setattr(settings, "GPU_OVERRIDE", "off")
+    reset_tier_cache()
+    decision = get_active_tier()
+    assert decision.tier is Tier.A
+    assert decision.usable_gpu is False
+
+
+# --------------------------------------------------------------------------- #
 # get_active_tier(): override precedence + caching (§7.4)
 # --------------------------------------------------------------------------- #
 def test_get_active_tier_respects_override(monkeypatch):

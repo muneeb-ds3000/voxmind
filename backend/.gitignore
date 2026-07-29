@@ -17,6 +17,11 @@ storage/
 __pycache__/
 *.py[cod]
 .venv/
+# Tier A/B OCR test environment: paddlepaddle pins protobuf 3.20.2, which
+# conflicts with onnxruntime's protobuf>=4.25.8 (Piper, Tier C). Production
+# never hits this — a machine installs only its own tier's stack (§7) — so the
+# two stacks live in separate venvs here purely to test all tiers on one box.
+.venv-*/
 venv/
 .pytest_cache/
 .mypy_cache/

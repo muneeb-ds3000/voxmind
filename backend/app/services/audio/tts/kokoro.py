@@ -42,10 +42,13 @@ class KokoroEngine:
 
     def synthesize(self, text: str) -> AudioData:
         pipeline = self._load()
-        # Kokoro yields (graphemes, phonemes, audio) tuples; we keep the float
-        # audio of each and concatenate. Exact tuple shape is the build-time
-        # confirm point for the installed kokoro version.
-        chunks = [audio for _, _, audio in pipeline(text, voice=self._voice)]
+        # Kokoro yields Result objects whose __iter__ deliberately unpacks as
+        # (graphemes, phonemes, audio) — confirmed against kokoro 0.9.4. A chunk's
+        # audio is None when a segment produced no speech, so those are dropped.
+        chunks = [
+            audio for _, _, audio in pipeline(text, voice=self._voice)
+            if audio is not None
+        ]
         pcm = _concat_float_to_pcm(chunks)
         return AudioData(pcm=pcm, sample_rate=self.sample_rate)
 
@@ -73,9 +76,27 @@ class KokoroEngine:
 
 
 def _concat_float_to_pcm(chunks: list[Any]) -> bytes:
-    """Concatenate float audio chunks and convert to int16 PCM bytes."""
+    """Concatenate float audio chunks and convert to int16 PCM bytes.
+
+    Kokoro emits ``torch.FloatTensor``s on whatever device the pipeline chose,
+    and ``KPipeline`` auto-selects **cuda when it is available**. ``np.asarray``
+    cannot read a CUDA tensor ("can't convert cuda:0 device type tensor"), so
+    each chunk is pulled back to host memory first — the same coercion the
+    Chatterbox wrapper does. Plain arrays pass through untouched.
+    """
     if not chunks:
         return b""
     import numpy as np
 
-    return pcm16_from_float(np.concatenate([np.asarray(c).reshape(-1) for c in chunks]))
+    return pcm16_from_float(
+        np.concatenate([np.asarray(_to_host(c)).reshape(-1) for c in chunks])
+    )
+
+
+def _to_host(chunk: Any) -> Any:
+    """Detach a torch tensor and move it to CPU so numpy can read it."""
+    for attr in ("detach", "cpu"):
+        method = getattr(chunk, attr, None)
+        if callable(method):
+            chunk = method()
+    return chunk

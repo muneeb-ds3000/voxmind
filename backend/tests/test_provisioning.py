@@ -48,10 +48,31 @@ def _register(client: TestClient, email: str) -> dict[str, str]:
 # Manifest
 # --------------------------------------------------------------------------- #
 def test_weights_are_downloadable_kinds():
+    # PADDLE joins the three original kinds: PaddleOCR fetches its own det/rec/cls
+    # models, so they are weights the setup flow must pre-fetch (§12.7) rather
+    # than a prerequisite it merely reports.
     for tier in (Tier.A, Tier.B, Tier.C):
         for art in manifest.weights_for(tier):
-            assert art.kind in (ArtifactKind.OLLAMA, ArtifactKind.HF, ArtifactKind.URL)
+            assert art.kind in (
+                ArtifactKind.OLLAMA,
+                ArtifactKind.HF,
+                ArtifactKind.URL,
+                ArtifactKind.PADDLE,
+            )
             assert art.downloadable
+
+
+def test_paddle_models_are_weights_on_tiers_a_and_b_only():
+    """The OCR models ship with the tiers that use PaddleOCR — not Tier C."""
+    for tier in (Tier.A, Tier.B):
+        names = {a.name for a in manifest.weights_for(tier)}
+        assert "paddleocr-models" in names, f"Tier {tier.value} must pre-fetch them"
+    assert "paddleocr-models" not in {a.name for a in manifest.artifacts_for(Tier.C)}
+
+
+def test_paddle_models_counted_in_download_total():
+    """They must appear in the up-front size total, or setup under-reports (§7.3)."""
+    assert manifest.total_download_mb(Tier.B) >= 3300 + 350 + 16
 
 
 def test_prerequisites_carry_install_hints():
@@ -173,12 +194,102 @@ def test_tier_readiness_all_missing_reports_actions_and_sizes(monkeypatch):
 
 
 def test_weights_present_detects_files():
-    art = next(a for a in manifest.weights_for(Tier.B) if a.kind is ArtifactKind.HF)
+    """Path-materialized artifacts (local_files=True) are checked as a directory."""
+    art = next(
+        a for a in manifest.weights_for(Tier.C)
+        if a.kind is ArtifactKind.HF and a.local_files
+    )
     assert provisioner._weights_present(art) is False
     d = provisioner._weights_dir(art)
     d.mkdir(parents=True)
     (d / "model.bin").write_bytes(b"x")
     assert provisioner._weights_present(art) is True
+
+
+def test_cache_resident_weights_ignore_the_weights_dir(monkeypatch):
+    """Cache-resident artifacts (local_files=False) ask the HF cache, not the dir.
+
+    Kokoro/Chatterbox load by repo id and expose no cache argument, so a stray
+    directory must NOT be mistaken for a completed download — otherwise setup
+    would report ready and the engine would still fetch from the network.
+    """
+    art = next(
+        a for a in manifest.weights_for(Tier.B)
+        if a.kind is ArtifactKind.HF and not a.local_files
+    )
+    d = provisioner._weights_dir(art)
+    d.mkdir(parents=True)
+    (d / "model.bin").write_bytes(b"x")
+
+    monkeypatch.setattr(provisioner, "_hf_cached", lambda a: False)
+    assert provisioner._weights_present(art) is False   # dir is irrelevant
+    monkeypatch.setattr(provisioner, "_hf_cached", lambda a: True)
+    assert provisioner._weights_present(art) is True
+
+
+def test_every_tier_ships_every_voice_it_can_resolve_to():
+    """The manifest must cover BOTH branches of the GPU-gated TTS fallback (§8.6).
+
+    Regression guard: Tier A resolves to Chatterbox with a usable GPU and to
+    Kokoro without one, but the manifest originally shipped only Chatterbox — so
+    a 16 GB machine with integrated graphics downloaded a 2.1 GB voice it could
+    not run and had no working voice at all.
+    """
+    from app.services.models.registry import Engine, resolve_tts
+
+    # The manifest artifact that provides each engine's weights.
+    provider = {
+        Engine.CHATTERBOX: "chatterbox",
+        Engine.KOKORO: "kokoro",
+        Engine.PIPER: "piper-voice",
+    }
+    for tier in (Tier.A, Tier.B, Tier.C):
+        names = {a.name for a in manifest.artifacts_for(tier)}
+        for gpu_usable in (True, False):
+            engine = resolve_tts(tier, gpu_usable).engine
+            needed = provider[engine]
+            assert needed in names, (
+                f"Tier {tier.value} with gpu_usable={gpu_usable} resolves to "
+                f"{engine.value}, but '{needed}' is not in its manifest"
+            )
+
+
+def test_oversized_hf_repos_are_pattern_restricted():
+    """Repos far larger than their manifest size MUST carry allow-patterns.
+
+    Regression guard: `ResembleAI/chatterbox` is a 12.9 GB repo (three
+    multilingual variants plus duplicate .pt/.safetensors copies) but the engine
+    loads ~3 GB of it. Without patterns, `snapshot_download` pulled the lot —
+    ~10 GB fetched and never opened. Same story for the piper-voices repo, which
+    holds every voice in every language.
+    """
+    for name in ("chatterbox", "piper-voice"):
+        patterns = provisioner._HF_ALLOW_PATTERNS.get(name)
+        assert patterns, f"{name} must restrict its snapshot"
+
+
+def test_chatterbox_patterns_match_what_the_engine_loads():
+    """The allow-patterns must list exactly the files from_pretrained downloads.
+
+    If the engine's file list ever changes, this catches the drift before a user
+    hits a missing-weight error at synthesis time.
+    """
+    required = {
+        "ve.safetensors",
+        "t3_cfg.safetensors",
+        "s3gen.safetensors",
+        "tokenizer.json",
+        "conds.pt",
+    }
+    assert set(provisioner._HF_ALLOW_PATTERNS["chatterbox"]) == required
+
+
+def test_piper_is_the_only_path_materialized_artifact():
+    """Piper loads from a FILE PATH; every other HF artifact loads by repo id."""
+    for tier in (Tier.A, Tier.B, Tier.C):
+        for a in manifest.weights_for(tier):
+            if a.kind is ArtifactKind.HF:
+                assert a.local_files is (a.name == "piper-voice"), a.name
 
 
 def test_pip_present_for_stdlib_and_missing():

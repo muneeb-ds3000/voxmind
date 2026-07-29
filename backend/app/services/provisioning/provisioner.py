@@ -102,6 +102,10 @@ def _artifact_present(art: Artifact) -> bool:
             return art.identifier in ollama_client.list_models()
         if art.kind in (ArtifactKind.HF, ArtifactKind.URL):
             return _weights_present(art)
+        if art.kind is ArtifactKind.PADDLE:
+            from app.services.ocr.engines.paddle import models_present
+
+            return models_present()
         if art.kind is ArtifactKind.PIP:
             return _pip_present(art.identifier)
         if art.kind is ArtifactKind.SYSTEM:
@@ -126,8 +130,32 @@ def _weights_dir(art: Artifact) -> Path:
 
 
 def _weights_present(art: Artifact) -> bool:
+    """Whether this artifact's weights are already on disk.
+
+    Mirrors ``_download_hf``: path-materialized artifacts are checked as a
+    directory, cache-resident ones by asking the hub whether the snapshot can be
+    resolved **offline** (``local_files_only``), which is exactly the question
+    the engine will ask when it loads.
+    """
+    if art.kind is ArtifactKind.HF and not art.local_files:
+        return _hf_cached(art)
     d = _weights_dir(art)
     return d.is_dir() and any(d.iterdir())
+
+
+def _hf_cached(art: Artifact) -> bool:
+    """True when the repo already resolves from the local HF cache."""
+    try:
+        from huggingface_hub import snapshot_download
+
+        kwargs: dict = {"repo_id": art.identifier, "local_files_only": True}
+        patterns = _HF_ALLOW_PATTERNS.get(art.name)
+        if patterns:
+            kwargs["allow_patterns"] = patterns
+        snapshot_download(**kwargs)
+        return True
+    except Exception:  # noqa: BLE001 - not cached / hub unavailable
+        return False
 
 
 # --------------------------------------------------------------------------- #
@@ -261,28 +289,71 @@ def _fetch(art: Artifact) -> None:
         _download_hf(art)
     elif art.kind is ArtifactKind.URL:
         _download_url(art)
+    elif art.kind is ArtifactKind.PADDLE:
+        _download_paddle_models()
     else:  # pragma: no cover - only weights are queued for download
         raise ValueError(f"{art.kind} artifacts are not downloadable: {art.name}")
 
 
 # Restrict huge multi-voice/model repos to just what a tier needs (confirmed at
 # build time, like the model tags). Empty ⇒ full snapshot.
+#
+# These are not an optimization — without them the snapshots are enormous:
+# `rhasspy/piper-voices` carries every voice in every language, and
+# `ResembleAI/chatterbox` is 12.9 GB because it ships three multilingual variants
+# plus duplicate .pt/.safetensors copies of each model. The English engine loads
+# exactly the five files listed in `ChatterboxTTS.from_pretrained` (~3 GB), so
+# the rest would be downloaded and never opened.
 _HF_ALLOW_PATTERNS: dict[str, list[str]] = {
     "piper-voice": ["en/en_US/lessac/medium/*"],
+    "chatterbox": [
+        "ve.safetensors",
+        "t3_cfg.safetensors",
+        "s3gen.safetensors",
+        "tokenizer.json",
+        "conds.pt",
+    ],
 }
 
 
 def _download_hf(art: Artifact) -> None:
-    """Snapshot a Hugging Face repo into the artifact's local weights dir."""
+    """Fetch a Hugging Face repo for this artifact.
+
+    Two destinations, chosen by ``art.local_files`` (see the manifest):
+
+    * **True**  — materialize real files under ``MODELS_DIR/weights/<name>``, for
+      engines that load from a file path (Piper).
+    * **False** — leave them in the shared HF cache, which ``config`` already
+      points inside ``MODELS_DIR``. Kokoro and Chatterbox resolve their weights
+      by repo id through ``huggingface_hub`` and accept no cache argument, so
+      downloading here populates exactly the cache they will read from.
+    """
     from huggingface_hub import snapshot_download
 
-    dest = _weights_dir(art)
-    dest.mkdir(parents=True, exist_ok=True)
-    kwargs: dict = {"repo_id": art.identifier, "local_dir": str(dest)}
+    kwargs: dict = {"repo_id": art.identifier}
     patterns = _HF_ALLOW_PATTERNS.get(art.name)
     if patterns:
         kwargs["allow_patterns"] = patterns
+    if art.local_files:
+        dest = _weights_dir(art)
+        dest.mkdir(parents=True, exist_ok=True)
+        kwargs["local_dir"] = str(dest)
     snapshot_download(**kwargs)
+
+
+def _download_paddle_models() -> None:
+    """Pre-fetch PaddleOCR's det/rec/cls models into ``MODELS_DIR`` (§7.3).
+
+    PaddleOCR has no public download API — it fetches its models as a side effect
+    of constructing the engine. So the "download" here is simply building the
+    engine once with the local model dirs configured; PaddleOCR then populates
+    them. Doing it at setup is what keeps first OCR offline (§2.2) instead of
+    silently reaching for the network on the user's first document.
+    """
+    from app.services.ocr.engines.paddle import PaddleEngine
+
+    engine = PaddleEngine()
+    engine.close()
 
 
 def _download_url(art: Artifact, chunk_size: int = 1 << 20) -> None:

@@ -32,6 +32,7 @@ from app.models.enums import (
     OutputMode,
     ProcessingStatus,
 )
+from app.services.math_notation import math_notation_warning
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.crud.history import HistoryAggregate
@@ -144,6 +145,9 @@ class HistoryDetail(BaseModel):
     summary: str | None
     explanation: str | None
     extraction_method: ExtractionMethod | None
+    # Mirrors ``FileDetail`` (§12.7) so a history entry discloses the same
+    # equation caveat the result page showed — computed, not stored.
+    math_notation_warning: str | None
     audio: HistoryDetailAudio | None
 
     @field_validator("created_at")
@@ -171,6 +175,9 @@ class HistoryDetail(BaseModel):
             summary=pc.summary if pc is not None else None,
             explanation=pc.explanation if pc is not None else None,
             extraction_method=pc.extraction_method if pc is not None else None,
+            math_notation_warning=math_notation_warning(
+                pc.extracted_text if pc is not None else None
+            ),
             audio=(
                 None
                 if audio is None
