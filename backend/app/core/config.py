@@ -67,6 +67,14 @@ class Settings(BaseSettings):
     # (or "BELOW_MIN"); leave unset for auto-detection (§7.2 manual override).
     TIER_OVERRIDE: str | None = None
 
+    # Dev/test escape hatch to force the "usable GPU" modifier (§6.3) instead of
+    # probing it — the counterpart to TIER_OVERRIDE for the one signal that is a
+    # hardware modifier, not a tier gate. Accepts "on"/"off" (also true/false,
+    # 1/0, yes/no); leave unset for auto-detection. Its only effect is on the
+    # GPU-gated fallback choices (e.g. Tier A TTS: Chatterbox on GPU vs Kokoro on
+    # the CPU-only path), so a GPU machine can exercise the CPU fallback path.
+    GPU_OVERRIDE: str | None = None
+
     # --- Model provisioning / first-run setup (Impl. Ref. §7.1–7.4) ---------
     # Root for locally-downloaded model WEIGHTS (Hugging Face snapshots, Piper
     # voices) and the small provisioning state file that records the selected
@@ -85,6 +93,20 @@ class Settings(BaseSettings):
     OLLAMA_MODEL_TIER_A: str = "gemma3:12b"
     OLLAMA_MODEL_TIER_B: str = "gemma3:4b"
 
+    # --- OCR language scope (§12.7 — v1 is English-only, by design) ---------
+    # VoxMind v1 is English end-to-end: OCR reads English, the Summarize/Explain
+    # prompts are English, and every tier's TTS voice is an English voice. This
+    # setting exists so the OCR stage is not *hardcoded* to English — pointing it
+    # at another language is a config change, not a code change — but shipping a
+    # non-English value alone does NOT make the pipeline multilingual: the audio
+    # would still be read by an English voice. Extra Tesseract language packs are
+    # deliberately not installed (see §12.7).
+    #
+    # Value is engine-specific: Tesseract uses ISO 639-2 codes ("eng", "fra", and
+    # "eng+fra" for multiple), PaddleOCR uses its own short codes ("en", "fr").
+    # The Paddle equivalent is derived from this where a mapping is known.
+    OCR_LANG: str = "eng"
+
     # --- OCR quality check (FR-08, §2.3.8/§3.2) -----------------------------
     # "Meaningful text" heuristic (the docs require it but give no metric — this
     # concrete, configurable heuristic is an implementation decision). OCR text
@@ -93,6 +115,22 @@ class Settings(BaseSettings):
     OCR_MIN_WORDS: int = 3                    # minimum whitespace-separated tokens
     OCR_MIN_ALNUM_RATIO: float = 0.5         # alphanumeric / non-whitespace chars
     OCR_MIN_CONFIDENCE: float = 60.0         # only when the engine reports it (0–100)
+
+    # --- Mathematical notation detect-and-warn (§12.7) ----------------------
+    # Equation OCR is OUT OF SCOPE (§12.7): neither Tesseract nor PaddleOCR nor
+    # the Gemma VLM reliably transcribes 2-D math, and even perfect LaTeX would
+    # still be read aloud symbol-by-symbol without a math-to-speech layer. Rather
+    # than fail silently, content that looks equation-dense is FLAGGED so the UI
+    # can warn — the same "declare what we can't do" posture as the Tier C image
+    # sentinel and the Explain-unavailable rejection.
+    #
+    # A "strong" symbol (∫ ∑ √ ≤ ± ², a LaTeX command, …) is rare in prose, so a
+    # small count is enough on its own; the density gate catches equation-heavy
+    # text built only from ASCII operators. The docs give no metric — these are
+    # the chosen, configurable defaults.
+    MATH_MIN_STRONG_SYMBOLS: int = 2      # strong indicators before flagging
+    MATH_MIN_DENSITY: float = 0.06        # math chars / non-whitespace chars
+    MATH_MIN_CHARS: int = 30              # ignore very short text (noise)
 
     # --- Scanned PDF -------------------------------------------------------
     # DPI to rasterize scanned/image-PDF pages before OCR (PyMuPDF). Higher =
@@ -214,3 +252,28 @@ def get_settings() -> Settings:
 # Module-level singleton. Importing this module fails fast if SECRET_KEY is
 # missing — which is exactly what we want on startup.
 settings = get_settings()
+
+
+def _point_hf_cache_at_models_dir() -> None:
+    """Keep Hugging Face downloads inside ``MODELS_DIR`` (Impl. Ref. §7.3/§7.4).
+
+    The Kokoro and Chatterbox loaders fetch their own weights through
+    ``huggingface_hub`` and expose **no** ``cache_dir`` argument, so the only way
+    to control where those land is the ``HF_HOME`` environment variable. Without
+    this the setup flow would download to ``MODELS_DIR`` while the engines read
+    from ``~/.cache/huggingface`` — two copies, and "download once at setup"
+    silently wouldn't hold.
+
+    ``huggingface_hub`` reads this at import time, so it is set here: ``config``
+    is the earliest module every other one depends on. ``setdefault`` means an
+    explicitly-exported ``HF_HOME`` still wins (developer override).
+    """
+    import os
+    from pathlib import Path
+
+    os.environ.setdefault(
+        "HF_HOME", str((Path(settings.MODELS_DIR) / "hf").resolve())
+    )
+
+
+_point_hf_cache_at_models_dir()

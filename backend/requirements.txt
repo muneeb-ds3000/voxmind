@@ -68,7 +68,10 @@ huggingface-hub>=0.23        # snapshot_download for tier model weights
 # `sumy` is pure-Python sentence ranking; it uses NLTK's `punkt` tokenizer, which
 # is downloaded ONCE at setup into NLTK_DATA_DIR (runtime stays fully offline):
 #   pip install sumy nltk
-#   python -c "import nltk; nltk.download('punkt', download_dir='./models/nltk')"
+# The download dir must be ABSOLUTE and registered in nltk.data.path, or recent
+# NLTK refuses with "Security Violation: Unauthorized path"; `punkt_tab` is also
+# required from NLTK 3.9 on. (Single source of truth: registry.PUNKT_DOWNLOAD_COMMAND.)
+#   python -c "import nltk,pathlib;d=str(pathlib.Path('./models/nltk').resolve());nltk.data.path.insert(0,d);nltk.download('punkt',download_dir=d);nltk.download('punkt_tab',download_dir=d)"
 sumy>=0.11                   # extractive (LexRank/TextRank) Tier C summarizer
 nltk>=3.8                    # `punkt` sentence tokenizer backing sumy (offline after setup)
 numpy>=1.24                  # REQUIRED by sumy's LexRank/TextRank (both raise without

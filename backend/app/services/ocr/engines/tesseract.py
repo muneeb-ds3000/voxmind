@@ -5,6 +5,10 @@ The lightest real OCR: tens of MB, pure CPU, fast on clean printed text. Uses
 confidences (already on a 0–100 scale). Requires the system Tesseract binary
 plus the ``pytesseract`` wrapper — both imported lazily so this module loads even
 when they are absent (the registry's presence check reports the actionable error).
+
+The recognition language comes from ``OCR_LANG`` (ISO 639-2, e.g. ``eng``; ``+``
+joins several). v1 ships English-only (§12.7) — only the ``eng`` pack is
+installed — but the language is configuration, not a hardcoded literal.
 """
 
 from __future__ import annotations
@@ -12,11 +16,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from app.core.config import settings
 from app.services.ocr.engines import OCREngine, OCRResult
 
 
 class TesseractEngine(OCREngine):
     name = "tesseract"
+
+    def __init__(self, lang: str | None = None) -> None:
+        self._lang = lang or settings.OCR_LANG
 
     def recognize(self, image_paths: Sequence[Path]) -> OCRResult:
         import pytesseract
@@ -26,9 +34,9 @@ class TesseractEngine(OCREngine):
         confidences: list[float] = []
         for path in image_paths:
             with Image.open(path) as img:
-                page_text = pytesseract.image_to_string(img).strip()
+                page_text = pytesseract.image_to_string(img, lang=self._lang).strip()
                 data = pytesseract.image_to_data(
-                    img, output_type=pytesseract.Output.DICT
+                    img, lang=self._lang, output_type=pytesseract.Output.DICT
                 )
             if page_text:
                 texts.append(page_text)

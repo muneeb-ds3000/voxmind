@@ -246,6 +246,23 @@ def _require_ollama(model: str) -> None:
         )
 
 
+# The one-liner that actually works, kept in ONE place so the runtime error, the
+# manifest hint and requirements.txt cannot drift apart.
+#
+# Two non-obvious requirements, both confirmed against the installed NLTK:
+#  * the target directory must be ABSOLUTE **and** already present in
+#    ``nltk.data.path`` — otherwise the downloader refuses with "Security
+#    Violation: Unauthorized path" and silently returns False;
+#  * ``punkt_tab`` is needed alongside ``punkt`` from NLTK 3.9 onward.
+PUNKT_DOWNLOAD_COMMAND = (
+    'python -c "import nltk,pathlib;'
+    "d=str(pathlib.Path('{dir}').resolve());"
+    "nltk.data.path.insert(0,d);"
+    "nltk.download('punkt',download_dir=d);"
+    "nltk.download('punkt_tab',download_dir=d)\""
+).format(dir=settings.NLTK_DATA_DIR)
+
+
 def _require_sumy() -> None:
     """Tier C Summarize needs `sumy` importable and its `punkt` data present."""
     if not _sumy_present():
@@ -255,8 +272,7 @@ def _require_sumy() -> None:
     if not _punkt_present():
         raise ModelUnavailableError(
             "The NLTK `punkt` tokenizer for `sumy` is missing. Download it once "
-            'with: python -c "import nltk; '
-            "nltk.download('punkt', download_dir='./models/nltk')\""
+            f"with: {PUNKT_DOWNLOAD_COMMAND}"
         )
 
 

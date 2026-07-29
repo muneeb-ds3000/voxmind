@@ -50,3 +50,8 @@ yarn-error.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Per-developer tool settings (machine-specific paths and permissions). Ignored
+# here rather than relying on a global gitignore, so a fresh clone by any
+# teammate excludes it too.
+.claude/settings.local.json
