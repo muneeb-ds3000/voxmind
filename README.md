@@ -108,6 +108,17 @@ npm run dev
 Open **http://localhost:3000**. Keep the frontend on port 3000 — the backend's CORS
 allowlist expects that origin.
 
+**Dev launcher (Windows).** `run.ps1` wraps both services and makes the tier easy
+to switch while testing:
+
+```powershell
+.\run.ps1            # auto-detect (what a real user gets)
+.\run.ps1 A          # force Tier A
+.\run.ps1 C          # force Tier C — see the honest degradation
+.\run.ps1 A -Cpu     # Tier A on the CPU-only path (Kokoro instead of Chatterbox)
+.\run.ps1 -Frontend  # the Next.js dev server
+```
+
 **Models.** Install your tier's engines and pull its models — the app reports exactly
 what's missing and the command to fix it at `/app/system`. See
 [`backend/README.md`](backend/README.md) for the per-tier install matrix.
