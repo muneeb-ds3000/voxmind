@@ -28,6 +28,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import app.models  # noqa: E402,F401  (registers tables on Base.metadata)
+from app.services.provisioning import provisioner  # noqa: E402
 from app.api.otp_http import otp_limiter  # noqa: E402
 from app.api.routes.contact import contact_limiter  # noqa: E402
 from app.db.base import Base  # noqa: E402
@@ -75,3 +76,26 @@ def client() -> TestClient:
     app.dependency_overrides.clear()
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _never_mutate_the_real_ollama_store(monkeypatch):
+    """Stop the suite from deleting the developer's actual Ollama models.
+
+    ``cleanup_other_tiers`` legitimately removes other tiers' models when the
+    user switches tier (Impl. Ref. §7.4), and it reaches the **real** local
+    Ollama server. A test exercising it therefore deleted `gemma3:12b` and
+    `gemma3:4b` — about 11 GB — from the machine running pytest.
+
+    The bug hid for as long as the ``ollama`` package was absent: the removal
+    helper caught the ImportError and returned False, so the destructive path
+    silently did nothing. Installing the package for real-model work turned the
+    same test into a data-loss bug, with no test failure to signal it.
+
+    This blocks the mutation for every test by default. A test that wants to
+    verify the removal logic monkeypatches ``_remove_ollama`` itself with a
+    recording fake, which is what the assertion should be about anyway.
+    """
+    monkeypatch.setattr(
+        provisioner, "_remove_ollama", lambda tag: False, raising=True
+    )
