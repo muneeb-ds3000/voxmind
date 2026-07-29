@@ -377,6 +377,45 @@ def test_cleanup_removes_other_tier_weights(monkeypatch):
     assert not d.exists()
 
 
+def test_cleanup_removes_other_tiers_ollama_models(monkeypatch):
+    """The Ollama half of cleanup, against a FAKE client.
+
+    `cleanup_other_tiers` talks to the real local Ollama server, so this asserts
+    on a recording fake rather than actually deleting models — an earlier version
+    of this test wiped ~11 GB of Gemma weights from the developer's machine. The
+    autouse guard in conftest neutralises the real call; this overrides it with a
+    recorder so the behaviour is still verified.
+    """
+    deleted: list[str] = []
+
+    def fake_remove(tag: str) -> bool:
+        deleted.append(tag)
+        return True
+
+    monkeypatch.setattr(provisioner, "_remove_ollama", fake_remove)
+
+    provisioner.cleanup_other_tiers(Tier.C)
+
+    # Keeping Tier C must drop both Gemma tags, and only those.
+    assert set(deleted) == {
+        settings.OLLAMA_MODEL_TIER_A,
+        settings.OLLAMA_MODEL_TIER_B,
+    }
+
+
+def test_cleanup_keeps_the_selected_tiers_own_models(monkeypatch):
+    """Keeping Tier A must never delete Tier A's own Gemma model."""
+    deleted: list[str] = []
+    monkeypatch.setattr(
+        provisioner, "_remove_ollama", lambda tag: deleted.append(tag) or True
+    )
+
+    provisioner.cleanup_other_tiers(Tier.A)
+
+    assert settings.OLLAMA_MODEL_TIER_A not in deleted
+    assert settings.OLLAMA_MODEL_TIER_B in deleted
+
+
 # --------------------------------------------------------------------------- #
 # Endpoints
 # --------------------------------------------------------------------------- #
