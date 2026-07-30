@@ -128,7 +128,11 @@ def verify_email(data: VerifyEmailRequest, db: DbSession) -> Token:
     raise_for_verify_failure(result)
 
     user_crud.mark_verified(db, user)
-    return Token(access_token=create_access_token(subject=user.id))
+    return Token(
+        access_token=create_access_token(
+            subject=user.id, token_version=user.token_version
+        )
+    )
 
 
 @router.post(
@@ -265,7 +269,9 @@ def login(
             },
         )
 
-    token = create_access_token(subject=user.id)
+    # Embeds the user's current token_version so this session can be revoked in
+    # bulk later (§5.11).
+    token = create_access_token(subject=user.id, token_version=user.token_version)
     return Token(access_token=token)
 
 

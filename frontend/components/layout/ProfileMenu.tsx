@@ -16,7 +16,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { Avatar } from '@/components/layout/Avatar';
-import { useTier } from '@/lib/hooks/queries';
+import { useAvatarUrl, useTier } from '@/lib/hooks/queries';
 import { useAuthStore } from '@/lib/stores/auth';
 import { cn } from '@/lib/utils/cn';
 
@@ -32,6 +32,7 @@ export function ProfileMenu() {
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
   const { data: tier } = useTier();
+  const avatarUrl = useAvatarUrl(user?.has_avatar ?? false);
   const reduceMotion = useReducedMotion();
 
   const [open, setOpen] = useState(false);
@@ -111,7 +112,7 @@ export function ProfileMenu() {
             className="absolute right-0 top-[calc(100%+8px)] z-40 w-60 overflow-hidden rounded-lg border-[1.5px] border-line bg-card"
           >
             <div className="flex items-start gap-3 px-4 py-3.5">
-              <Avatar name={user.name} userId={user.id} size="lg" />
+              <Avatar name={user.name} userId={user.id} size="lg" src={avatarUrl} />
               <div className="min-w-0">
                 <p className="truncate font-display text-h3 font-bold text-ink">
                   {user.name}

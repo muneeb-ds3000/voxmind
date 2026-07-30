@@ -1,15 +1,20 @@
 'use client';
 
 /**
- * Initials avatar (brief §4.3, Decision 5).
+ * Avatar — a custom picture when one is set, otherwise generated initials.
  *
- * Generated from the name and user id — zero backend work, zero storage, fully
- * offline. Custom uploads are a stretch item (§12.3) precisely because they
- * would add an authenticated file-serving path for very little gain.
+ * Initials remain the default and the fallback: they need no storage, no
+ * network, and work for every account without the user doing anything. A custom
+ * picture (§5.12) is served from an authenticated endpoint, so callers fetch it
+ * as an object URL and pass it in via `src` — this component never fetches.
  *
- * The background is chosen by hashing the user id across the four accents, so
- * it is stable for a person but varied across a shared machine. Text colour
- * follows §2.2: --ink on sunny, white on the rest.
+ * No remote lookup (Gravatar and the like) is used: hashing a user's email to a
+ * third party on every render would be a second, recurring exception to the
+ * offline principle beyond the documented OTP one.
+ *
+ * The initials background is chosen by hashing the user id across the four
+ * accents, so it is stable for a person but varied across a shared machine. Text
+ * colour follows §2.2: --ink on sunny, white on the rest.
  */
 
 import { cn } from '@/lib/utils/cn';
@@ -32,25 +37,43 @@ export function Avatar({
   name,
   userId,
   size = 'md',
+  src,
   className,
 }: {
   name: string;
   userId: number;
   size?: keyof typeof SIZES;
+  /** Object URL of a custom picture. Omit (or pass null) for initials. */
+  src?: string | null;
   className?: string;
 }) {
   const initial = name.trim().charAt(0).toUpperCase() || '?';
   const tone = PALETTE[Math.abs(userId) % PALETTE.length];
+  const shape = cn('inline-block shrink-0 rounded-full', SIZES[size], className);
+
+  if (src) {
+    // A plain <img>, not next/image: the source is a blob: URL created from an
+    // authenticated fetch, so there is nothing for the optimizer to fetch or
+    // cache, and routing it through the loader would only break it.
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        className={cn(shape, 'object-cover')}
+      />
+    );
+  }
 
   return (
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full font-display font-bold',
+        shape,
+        'inline-flex items-center justify-center font-display font-bold',
         tone.bg,
         tone.text,
-        SIZES[size],
-        className,
       )}
     >
       {initial}

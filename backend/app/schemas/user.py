@@ -41,6 +41,10 @@ class UserRead(UserBase):
     # Email verification state (Impl. Ref. §5.9). The frontend gates the whole
     # /app area on this, so it must be on the canonical user shape.
     is_verified: bool
+    # Whether a custom picture exists (§5.12). A boolean rather than the path: the
+    # path is private and the client cannot fetch it directly anyway — it asks the
+    # authenticated avatar endpoint. This just tells the UI whether to try.
+    has_avatar: bool = False
     created_at: datetime
 
     @field_validator("created_at")

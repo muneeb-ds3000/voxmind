@@ -15,7 +15,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, String, false, func, true
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Integer,
+    String,
+    false,
+    func,
+    text,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -63,6 +72,27 @@ class User(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Optional profile picture, stored as a path RELATIVE to STORAGE_DIR — never
+    # an absolute path and never a public URL, so avatars follow the same rule as
+    # every other user file (SRS 2.4.6/2.4.7) and are served only through an
+    # authenticated endpoint. NULL means "use the generated initials", which stays
+    # the default and the offline-safe fallback (§5.12).
+    avatar_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    # Makes stateless JWTs revocable in bulk (§5.11).
+    #
+    # §5.2 chose stateless tokens deliberately, and the price is that a token
+    # stays valid until it expires — so changing your password signed you out of
+    # the current device only, while a token on another machine kept working.
+    # Every token embeds the version it was minted under; bumping this column
+    # invalidates all of them at once, which is what a password change should do.
+    #
+    # A counter rather than a timestamp: it cannot collide with tokens issued in
+    # the same second, and it needs no clock-skew tolerance.
+    token_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+
     # Timezone-aware. Python-side default guarantees an aware value on every
     # backend; server_default also records a DB-level default for portability.
     created_at: Mapped[datetime] = mapped_column(
@@ -71,6 +101,15 @@ class User(Base):
         default=_utcnow,
         server_default=func.now(),
     )
+
+    @property
+    def has_avatar(self) -> bool:
+        """Whether a custom picture is set (§5.12).
+
+        Read by ``UserRead`` via ``from_attributes``, so the API exposes the fact
+        that one exists without ever exposing its on-disk path.
+        """
+        return bool(self.avatar_path)
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<User id={self.id} email={self.email!r} role={self.role!r}>"

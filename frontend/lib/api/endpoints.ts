@@ -245,3 +245,26 @@ export const refinementApi = {
   clear: (id: number, mode: RefinableMode) =>
     api.delete<void>(`/api/files/${id}/refine/${mode}`),
 };
+
+/* ==========================================================================
+   Profile picture (backend §5.12)
+   ========================================================================== */
+export const avatarApi = {
+  /**
+   * The caller's picture as an object URL.
+   *
+   * Fetched as a blob for the same reason as audio: the endpoint is
+   * authenticated and a bearer token cannot ride on an `<img src>`. Callers must
+   * revoke the URL when done.
+   */
+  url: () => api.blobUrl('/api/users/me/avatar'),
+
+  upload: (file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return api.put<UserRead>('/api/users/me/avatar', body);
+  },
+
+  /** Back to the generated initials. */
+  remove: () => api.delete<UserRead>('/api/users/me/avatar'),
+};

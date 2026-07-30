@@ -16,7 +16,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import decode_access_token
+from app.core.security import TOKEN_VERSION_CLAIM, decode_access_token
 from app.crud import user as user_crud
 from app.db.session import get_db
 from app.models.user import User
@@ -56,6 +56,17 @@ def get_current_user(
 
     user = user_crud.get_by_id(db, user_id)
     if user is None or not user.is_active:
+        raise credentials_exception
+
+    # Bulk revocation (§5.11): a token minted before the user's version was
+    # bumped is dead, even though its signature and expiry are still valid. This
+    # is what makes a password change sign out OTHER devices too, which stateless
+    # JWTs cannot otherwise do.
+    #
+    # Tokens issued before this claim existed carry no `tv`. Treating a missing
+    # claim as stale is the safe reading: it costs those sessions one re-login,
+    # and accepting it instead would leave a permanent bypass of revocation.
+    if payload.get(TOKEN_VERSION_CLAIM) != user.token_version:
         raise credentials_exception
 
     return user

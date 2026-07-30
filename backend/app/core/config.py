@@ -62,6 +62,17 @@ class Settings(BaseSettings):
     # gives no cutoff; 10 is the chosen default, configurable.
     SCANNED_PDF_MIN_CHARS_PER_PAGE: int = 10
 
+    # --- Profile pictures (§5.12) -------------------------------------------
+    # Uploads are re-encoded to a square PNG under STORAGE_DIR/avatars/{user_id}/
+    # and served only through an authenticated endpoint. Small by design: an
+    # avatar is fetched on nearly every render, and the initials fallback means a
+    # picture is never required. No remote lookup (e.g. Gravatar) is performed —
+    # hashing a user's email to a third party on every page load would be a second
+    # network exception beyond the documented OTP one (§5.9), and a recurring one.
+    AVATAR_MAX_UPLOAD_KB: int = 5120          # reject the raw upload above this
+    AVATAR_MAX_PX: int = 256                  # stored square edge length
+    AVATAR_MAX_DECODED_PIXELS: int = 40_000_000   # decompression-bomb ceiling
+
     # --- Tier system (Image Understanding module — Impl. Ref. §6/§7) --------
     # Force a hardware tier instead of auto-detecting. Accepts "A" / "B" / "C"
     # (or "BELOW_MIN"); leave unset for auto-detection (§7.2 manual override).
