@@ -82,3 +82,45 @@ EXPLAIN_PROMPT = (
     f"- {_NO_PREAMBLE}\n\n"
     "Text:\n{text}"
 )
+
+# Refinement (§12.9): the user asks for a change to an existing Summarize/Explain
+# output — "make this shorter", "add more detail on tides", "use bullet points".
+#
+# The load-bearing part is the ORIGINAL SOURCE section. Without it the model edits
+# its own previous output in a closed loop, and each round drifts a little further
+# from the document until it is confidently describing things the source never
+# said. Re-anchoring on the source every turn is what keeps refinement honest.
+#
+# Earlier instructions are included, but earlier *results* are not: each result was
+# replaced by the next one, so only the current version matters. That keeps the
+# prompt roughly flat as the conversation grows instead of accumulating whole
+# documents.
+REFINE_PROMPT = (
+    "You are revising a piece of text for a user, one instruction at a time.\n\n"
+    "=== ORIGINAL SOURCE (the ground truth — every fact must come from here) ===\n"
+    "{source}\n\n"
+    "=== CURRENT VERSION (what you are revising) ===\n"
+    "{current}\n"
+    "{history}"
+    "=== THE USER'S NEW INSTRUCTION ===\n"
+    "{instruction}\n\n"
+    "Requirements:\n"
+    "- Apply the instruction to the current version and return the COMPLETE "
+    "revised text — not a diff, not a description of what you changed.\n"
+    "- Keep everything the instruction did not ask you to change.\n"
+    "- Stay strictly within the original source. If the instruction asks for "
+    "detail the source does not contain, expand on what the source does say and "
+    "do not invent facts, figures, names, or conclusions.\n"
+    "- If the instruction cannot be followed from the source alone, return the "
+    "text with whatever part of the instruction you can honour, and say nothing "
+    "about the rest.\n"
+    "- Keep the Markdown structure (`##` headings, `-` bullets) unless the "
+    "instruction asks for a different shape.\n"
+    f"- {_NO_PREAMBLE}"
+)
+
+# Rendered into REFINE_PROMPT's {history} slot when the thread has earlier turns.
+REFINE_HISTORY_HEADER = (
+    "\n=== EARLIER INSTRUCTIONS IN THIS CONVERSATION (oldest first; their "
+    "outputs have already been superseded by the current version) ===\n"
+)

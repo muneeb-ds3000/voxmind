@@ -1,0 +1,144 @@
+"""Database access for the refinement conversation (``crud/refinement.py``).
+
+One thread per (``ProcessedContent``, ``OutputMode``). ``turn_index`` 0 is the
+baseline — the output as first generated — and is seeded lazily the first time a
+document is refined, so the timeline is complete without the generation path
+having to know this feature exists.
+
+Every accepted turn also writes the live ``summary``/``explanation`` column, so
+the display, audio, and export paths keep reading the single place they always
+have while these rows accumulate beside them as history.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.enums import OutputMode
+from app.models.processed_content import ProcessedContent
+from app.models.refinement_turn import RefinementTurn
+
+# Which column each refinable mode keeps its live output in.
+_LIVE_COLUMN = {
+    OutputMode.SUMMARIZE: "summary",
+    OutputMode.EXPLAIN: "explanation",
+}
+_STAMP_COLUMN = {
+    OutputMode.SUMMARIZE: "summary_generated_at",
+    OutputMode.EXPLAIN: "explanation_generated_at",
+}
+
+
+def refinable_modes() -> tuple[OutputMode, ...]:
+    """The modes that can be refined — FULL_TEXT is raw text, so it cannot."""
+    return (OutputMode.SUMMARIZE, OutputMode.EXPLAIN)
+
+
+def live_output(pc: ProcessedContent, mode: OutputMode) -> str | None:
+    """The current text for ``mode`` (the column the rest of the app reads)."""
+    return getattr(pc, _LIVE_COLUMN[mode], None)
+
+
+def list_turns(
+    db: Session, processed_content_id: int, mode: OutputMode
+) -> list[RefinementTurn]:
+    """The whole thread in order (baseline first)."""
+    return list(
+        db.scalars(
+            select(RefinementTurn)
+            .where(
+                RefinementTurn.processed_content_id == processed_content_id,
+                RefinementTurn.output_mode == mode,
+            )
+            .order_by(RefinementTurn.turn_index)
+        )
+    )
+
+
+def next_turn_index(db: Session, processed_content_id: int, mode: OutputMode) -> int:
+    """One past the highest ``turn_index`` in this thread (0 when empty)."""
+    highest = db.scalar(
+        select(RefinementTurn.turn_index)
+        .where(
+            RefinementTurn.processed_content_id == processed_content_id,
+            RefinementTurn.output_mode == mode,
+        )
+        .order_by(RefinementTurn.turn_index.desc())
+        .limit(1)
+    )
+    return 0 if highest is None else highest + 1
+
+
+def ensure_baseline(
+    db: Session, pc: ProcessedContent, mode: OutputMode
+) -> RefinementTurn | None:
+    """Record the current output as ``turn_index`` 0 if the thread is empty.
+
+    Called before the first refinement so the history shows where it started.
+    Returns ``None`` when a baseline already exists or there is nothing to record.
+    """
+    if next_turn_index(db, pc.id, mode) != 0:
+        return None
+    current = (live_output(pc, mode) or "").strip()
+    if not current:
+        return None
+    return _append(db, pc.id, mode, turn_index=0, instruction=None, result=current)
+
+
+def add_turn(
+    db: Session, pc: ProcessedContent, mode: OutputMode, instruction: str, result: str
+) -> RefinementTurn:
+    """Append a refinement and promote its result to the live column."""
+    turn = _append(
+        db,
+        pc.id,
+        mode,
+        turn_index=next_turn_index(db, pc.id, mode),
+        instruction=instruction,
+        result=result,
+    )
+
+    setattr(pc, _LIVE_COLUMN[mode], result)
+    setattr(pc, _STAMP_COLUMN[mode], datetime.now(timezone.utc))
+    db.add(pc)
+    db.commit()
+    db.refresh(turn)
+    return turn
+
+
+def clear_thread(db: Session, processed_content_id: int, mode: OutputMode) -> int:
+    """Delete a thread's turns (the "start over" action). Returns rows removed.
+
+    The live column is left alone — discarding the conversation does not discard
+    the text the user currently has.
+    """
+    turns = list_turns(db, processed_content_id, mode)
+    for turn in turns:
+        db.delete(turn)
+    db.commit()
+    return len(turns)
+
+
+def _append(
+    db: Session,
+    processed_content_id: int,
+    mode: OutputMode,
+    *,
+    turn_index: int,
+    instruction: str | None,
+    result: str,
+) -> RefinementTurn:
+    turn = RefinementTurn(
+        processed_content_id=processed_content_id,
+        output_mode=mode,
+        turn_index=turn_index,
+        instruction=instruction,
+        result=result,
+    )
+    db.add(turn)
+    db.commit()
+    db.refresh(turn)
+    return turn
