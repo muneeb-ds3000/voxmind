@@ -1,0 +1,201 @@
+"""Tests for the formatted Word export (§5.13).
+
+The point of the feature is that structure SURVIVES. A plain-text download of a
+Markdown summary hands back a wall of prose with literal `##` and `**` in it, so
+these tests assert on the actual paragraph styles inside the generated .docx —
+not merely that some bytes came back.
+"""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from docx import Document
+from fastapi.testclient import TestClient
+
+from app.core.config import settings
+from app.services import document_export
+
+PASSWORD = "supersecret"
+
+SAMPLE = """## Renewable Energy
+
+Coastal areas suit renewable energy well.
+
+- **Wind power** is reliable offshore
+- *Tidal energy* is predictable
+  - Driven by gravity
+- Costs are higher because of `corrosion`
+
+## Why It Matters
+
+1. Grid operators can plan supply
+2. Less visual impact
+
+> Predictability is the real advantage.
+"""
+
+
+def _auth(client: TestClient, email: str) -> dict[str, str]:
+    client.post(
+        "/api/auth/signup",
+        json={"name": "Ex Porter", "email": email, "password": PASSWORD},
+    )
+    token = client.post(
+        "/api/auth/login", data={"username": email, "password": PASSWORD}
+    ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _tmp_storage(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "STORAGE_DIR", str(tmp_path / "storage"))
+
+
+def _open(data: bytes) -> Document:
+    return Document(io.BytesIO(data))
+
+
+def _styles(doc: Document) -> list[str]:
+    return [p.style.name for p in doc.paragraphs if p.text.strip()]
+
+
+def _texts(doc: Document) -> list[str]:
+    return [p.text for p in doc.paragraphs if p.text.strip()]
+
+
+# --------------------------------------------------------------------------- #
+# Structure survives — the whole reason this exists
+# --------------------------------------------------------------------------- #
+def test_headings_become_real_word_headings():
+    doc = _open(document_export.markdown_to_docx(SAMPLE))
+    styles = _styles(doc)
+    assert any(s.startswith("Heading") for s in styles)
+    # And the marker characters are gone from the text itself.
+    assert all("##" not in t for t in _texts(doc))
+
+
+def test_bullets_become_list_paragraphs():
+    doc = _open(document_export.markdown_to_docx(SAMPLE))
+    assert any(s.startswith("List Bullet") for s in _styles(doc))
+
+
+def test_numbered_items_become_numbered_lists():
+    doc = _open(document_export.markdown_to_docx(SAMPLE))
+    assert any(s.startswith("List Number") for s in _styles(doc))
+
+
+def test_nested_bullet_uses_a_deeper_list_level():
+    doc = _open(document_export.markdown_to_docx(SAMPLE))
+    bullets = [s for s in _styles(doc) if s.startswith("List Bullet")]
+    assert any(s != "List Bullet" for s in bullets), bullets
+
+
+def test_no_markdown_characters_leak_into_the_document():
+    """The failure this replaces: literal ## and ** in the downloaded file."""
+    doc = _open(document_export.markdown_to_docx(SAMPLE))
+    body = "\n".join(_texts(doc))
+    for marker in ("##", "**", "`"):
+        assert marker not in body, f"{marker!r} leaked into the document"
+
+
+def test_bold_and_italic_become_character_formatting():
+    doc = _open(document_export.markdown_to_docx("Some **bold** and *slanted* text here."))
+    runs = [r for p in doc.paragraphs for r in p.runs]
+    assert any(r.bold and r.text == "bold" for r in runs)
+    assert any(r.italic and r.text == "slanted" for r in runs)
+
+
+def test_link_keeps_its_label_and_drops_the_url():
+    doc = _open(document_export.markdown_to_docx("See [the appendix](http://x.test/a) now."))
+    body = "\n".join(_texts(doc))
+    assert "the appendix" in body
+    assert "http" not in body
+
+
+def test_title_is_included_when_given():
+    doc = _open(document_export.markdown_to_docx("Body text.", title="Report — Summary"))
+    assert "Report — Summary" in _texts(doc)[0]
+
+
+def test_plain_prose_still_produces_paragraphs():
+    doc = _open(document_export.markdown_to_docx("First line.\n\nSecond line."))
+    assert _texts(doc) == ["First line.", "Second line."]
+
+
+def test_soft_wrapped_lines_join_into_one_paragraph():
+    """Markdown treats single newlines as continuations, and so must we."""
+    doc = _open(document_export.markdown_to_docx("One line\ncontinues here.\n\nNew para."))
+    assert _texts(doc) == ["One line continues here.", "New para."]
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\n"])
+def test_empty_input_still_produces_a_valid_document(text):
+    """Never raise — an empty export is better than a 500."""
+    doc = _open(document_export.markdown_to_docx(text))
+    assert doc is not None
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint
+# --------------------------------------------------------------------------- #
+def _uploaded(client: TestClient, headers, text: str) -> int:
+    r = client.post(
+        "/api/files/upload",
+        headers=headers,
+        files={"file": ("notes.txt", text.encode(), "text/plain")},
+    )
+    return r.json()["id"]
+
+
+def test_export_full_text_returns_a_docx(client: TestClient):
+    headers = _auth(client, "exp@x.com")
+    fid = _uploaded(client, headers, "Coastal wind is steady and reliable enough.")
+
+    r = client.get(f"/api/files/{fid}/export/full_text", headers=headers)
+    assert r.status_code == 200, r.text
+    assert "wordprocessingml" in r.headers["content-type"]
+    assert "attachment" in r.headers["content-disposition"]
+    assert ".docx" in r.headers["content-disposition"]
+    # It really is a Word file, not just bytes with the right header.
+    assert "Coastal wind" in "\n".join(_texts(_open(r.content)))
+
+
+def test_export_of_an_ungenerated_mode_is_400(client: TestClient):
+    headers = _auth(client, "notyet@x.com")
+    fid = _uploaded(client, headers, "Coastal wind is steady and reliable enough.")
+
+    r = client.get(f"/api/files/{fid}/export/summarize", headers=headers)
+    assert r.status_code == 400
+    assert "nothing to export" in r.json()["detail"].lower()
+
+
+def test_export_requires_auth(client: TestClient):
+    assert client.get("/api/files/1/export/full_text").status_code == 401
+
+
+def test_export_of_another_users_file_is_404(client: TestClient):
+    alice = _auth(client, "alice_x@x.com")
+    fid = _uploaded(client, alice, "Coastal wind is steady and reliable enough.")
+    bob = _auth(client, "bob_x@x.com")
+    assert client.get(f"/api/files/{fid}/export/full_text", headers=bob).status_code == 404
+
+
+def test_non_ascii_filename_is_encoded_not_dropped(client: TestClient):
+    """A quoted filename cannot carry non-ASCII, so filename* must be present."""
+    headers = _auth(client, "unicode@x.com")
+    r = client.post(
+        "/api/files/upload",
+        headers=headers,
+        files={"file": ("résumé notes.txt", b"Some readable content here.", "text/plain")},
+    )
+    fid = r.json()["id"]
+
+    got = client.get(f"/api/files/{fid}/export/full_text", headers=headers)
+    assert got.status_code == 200
+    disposition = got.headers["content-disposition"]
+    assert "filename*=UTF-8''" in disposition
+    # The plain fallback must stay ASCII so the header itself remains valid.
+    plain = disposition.split('filename="')[1].split('"')[0]
+    assert plain.isascii()

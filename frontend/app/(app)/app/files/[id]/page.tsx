@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States';
 import { ApiError } from '@/lib/api/client';
-import { audioApi, filesApi } from '@/lib/api/endpoints';
+import { audioApi, exportApi, filesApi } from '@/lib/api/endpoints';
 import {
   queryKeys,
   useFileDetail,
@@ -300,7 +300,16 @@ export default function FileDetailPage({
                     variant="ghost"
                     size="sm"
                     leadingIcon={<Download className="size-4" aria-hidden="true" />}
-                    onClick={() => downloadText(file.original_filename, mode, content)}
+                    onClick={() => {
+                      void downloadDocx(fileId, file.original_filename, mode).catch(
+                        (err) =>
+                          toast.error(
+                            err instanceof ApiError
+                              ? err.message
+                              : 'That download didn’t work. Try again.',
+                          ),
+                      );
+                    }}
                   >
                     Download
                   </Button>
@@ -380,14 +389,32 @@ function contentFor(file: FileDetail, mode: OutputMode): string | null {
   return file.explanation;
 }
 
-function downloadText(filename: string, mode: OutputMode, content: string) {
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${filename.replace(/\.[^.]+$/, '')} — ${mode}.txt`;
-  anchor.click();
-  URL.revokeObjectURL(url);
+/**
+ * Download the current view as a formatted Word document.
+ *
+ * Replaces the old plain-text download, which flattened everything: Summarize and
+ * Explain are Markdown, so a .txt handed back a wall of prose containing literal
+ * `##` and `**`. The server renders real headings and lists instead.
+ *
+ * The endpoint is authenticated, so this fetches a blob rather than following a
+ * link, and revokes the object URL afterwards.
+ */
+async function downloadDocx(
+  fileId: number,
+  filename: string,
+  mode: OutputMode,
+): Promise<void> {
+  const url = await exportApi.docxUrl(fileId, mode);
+  try {
+    const label =
+      mode === 'summarize' ? 'Summary' : mode === 'explain' ? 'Explanation' : 'Full text';
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${filename.replace(/\.[^.]+$/, '')} — ${label}.docx`;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** Shapes match the loaded layout, so nothing shifts when data lands (§14). */

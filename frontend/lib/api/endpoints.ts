@@ -268,3 +268,18 @@ export const avatarApi = {
   /** Back to the generated initials. */
   remove: () => api.delete<UserRead>('/api/users/me/avatar'),
 };
+
+/* ==========================================================================
+   Formatted export (backend §5.13)
+   ========================================================================== */
+export const exportApi = {
+  /**
+   * The chosen output as a Word document, with headings and bullets preserved.
+   *
+   * Fetched as a blob for the usual reason — the endpoint is authenticated, so a
+   * plain link cannot carry the bearer token. The caller owns the returned URL
+   * and must revoke it.
+   */
+  docxUrl: (id: number, mode: OutputMode) =>
+    api.blobUrl(`/api/files/${id}/export/${mode}`),
+};
