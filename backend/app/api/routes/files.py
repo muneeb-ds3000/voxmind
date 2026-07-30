@@ -483,3 +483,59 @@ def clear_refinement_thread(
         raise _not_found()
     if uf.processed_content is not None:
         refinement_crud.clear_thread(db, uf.processed_content.id, mode)
+
+
+@router.post(
+    "/{file_id}/refine/{mode}/restore/{turn_index}",
+    response_model=RefinementThread,
+    summary="Restore an earlier version from the refinement history",
+)
+def restore_refinement_turn(
+    file_id: int,
+    mode: OutputMode,
+    turn_index: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> RefinementThread:
+    """Re-instate an earlier version as the current summary/explanation.
+
+    **Appends** a new turn carrying that text rather than truncating the thread, so
+    going back is itself recorded and nothing is destroyed. Synchronous — this
+    copies stored text and needs no model, which is also why it works on every
+    tier: a Tier C machine cannot create new refinements but can still navigate a
+    thread made earlier.
+
+    404 if the file is not the caller's or that turn does not exist; 409 while a
+    text job is running, so a restore cannot race a refinement mid-flight.
+    """
+    _refinable_mode(mode)
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    if pc is None:
+        raise _not_found()
+    if pc.status is ProcessingStatus.SUMMARIZING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A processing job is already running for this file.",
+        )
+
+    turn = refinement_crud.get_turn(db, pc.id, mode, turn_index)
+    if turn is None:
+        raise _not_found()
+
+    refinement_crud.restore_turn(db, pc, mode, turn)
+
+    tier = get_active_tier().tier
+    available = refine_service.refine_available(tier)
+    turns = refinement_crud.list_turns(db, pc.id, mode)
+    return RefinementThread(
+        file_id=file_id,
+        mode=mode,
+        available=available,
+        reason=None if available else refine_service.REFINE_UNAVAILABLE_MESSAGE,
+        turns=[RefinementTurnRead.model_validate(t) for t in turns],
+        current=refinement_crud.live_output(pc, mode),
+    )

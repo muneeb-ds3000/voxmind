@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { Companion } from '@/components/companion/Companion';
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { MarkdownView } from '@/components/files/MarkdownView';
+import { RefinementPanel } from '@/components/files/RefinementPanel';
 import { ImageAnalysisCard } from '@/components/files/ImageAnalysisCard';
 import { PipelineStepper } from '@/components/files/PipelineStepper';
 import {
@@ -43,6 +44,8 @@ import {
   isSummaryStale,
   type FileDetail,
   type OutputMode,
+  isRefinableMode,
+  isTextJobRunning,
 } from '@/types/api';
 
 const IMAGES_SECTION_ID = 'images-in-document';
@@ -331,6 +334,16 @@ export default function FileDetailPage({
                 Download text
               </Button>
             </div>
+          )}
+
+          {/* Refinement only applies to the two generated outputs — the raw
+              extracted text has nothing to revise. */}
+          {content !== null && isRefinableMode(mode) && (
+            <RefinementPanel
+              fileId={fileId}
+              mode={mode}
+              busy={busyMode !== null || isTextJobRunning(file)}
+            />
           )}
         </>
       )}

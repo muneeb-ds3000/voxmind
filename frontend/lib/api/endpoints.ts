@@ -21,6 +21,8 @@ import type {
   OtpStatusResponse,
   OutputMode,
   ProcessingStatus,
+  RefinableMode,
+  RefinementThread,
   SelectTierResponse,
   SetupOverview,
   SignupResponse,
@@ -212,4 +214,34 @@ export const systemApi = {
 export const contactApi = {
   send: (data: ContactCreate) =>
     api.post<{ detail: string }>('/api/contact', data, PUBLIC),
+};
+
+/* ==========================================================================
+   Refinement conversation (backend §12.9) — Tiers A/B only, like Explain
+   ========================================================================== */
+export const refinementApi = {
+  /** The thread for one (file, mode). Also reports whether refining is possible. */
+  thread: (id: number, mode: RefinableMode) =>
+    api.get<RefinementThread>(`/api/files/${id}/refine/${mode}`),
+
+  /**
+   * Queue one instruction. Returns immediately — the work runs as a
+   * BackgroundTask, so callers poll the file's status like summarize/explain.
+   * 400 on Tier C or when there is no output to refine yet.
+   */
+  refine: (id: number, mode: RefinableMode, instruction: string) =>
+    api.post<FileDetail>(`/api/files/${id}/refine/${mode}`, { instruction }),
+
+  /**
+   * Re-instate an earlier version. Synchronous (it copies stored text, no model),
+   * and it APPENDS a turn rather than truncating — so it returns the new thread.
+   */
+  restore: (id: number, mode: RefinableMode, turnIndex: number) =>
+    api.post<RefinementThread>(
+      `/api/files/${id}/refine/${mode}/restore/${turnIndex}`,
+    ),
+
+  /** Discard the conversation. The current text is deliberately kept. */
+  clear: (id: number, mode: RefinableMode) =>
+    api.delete<void>(`/api/files/${id}/refine/${mode}`),
 };

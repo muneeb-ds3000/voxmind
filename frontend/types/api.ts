@@ -406,6 +406,16 @@ export const isImagePassRunning = (
   f: Pick<FileDetail, 'status' | 'extracted_text'>,
 ): boolean => f.status === 'EXTRACTING' && f.extracted_text !== null;
 
+/**
+ * A text job (Summarize, Explain, or a refinement) is in flight.
+ *
+ * All three reuse `SUMMARIZING` — the backend deliberately added no new status for
+ * refinement — so one check covers them, and the backend would 409 a second
+ * request anyway.
+ */
+export const isTextJobRunning = (f: Pick<FileDetail, 'status'>): boolean =>
+  f.status === 'SUMMARIZING';
+
 /** Non-terminal statuses keep the poller alive. */
 export const isTerminalStatus = (status: ProcessingStatus): boolean =>
   status === 'EXTRACTED' || status === 'COMPLETED' || status === 'FAILED';
@@ -431,3 +441,48 @@ export const isExplanationStale = (
 /** Explain needs an instruction-following LLM, which Tier C cannot run. */
 export const canExplain = (tier: Tier | null): boolean =>
   tier === 'A' || tier === 'B';
+
+/* ==========================================================================
+   Refinement conversation (backend §12.9)
+   ========================================================================== */
+
+/** Only the two generated outputs can be refined — full text is the raw source. */
+export type RefinableMode = Extract<OutputMode, 'summarize' | 'explain'>;
+
+export const isRefinableMode = (mode: OutputMode): mode is RefinableMode =>
+  mode === 'summarize' || mode === 'explain';
+
+/**
+ * One exchange in a thread.
+ *
+ * `instruction` is null when nobody typed anything: the baseline (turn 0, the
+ * output as first generated) and restores. `restored_from_turn_index`
+ * distinguishes those two cases and names the version that was re-instated.
+ */
+export interface RefinementTurn {
+  id: number;
+  turn_index: number;
+  instruction: string | null;
+  restored_from_turn_index: number | null;
+  result: string;
+  created_at: string;
+}
+
+/**
+ * A whole conversation for one (file, mode) pair.
+ *
+ * `available` is false on tiers with no instruction-following model, with
+ * `reason` carrying the message to show — so the composer can be disabled with an
+ * explanation instead of the user discovering it on submit.
+ */
+export interface RefinementThread {
+  file_id: number;
+  mode: RefinableMode;
+  available: boolean;
+  reason: string | null;
+  turns: RefinementTurn[];
+  current: string | null;
+}
+
+/** Refining needs the same instruction-following model as Explain. */
+export const canRefine = (tier: Tier | null): boolean => canExplain(tier);
