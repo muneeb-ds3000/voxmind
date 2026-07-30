@@ -151,7 +151,7 @@ export default function HistoryPage() {
                 >
                   {group.label}
                 </h2>
-                <ul className="space-y-2">
+                <ul className="stagger space-y-2">
                   {group.items.map((entry) => (
                     <li key={entry.file_id}>
                       <HistoryRow

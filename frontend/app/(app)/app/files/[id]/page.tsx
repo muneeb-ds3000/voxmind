@@ -237,31 +237,76 @@ export default function FileDetailPage({
         />
       ) : (
         <>
-          <div className="mt-8 flex flex-wrap items-center gap-2">
-            {MODES.map(({ mode: m, label }) => {
-              const disabled = m === 'explain' && !canExplain(tier);
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => !disabled && setMode(m)}
-                  disabled={disabled}
-                  // Disabled, never hidden: a hidden feature is undiscoverable;
-                  // a disabled one with a reason teaches the tier system.
-                  title={disabled ? 'Explain needs Tier A or B' : undefined}
-                  aria-pressed={mode === m}
-                  className={cn(
-                    'rounded-full px-4 py-2 text-label font-semibold transition-colors duration-[140ms]',
-                    mode === m
-                      ? 'bg-blue text-white'
-                      : 'bg-paper-alt text-muted hover:text-ink',
-                    disabled && 'cursor-not-allowed opacity-60',
-                  )}
-                >
-                  {label}
-                </button>
-              );
-            })}
+          {/* Mode switcher and the actions share one bar, and the bar follows
+              the scroll. Both used to sit at opposite ends of the page, so on a
+              long document "Listen to this" was a full scroll away from the text
+              you had just decided to listen to.
+
+              `top-16` clears the navbar (h-16, sticky top-0); the negative margin
+              plus matching padding lets the background bleed to the container
+              edges so text does not slide visibly under a half-width strip. */}
+          <div className="sticky top-16 z-10 -mx-4 mt-8 border-b-[1.5px] border-line bg-paper/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {MODES.map(({ mode: m, label }) => {
+                  const disabled = m === 'explain' && !canExplain(tier);
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => !disabled && setMode(m)}
+                      disabled={disabled}
+                      // Disabled, never hidden: a hidden feature is undiscoverable;
+                      // a disabled one with a reason teaches the tier system.
+                      title={disabled ? 'Explain needs Tier A or B' : undefined}
+                      aria-pressed={mode === m}
+                      className={cn(
+                        'rounded-full px-4 py-2 text-label font-semibold transition-colors duration-[140ms]',
+                        mode === m
+                          ? 'bg-blue text-white'
+                          : 'bg-paper-alt text-muted hover:text-ink',
+                        disabled && 'cursor-not-allowed opacity-60',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {content !== null && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Headphones className="size-4" aria-hidden="true" />}
+                    loading={busyMode === mode}
+                    onClick={handleListen}
+                  >
+                    Listen
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={<Copy className="size-4" aria-hidden="true" />}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(content);
+                      toast.success('Copied.');
+                    }}
+                  >
+                    Copy
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={<Download className="size-4" aria-hidden="true" />}
+                    onClick={() => downloadText(file.original_filename, mode, content)}
+                  >
+                    Download
+                  </Button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="mt-4 space-y-3">
@@ -275,7 +320,11 @@ export default function FileDetailPage({
             )}
           </div>
 
-          <Card className="mt-5 p-5 sm:p-7">
+          {/* `key` on the mode so switching tabs replays the entrance — the text
+              genuinely changed, and a silent swap reads as if nothing happened.
+              A CSS animation rather than a motion wrapper, so no residual
+              transform is left to break the sticky bar above. */}
+          <Card key={mode} className="animate-rise mt-5 p-5 sm:p-7">
             {content === null ? (
               <div className="py-8 text-center">
                 <Companion mood="idle" size="sm" className="mx-auto" />
@@ -306,35 +355,9 @@ export default function FileDetailPage({
             )}
           </Card>
 
-          {content !== null && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button
-                variant="secondary"
-                leadingIcon={<Headphones className="size-4" aria-hidden="true" />}
-                loading={busyMode === mode}
-                onClick={handleListen}
-              >
-                Listen to this
-              </Button>
-              <Button
-                variant="ghost"
-                leadingIcon={<Copy className="size-4" aria-hidden="true" />}
-                onClick={() => {
-                  void navigator.clipboard.writeText(content);
-                  toast.success('Copied.');
-                }}
-              >
-                Copy
-              </Button>
-              <Button
-                variant="ghost"
-                leadingIcon={<Download className="size-4" aria-hidden="true" />}
-                onClick={() => downloadText(file.original_filename, mode, content)}
-              >
-                Download text
-              </Button>
-            </div>
-          )}
+          {/* The Listen / Copy / Download actions used to live here, at the far
+              end of the page. They are in the sticky bar above now, so they stay
+              reachable at any scroll position. */}
 
           {/* Refinement only applies to the two generated outputs — the raw
               extracted text has nothing to revise. */}

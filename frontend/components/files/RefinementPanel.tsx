@@ -145,7 +145,7 @@ export function RefinementPanel({
       </header>
 
       {showHistory && conversation.length > 0 && (
-        <ol className="mt-3 space-y-3 border-t border-line pt-3">
+        <ol className="stagger mt-3 space-y-3 border-t border-line pt-3">
           {conversation.map((turn) => (
             <li key={turn.id}>
               <TurnRow

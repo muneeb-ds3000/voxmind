@@ -104,12 +104,21 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         <main id="main" className="flex-1">
           {/* Only the content area animates — the sidebar, navbar, and dock
-              must never re-animate on navigation (§10.1). */}
+              must never re-animate on navigation (§10.1).
+
+              Opacity ONLY, deliberately. This used to also slide `y: 8 -> 0`,
+              but Framer leaves a residual `transform` on the element afterwards,
+              and a transformed ancestor creates a containing block that silently
+              breaks `position: sticky` for everything inside it. That cost the
+              whole content area the ability to have a sticky element at all —
+              too high a price for an 8px slide nobody would miss. Entrance
+              motion now belongs on individual elements, which is where it reads
+              better anyway. */}
           <AnimatePresence mode="wait">
             <motion.div
               key={pathname}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{
                 duration: reduceMotion ? 0.1 : 0.24,
