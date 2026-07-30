@@ -157,6 +157,19 @@ class Settings(BaseSettings):
     # setup (runtime stays offline). Gitignored alongside ./models.
     NLTK_DATA_DIR: str = "./models/nltk"
 
+    # --- Refinement conversation (§12.9) ------------------------------------
+    # Keeping the prompt bounded as a thread grows. Earlier turn RESULTS are never
+    # replayed (each was superseded by the next, and the current version is passed
+    # in full), so only the instructions accumulate — a few dozen characters each
+    # rather than a whole document. These caps bound even that.
+    #
+    # The original source is re-sent every turn to stop the model drifting off its
+    # own previous output; on a very long document it is truncated to this budget,
+    # which is a partial anchor but still far better than none.
+    REFINE_SOURCE_ANCHOR_CHARS: int = 12000   # of the original text, per turn
+    REFINE_MAX_HISTORY_TURNS: int = 12        # most recent instructions replayed
+    REFINE_MAX_INSTRUCTION_CHARS: int = 500   # per instruction, request-validated
+
     # --- Audio Generation module (Impl. Ref. §2.3/§8.6, brief) --------------
     # Generated audio lives, per user, under STORAGE_DIR/{AUDIO_STORAGE_SUBDIR}/
     # {user_id}/{processed_content_id}/{mode}.wav — private, gitignored like the

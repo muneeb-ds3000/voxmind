@@ -28,10 +28,12 @@ from sqlalchemy.orm import Session
 
 from app.core.tiers import Tier, get_active_tier
 from app.crud import file as file_crud
-from app.models.enums import ProcessingStatus
+from app.crud import refinement as refinement_crud
+from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.services.models.errors import ModelUnavailableError
 from app.services.text_understanding import explain as explain_service
+from app.services.text_understanding import refine as refine_service
 from app.services.text_understanding import summarize as summarize_service
 from app.services.text_understanding.explain import (
     EXPLAIN_UNAVAILABLE_MESSAGE,
@@ -105,3 +107,60 @@ def _ready_for_text(pc: ProcessedContent) -> bool:
         ProcessingStatus.EXTRACTED,
         ProcessingStatus.SUMMARIZING,
     )
+
+
+def run_refine(
+    engine: Engine, processed_content_id: int, mode: OutputMode, instruction: str
+) -> None:
+    """BackgroundTask: apply one refinement instruction (Tiers A/B only).
+
+    Reuses the ``SUMMARIZING`` status like the other two text operations, so no new
+    ProcessingStatus value is needed and the frontend's existing "a text job is
+    running" handling covers this too.
+
+    The turn is only recorded when the model succeeds — a failed instruction must
+    not leave a gap in the conversation or overwrite the text the user still has.
+    """
+    with Session(bind=engine, expire_on_commit=False) as db:
+        pc = file_crud.get_processed_content(db, processed_content_id)
+        if pc is None or not _ready_for_text(pc):  # pragma: no cover - endpoint guards
+            return
+
+        try:
+            tier = get_active_tier().tier
+            if not refine_service.refine_available(tier):
+                # Defense-in-depth: the endpoint returns 400 before scheduling.
+                file_crud.set_text_unavailable(
+                    db, pc, refine_service.REFINE_UNAVAILABLE_MESSAGE
+                )
+                return
+
+            current = refinement_crud.live_output(pc, mode) or ""
+            prior = [
+                t.instruction
+                for t in refinement_crud.list_turns(db, pc.id, mode)
+                if t.instruction
+            ]
+
+            file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+            result = refine_service.refine_text(
+                source=pc.extracted_text or "",
+                current=current,
+                instruction=instruction,
+                prior_instructions=prior,
+                tier=tier,
+                mode=mode,
+            )
+            # Records the turn AND promotes the result to the live column.
+            refinement_crud.add_turn(db, pc, mode, instruction, result)
+            file_crud.update_status(db, pc, ProcessingStatus.EXTRACTED)
+
+        except refine_service.RefineNotAvailableError as exc:
+            logger.info("Refine not available for pc_id=%s: %s", pc.id, exc)
+            file_crud.set_text_unavailable(db, pc, str(exc))
+        except ModelUnavailableError as exc:
+            logger.exception("Model unavailable refining pc_id=%s", pc.id)
+            file_crud.mark_failed(db, pc, str(exc))  # already short + actionable
+        except Exception:  # noqa: BLE001 - sanitize everything else, never re-raise
+            logger.exception("Refine failed for pc_id=%s (mode=%s)", pc.id, mode)
+            file_crud.mark_failed(db, pc, _GENERIC_FAILURE)

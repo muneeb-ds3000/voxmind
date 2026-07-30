@@ -27,10 +27,16 @@ from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
 from app.core.tiers import Tier, get_active_tier
 from app.crud import file as file_crud
-from app.models.enums import FileCategory, ProcessingStatus
+from app.crud import refinement as refinement_crud
+from app.models.enums import FileCategory, OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.schemas.file import FileDetail, FileRead, FileStatus
+from app.schemas.refinement import (
+    RefinementThread,
+    RefinementTurnRead,
+    RefineRequest,
+)
 from app.services import storage
 from app.services.audio import audio_file
 from app.services.extraction import detector
@@ -40,7 +46,12 @@ from app.services.extraction.detector import (
 )
 from app.services.extraction.pipeline import run_extraction
 from app.services.image_understanding.pipeline import process_file
-from app.services.text_understanding.pipeline import run_explain, run_summarize
+from app.services.text_understanding import refine as refine_service
+from app.services.text_understanding.pipeline import (
+    run_explain,
+    run_refine,
+    run_summarize,
+)
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -348,3 +359,127 @@ def _not_found() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail="File not found."
     )
+
+
+# --------------------------------------------------------------------------- #
+# Refinement conversation (§12.9) — Tiers A/B only, like Explain
+# --------------------------------------------------------------------------- #
+def _refinable_mode(mode: OutputMode) -> OutputMode:
+    """Reject FULL_TEXT: it is the raw extracted text, so there is nothing to refine."""
+    if mode not in refinement_crud.refinable_modes():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only the summary and the explanation can be refined.",
+        )
+    return mode
+
+
+@router.get(
+    "/{file_id}/refine/{mode}",
+    response_model=RefinementThread,
+    summary="The refinement conversation for a file's summary or explanation",
+)
+def get_refinement_thread(
+    file_id: int,
+    mode: OutputMode,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> RefinementThread:
+    """The whole thread, oldest turn first. 404 if the file is not the caller's.
+
+    Returns ``available: false`` with a reason on tiers that cannot refine, so the
+    UI can disable the input and say why instead of letting the user hit an error.
+    """
+    _refinable_mode(mode)
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    tier = get_active_tier().tier
+    available = refine_service.refine_available(tier)
+
+    turns = refinement_crud.list_turns(db, pc.id, mode) if pc is not None else []
+    return RefinementThread(
+        file_id=file_id,
+        mode=mode,
+        available=available,
+        reason=None if available else refine_service.REFINE_UNAVAILABLE_MESSAGE,
+        turns=[RefinementTurnRead.model_validate(t) for t in turns],
+        current=refinement_crud.live_output(pc, mode) if pc is not None else None,
+    )
+
+
+@router.post(
+    "/{file_id}/refine/{mode}",
+    response_model=FileDetail,
+    summary="Refine a file's summary or explanation (Tiers A/B only)",
+)
+def refine_file_endpoint(
+    file_id: int,
+    mode: OutputMode,
+    payload: RefineRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+) -> FileDetail:
+    """Schedule one refinement instruction.
+
+    404 if not owned; 400 on a tier that cannot refine or when there is no output
+    to refine yet; 409 if a text job is already running or the file is not ready.
+    """
+    _refinable_mode(mode)
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    tier = get_active_tier().tier
+    if not refine_service.refine_available(tier):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=refine_service.REFINE_UNAVAILABLE_MESSAGE,
+        )
+
+    pc = uf.processed_content
+    _ensure_text_job_allowed(pc)
+
+    if not (refinement_crud.live_output(pc, mode) or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "There is nothing to refine yet — generate the "
+                f"{'summary' if mode is OutputMode.SUMMARIZE else 'explanation'} first."
+            ),
+        )
+
+    # Record where the conversation started before the first change, so the
+    # history shows the original output rather than beginning mid-edit.
+    refinement_crud.ensure_baseline(db, pc, mode)
+
+    # Flip synchronously so a concurrent request 409s race-free (as elsewhere).
+    file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    background_tasks.add_task(
+        run_refine, db.get_bind(), pc.id, mode, payload.instruction
+    )
+    return FileDetail.from_orm_file(uf)
+
+
+@router.delete(
+    "/{file_id}/refine/{mode}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Discard a refinement conversation (keeps the current text)",
+)
+def clear_refinement_thread(
+    file_id: int,
+    mode: OutputMode,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> None:
+    """Start the conversation over. The current text is deliberately kept — throwing
+    away the history should not throw away the output the user is looking at."""
+    _refinable_mode(mode)
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+    if uf.processed_content is not None:
+        refinement_crud.clear_thread(db, uf.processed_content.id, mode)
