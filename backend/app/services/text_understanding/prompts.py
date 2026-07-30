@@ -1,38 +1,84 @@
 """Prompt templates for Summarize and Explain (``prompts.py``).
 
 The reference locks the *semantics* of the two features but not the exact
-wording, so the prompts are centralized here (brief gap-note 1). They encode the
-one hard rule: Summarize and Explain are DISTINCT — Summarize condenses to key
-points; Explain rewrites in plain language. Only the prompt differs between them
-on Tiers A/B (§8.7); both are ``str.format(...)``-ready with a single field.
+wording, so the prompts are centralized here (brief gap-note 1).
+
+The one hard rule they encode is that the two features pull in **opposite
+directions** (§3.4 — they are distinct features, not one with two names):
+
+* **Summarize** makes the content *shorter*. Fewer words than the source, only
+  the key points, plainer wording.
+* **Explain** makes the content *clearer*, and usually **longer** than the
+  source. It unpacks dense sentences, defines terminology, and spells out what
+  the text assumes the reader already knows.
+
+Both are asked for **Markdown structure** (headings, bullet points) because the
+result is meant to be scanned on screen, not read as a wall of prose. The audio
+path strips that formatting first — see ``audio/speech_text.py`` — so the voice
+never reads punctuation aloud.
+
+Both also forbid a conversational preamble. Left to itself the model opens with
+"Here's a rewrite of the text, using simpler language:", which is noise on screen
+and gets spoken in the audio.
+
+Grounding note: Explain expands the material but must not *invent* it. The
+instruction is to elaborate on what the text already contains — unpack, define,
+give context — never to add outside facts, figures, or claims.
 """
 
 from __future__ import annotations
 
-# Summarize (FR-12): condense to key points, drop minor detail — do NOT rewrite
-# in simpler words (that is Explain's job).
+# Shared tail: keeps the model from narrating what it is about to do.
+_NO_PREAMBLE = (
+    "Output only the result itself. Do not begin with a sentence describing what "
+    "you are doing, and do not add closing remarks."
+)
+
+# Summarize (FR-12): shorter than the source, key points only, plain wording.
 SUMMARIZE_PROMPT = (
-    "Summarize the following text. Keep only the key points and the most "
-    "important information; remove minor details, examples, and repetition. "
-    "Write the summary as clear, well-structured prose. Do not add information "
-    "that is not in the text.\n\nText:\n{text}"
+    "Summarize the text below.\n\n"
+    "Requirements:\n"
+    "- Be substantially SHORTER than the original — keep only the key points and "
+    "drop minor detail, examples, and repetition.\n"
+    "- Use simple, direct wording; prefer short sentences.\n"
+    "- Format it in Markdown so it is easy to scan: use `##` headings when the "
+    "text covers more than one topic, and `-` bullet points for lists of points. "
+    "Use a short paragraph instead when the text is too brief to need sections.\n"
+    "- Do not add any information, figures, or conclusions that are not in the "
+    "text.\n"
+    f"- {_NO_PREAMBLE}\n\n"
+    "Text:\n{text}"
 )
 
 # Reduce step of the map-reduce Summarize path: fold per-chunk summaries of a
 # long document into one coherent summary (used only when there are >1 chunks).
 COMBINE_SUMMARY_PROMPT = (
-    "The following are partial summaries of different sections of one document. "
-    "Combine them into a single coherent summary that keeps only the key points, "
-    "with no repetition.\n\nPartial summaries:\n{parts}"
+    "Below are partial summaries of consecutive sections of one document. "
+    "Combine them into a single coherent summary.\n\n"
+    "Requirements:\n"
+    "- Merge overlapping points; say nothing twice.\n"
+    "- Keep it shorter than the partial summaries put together.\n"
+    "- Format it in Markdown with `##` headings for the main topics and `-` "
+    "bullet points where several points belong together.\n"
+    f"- {_NO_PREAMBLE}\n\n"
+    "Partial summaries:\n{parts}"
 )
 
-# Explain (FR-13): plain-language rewrite for someone with no background — keep
-# all the meaning, simplify the words, briefly gloss hard terms. Do NOT merely
-# shorten (that is Summarize's job).
+# Explain (FR-13): plain language AND more thorough than the source. Simplifying
+# the wording while expanding the substance — the opposite of Summarize.
 EXPLAIN_PROMPT = (
-    "Rewrite the following text in simple, plain language so that someone with "
-    "no background knowledge can easily understand it. Keep all the important "
-    "meaning, but use everyday words and shorter sentences, and briefly explain "
-    "any difficult terms. Do not add information that is not in the text.\n\n"
+    "Explain the text below to someone with no background knowledge of the "
+    "subject.\n\n"
+    "Requirements:\n"
+    "- Use simple, everyday words and short sentences. Avoid jargon; when a "
+    "technical term is unavoidable, define it in plain language the first time.\n"
+    "- Go into MORE depth than the original: unpack dense sentences, spell out "
+    "the reasoning, and make explicit anything the text assumes the reader "
+    "already knows. The explanation will normally be longer than the source.\n"
+    "- Stay grounded in the text. Elaborate on what it says; do not introduce "
+    "outside facts, figures, or claims of your own.\n"
+    "- Format it in Markdown so it is easy to follow: `##` headings for each "
+    "part of the explanation, and `-` bullet points for lists or steps.\n"
+    f"- {_NO_PREAMBLE}\n\n"
     "Text:\n{text}"
 )

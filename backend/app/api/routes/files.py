@@ -288,7 +288,15 @@ def explain_file_endpoint(
 
 def _ensure_text_job_allowed(pc: ProcessedContent | None) -> None:
     """Guard the Summarize/Explain trigger: 409 if a text job is already running,
-    or the file is not ready (no extracted_text / not in the EXTRACTED state)."""
+    or the file is not ready.
+
+    Ready = the record has extracted text and is **at rest** — the same rule the
+    audio guard uses. ``COMPLETED`` counts: generating audio leaves the record
+    COMPLETED, and requiring EXTRACTED alone meant that listening to a file
+    permanently blocked summarizing or explaining it afterwards ("File is not
+    ready for text processing"), even though nothing was running and the text was
+    right there.
+    """
     if pc is not None and pc.status is ProcessingStatus.SUMMARIZING:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -296,7 +304,7 @@ def _ensure_text_job_allowed(pc: ProcessedContent | None) -> None:
         )
     if (
         pc is None
-        or pc.status is not ProcessingStatus.EXTRACTED
+        or pc.status not in (ProcessingStatus.EXTRACTED, ProcessingStatus.COMPLETED)
         or not (pc.extracted_text and pc.extracted_text.strip())
     ):
         raise HTTPException(

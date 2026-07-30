@@ -61,15 +61,26 @@ _LATEX_RE = re.compile(
 # An ASCII "equation-like" run: a variable/number, an operator, then more of the
 # same — e.g. "x^2 +", "3 <= n", "a_i =". Counted as a strong indicator because
 # prose rarely chains these.
+#
+# ``**`` (Python-style exponent) requires word characters on BOTH sides: Summarize
+# and Explain now emit Markdown, and ``**bold**`` would otherwise read as four
+# exponent operators and flag every structured summary as mathematical.
 _ASCII_EQUATION_RE = re.compile(
     r"(?:[A-Za-z]\s*[\^_]\s*[\dA-Za-z])"        # x^2, a_i
-    r"|(?:[<>]=|!=|==|\+\-|\*\*)"                # <=, >=, !=, ==, **
+    r"|(?:[<>]=|!=|==|\+\-)"                     # <=, >=, !=, ==
+    r"|(?:\w\*\*\w)"                             # 2**8, but not **bold**
     r"|(?:\b\d+\s*/\s*\d+\s*[=+\-])"             # 3/4 = ...
 )
 
-# Characters counted for the density gate: the strong set plus ASCII operators
-# and grouping that cluster in formulae.
-_DENSITY_EXTRA = frozenset("=+-*/^_<>()[]{}|")
+# Characters counted for the density gate: the strong set plus ASCII operators and
+# grouping that cluster in formulae.
+#
+# ``*``, ``_`` and ``#`` are deliberately EXCLUDED. In this corpus they are
+# Markdown emphasis and headings far more often than multiplication or subscripts,
+# and counting them let heavily formatted output drift over the density threshold.
+# The genuine math uses of those characters (``x^2``, ``a_i``) are already caught
+# as strong indicators above, so no signal is lost.
+_DENSITY_EXTRA = frozenset("=+-/^<>()[]{}|")
 
 
 @dataclass(frozen=True)

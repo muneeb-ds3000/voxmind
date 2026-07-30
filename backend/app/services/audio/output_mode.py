@@ -29,6 +29,7 @@ from app.core.tiers.tier import Tier
 from app.crud import audio as audio_crud
 from app.models.enums import OutputMode
 from app.models.processed_content import ProcessedContent
+from app.services.audio.speech_text import strip_markdown_for_speech
 from app.services.text_understanding import explain as explain_service
 from app.services.text_understanding import summarize as summarize_service
 from app.services.text_understanding.explain import (  # noqa: F401  (re-exported)
@@ -54,23 +55,25 @@ class OutputModeController:
         if mode is OutputMode.FULL_TEXT:
             if not extracted:
                 raise ValueError("This file has no extracted text to read.")
-            return pc.extracted_text  # verbatim (raw, not the cleaned form)
+            # Markdown source files (and some extractors) carry formatting too.
+            return strip_markdown_for_speech(pc.extracted_text)
 
         if mode is OutputMode.SUMMARIZE:
             if pc.summary and pc.summary.strip():
-                return pc.summary
+                return strip_markdown_for_speech(pc.summary)
             summary = summarize_service.summarize_text(extracted, tier)
+            # Persist the Markdown the screen renders; speak the stripped form.
             audio_crud.save_summary(db, pc, summary)
-            return summary
+            return strip_markdown_for_speech(summary)
 
         if mode is OutputMode.EXPLAIN:
             if tier in (Tier.C, Tier.BELOW_MIN):
                 # No instruction-following LLM fits (§8.4) — rejected upstream (400).
                 raise ExplainNotAvailableError(EXPLAIN_UNAVAILABLE_MESSAGE)
             if pc.explanation and pc.explanation.strip():
-                return pc.explanation
+                return strip_markdown_for_speech(pc.explanation)
             explanation = explain_service.explain_text(extracted, tier)
             audio_crud.save_explanation(db, pc, explanation)
-            return explanation
+            return strip_markdown_for_speech(explanation)
 
         raise ValueError(f"Unknown output mode: {mode!r}")  # pragma: no cover
