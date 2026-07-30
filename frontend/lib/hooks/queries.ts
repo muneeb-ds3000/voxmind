@@ -17,12 +17,13 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { filesApi, historyApi, systemApi } from '@/lib/api/endpoints';
+import { filesApi, historyApi, refinementApi, systemApi } from '@/lib/api/endpoints';
 import {
   isTerminalStatus,
   type FileDetail,
   type FileRead,
   type ProcessingStatus,
+  type RefinableMode,
   type Tier,
 } from '@/types/api';
 
@@ -32,6 +33,7 @@ export const queryKeys = {
   setupProgress: ['system', 'setup', 'progress'] as const,
   files: ['files'] as const,
   file: (id: number) => ['files', id] as const,
+  refinement: (id: number, mode: string) => ['files', id, 'refine', mode] as const,
   fileStatus: (id: number) => ['files', id, 'status'] as const,
   audioInfo: (id: number) => ['files', id, 'audio', 'info'] as const,
   history: (params: Record<string, unknown>) => ['history', params] as const,
@@ -286,4 +288,65 @@ export function useUndoableFileDelete() {
   );
 
   return { stage };
+}
+
+/* ==========================================================================
+   Refinement conversation (backend §12.9)
+   ========================================================================== */
+
+/**
+ * The thread for one (file, mode).
+ *
+ * Not polled: a thread only changes when this user acts. Refinement work runs as
+ * a BackgroundTask though, so `useFileDetail`'s status polling is what notices it
+ * finished — `useRefine` invalidates this key on success and again when the file
+ * settles, so the new turn appears without a second polling loop here.
+ */
+export function useRefinementThread(id: number, mode: RefinableMode, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.refinement(id, mode),
+    queryFn: () => refinementApi.thread(id, mode),
+    enabled,
+  });
+}
+
+/** Queue one refinement instruction. */
+export function useRefine(id: number, mode: RefinableMode) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (instruction: string) => refinementApi.refine(id, mode, instruction),
+    onSuccess: () => {
+      // The record is now SUMMARIZING; the detail poll drives the rest.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.file(id) });
+    },
+  });
+}
+
+/**
+ * Restore an earlier version.
+ *
+ * Synchronous on the server and it returns the updated thread, so the response is
+ * written straight into the cache instead of triggering a refetch.
+ */
+export function useRestoreRefinement(id: number, mode: RefinableMode) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (turnIndex: number) => refinementApi.restore(id, mode, turnIndex),
+    onSuccess: (thread) => {
+      queryClient.setQueryData(queryKeys.refinement(id, mode), thread);
+      // The live summary/explanation changed, so the detail view is stale.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.file(id) });
+    },
+  });
+}
+
+/** Discard the conversation (the current text is kept). */
+export function useClearRefinement(id: number, mode: RefinableMode) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => refinementApi.clear(id, mode),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.refinement(id, mode) });
+    },
+  });
 }

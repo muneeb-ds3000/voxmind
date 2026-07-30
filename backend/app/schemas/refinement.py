@@ -36,14 +36,19 @@ class RefineRequest(BaseModel):
 
 
 class RefinementTurnRead(BaseModel):
-    """One exchange in the thread. ``instruction`` is null on the baseline turn —
-    the output as first generated, before any refinement."""
+    """One exchange in the thread.
+
+    ``instruction`` is null when nobody typed anything — the baseline (the output
+    as first generated) and restores. ``restored_from_turn_index`` distinguishes
+    the two and tells the UI which version was re-instated.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     turn_index: int
     instruction: str | None
+    restored_from_turn_index: int | None
     result: str
     created_at: datetime
 

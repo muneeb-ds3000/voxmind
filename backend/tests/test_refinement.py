@@ -360,3 +360,130 @@ def test_refine_text_requires_something_to_refine():
             tier=Tier.A,
             mode=OutputMode.SUMMARIZE,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Restore — append, never truncate
+# --------------------------------------------------------------------------- #
+def _thread_with_two_refinements(client, headers, monkeypatch):
+    fid = _uploaded_txt(client, headers, "Coastal wind is steady. Tides are predictable.")
+    _seed_summary(client, headers, monkeypatch, fid, "BASELINE text")
+    for n, text in ((1, "VERSION ONE"), (2, "VERSION TWO")):
+        monkeypatch.setattr(
+            refine_service, "refine_text", lambda _t=text, **kw: _t
+        )
+        r = client.post(
+            f"/api/files/{fid}/refine/summarize",
+            headers=headers,
+            json={"instruction": f"change {n}"},
+        )
+        assert r.status_code == 200, r.text
+    return fid
+
+
+def test_restore_appends_a_turn_and_keeps_everything_after_it(
+    client: TestClient, monkeypatch
+):
+    """Going back must not destroy the versions that came after."""
+    _force_tier(monkeypatch, "A")
+    headers = _register(client, "restore@x.com")
+    fid = _thread_with_two_refinements(client, headers, monkeypatch)
+
+    r = client.post(f"/api/files/{fid}/refine/summarize/restore/1", headers=headers)
+    assert r.status_code == 200, r.text
+    thread = r.json()
+
+    # 0 baseline, 1 VERSION ONE, 2 VERSION TWO, 3 = the restore.
+    assert [t["turn_index"] for t in thread["turns"]] == [0, 1, 2, 3]
+    restore = thread["turns"][3]
+    assert restore["restored_from_turn_index"] == 1
+    assert restore["instruction"] is None          # nobody typed anything
+    assert restore["result"] == "VERSION ONE"
+    assert thread["current"] == "VERSION ONE"      # promoted to the live column
+    # The version that was superseded is still there.
+    assert thread["turns"][2]["result"] == "VERSION TWO"
+
+
+def test_restoring_the_baseline_works(client: TestClient, monkeypatch):
+    _force_tier(monkeypatch, "A")
+    headers = _register(client, "restorebase@x.com")
+    fid = _thread_with_two_refinements(client, headers, monkeypatch)
+
+    thread = client.post(
+        f"/api/files/{fid}/refine/summarize/restore/0", headers=headers
+    ).json()
+    assert thread["current"] == "BASELINE text"
+    assert thread["turns"][-1]["restored_from_turn_index"] == 0
+
+
+def test_restore_is_not_replayed_to_the_model_as_an_instruction(
+    client: TestClient, monkeypatch
+):
+    """A restore has no instruction, so it must not enter the prompt history.
+
+    Recording it as a synthetic "Restored version 1" string would be fed back to
+    the model as if the user had asked for it.
+    """
+    _force_tier(monkeypatch, "A")
+    headers = _register(client, "restoreprompt@x.com")
+    fid = _thread_with_two_refinements(client, headers, monkeypatch)
+    client.post(f"/api/files/{fid}/refine/summarize/restore/1", headers=headers)
+
+    seen: dict = {}
+
+    def capture(**kw):
+        seen.update(kw)
+        return "AFTER RESTORE"
+
+    monkeypatch.setattr(refine_service, "refine_text", capture)
+    client.post(
+        f"/api/files/{fid}/refine/summarize",
+        headers=headers,
+        json={"instruction": "now shorten it"},
+    )
+
+    assert seen["prior_instructions"] == ["change 1", "change 2"]
+    assert all("estor" not in i for i in seen["prior_instructions"])
+
+
+def test_restore_unknown_turn_is_404(client: TestClient, monkeypatch):
+    _force_tier(monkeypatch, "A")
+    headers = _register(client, "restore404@x.com")
+    fid = _thread_with_two_refinements(client, headers, monkeypatch)
+    assert (
+        client.post(
+            f"/api/files/{fid}/refine/summarize/restore/99", headers=headers
+        ).status_code
+        == 404
+    )
+
+
+def test_restore_another_users_file_is_404(client: TestClient, monkeypatch):
+    _force_tier(monkeypatch, "A")
+    alice = _register(client, "alice_res@x.com")
+    fid = _thread_with_two_refinements(client, alice, monkeypatch)
+    bob = _register(client, "bob_res@x.com")
+    assert (
+        client.post(
+            f"/api/files/{fid}/refine/summarize/restore/1", headers=bob
+        ).status_code
+        == 404
+    )
+
+
+def test_restore_works_on_tier_c_even_though_refining_does_not(
+    client: TestClient, monkeypatch
+):
+    """Tier C cannot create refinements, but navigating an existing thread needs
+    no model — so history stays usable rather than becoming read-only dead weight."""
+    _force_tier(monkeypatch, "A")
+    headers = _register(client, "restoretierc@x.com")
+    fid = _thread_with_two_refinements(client, headers, monkeypatch)
+
+    _force_tier(monkeypatch, "C")
+    r = client.post(f"/api/files/{fid}/refine/summarize/restore/1", headers=headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["current"] == "VERSION ONE"
+    assert body["available"] is False      # but no NEW refinements here
+    assert body["reason"]

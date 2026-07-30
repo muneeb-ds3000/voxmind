@@ -77,8 +77,21 @@ class RefinementTurn(Base):
     # first generated; 1..n = successive refinements.
     turn_index: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    # What the user asked for. NULL on the baseline turn, which had no instruction.
+    # What the user asked for, verbatim. NULL when no instruction produced this
+    # turn — the baseline, and restores.
     instruction: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Set when this turn is a RESTORE of an earlier one: the turn_index that was
+    # restored. Restoring appends rather than truncating, so going back is itself
+    # part of the auditable history and nothing is ever destroyed.
+    #
+    # This is a separate column rather than a synthetic ``instruction`` string on
+    # purpose: ``instruction`` is replayed into the model's prompt as the user's
+    # own words, and "Restored version 2" is not an editing instruction — feeding
+    # it back would mislead the model on the next turn.
+    restored_from_turn_index: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
 
     # The full output produced by this turn (not a diff) — so any point in the
     # timeline can be shown or restored without replaying anything.
@@ -106,8 +119,13 @@ class RefinementTurn(Base):
 
     @property
     def is_baseline(self) -> bool:
-        """True for the originally generated output (no instruction produced it)."""
-        return self.turn_index == 0 or self.instruction is None
+        """True only for the originally generated output at the head of the thread."""
+        return self.turn_index == 0
+
+    @property
+    def is_restore(self) -> bool:
+        """True when this turn re-instated an earlier version."""
+        return self.restored_from_turn_index is not None
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return (

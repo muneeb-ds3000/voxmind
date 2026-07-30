@@ -109,6 +109,51 @@ def add_turn(
     return turn
 
 
+def get_turn(
+    db: Session, processed_content_id: int, mode: OutputMode, turn_index: int
+) -> RefinementTurn | None:
+    """One turn of a thread by its index, or ``None``."""
+    return db.scalar(
+        select(RefinementTurn).where(
+            RefinementTurn.processed_content_id == processed_content_id,
+            RefinementTurn.output_mode == mode,
+            RefinementTurn.turn_index == turn_index,
+        )
+    )
+
+
+def restore_turn(
+    db: Session, pc: ProcessedContent, mode: OutputMode, turn: RefinementTurn
+) -> RefinementTurn:
+    """Re-instate an earlier version by **appending** a new turn that carries its text.
+
+    Deliberately additive: nothing after the restored turn is deleted, so going
+    back is itself recorded and the history stays complete. ``instruction`` is left
+    NULL (no one typed anything) and ``restored_from_turn_index`` records where the
+    text came from — see the column's note for why this is not a synthetic
+    instruction string.
+
+    Needs no model, so it works on every tier: a Tier C machine cannot create new
+    refinements but can still navigate a thread made earlier.
+    """
+    restored = _append(
+        db,
+        pc.id,
+        mode,
+        turn_index=next_turn_index(db, pc.id, mode),
+        instruction=None,
+        result=turn.result,
+        restored_from_turn_index=turn.turn_index,
+    )
+
+    setattr(pc, _LIVE_COLUMN[mode], turn.result)
+    setattr(pc, _STAMP_COLUMN[mode], datetime.now(timezone.utc))
+    db.add(pc)
+    db.commit()
+    db.refresh(restored)
+    return restored
+
+
 def clear_thread(db: Session, processed_content_id: int, mode: OutputMode) -> int:
     """Delete a thread's turns (the "start over" action). Returns rows removed.
 
@@ -130,6 +175,7 @@ def _append(
     turn_index: int,
     instruction: str | None,
     result: str,
+    restored_from_turn_index: int | None = None,
 ) -> RefinementTurn:
     turn = RefinementTurn(
         processed_content_id=processed_content_id,
@@ -137,6 +183,7 @@ def _append(
         turn_index=turn_index,
         instruction=instruction,
         result=result,
+        restored_from_turn_index=restored_from_turn_index,
     )
     db.add(turn)
     db.commit()
