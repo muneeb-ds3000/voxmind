@@ -109,3 +109,27 @@ def test_thresholds_are_configurable(monkeypatch):
     monkeypatch.setattr(settings, "MATH_MIN_STRONG_SYMBOLS", 99)
     monkeypatch.setattr(settings, "MATH_MIN_DENSITY", 0.99)
     assert detect_math_notation(text).found is False
+
+
+# --------------------------------------------------------------------------- #
+# Regression: Summarize/Explain now emit Markdown (§12.7 structure change), and
+# `**bold**` must not read as four exponent operators.
+# --------------------------------------------------------------------------- #
+def test_structured_markdown_output_is_not_flagged_as_math():
+    markdown = (
+        "## Renewable Energy\n\n"
+        "- **Wind power**: offshore turbines meet stronger winds\n"
+        "- **Tidal energy**: predictable, driven by gravity\n"
+        "- *Cost*: higher because salt water corrodes equipment\n\n"
+        "## Why It Matters\n\n"
+        "1. Grid operators can plan supply\n"
+        "2. Less visual impact for residents\n"
+    )
+    assert detect_math_notation(markdown).found is False
+    assert math_notation_warning(markdown) is None
+
+
+def test_genuine_exponent_operator_is_still_flagged():
+    """Narrowing the `**` rule must not lose real Python-style exponents."""
+    text = "The capacity is 2**8 bytes and the error scales as n**2 across the set."
+    assert detect_math_notation(text).found is True

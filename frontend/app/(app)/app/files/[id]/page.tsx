@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
+import { MarkdownView } from '@/components/files/MarkdownView';
 import { ImageAnalysisCard } from '@/components/files/ImageAnalysisCard';
 import { PipelineStepper } from '@/components/files/PipelineStepper';
 import {
@@ -295,16 +296,10 @@ export default function FileDetailPage({
                 imagesSectionId={IMAGES_SECTION_ID}
               />
             ) : (
-              <div className="reading-column">
-                {content
-                  .split(/\n{2,}/)
-                  .filter(Boolean)
-                  .map((paragraph, index) => (
-                    <p key={index} className="whitespace-pre-wrap">
-                      {paragraph}
-                    </p>
-                  ))}
-              </div>
+              // Summarize/Explain are generated as Markdown so they can carry
+              // headings and bullets; render that structure rather than showing
+              // the raw `##` and `**` to the user.
+              <MarkdownView>{content}</MarkdownView>
             )}
           </Card>
 

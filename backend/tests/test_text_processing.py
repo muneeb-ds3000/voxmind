@@ -13,11 +13,13 @@ from __future__ import annotations
 import io
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 
 import app.api.routes.files as files_routes
 from app.core.config import settings
+from app.models.enums import ProcessingStatus
 from app.core.tiers import reset_tier_cache
 from app.services.models import ollama_client, runtime
 from app.services.models.errors import ModelUnavailableError
@@ -287,3 +289,56 @@ def test_file_detail_includes_summary_and_explanation(client: TestClient):
     detail = _detail(client, auth, fid)
     assert "summary" in detail and "explanation" in detail
     assert detail["summary"] is None and detail["explanation"] is None  # NULL until requested
+
+
+# --------------------------------------------------------------------------- #
+# Regression: a file that already has audio must stay summarizable/explainable.
+# --------------------------------------------------------------------------- #
+class _FakePc:
+    """Minimal stand-in for ProcessedContent — the guard reads only these two."""
+
+    def __init__(self, status):
+        self.status = status
+        self.extracted_text = "Coastal wind is steady. Tides are predictable."
+
+
+def test_text_job_allowed_when_a_previous_audio_run_left_it_completed():
+    """Generating audio leaves the record COMPLETED, not EXTRACTED.
+
+    The guard used to require EXTRACTED alone, so listening to a file permanently
+    blocked summarizing or explaining it afterwards — the endpoint answered "File
+    is not ready for text processing" even though nothing was running and the
+    text was right there. The audio guard already treats COMPLETED as "at rest";
+    the text guard now matches it.
+    """
+    files_routes._ensure_text_job_allowed(_FakePc(ProcessingStatus.COMPLETED))  # no raise
+
+
+def test_text_job_allowed_at_rest_in_extracted():
+    files_routes._ensure_text_job_allowed(_FakePc(ProcessingStatus.EXTRACTED))  # no raise
+
+
+def test_text_job_still_rejected_while_one_is_running():
+    """Widening to COMPLETED must not weaken the concurrent-job guard."""
+    with pytest.raises(HTTPException) as exc:
+        files_routes._ensure_text_job_allowed(_FakePc(ProcessingStatus.SUMMARIZING))
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "status",
+    [ProcessingStatus.UPLOADED, ProcessingStatus.EXTRACTING,
+     ProcessingStatus.PENDING_OCR, ProcessingStatus.GENERATING_AUDIO],
+)
+def test_text_job_rejected_from_states_that_are_not_at_rest(status):
+    with pytest.raises(HTTPException) as exc:
+        files_routes._ensure_text_job_allowed(_FakePc(status))
+    assert exc.value.status_code == 409
+
+
+def test_text_job_rejected_without_extracted_text():
+    pc = _FakePc(ProcessingStatus.EXTRACTED)
+    pc.extracted_text = "   "
+    with pytest.raises(HTTPException) as exc:
+        files_routes._ensure_text_job_allowed(pc)
+    assert exc.value.status_code == 409
