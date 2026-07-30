@@ -18,7 +18,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { Companion } from '@/components/companion/Companion';
-import { useTier } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 
 const DESTINATIONS = [
@@ -37,7 +36,6 @@ export function Sidebar({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const { data: tier } = useTier();
 
   const isActive = (href: string, exact: boolean) =>
     exact ? pathname === href : pathname.startsWith(href);
@@ -115,14 +113,11 @@ export function Sidebar({
         )}
       >
         <Companion mood="idle" size={collapsed ? 'xs' : 'sm'} />
-        {!collapsed && (
-          <>
-            <p className="text-caption font-semibold text-ink">
-              {tier ? `Tier ${tier.tier === 'BELOW_MIN' ? '—' : tier.tier}` : ' '}
-            </p>
-            <p className="text-caption text-muted">✦ On device</p>
-          </>
-        )}
+        {/* The tier deliberately does NOT appear here: it already sits in the
+            navbar beside the profile menu, and showing it in two corners at once
+            read as a duplicate rather than as reinforcement. "On device" stays —
+            that is the offline promise, not the tier. */}
+        {!collapsed && <p className="text-caption text-muted">✦ On device</p>}
       </div>
     </nav>
   );

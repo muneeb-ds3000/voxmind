@@ -35,26 +35,26 @@ export function PublicFooter() {
             ]}
           />
           <FooterColumn
-            title="Project"
+            title="More"
             links={[
               { href: '/about', label: 'About' },
               { href: '/contact', label: 'Contact' },
             ]}
           />
           <div>
-            <p className="text-label font-semibold text-ink">FYP-F25-04</p>
+            <p className="text-label font-semibold text-ink">Private by design</p>
             <p className="mt-2 text-caption text-muted">
-              BSSE · The University of Lahore
+              Your documents are processed on your own device and never uploaded.
             </p>
             <p className="mt-1 text-caption text-muted">
-              Muneeb Ahmad · Khushbakht Khalid
+              Built by Muneeb Ahmad &amp; Khushbakht Khalid
             </p>
           </div>
         </div>
 
         <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t-[1.5px] border-line pt-6 sm:flex-row sm:items-center">
           <p className="text-caption text-muted">
-            © {new Date().getFullYear()} VoxMind · The University of Lahore
+            © {new Date().getFullYear()} VoxMind
           </p>
           <p className="text-caption font-semibold text-mint-ink">✦ Runs offline</p>
         </div>

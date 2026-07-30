@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Clock, Mail, MapPin } from 'lucide-react';
+import { Clock, Shield } from 'lucide-react';
 
 import { ContactForm } from '@/components/marketing/ContactForm';
 import { Card } from '@/components/ui/Card';
@@ -30,21 +30,17 @@ export default function ContactPage() {
         {/* Context — 40% */}
         <aside className="space-y-4">
           <Card className="p-6">
-            <h2 className="font-display text-h3 font-bold text-ink">The project</h2>
+            <h2 className="font-display text-h3 font-bold text-ink">About VoxMind</h2>
             <p className="mt-2 text-body text-muted">
-              VoxMind is a final-year project by BSSE students at The University
-              of Lahore — an AI-based multimodal content understanding and audio
-              generation system.
+              VoxMind turns documents and images into audio — a full read-aloud, a
+              short summary, or a plain-language explanation — with all of the
+              processing happening on your own computer.
             </p>
-            <p className="mt-2 text-caption text-muted">Project FYP-F25-04</p>
           </Card>
 
           <Card className="space-y-4 p-6">
-            <ContactRow icon={<MapPin className="size-4" />} label="University">
-              The University of Lahore, Lahore, Pakistan
-            </ContactRow>
-            <ContactRow icon={<Mail className="size-4" />} label="Supervisor">
-              Mr. Muhammad Rizwan Amin
+            <ContactRow icon={<Shield className="size-4" />} label="Privacy">
+              Your message is stored locally. Documents never leave your device.
             </ContactRow>
             <ContactRow icon={<Clock className="size-4" />} label="Response">
               We usually reply within a few days.
