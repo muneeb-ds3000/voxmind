@@ -12,6 +12,7 @@ status ``UPLOADED``.
 from __future__ import annotations
 
 import os
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -37,7 +38,7 @@ from app.schemas.refinement import (
     RefinementTurnRead,
     RefineRequest,
 )
-from app.services import storage
+from app.services import document_export, storage
 from app.services.audio import audio_file
 from app.services.extraction import detector
 from app.services.extraction.detector import (
@@ -539,3 +540,80 @@ def restore_refinement_turn(
         turns=[RefinementTurnRead.model_validate(t) for t in turns],
         current=refinement_crud.live_output(pc, mode),
     )
+
+
+# --------------------------------------------------------------------------- #
+# Formatted export (§5.13)
+# --------------------------------------------------------------------------- #
+_DOCX_MEDIA_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
+
+
+@router.get(
+    "/{file_id}/export/{mode}",
+    summary="Download the text as a formatted Word document",
+    response_class=Response,
+)
+def export_file(
+    file_id: int,
+    mode: OutputMode,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> Response:
+    """Render the chosen output as .docx, preserving headings and bullet points.
+
+    Summarize and Explain are produced as Markdown, so a plain-text download
+    would hand back a wall of prose with literal `##` and `**` in it. 404 if the
+    file is not the caller's; 400 when that output has not been generated yet.
+    """
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    text = _text_for_mode(pc, mode)
+    if not (text or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="There is nothing to export for that view yet.",
+        )
+
+    stem = os.path.splitext(uf.original_filename)[0] or "document"
+    label = {
+        OutputMode.FULL_TEXT: "Full text",
+        OutputMode.SUMMARIZE: "Summary",
+        OutputMode.EXPLAIN: "Explanation",
+    }[mode]
+
+    content = document_export.markdown_to_docx(text, title=f"{stem} — {label}")
+
+    return Response(
+        content=content,
+        media_type=_DOCX_MEDIA_TYPE,
+        headers={
+            # RFC 5987 filename* so non-ASCII titles survive; the plain filename
+            # stays as an ASCII-safe fallback for older clients.
+            "Content-Disposition": (
+                f'attachment; filename="{_ascii_filename(stem, label)}"; '
+                f"filename*=UTF-8''{quote(f'{stem} - {label}.docx')}"
+            )
+        },
+    )
+
+
+def _text_for_mode(pc: ProcessedContent | None, mode: OutputMode) -> str | None:
+    if pc is None:
+        return None
+    if mode is OutputMode.FULL_TEXT:
+        return pc.extracted_text
+    if mode is OutputMode.SUMMARIZE:
+        return pc.summary
+    return pc.explanation
+
+
+def _ascii_filename(stem: str, label: str) -> str:
+    """A filename safe for the plain ``filename=`` parameter (no quotes/newlines)."""
+    safe = "".join(ch for ch in f"{stem} - {label}" if ch.isascii() and ch.isprintable())
+    safe = safe.replace('"', "").replace("\\", "").strip() or "document"
+    return f"{safe}.docx"
