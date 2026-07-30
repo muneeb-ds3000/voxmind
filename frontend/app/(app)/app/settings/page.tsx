@@ -5,8 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AvatarPanel } from '@/components/settings/AvatarPanel';
 import { ChangePasswordPanel } from '@/components/settings/ChangePasswordPanel';
-import { Avatar } from '@/components/layout/Avatar';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -107,17 +107,18 @@ function ProfileTab() {
 
   return (
     <Card className="max-w-xl p-6">
-      <div className="flex items-center gap-4">
-        <Avatar name={name || user.name} userId={user.id} size="lg" />
-        <div>
-          <p className="font-display text-h3 font-bold text-ink">{user.name}</p>
-          <p className="text-caption text-muted">
-            Joined {new Date(user.created_at).toLocaleDateString(undefined, {
-              month: 'long',
-              year: 'numeric',
-            })}
-          </p>
-        </div>
+      {/* Picture, upload, and remove all live here — the panel owns its own
+          fetch/preview state so this tab stays about the profile fields. */}
+      <AvatarPanel />
+
+      <div className="mt-6 border-t border-line pt-6">
+        <p className="font-display text-h3 font-bold text-ink">{user.name}</p>
+        <p className="text-caption text-muted">
+          Joined {new Date(user.created_at).toLocaleDateString(undefined, {
+            month: 'long',
+            year: 'numeric',
+          })}
+        </p>
       </div>
 
       <div className="mt-6 space-y-4">
@@ -161,8 +162,10 @@ function SecurityTab() {
       <Card className="bg-paper-alt p-5">
         <p className="text-caption text-muted">
           Logging out signs you out on this device by discarding its access
-          token. Changing your password does not sign out your other devices —
-          each stays signed in until its own session ends.
+          token. <span className="font-semibold text-ink">Changing your password
+          signs you out everywhere</span> — including this device and any other
+          you&rsquo;re still signed in on, so you&rsquo;ll log in again with the
+          new password.
         </p>
       </Card>
     </div>

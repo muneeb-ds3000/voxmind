@@ -84,21 +84,34 @@ def verify_otp_code(code: str, code_hash: str) -> bool:
     return hmac.compare_digest(hash_otp_code(code), code_hash)
 
 
+# Claim carrying the user's ``token_version`` at issue time (§5.11). Tokens whose
+# version no longer matches the user row are rejected, which is what lets a
+# password change sign every device out despite the tokens being stateless.
+TOKEN_VERSION_CLAIM = "tv"
+
+
 def create_access_token(
     subject: str | int,
     expires_delta: timedelta | None = None,
+    token_version: int | None = None,
 ) -> str:
-    """Create a signed JWT whose ``sub`` claim carries the user id."""
+    """Create a signed JWT whose ``sub`` claim carries the user id.
+
+    ``token_version`` is embedded as ``tv`` so the token can be invalidated in
+    bulk later; omit it only where no user row exists to read it from.
+    """
     expire = datetime.now(timezone.utc) + (
         expires_delta
         if expires_delta is not None
         else timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    payload = {
+    payload: dict = {
         "sub": str(subject),
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
+    if token_version is not None:
+        payload[TOKEN_VERSION_CLAIM] = token_version
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 

@@ -15,7 +15,16 @@ a re-verification flow this scope does not include.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import FileResponse
 
 from app.api.deps import CurrentUser, DbSession
 from app.api.otp_http import (
@@ -34,6 +43,7 @@ from app.schemas.user import (
     UserRead,
     UserUpdate,
 )
+from app.services import avatar as avatar_service
 from app.services.auth import otp_service
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -121,3 +131,90 @@ def change_my_password(
 
     user_crud.set_password(db, current_user, data.new_password)
     return {"detail": "Password updated successfully."}
+
+
+# --------------------------------------------------------------------------- #
+# Profile picture (§5.12)
+# --------------------------------------------------------------------------- #
+@router.put(
+    "/me/avatar",
+    response_model=UserRead,
+    summary="Upload or replace my profile picture",
+)
+async def upload_avatar(
+    current_user: CurrentUser,
+    db: DbSession,
+    file: UploadFile = File(...),
+) -> UserRead:
+    """Accept an image, normalize it, and store it against the account.
+
+    The upload is re-encoded to a square PNG rather than stored as sent — that
+    strips EXIF (phone photos carry GPS) and makes a malformed image fail here
+    instead of downstream. 400 for anything undecodable or oversized.
+    """
+    if file.content_type not in avatar_service.ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please choose a PNG, JPEG, WebP, or GIF image.",
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="That file is empty."
+        )
+
+    try:
+        relative = avatar_service.save_avatar(current_user.id, content)
+    except avatar_service.InvalidAvatarError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+
+    return UserRead.model_validate(
+        user_crud.set_avatar_path(db, current_user, relative)
+    )
+
+
+@router.get(
+    "/me/avatar",
+    summary="My profile picture",
+    responses={404: {"description": "No custom picture set"}},
+)
+def get_avatar(current_user: CurrentUser) -> FileResponse:
+    """Stream the caller's own picture.
+
+    Authenticated like every other user file — avatars are never served from a
+    public path (SRS 2.4.6/2.4.7). 404 when none is set, which is the normal case:
+    the client then renders the generated initials.
+    """
+    if not current_user.avatar_path:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No profile picture set."
+        )
+
+    path = avatar_service.absolute_avatar_path(current_user.avatar_path)
+    if not path.is_file():
+        # The row points at a file that is gone (manual deletion, restore, etc.).
+        # Report it as absent rather than 500 — the initials fallback covers it.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No profile picture set."
+        )
+
+    return FileResponse(
+        path,
+        media_type="image/png",
+        # Private: must not be cached by any shared proxy.
+        headers={"Cache-Control": "private, max-age=60"},
+    )
+
+
+@router.delete(
+    "/me/avatar",
+    response_model=UserRead,
+    summary="Remove my profile picture (back to initials)",
+)
+def remove_avatar(current_user: CurrentUser, db: DbSession) -> UserRead:
+    """Delete the stored image and clear the path. Idempotent."""
+    avatar_service.delete_avatar(current_user.id)
+    return UserRead.model_validate(user_crud.set_avatar_path(db, current_user, None))

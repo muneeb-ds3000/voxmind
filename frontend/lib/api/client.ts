@@ -140,6 +140,11 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (formBody) {
     headers.set('Content-Type', 'application/x-www-form-urlencoded');
     payload = new URLSearchParams(formBody).toString();
+  } else if (body instanceof FormData) {
+    // Deliberately NO Content-Type: the browser has to set it itself so it can
+    // append the multipart boundary. Setting it here produces a body the server
+    // cannot parse.
+    payload = body;
   } else if (body !== undefined) {
     headers.set('Content-Type', 'application/json');
     payload = JSON.stringify(body);
@@ -248,6 +253,10 @@ export const api = {
 
   patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     request<T>(path, { ...options, method: 'PATCH', body }),
+
+  /** Idempotent replace. Accepts FormData (avatar upload) as well as JSON. */
+  put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>(path, { ...options, method: 'PUT', body }),
 
   delete: <T>(path: string, options?: RequestOptions) =>
     request<T>(path, { ...options, method: 'DELETE' }),

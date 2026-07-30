@@ -66,6 +66,14 @@ export interface UserRead {
   is_active: boolean;
   /** The whole /app area is gated on this (brief §3.2). */
   is_verified: boolean;
+  /**
+   * Whether a custom profile picture exists (§5.12).
+   *
+   * A flag, not a path: the image is private and reachable only through the
+   * authenticated avatar endpoint, so the client can't use a URL anyway. This
+   * just says whether to fetch one or fall back to generated initials.
+   */
+  has_avatar: boolean;
   created_at: string;
 }
 

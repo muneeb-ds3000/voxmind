@@ -272,8 +272,15 @@ def test_reset_password_rejects_a_wrong_code(client: TestClient, sent):
     assert _login(client).status_code == 200
 
 
-def test_reset_does_not_invalidate_open_sessions(client: TestClient, sent):
-    """Brief §7.0 Q12 — an honest limitation of stateless JWT, stated plainly."""
+def test_reset_invalidates_open_sessions(client: TestClient, sent):
+    """A password reset now signs out every session (§5.11).
+
+    This inverts the earlier assertion (brief §7.0 Q12), which accepted that open
+    sessions survived because stateless JWTs had nothing to revoke. That was the
+    wrong outcome for the case that matters most — resetting a password precisely
+    *because* the account may be compromised. The token_version counter revokes
+    them all without giving up stateless tokens.
+    """
     headers = _verified_session(client, sent)
     sent.clear()
 
@@ -283,7 +290,20 @@ def test_reset_does_not_invalidate_open_sessions(client: TestClient, sent):
         json={"email": EMAIL, "code": sent[-1][1], "new_password": NEW_PASSWORD},
     )
 
-    assert client.get("/api/auth/me", headers=headers).status_code == 200
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+    # ...and the new password gets a working session.
+    fresh = client.post(
+        "/api/auth/login", data={"username": EMAIL, "password": NEW_PASSWORD}
+    )
+    assert fresh.status_code == 200
+    assert (
+        client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {fresh.json()['access_token']}"},
+        ).status_code
+        == 200
+    )
 
 
 def test_a_reset_code_cannot_verify_an_email(client: TestClient, sent):
@@ -343,8 +363,10 @@ def test_change_password_end_to_end(client: TestClient, sent):
 
     assert _login(client, password=PASSWORD).status_code == 401
     assert _login(client, password=NEW_PASSWORD).status_code == 200
-    # This session keeps working (Q12).
-    assert client.get("/api/auth/me", headers=headers).status_code == 200
+    # Every session is revoked now, including the one that made the change
+    # (§5.11 — supersedes Q12). Signing the requesting device out too is the
+    # correct trade: it re-logs in immediately, and any OTHER device is dead.
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
 
 
 def test_change_password_needs_both_the_password_and_the_code(

@@ -65,14 +65,21 @@ def mark_verified(db: Session, user: User) -> User:
 
 
 def set_password(db: Session, user: User, new_password: str) -> User:
-    """Set a new password without checking the old one.
+    """Set a new password without checking the old one, revoking every session.
 
-    Used by the reset and OTP-confirmed change flows, where the proof of
-    identity is the mailed code rather than the previous password. Existing
-    sessions deliberately keep working (brief §7.0 Q12): stateless JWTs carry no
-    server-side state to revoke, and claiming otherwise in the UI would be a lie.
+    Used by the reset and OTP-confirmed change flows, where the proof of identity
+    is the mailed code rather than the previous password.
+
+    Bumping ``token_version`` signs out **all** devices, including ones this
+    request knows nothing about (§5.11). This supersedes the earlier decision
+    (brief §7.0 Q12) that sessions keep working: that was a consequence of
+    stateless JWTs having nothing to revoke, and it meant someone who changed
+    their password because they feared their account was compromised stayed
+    compromised on every other machine. A single version counter fixes that
+    without giving up stateless tokens.
     """
     user.hashed_password = hash_password(new_password)
+    user.token_version += 1
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -106,10 +113,26 @@ def change_password(
     """Verify the current password, then set the new one.
 
     Returns ``False`` (and changes nothing) if the current password is wrong.
+
+    Also bumps ``token_version``, so the change signs out every device rather
+    than only the one that made the request (§5.11).
     """
     if not verify_password(current_password, user.hashed_password):
         return False
     user.hashed_password = hash_password(new_password)
+    user.token_version += 1
     db.add(user)
     db.commit()
     return True
+
+
+def set_avatar_path(db: Session, user: User, relative_path: str | None) -> User:
+    """Store (or clear) the user's avatar path (§5.12).
+
+    ``None`` clears it, which returns the account to the generated initials.
+    """
+    user.avatar_path = relative_path
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user

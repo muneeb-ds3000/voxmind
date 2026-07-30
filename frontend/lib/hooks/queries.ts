@@ -17,7 +17,13 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { filesApi, historyApi, refinementApi, systemApi } from '@/lib/api/endpoints';
+import {
+  avatarApi,
+  filesApi,
+  historyApi,
+  refinementApi,
+  systemApi,
+} from '@/lib/api/endpoints';
 import {
   isTerminalStatus,
   type FileDetail,
@@ -347,6 +353,83 @@ export function useClearRefinement(id: number, mode: RefinableMode) {
     mutationFn: () => refinementApi.clear(id, mode),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.refinement(id, mode) });
+    },
+  });
+}
+
+/* ==========================================================================
+   Profile picture (backend §5.12)
+   ========================================================================== */
+
+/**
+ * The current user's picture as an object URL, or null for the initials.
+ *
+ * The endpoint is authenticated, so the image is fetched as a blob rather than
+ * pointed at with `<img src>` — the same constraint the audio player has. The URL
+ * is revoked when it is replaced or the component unmounts; object URLs live
+ * until revoked, so skipping that leaks a blob per render.
+ *
+ * `hasAvatar` gates the fetch so accounts using initials — the default — make no
+ * request at all.
+ */
+export function useAvatarUrl(hasAvatar: boolean): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    // No state write on this path: setting state synchronously in an effect body
+    // triggers a cascading render. The derived return below covers it instead.
+    if (!hasAvatar) return;
+
+    let cancelled = false;
+    let created: string | null = null;
+
+    void avatarApi
+      .url()
+      .then((objectUrl) => {
+        if (cancelled) {
+          // Unmounted while in flight — release it rather than orphan it.
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        created = objectUrl;
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        // 404 is ordinary (no picture set); anything else falls back to initials.
+      });
+
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+      // Cleared here rather than in the body: cleanup runs before the next run,
+      // so a stale (already revoked) URL is never handed back for rendering.
+      setUrl(null);
+    };
+  }, [hasAvatar]);
+
+  // Guard the in-between frame: state may still hold the previous URL for one
+  // render after `hasAvatar` flips, and a revoked URL renders as a broken image.
+  return hasAvatar ? url : null;
+}
+
+/** Upload or replace the picture, then refresh the cached user. */
+export function useUploadAvatar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => avatarApi.upload(file),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+    },
+  });
+}
+
+/** Remove it and go back to the generated initials. */
+export function useRemoveAvatar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => avatarApi.remove(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
   });
 }
