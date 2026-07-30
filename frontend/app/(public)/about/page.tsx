@@ -7,12 +7,15 @@ import { Card } from '@/components/ui/Card';
 export const metadata: Metadata = {
   title: 'About',
   description:
-    'VoxMind is a final-year project that turns documents and images into audio, entirely on your own computer.',
+    'VoxMind turns documents and images into audio, entirely on your own computer.',
 };
 
+// The people behind the product. Deliberately no student IDs, supervisor, or
+// institution: this is the shipped app, and that framing belongs in the project
+// documentation rather than in front of users.
 const TEAM = [
-  { name: 'Muneeb Ahmad', sap: '70143280', id: 1 },
-  { name: 'Khushbakht Khalid', sap: '70141514', id: 2 },
+  { name: 'Muneeb Ahmad', id: 1 },
+  { name: 'Khushbakht Khalid', id: 2 },
 ];
 
 const MODULES = [
@@ -71,21 +74,18 @@ export default function AboutPage() {
         </h2>
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           {TEAM.map((member) => (
-            <Card key={member.sap} className="flex items-center gap-4 p-5">
+            <Card key={member.name} className="flex items-center gap-4 p-5">
               <Avatar name={member.name} userId={member.id} size="lg" />
               <div>
                 <p className="font-display text-h3 font-bold text-ink">{member.name}</p>
-                <p className="text-caption text-muted tabular">SAP {member.sap}</p>
+                <p className="text-caption text-muted">Co-creator</p>
               </div>
             </Card>
           ))}
         </div>
         <p className="mt-4 text-body text-muted">
-          Supervised by <span className="font-semibold text-ink">Mr. Muhammad Rizwan Amin</span>,
-          Department of Software Engineering, The University of Lahore.
-        </p>
-        <p className="mt-1 text-caption text-muted">
-          Project FYP-F25-04 · BSSE, Spring 2023–2027.
+          VoxMind was built by a small team who wanted a reading tool that
+          didn&rsquo;t send their documents to someone else&rsquo;s servers.
         </p>
       </section>
 
