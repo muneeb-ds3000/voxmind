@@ -32,13 +32,18 @@ from app.crud import refinement as refinement_crud
 from app.models.enums import FileCategory, OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
-from app.schemas.file import FileDetail, FileRead, FileStatus
+from app.schemas.file import (
+    FileDetail,
+    FileRead,
+    FileStatus,
+    JobProgressRead,
+)
 from app.schemas.refinement import (
     RefinementThread,
     RefinementTurnRead,
     RefineRequest,
 )
-from app.services import document_export, storage
+from app.services import document_export, job_progress, storage
 from app.services.audio import audio_file
 from app.services.extraction import detector
 from app.services.extraction.detector import (
@@ -158,9 +163,21 @@ def get_file_status(
     if uf is None:
         raise _not_found()
     pc = uf.processed_content
+    progress = job_progress.get(pc.id)
     return FileStatus(
         status=pc.status,
         error_message=pc.error_message,
+        progress=(
+            None
+            if progress is None
+            else JobProgressRead(
+                stage=progress.stage,
+                current=progress.current,
+                total=progress.total,
+                determinate=progress.determinate,
+                elapsed_seconds=round(progress.elapsed_seconds, 1),
+            )
+        ),
     )
 
 

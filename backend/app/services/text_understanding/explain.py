@@ -22,6 +22,7 @@ import logging
 from app.core.tiers.tier import Tier
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
+from app.services import job_progress
 from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import EXPLAIN_PROMPT
 
@@ -40,7 +41,7 @@ class ExplainNotAvailableError(RuntimeError):
     """
 
 
-def explain_text(text: str, tier: Tier) -> str:
+def explain_text(text: str, tier: Tier, progress_id: int | None = None) -> str:
     """Explain ``text`` for ``tier`` in plain language (Tiers A/B only).
 
     Raises ``ExplainNotAvailableError`` on Tier C / BELOW_MIN. Result is written
@@ -51,14 +52,25 @@ def explain_text(text: str, tier: Tier) -> str:
         raise ExplainNotAvailableError(EXPLAIN_UNAVAILABLE_MESSAGE)
 
     cleaned = preprocess.clean_text(text)
-    return _explain_llm(cleaned, spec.model)
+    return _explain_llm(cleaned, spec.model, progress_id)
 
 
-def _explain_llm(text: str, model: str) -> str:
+def _explain_llm(text: str, model: str, progress_id: int | None = None) -> str:
     chunks = chunker.chunk_text(text)
     ollama_client.ensure_ready(model)
-    parts = [
-        ollama_client.generate_text(model, EXPLAIN_PROMPT.format(text=chunk)).strip()
-        for chunk in chunks
-    ]
+
+    # One chunk means one model call — nothing to count, so nothing is reported
+    # and the UI shows an indeterminate bar instead of a fabricated percentage.
+    track = progress_id is not None and len(chunks) > 1
+    if track:
+        job_progress.start(progress_id, "Explaining", total=len(chunks))
+
+    parts = []
+    for chunk in chunks:
+        parts.append(
+            ollama_client.generate_text(model, EXPLAIN_PROMPT.format(text=chunk)).strip()
+        )
+        if track:
+            job_progress.advance(progress_id)
+
     return "\n\n".join(part for part in parts if part).strip()

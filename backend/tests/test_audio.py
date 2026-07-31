@@ -197,9 +197,9 @@ def _generate(client, headers, monkeypatch, fid, mode="full_text"):
     """Generate audio for a file (installs the fake TTS + mocks summarize/explain)."""
     _mock_tts(monkeypatch)
     if mode == "summarize":
-        monkeypatch.setattr(summarize_service, "summarize_text", lambda t, tier: "Sum.")
+        monkeypatch.setattr(summarize_service, "summarize_text", lambda t, tier, **kw: "Sum.")
     if mode == "explain":
-        monkeypatch.setattr(explain_service, "explain_text", lambda t, tier: "Plain.")
+        monkeypatch.setattr(explain_service, "explain_text", lambda t, tier, **kw: "Plain.")
     return client.post(f"/api/files/{fid}/audio", headers=headers, json={"mode": mode})
 
 
@@ -348,7 +348,7 @@ def test_summarize_uses_existing_summary_without_regenerating(db_session, monkey
 
 def test_summarize_generates_and_stores_when_absent(db_session, monkeypatch):
     monkeypatch.setattr(
-        summarize_service, "summarize_text", lambda text, tier: "Fresh summary."
+        summarize_service, "summarize_text", lambda text, tier, **kw: "Fresh summary."
     )
     pc = _make_pc(db_session, extracted_text="a fairly long body", summary=None)
     out = OutputModeController.resolve_source_text(
@@ -360,7 +360,7 @@ def test_summarize_generates_and_stores_when_absent(db_session, monkeypatch):
 
 
 def test_explain_generates_and_stores_on_a_and_b(db_session, monkeypatch):
-    monkeypatch.setattr(explain_service, "explain_text", lambda text, tier: "Plain words.")
+    monkeypatch.setattr(explain_service, "explain_text", lambda text, tier, **kw: "Plain words.")
     pc = _make_pc(db_session, extracted_text="body", explanation=None)
     out = OutputModeController.resolve_source_text(
         db_session, pc, OutputMode.EXPLAIN, Tier.A
@@ -445,7 +445,7 @@ def test_summarize_audio_generates_summary_then_speaks(client: TestClient, monke
     _force_tier(monkeypatch, "A")
     fid = _extracted_txt(client, auth, "Body text to be summarized and spoken.")
     _mock_tts(monkeypatch)
-    monkeypatch.setattr(summarize_service, "summarize_text", lambda text, tier: "Generated summary.")
+    monkeypatch.setattr(summarize_service, "summarize_text", lambda text, tier, **kw: "Generated summary.")
 
     client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "summarize"})
 
@@ -461,7 +461,7 @@ def test_regenerate_different_mode_updates_single_audio(client: TestClient, monk
     _force_tier(monkeypatch, "A")
     fid = _extracted_txt(client, auth, "Alpha sentence. Beta sentence.")
     _mock_tts(monkeypatch)
-    monkeypatch.setattr(summarize_service, "summarize_text", lambda t, tier: "A summary.")
+    monkeypatch.setattr(summarize_service, "summarize_text", lambda t, tier, **kw: "A summary.")
 
     client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
     assert {p.name for p in _list_wavs()} == {"full_text.wav"}

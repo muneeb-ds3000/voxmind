@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
+import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
 import { RefinementPanel } from '@/components/files/RefinementPanel';
 import { ImageAnalysisCard } from '@/components/files/ImageAnalysisCard';
@@ -24,6 +25,7 @@ import { audioApi, exportApi, filesApi } from '@/lib/api/endpoints';
 import {
   queryKeys,
   useFileDetail,
+  useJobProgress,
   useOptimisticJob,
   useTierValue,
 } from '@/lib/hooks/queries';
@@ -69,6 +71,7 @@ export default function FileDetailPage({
   const audio = useAudioStore();
 
   const { data: file, isPending, error } = useFileDetail(fileId);
+  const jobProgress = useJobProgress(fileId);
   const { defaultMode, autoAnalyzeImages } = usePrefs();
   // Open on the user's preferred mode — but never on a mode this tier can't do.
   const [mode, setMode] = useState<OutputMode>(
@@ -319,6 +322,16 @@ export default function FileDetailPage({
           </div>
 
           <div className="mt-4 space-y-3">
+            {/* A moving bar while work runs, instead of a static status word.
+                Determinate only when the backend reports real countable steps
+                (a chunked document, multi-segment audio); indeterminate
+                otherwise, because a single model call has nothing to count. */}
+            {(isTextJobRunning(file) ||
+              file.status === 'GENERATING_AUDIO' ||
+              file.status === 'EXTRACTING' ||
+              busyMode !== null) && (
+              <JobProgressBar status={file.status} progress={jobProgress} />
+            )}
             <ProvenanceBadge file={file} tier={tier} onAnalyze={handleAnalyze} />
             {stale && (
               <StaleWarning

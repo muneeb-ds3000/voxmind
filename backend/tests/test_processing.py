@@ -318,7 +318,7 @@ def test_summary_is_flagged_stale_after_later_image_analysis(
 
     # 1. Summarize first, while the images are still undescribed.
     monkeypatch.setattr(
-        summarize, "summarize_text", lambda text, tier: "A short summary."
+        summarize, "summarize_text", lambda text, tier, **kw: "A short summary."
     )
     assert client.post(f"/api/files/{fid}/summarize", headers=auth).status_code == 200
 

@@ -64,7 +64,7 @@ def _seed_summary(client, headers, monkeypatch, fid: int, summary: str) -> None:
     """Generate a summary through the real endpoint with the model faked out."""
     from app.services.text_understanding import summarize as summarize_service
 
-    monkeypatch.setattr(summarize_service, "summarize_text", lambda text, tier: summary)
+    monkeypatch.setattr(summarize_service, "summarize_text", lambda text, tier, **kw: summary)
     r = client.post(f"/api/files/{fid}/summarize", headers=headers)
     assert r.status_code == 200, r.text
 

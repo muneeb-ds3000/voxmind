@@ -31,6 +31,8 @@ import {
   type ProcessingStatus,
   type RefinableMode,
   type Tier,
+  type FileStatus,
+  type JobProgress,
 } from '@/types/api';
 
 export const queryKeys = {
@@ -432,4 +434,22 @@ export function useRemoveAvatar() {
       void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
   });
+}
+
+/**
+ * Live step progress for a running job (backend §5.14).
+ *
+ * Reads the same `/status` poll `useFileDetail` already drives — no second
+ * request. Returns null when nothing is tracked, which includes every
+ * single-step job, so the caller falls back to an indeterminate bar rather than
+ * inventing a percentage.
+ */
+export function useJobProgress(id: number): JobProgress | null {
+  const { data } = useQuery<FileStatus>({
+    queryKey: queryKeys.fileStatus(id),
+    // No queryFn: this piggybacks on the poll useFileDetail owns. Declaring one
+    // here would start a competing interval for the same key.
+    enabled: false,
+  });
+  return data?.progress ?? null;
 }
