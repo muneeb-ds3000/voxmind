@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 76 76" role="img" aria-label="VoxMind">
+  <title>VoxMind</title>
+  <!--
+    Favicon variant of the waveform mark.
+
+    Five bars instead of thirteen: at 16px the full mark turns to mush, and the
+    silhouette is all that survives at that size anyway.
+
+    Colours are literal hex, not var(--blue)/var(--mint): a favicon is fetched
+    outside any page, so it has no custom properties to resolve. They must stay in
+    step with the tokens in globals.css by hand.
+  -->
+  <defs>
+    <linearGradient id="wave" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#63C89B"/>
+      <stop offset="100%" stop-color="#4D96FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Centred in a square canvas so the browser's rounding has margin to work
+       with. Content spans 72x58, so 2px horizontal and 9px vertical padding. -->
+  <g transform="translate(2, 6)">
+    <circle cx="3" cy="32" r="3" fill="url(#wave)"/>
+    <rect x="15" y="21" width="6" height="22" rx="3" fill="url(#wave)"/>
+    <rect x="25" y="11" width="6" height="42" rx="3" fill="url(#wave)"/>
+    <rect x="35" y="3"  width="6" height="58" rx="3" fill="url(#wave)"/>
+    <rect x="45" y="13" width="6" height="38" rx="3" fill="url(#wave)"/>
+    <rect x="55" y="22" width="6" height="20" rx="3" fill="url(#wave)"/>
+    <circle cx="69" cy="32" r="3" fill="url(#wave)"/>
+  </g>
+</svg>

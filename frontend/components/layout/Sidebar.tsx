@@ -18,6 +18,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { Companion } from '@/components/companion/Companion';
+import { LogoMark } from '@/components/layout/Logo';
 import { cn } from '@/lib/utils/cn';
 
 const DESTINATIONS = [
@@ -56,7 +57,12 @@ export function Sidebar({
           collapsed && 'justify-center',
         )}
       >
-        <span className="size-2.5 shrink-0 rounded-full bg-coral" aria-hidden="true" />
+        {/* Collapsed rail has no room for the full waveform, so it drops to the
+            5-bar variant — the silhouette survives where the detail would not. */}
+        <LogoMark
+          bars={collapsed ? 'compact' : 'full'}
+          className={cn('shrink-0', collapsed ? 'h-5 w-auto' : 'h-6 w-auto')}
+        />
         {!collapsed && (
           <span className="font-display text-h3 font-extrabold tracking-tight text-ink">
             VoxMind
