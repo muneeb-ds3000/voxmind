@@ -153,9 +153,30 @@ export interface FileDetail extends FileRead {
 }
 
 /** GET /api/files/{id}/status — status and error ONLY. There is no progress field. */
+/**
+ * Step progress for a running job (backend §5.14).
+ *
+ * Present ONLY where the work has genuinely countable units — a long document
+ * summarized chunk by chunk, audio synthesized segment by segment. A short
+ * document is a single model call, so it reports nothing.
+ *
+ * `determinate` is the flag that matters: when false, render the indeterminate
+ * bar. Never compute a percentage from `current`/`total` without checking it —
+ * that is exactly the fake progress this design refuses to show.
+ */
+export interface JobProgress {
+  stage: string;
+  current: number;
+  total: number;
+  determinate: boolean;
+  elapsed_seconds: number;
+}
+
 export interface FileStatus {
   status: ProcessingStatus;
   error_message: string | null;
+  /** Null whenever nothing is tracked — including every single-step job. */
+  progress: JobProgress | null;
 }
 
 /* ==========================================================================

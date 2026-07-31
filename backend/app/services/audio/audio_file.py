@@ -26,6 +26,7 @@ from pathlib import Path
 
 from app.core.config import settings
 from app.models.enums import OutputMode
+from app.services import job_progress
 from app.services.audio.tts.base import AudioData, TTSEngine
 
 # Sentence-ending punctuation (optionally a closing quote/bracket) + whitespace —
@@ -109,16 +110,33 @@ def _hard_split(chunk: str, max_chars: int) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Synthesis + concatenation
 # --------------------------------------------------------------------------- #
-def synthesize(engine: TTSEngine, text: str) -> AudioData:
+def synthesize(
+    engine: TTSEngine, text: str, progress_id: int | None = None
+) -> AudioData:
     """Segment ``text``, synthesize each segment, and concatenate into one block.
 
     Raises ``ValueError`` if there is nothing to speak (blank text) — the pipeline
     turns that into a sanitized FAILED, though the endpoint guards readiness first.
+
+    ``progress_id`` reports one unit per segment (§5.14). Segments are the real
+    unit of work here, so this progress is genuine rather than a timer; a single
+    segment reports nothing and the UI stays indeterminate.
     """
     segments = segment_text(text)
     if not segments:
         raise ValueError("No text to synthesize.")
-    return concatenate([engine.synthesize(segment) for segment in segments])
+
+    track = progress_id is not None and len(segments) > 1
+    if track:
+        job_progress.start(progress_id, "Generating audio", total=len(segments))
+
+    parts = []
+    for segment in segments:
+        parts.append(engine.synthesize(segment))
+        if track:
+            job_progress.advance(progress_id)
+
+    return concatenate(parts)
 
 
 def concatenate(parts: list[AudioData]) -> AudioData:
@@ -158,9 +176,14 @@ def wav_duration_seconds(path: str | Path) -> float:
         return frames / rate if rate else 0.0
 
 
-def render(engine: TTSEngine, text: str, out_path: str | Path) -> tuple[str, float]:
+def render(
+    engine: TTSEngine,
+    text: str,
+    out_path: str | Path,
+    progress_id: int | None = None,
+) -> tuple[str, float]:
     """Full flow: synthesize ``text``, write the WAV, return ``(engine_name, duration)``."""
-    audio = synthesize(engine, text)
+    audio = synthesize(engine, text, progress_id)
     out_path = write_wav(audio, out_path)
     return engine.name, wav_duration_seconds(out_path)
 

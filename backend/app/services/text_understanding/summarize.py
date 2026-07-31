@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.core.tiers.tier import Tier
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
+from app.services import job_progress
 from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import (
     COMBINE_SUMMARY_PROMPT,
@@ -32,17 +33,21 @@ from app.services.text_understanding.prompts import (
 logger = logging.getLogger(__name__)
 
 
-def summarize_text(text: str, tier: Tier) -> str:
+def summarize_text(text: str, tier: Tier, progress_id: int | None = None) -> str:
     """Summarize ``text`` for ``tier`` (LLM on A/B, extractive ``sumy`` on C).
 
     Preprocesses first (FR-10), then routes by the resolved engine. Result is
     written to ``ProcessedContent.summary`` by the pipeline.
+
+    ``progress_id`` is the ``ProcessedContent`` id to report step progress under
+    (§5.14). Optional so this stays a pure function for callers that just want
+    text — and progress is only ever reported when the work has countable steps.
     """
     cleaned = preprocess.clean_text(text)
     spec = registry.resolve(tier, Task.SUMMARIZE)
 
     if spec.engine is Engine.OLLAMA and spec.model:
-        return _summarize_llm(cleaned, spec.model)
+        return _summarize_llm(cleaned, spec.model, progress_id)
     # Engine.SUMY (Tier C / BELOW_MIN) — extractive, no model weights.
     return _summarize_extractive(cleaned)
 
@@ -50,24 +55,39 @@ def summarize_text(text: str, tier: Tier) -> str:
 # --------------------------------------------------------------------------- #
 # LLM path (Tiers A/B) — map-reduce over chunks
 # --------------------------------------------------------------------------- #
-def _summarize_llm(text: str, model: str) -> str:
+def _summarize_llm(text: str, model: str, progress_id: int | None = None) -> str:
     chunks = chunker.chunk_text(text)
     ollama_client.ensure_ready(model)
 
     if len(chunks) <= 1:
+        # One model call: no second unit to count, so no progress is reported and
+        # the UI shows an indeterminate bar rather than a fabricated percentage.
         single = chunks[0] if chunks else text
         return ollama_client.generate_text(
             model, SUMMARIZE_PROMPT.format(text=single)
         ).strip()
 
     # map: summarize each chunk; reduce: combine the partials into one summary.
-    partials = [
-        ollama_client.generate_text(model, SUMMARIZE_PROMPT.format(text=chunk)).strip()
-        for chunk in chunks
-    ]
-    return ollama_client.generate_text(
+    # Genuinely countable — one unit per chunk, plus the combine pass.
+    if progress_id is not None:
+        job_progress.start(progress_id, "Summarizing", total=len(chunks) + 1)
+
+    partials = []
+    for chunk in chunks:
+        partials.append(
+            ollama_client.generate_text(model, SUMMARIZE_PROMPT.format(text=chunk)).strip()
+        )
+        if progress_id is not None:
+            job_progress.advance(progress_id)
+
+    if progress_id is not None:
+        job_progress.set_stage(progress_id, "Combining")
+    result = ollama_client.generate_text(
         model, COMBINE_SUMMARY_PROMPT.format(parts="\n\n".join(partials))
     ).strip()
+    if progress_id is not None:
+        job_progress.advance(progress_id)
+    return result
 
 
 # --------------------------------------------------------------------------- #

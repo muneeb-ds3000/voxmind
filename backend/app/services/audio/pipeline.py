@@ -37,6 +37,7 @@ from app.crud import audio as audio_crud
 from app.crud import file as file_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
+from app.services import job_progress
 from app.services.audio import audio_file
 from app.services.audio.output_mode import (
     EXPLAIN_UNAVAILABLE_MESSAGE,
@@ -89,7 +90,9 @@ def run_audio_generation(
                 spec,
                 loader=lambda: factory.get_tts_engine(tier, decision.usable_gpu),
             ) as tts_engine:
-                engine_name, duration = audio_file.render(tts_engine, text, out_path)
+                engine_name, duration = audio_file.render(
+                    tts_engine, text, out_path, progress_id=pc.id
+                )
 
             # One-to-one upsert: delete the previous file first if the mode (and so
             # the path) changed, then update the single row in place.
@@ -117,6 +120,11 @@ def run_audio_generation(
         except Exception:  # noqa: BLE001 - sanitize everything else, never re-raise
             logger.exception("Audio generation failed for pc_id=%s (mode=%s)", pc.id, mode)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
+        finally:
+            # Progress is per-run state, not a record of what happened —
+            # clear it however the job ended so a finished or failed job never
+            # leaves a bar frozen part-way.
+            job_progress.clear(pc.id)
 
 
 def _has_extracted_text(pc: ProcessedContent) -> bool:

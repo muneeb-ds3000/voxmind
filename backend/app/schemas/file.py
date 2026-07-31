@@ -148,8 +148,28 @@ class FileDetail(FileRead):
         )
 
 
+class JobProgressRead(BaseModel):
+    """Step progress for a running job (§5.14).
+
+    Present ONLY while a job with genuinely countable units is running — a long
+    document summarized chunk by chunk, or audio synthesized segment by segment.
+    A short document is one model call, so it reports nothing and the UI shows an
+    indeterminate bar rather than a percentage nobody could stand behind.
+    """
+
+    stage: str
+    current: int
+    total: int
+    # False when there is only one unit; the client must not render a percentage.
+    determinate: bool
+    elapsed_seconds: float
+
+
 class FileStatus(BaseModel):
     """Lightweight polling view for ``GET /{id}/status``."""
 
     status: ProcessingStatus
     error_message: str | None = None
+    # Null whenever nothing is being tracked — which includes every single-step
+    # job, not just idle records.
+    progress: JobProgressRead | None = None
