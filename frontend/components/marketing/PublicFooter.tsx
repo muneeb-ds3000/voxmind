@@ -1,5 +1,7 @@
 import Link from 'next/link';
 
+import { LogoMark } from '@/components/layout/Logo';
+
 /**
  * Public site footer (brief §4.1).
  *
@@ -15,7 +17,7 @@ export function PublicFooter() {
         <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <div className="flex items-center gap-2">
-              <span className="size-2.5 rounded-full bg-coral" aria-hidden="true" />
+              <LogoMark className="h-6 w-auto shrink-0" />
               <span className="font-display text-h3 font-extrabold text-ink">
                 VoxMind
               </span>

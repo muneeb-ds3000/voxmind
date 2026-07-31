@@ -8,6 +8,7 @@
  * straight to the app when logged in — the same corner, resolved by session.
  */
 
+import { LogoMark } from '@/components/layout/Logo';
 import { Menu, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -54,7 +55,7 @@ export function PublicHeader() {
     >
       <div className="mx-auto flex h-full max-w-public items-center justify-between px-5 sm:px-8">
         <Link href="/" className="flex items-center gap-2 rounded-sm">
-          <span className="size-2.5 rounded-full bg-coral" aria-hidden="true" />
+          <LogoMark className="h-7 w-auto shrink-0" />
           <span className="font-display text-h2 font-extrabold tracking-tight text-ink">
             VoxMind
           </span>
