@@ -110,9 +110,15 @@ class FakeOllamaClient:
         self.pulled.append(model)
         self._models.append(model)
 
-    def generate(self, model, prompt, images=None):
+    def generate(self, model, prompt, images=None, options=None, keep_alive=None):
         self.generate_calls.append(
-            {"model": model, "prompt": prompt, "images": images}
+            {
+                "model": model,
+                "prompt": prompt,
+                "images": images,
+                "options": options,
+                "keep_alive": keep_alive,
+            }
         )
         return {"response": f"  generated:{prompt[:12]}  "}
 
@@ -171,6 +177,28 @@ def test_generate_with_image_base64_encodes(fake_client, tmp_path):
     import base64
 
     assert base64.b64decode(call["images"][0]) == b"\x89PNG\r\n fake bytes"
+
+
+@pytest.mark.parametrize("with_image", [False, True])
+def test_every_call_pins_the_context_window(fake_client, tmp_path, with_image):
+    """Regression guard for the single biggest perf setting in the app.
+
+    Without an explicit ``num_ctx`` Ollama allocates gemma3's full 131072-token
+    context; the KV cache then does not fit beside the weights on a 16 GB card,
+    a quarter of the model spills to CPU, and decode drops from ~38 tok/s to
+    ~4 tok/s. Dropping this kwarg in a refactor would be a silent 10x
+    regression that no other test would notice, so it is asserted directly.
+    """
+    if with_image:
+        img = tmp_path / "pic.png"
+        img.write_bytes(b"\x89PNG\r\n fake bytes")
+        ollama_client.generate_with_image("gemma3:4b", "describe", img)
+    else:
+        ollama_client.generate_text("gemma3:4b", "prompt")
+
+    call = fake_client.generate_calls[0]
+    assert call["options"]["num_ctx"] == settings.OLLAMA_NUM_CTX
+    assert call["keep_alive"] == settings.OLLAMA_KEEP_ALIVE
 
 
 @pytest.mark.skipif(

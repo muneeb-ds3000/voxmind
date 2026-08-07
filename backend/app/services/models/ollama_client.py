@@ -102,9 +102,25 @@ def ensure_ready(model: str, host: str | None = None) -> None:
         ) from exc
 
 
+def _runtime_options() -> dict[str, Any]:
+    """Per-request Ollama options.
+
+    Only ``num_ctx``, and it matters enormously — see ``OLLAMA_NUM_CTX``. Ollama
+    reloads the model whenever this value changes, so it is one fixed number for
+    every call rather than something sized per prompt: a resident model is worth
+    far more than a marginally smaller KV cache.
+    """
+    return {"num_ctx": settings.OLLAMA_NUM_CTX}
+
+
 def generate_text(model: str, prompt: str, host: str | None = None) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
-    resp = _get_client(host).generate(model=model, prompt=prompt)
+    resp = _get_client(host).generate(
+        model=model,
+        prompt=prompt,
+        options=_runtime_options(),
+        keep_alive=settings.OLLAMA_KEEP_ALIVE,
+    )
     return _extract_text(resp)
 
 
@@ -117,7 +133,13 @@ def generate_with_image(
     """
     data = Path(image_path).read_bytes()
     encoded = base64.b64encode(data).decode("ascii")
-    resp = _get_client(host).generate(model=model, prompt=prompt, images=[encoded])
+    resp = _get_client(host).generate(
+        model=model,
+        prompt=prompt,
+        images=[encoded],
+        options=_runtime_options(),
+        keep_alive=settings.OLLAMA_KEEP_ALIVE,
+    )
     return _extract_text(resp)
 
 
