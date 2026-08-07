@@ -104,6 +104,33 @@ class Settings(BaseSettings):
     OLLAMA_MODEL_TIER_A: str = "gemma3:12b"
     OLLAMA_MODEL_TIER_B: str = "gemma3:4b"
 
+    # Context window per request. This is the single highest-impact performance
+    # setting in the app, and leaving it unset was costing ~10x.
+    #
+    # Ollama defaults gemma3 to its full 131072-token context. The KV cache for
+    # that pushes the 12B model to ~10 GB, which does not fit alongside its own
+    # weights on a 16 GB card — `ollama ps` reported "27%/73% CPU/GPU", and the
+    # quarter living on CPU dragged decode down to ~4 tok/s. Pinning the context
+    # to a size we actually use puts the model 100% on GPU at ~38 tok/s.
+    #
+    # 16384 is chosen for headroom, not need: the largest prompt the app can
+    # build is a Refine turn (REFINE_SOURCE_ANCHOR_CHARS 12000 + 12 replayed
+    # instructions x 500 chars ~= 4.5k tokens) plus its output. Measured
+    # identical in speed to 8192 while leaving roughly 2x margin, so a long
+    # refine thread can never be silently truncated.
+    OLLAMA_NUM_CTX: int = 16384
+
+    # How long Ollama keeps the model resident after a call. A cold load costs
+    # 15-26 s, which was being paid again on every operation; holding the model
+    # makes Summarize -> Explain -> Refine feel immediate.
+    #
+    # This is in tension with sequential model loading (Impl. Ref. §6.4), so it
+    # is deliberately short rather than indefinite: the weights (8.1 GB at Tier
+    # A) coexist with Chatterbox (~3.1 GB) inside 16 GB, but a machine that is
+    # tighter than its tier assumes can set this to "0" to restore strict
+    # one-model-at-a-time behavior.
+    OLLAMA_KEEP_ALIVE: str = "5m"
+
     # --- OCR language scope (§12.7 — v1 is English-only, by design) ---------
     # VoxMind v1 is English end-to-end: OCR reads English, the Summarize/Explain
     # prompts are English, and every tier's TTS voice is an English voice. This
