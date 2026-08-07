@@ -34,8 +34,15 @@ from app.core.tiers import reset_tier_cache
 from app.core.tiers.tier import Tier
 from app.crud import audio as audio_crud
 from app.db.base import Base
-from app.models.enums import OutputMode, ProcessingStatus
+from app.models.enums import (
+    FileCategory,
+    FileType,
+    OutputMode,
+    ProcessingStatus,
+)
 from app.models.processed_content import ProcessedContent
+from app.models.uploaded_file import UploadedFile
+from app.models.user import User
 from app.services.audio import audio_file
 from app.services.audio.output_mode import (
     ExplainNotAvailableError,
@@ -107,10 +114,30 @@ def _make_pc(
     explanation: str | None = None,
     status: ProcessingStatus = ProcessingStatus.EXTRACTED,
 ) -> ProcessedContent:
-    """Persist a ProcessedContent (dangling FK; SQLite FK enforcement is off, as in
-    conftest) for the controller/crud unit tests."""
+    """Persist a ProcessedContent, with a real parent file, for the unit tests.
+
+    This used to insert a dangling foreign key and note that SQLite was not
+    enforcing them. It is now enforced (db/session.py), so the parent rows are
+    created for real — which is what these tests always meant anyway.
+    """
+    n = next(_pc_counter)
+    user = User(name=f"u{n}", email=f"pc{n}@example.com", hashed_password="x")
+    db.add(user)
+    db.flush()
+    uf = UploadedFile(
+        user_id=user.id,
+        original_filename=f"doc{n}.txt",
+        stored_path=f"uploads/{user.id}/{n}/original.txt",
+        file_type=FileType.TXT,
+        category=FileCategory.DOCUMENT,
+        mime_type="text/plain",
+        size_bytes=10,
+    )
+    db.add(uf)
+    db.flush()
+
     pc = ProcessedContent(
-        uploaded_file_id=next(_pc_counter),
+        uploaded_file_id=uf.id,
         status=status,
         extracted_text=extracted_text,
         summary=summary,

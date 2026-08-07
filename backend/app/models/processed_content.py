@@ -31,6 +31,7 @@ from app.db.base import Base
 from app.models.enums import ExtractionMethod, ProcessingStatus
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from app.models.refinement_turn import RefinementTurn
     from app.models.uploaded_file import UploadedFile
 
 
@@ -128,6 +129,24 @@ class ProcessedContent(Base):
     # --- relationship ---
     uploaded_file: Mapped["UploadedFile"] = relationship(
         back_populates="processed_content"
+    )
+
+    # Refinement threads belong to this row and die with it.
+    #
+    # The relationship exists for the cascade, not for reads — refine.py queries
+    # turns directly, and RefinementTurn keeps its own forward-only link. Without
+    # it, deleting a file left every turn behind: the table declared
+    # ``ondelete="CASCADE"`` but SQLite ignores foreign keys unless the pragma is
+    # set (see db/session.py), so nothing enforced it. Orphans then outlived
+    # their parent and, because SQLite reuses ids, could resurface under a
+    # different document.
+    #
+    # No ``passive_deletes``: the ORM should delete the children itself rather
+    # than trust the database cascade, so this holds even if the pragma is ever
+    # lost.
+    refinement_turns: Mapped[list["RefinementTurn"]] = relationship(
+        "RefinementTurn",
+        cascade="all, delete-orphan",
     )
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
