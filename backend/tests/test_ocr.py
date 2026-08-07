@@ -16,11 +16,42 @@ import app.models  # noqa: F401  (registers tables on Base.metadata)
 from app.core.config import settings
 from app.core.tiers.tier import Tier
 from app.db.base import Base
-from app.models.enums import ExtractionMethod, ProcessingStatus
+from app.models.enums import (
+    ExtractionMethod,
+    FileCategory,
+    FileType,
+    ProcessingStatus,
+)
 from app.models.processed_content import ProcessedContent
+from app.models.uploaded_file import UploadedFile
+from app.models.user import User
 from app.services.models import ollama_client, runtime
 from app.services.ocr import engines, ocr_service, quality
 from app.services.ocr.engines import OCREngine, OCRResult
+
+
+def _seed_parent(db) -> None:
+    """A user and an UploadedFile with id 1, so a child row has a real parent.
+
+    Needed because foreign keys are now enforced on SQLite (db/session.py).
+    Before that, a ProcessedContent could point at an UploadedFile that had
+    never existed and the database would accept it.
+    """
+    db.add(User(name="T", email="t@example.com", hashed_password="x"))
+    db.flush()
+    db.add(
+        UploadedFile(
+            id=1,
+            user_id=1,
+            original_filename="doc.pdf",
+            stored_path="uploads/1/1/original.pdf",
+            file_type=FileType.PDF,
+            category=FileCategory.DOCUMENT,
+            mime_type="application/pdf",
+            size_bytes=10,
+        )
+    )
+    db.flush()
 
 
 # --------------------------------------------------------------------------- #
@@ -34,6 +65,7 @@ def test_processed_content_new_columns_default_and_roundtrip():
     Session = sessionmaker(bind=engine, expire_on_commit=False)
     try:
         with Session() as db:
+            _seed_parent(db)
             pc = ProcessedContent(
                 uploaded_file_id=1, status=ProcessingStatus.UPLOADED
             )

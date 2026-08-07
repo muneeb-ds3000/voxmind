@@ -36,6 +36,7 @@ from app.models.enums import (
 )
 from app.models.generated_audio import GeneratedAudio
 from app.models.processed_content import ProcessedContent
+from app.models.refinement_turn import RefinementTurn
 from app.models.uploaded_file import UploadedFile
 from app.services.audio import audio_file
 
@@ -412,6 +413,52 @@ def test_delete_file_cascades_audio_and_removes_from_history(env: Env):
     # Gone from history too.
     assert env.client.get(f"/api/history/{fid}", headers=auth).status_code == 404
     assert env.client.get("/api/history", headers=auth).json()["items"] == []
+
+
+def test_delete_file_cascades_refinement_turns(env: Env):
+    """Refinement history must not outlive the document it belongs to.
+
+    It used to. RefinementTurn declared ``ondelete="CASCADE"`` and nothing else,
+    and SQLite ignores foreign keys unless the pragma is set, so deleting a file
+    left every turn behind. That was worse than clutter: ``processed_content.id``
+    has no AUTOINCREMENT, so SQLite reuses ids and a newly uploaded document
+    could inherit a deleted one's conversation.
+    """
+    auth, uid = _user(env, EMAIL_A)
+    fid, pc_id = _seed_file(env, uid, filename="refined.txt", summary="Sum.")
+
+    with env.Session() as db:
+        db.add_all(
+            [
+                RefinementTurn(
+                    processed_content_id=pc_id,
+                    output_mode=OutputMode.SUMMARIZE,
+                    turn_index=0,
+                    instruction=None,
+                    result="Baseline.",
+                ),
+                RefinementTurn(
+                    processed_content_id=pc_id,
+                    output_mode=OutputMode.SUMMARIZE,
+                    turn_index=1,
+                    instruction="Make it shorter.",
+                    result="Shorter.",
+                ),
+            ]
+        )
+        db.commit()
+
+    assert env.client.delete(f"/api/files/{fid}", headers=auth).status_code == 204
+
+    with env.Session() as db:
+        assert (
+            db.scalars(
+                select(RefinementTurn).where(
+                    RefinementTurn.processed_content_id == pc_id
+                )
+            ).all()
+            == []
+        )
 
 
 def test_delete_file_without_audio_still_cascades(env: Env):
