@@ -9,13 +9,20 @@
  */
 
 import {
+  hashKey,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
   type UseQueryOptions,
 } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {
   avatarApi,
@@ -140,7 +147,13 @@ export function useFileDetail(
       const result = await filesApi.status(id);
       if (lastStatus.current !== null && lastStatus.current !== result.status) {
         // The record changed underneath us — pull the fields /status omits.
-        void queryClient.invalidateQueries({ queryKey: queryKeys.file(id) });
+        // `exact`, because queryKeys.file(id) is a PREFIX of this query's own
+        // key: without it the poll invalidates itself from inside its own
+        // queryFn and fires a redundant /status request.
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.file(id),
+          exact: true,
+        });
       }
       lastStatus.current = result.status;
       return result;
@@ -157,8 +170,18 @@ export function useFileDetail(
       // a tab left open all afternoon shouldn't hammer the backend.
       return Date.now() - pollingSince.current > 60_000 ? 3000 : 1500;
     },
-    // Stops when the tab is hidden and refetches the moment it returns.
-    refetchIntervalInBackground: false,
+    // Keeps polling while the tab is hidden, and that is deliberate. Pausing
+    // here strands the UI: a job that finishes while you are on another tab
+    // leaves the last poll reading "still working", and the global
+    // `refetchOnWindowFocus: false` (providers.tsx) means coming back refetches
+    // nothing. You return to a document that has been ready for minutes and
+    // looks stuck.
+    //
+    // The cost this was avoiding does not really exist: the poll only lives
+    // while a job is in flight, stops dead at a terminal status, and backs off
+    // to 3s after a minute — so "a tab left open all afternoon" issues no
+    // requests at all once the work is done.
+    refetchIntervalInBackground: true,
   });
 
   return detail;
@@ -445,11 +468,31 @@ export function useRemoveAvatar() {
  * inventing a percentage.
  */
 export function useJobProgress(id: number): JobProgress | null {
-  const { data } = useQuery<FileStatus>({
-    queryKey: queryKeys.fileStatus(id),
-    // No queryFn: this piggybacks on the poll useFileDetail owns. Declaring one
-    // here would start a competing interval for the same key.
-    enabled: false,
-  });
-  return data?.progress ?? null;
+  const queryClient = useQueryClient();
+  const queryHash = hashKey(queryKeys.fileStatus(id));
+
+  // Deliberately NOT a second useQuery on the status key. Observers sharing a
+  // key share one Query, and the last to set options wins — so a passive
+  // observer here (no queryFn, or `skipToken`) overwrites the queryFn belonging
+  // to the poll `useFileDetail` owns, and the next tick throws. Subscribing to
+  // the cache reads the same entry without ever owning the query, so there is
+  // nothing to conflict over and still no second request.
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      queryClient.getQueryCache().subscribe((event) => {
+        if (event.query.queryHash === queryHash) onStoreChange();
+      }),
+    [queryClient, queryHash],
+  );
+
+  const getSnapshot = useCallback(
+    () =>
+      queryClient.getQueryData<FileStatus>(queryKeys.fileStatus(id))?.progress ??
+      null,
+    [queryClient, id],
+  );
+
+  // The server snapshot is null: there is no cache during SSR, and null is
+  // already the "nothing tracked" case the caller handles.
+  return useSyncExternalStore(subscribe, getSnapshot, () => null);
 }
