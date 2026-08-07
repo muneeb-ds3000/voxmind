@@ -193,12 +193,29 @@ def test_tier_readiness_all_missing_reports_actions_and_sizes(monkeypatch):
     assert all(a.action is None for a in downloadable)    # handled by the button
 
 
+def _path_materialized_artifact() -> manifest.Artifact:
+    """A `local_files=True` artifact, built here rather than found in a manifest.
+
+    No shipped artifact uses this mode today — Piper was the only one, and every
+    tier now uses Kokoro, which is cache-resident. The provisioner still
+    implements the mode (Piper's loader takes a path, so re-enabling it would
+    need it), so the behaviour is still worth testing; it just cannot be tested
+    through the manifest any more.
+    """
+    return manifest.Artifact(
+        name="path-materialized",
+        label="A voice loaded from a real path",
+        task="TTS",
+        kind=ArtifactKind.HF,
+        identifier="example/voice-repo",
+        approx_size_mb=1,
+        local_files=True,
+    )
+
+
 def test_weights_present_detects_files():
     """Path-materialized artifacts (local_files=True) are checked as a directory."""
-    art = next(
-        a for a in manifest.weights_for(Tier.C)
-        if a.kind is ArtifactKind.HF and a.local_files
-    )
+    art = _path_materialized_artifact()
     assert provisioner._weights_present(art) is False
     d = provisioner._weights_dir(art)
     d.mkdir(parents=True)
@@ -349,11 +366,14 @@ def test_failed_fetch_is_captured(monkeypatch):
         raise RuntimeError("network down")
 
     monkeypatch.setattr(provisioner, "_fetch", boom)
-    state = provisioner.begin_download(Tier.C)  # single weight (piper voice)
+    state = provisioner.begin_download(Tier.C)  # single weight: the voice
     provisioner.run_download()
 
     assert state.failed is True
-    voice = next(a for a in state.artifacts if a.name == "piper-voice")
+    # Named off the manifest rather than hardcoded, so it survives the voice
+    # changing again.
+    voice_name = manifest.weights_for(Tier.C)[0].name
+    voice = next(a for a in state.artifacts if a.name == voice_name)
     assert voice.status == "failed"
     assert voice.error and "network down" in voice.error
 
@@ -366,15 +386,38 @@ def test_concurrent_download_is_rejected(monkeypatch):
 
 
 def test_cleanup_removes_other_tier_weights(monkeypatch):
-    # A Tier B HF weight on disk should be removed when keeping Tier C.
-    b_hf = next(a for a in manifest.weights_for(Tier.B) if a.kind is ArtifactKind.HF)
-    d = provisioner._weights_dir(b_hf)
-    d.mkdir(parents=True)
-    (d / "model.bin").write_bytes(b"x")
+    """Other tiers' weights go; weights the kept tier also needs stay.
+
+    The second half is not incidental. Every tier now uses Kokoro, so the voice
+    is shared by all of them — a cleanup that deleted "Tier B's weights"
+    wholesale would take the kept tier's voice with it and leave the install
+    unable to speak.
+    """
+    # A weight Tier B has and Tier C does not.
+    b_only = next(
+        a for a in manifest.weights_for(Tier.B)
+        if a.name not in {x.name for x in manifest.artifacts_for(Tier.C)}
+        and a.kind is not ArtifactKind.OLLAMA
+    )
+    b_dir = provisioner._weights_dir(b_only)
+    b_dir.mkdir(parents=True)
+    (b_dir / "model.bin").write_bytes(b"x")
+
+    # A weight both tiers need.
+    shared = next(
+        a for a in manifest.weights_for(Tier.B)
+        if a.name in {x.name for x in manifest.artifacts_for(Tier.C)}
+    )
+    shared_dir = provisioner._weights_dir(shared)
+    shared_dir.mkdir(parents=True)
+    (shared_dir / "model.bin").write_bytes(b"x")
 
     removed = provisioner.cleanup_other_tiers(Tier.C)
-    assert b_hf.name in removed
-    assert not d.exists()
+
+    assert b_only.name in removed
+    assert not b_dir.is_dir()
+    assert shared.name not in removed
+    assert shared_dir.is_dir()          # the voice survived
 
 
 def test_cleanup_removes_other_tiers_ollama_models(monkeypatch):

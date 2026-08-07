@@ -29,9 +29,9 @@ from dataclasses import dataclass
 from app.core.config import settings
 from app.core.tiers.tier import Tier
 from app.services.models.registry import PUNKT_DOWNLOAD_COMMAND
-from app.services.audio.tts import chatterbox as _chatterbox
+# Chatterbox and Piper wrappers still exist, but nothing downloads them any
+# more — Kokoro is the voice on every tier — so they are not imported here.
 from app.services.audio.tts import kokoro as _kokoro
-from app.services.audio.tts import piper as _piper
 
 
 class ArtifactKind(str, enum.Enum):
@@ -168,33 +168,15 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
             identifier=settings.OLLAMA_MODEL_TIER_A,
             approx_size_mb=8100,
         ),
-        Artifact(
-            name="chatterbox",
-            label="Chatterbox — premium GPU voice",
-            task="TTS",
-            kind=ArtifactKind.HF,
-            identifier=_chatterbox.MODEL_REPO,
-            # Only the five English-model files the engine loads (see the
-            # provisioner's allow-patterns): ve + t3_cfg + s3gen + tokenizer +
-            # conds. The full repo is 12.9 GB — the other 10 GB are multilingual
-            # variants and duplicate .pt copies that are never opened.
-            approx_size_mb=3050,
-        ),
-        # The CPU-only fallback voice (§8.6) — Tier A ships both.
+        # Kokoro is now the voice on every tier, so Chatterbox (3050 MB) is no
+        # longer downloaded at all: its library caps generation at 1000 tokens
+        # (~40s of audio) with no way to raise it, which silently truncated
+        # anything longer. See registry._TTS_PRIMARY for the measurements.
         _KOKORO_MODEL,
         _PADDLE_MODELS,
         _PADDLE_PIP,
         _OLLAMA_PIP,
         _OLLAMA_SYSTEM,
-        Artifact(
-            name="chatterbox-pip",
-            label="Chatterbox TTS package (requires PyTorch + CUDA)",
-            task="TTS",
-            kind=ArtifactKind.PIP,
-            identifier="chatterbox",
-            approx_size_mb=0,
-            install_hint="pip install chatterbox-tts soundfile",
-        ),
         _KOKORO_PIP,
         _KOKORO_SPACY,
     ],
@@ -216,17 +198,12 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
         _KOKORO_SPACY,
     ],
     Tier.C: [
-        Artifact(
-            name="piper-voice",
-            label=f"Piper voice ({_piper.VOICE_NAME})",
-            task="TTS",
-            kind=ArtifactKind.HF,
-            identifier=_piper.VOICE_REPO,
-            approx_size_mb=65,
-            # PiperVoice.load() takes a path to the .onnx, so the files must be
-            # real on disk rather than cache blobs.
-            local_files=True,
-        ),
+        # Kokoro rather than Piper: one voice on every tier means the product
+        # sounds the same everywhere, and the tier decides how fast it is, not
+        # who reads to you. Kokoro stays faster than real-time on CPU (~0.59
+        # measured), so it is viable without a GPU — which is the whole reason
+        # a single engine is possible.
+        _KOKORO_MODEL,
         Artifact(
             name="pytesseract-pip",
             label="pytesseract (Tesseract Python binding)",
@@ -248,15 +225,8 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
                 "Linux/macOS: your package manager)"
             ),
         ),
-        Artifact(
-            name="piper-pip",
-            label="Piper TTS package",
-            task="TTS",
-            kind=ArtifactKind.PIP,
-            identifier="piper",
-            approx_size_mb=0,
-            install_hint="pip install piper-tts",
-        ),
+        _KOKORO_PIP,
+        _KOKORO_SPACY,
         Artifact(
             name="sumy-pip",
             label="sumy extractive summarizer (+ NLTK)",

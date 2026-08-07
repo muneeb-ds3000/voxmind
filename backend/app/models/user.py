@@ -79,6 +79,14 @@ class User(Base):
     # the default and the offline-safe fallback (§5.12).
     avatar_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
+    # Preferred narration voice (a Kokoro voice id — see audio/tts/voices.py).
+    #
+    # NULL means "whatever the default is", which keeps the choice a preference
+    # rather than a snapshot: change the default in a later version and everyone
+    # who never expressed an opinion moves with it. Unknown ids fall back rather
+    # than fail, so retiring a voice cannot strand an account.
+    tts_voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
     # Makes stateless JWTs revocable in bulk (§5.11).
     #
     # §5.2 chose stateless tokens deliberately, and the price is that a token

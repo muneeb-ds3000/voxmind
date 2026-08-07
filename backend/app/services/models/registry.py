@@ -105,19 +105,36 @@ _EXPLAIN_ENGINE: dict[Tier, Engine] = {
     Tier.BELOW_MIN: Engine.NONE,
 }
 
-# TTS voice per tier — the locked matrix (§8.6, XTTS dropped §8.8). Every tier
-# has a primary voice that already runs on the weakest hardware it guarantees; a
-# fallback exists only where the primary is GPU-bound (§8.6's rule → Tier A only,
-# because Chatterbox needs a usable GPU and Tier A includes CPU-only machines).
+# TTS voice per tier — Kokoro everywhere. This REPLACES the original per-tier
+# matrix (§8.6: Tier A→Chatterbox, B→Kokoro, C→Piper), and the reason is a
+# measured defect rather than a preference.
+#
+# Chatterbox truncates. Its library hardcodes `max_new_tokens=1000` in
+# tts.py — with its own "TODO: use the value in config" beside it, and no
+# parameter to raise it — which is a hard ceiling of 40.0 seconds of audio per
+# call. Measured: 1000 and 2000 characters both return exactly 40.0s. Reading a
+# 38-page document, roughly two thirds of every segment was silently discarded
+# and the voice degraded as it hit the ceiling. It also runs at ~1.37x
+# real-time, so an audiobook takes longer than listening to it.
+#
+# Kokoro has no such ceiling (a measured, constant 15.2 chars/second of audio
+# from 500 to 5000 characters) and runs at ~0.02 real-time on GPU — 50x faster
+# than playback, turning a 33-minute document from ~45 minutes of synthesis into
+# ~30 seconds. It is also viable without a GPU (~0.59 real-time), which is what
+# lets one engine serve every tier.
+#
+# Piper remains implemented and is still the lightest option, but a single voice
+# across all tiers means the product sounds the same on every machine — the
+# tier should change how fast it is, not who is reading to you.
 _TTS_PRIMARY: dict[Tier, Engine] = {
-    Tier.A: Engine.CHATTERBOX,
+    Tier.A: Engine.KOKORO,
     Tier.B: Engine.KOKORO,
-    Tier.C: Engine.PIPER,
-    Tier.BELOW_MIN: Engine.PIPER,   # degrade to the lightest voice, don't crash
+    Tier.C: Engine.KOKORO,
+    Tier.BELOW_MIN: Engine.KOKORO,
 }
-_TTS_FALLBACK: dict[Tier, Engine] = {
-    Tier.A: Engine.KOKORO,          # CPU-only Tier A → Kokoro (still excellent)
-}
+# No GPU-gated fallback any more: Kokoro is the primary everywhere and runs on
+# CPU, so there is no hardware modifier left for this task to branch on.
+_TTS_FALLBACK: dict[Tier, Engine] = {}
 
 
 def _gemma_model_for_tier(tier: Tier) -> str | None:
@@ -159,20 +176,17 @@ def ocr_fallback_spec(tier: Tier) -> ModelSpec | None:
 
 
 def resolve_tts(tier: Tier, gpu_usable: bool) -> ModelSpec:
-    """Return the TTS engine for a tier, honoring Tier A's GPU-gated fallback.
+    """Return the TTS engine for a tier — Kokoro on all of them.
 
-    The selection is the locked table (§8.6): **Tier A + usable GPU → Chatterbox;
-    Tier A + no usable GPU → Kokoro; Tier B → Kokoro; Tier C → Piper.** ``model``
-    stays ``None`` — each TTS engine wrapper isolates its own package API and
-    voice-model id (the single place to confirm at build time, per the brief),
-    exactly as the OCR engines carry no ``model`` here.
+    ``model`` stays ``None``: each TTS engine wrapper isolates its own package
+    API and voice-model id, exactly as the OCR engines carry no ``model`` here.
 
-    Unlike ``resolve(tier, task)`` this takes ``gpu_usable`` because it is the
-    only task whose engine depends on a hardware modifier, not just the tier.
+    ``gpu_usable`` is now accepted and ignored. The signature is kept because
+    the GPU genuinely governs how *fast* synthesis is (~0.02 vs ~0.59
+    real-time), so a future engine could branch on it again; the current answer
+    simply does not depend on it, since Kokoro is viable either way.
     """
-    engine = _TTS_PRIMARY[tier]
-    if tier is Tier.A and not gpu_usable:
-        engine = _TTS_FALLBACK[Tier.A]
+    engine = _TTS_FALLBACK.get(tier, _TTS_PRIMARY[tier]) if not gpu_usable else _TTS_PRIMARY[tier]
     return ModelSpec(tier=tier, task=Task.TTS, engine=engine, model=None)
 
 

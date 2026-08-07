@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.services.audio.tts import voices
+
 # Shared password constraint: min 8 chars, no complexity rules.
 _Password = Field(..., min_length=8, description="Minimum 8 characters.")
 
@@ -45,6 +47,10 @@ class UserRead(UserBase):
     # path is private and the client cannot fetch it directly anyway — it asks the
     # authenticated avatar endpoint. This just tells the UI whether to try.
     has_avatar: bool = False
+    # Saved narration voice, or None for "use the default". Sent as-is rather
+    # than resolved, so the Settings UI can show "Default" as a real state
+    # instead of silently pre-selecting a voice the user never chose.
+    tts_voice: str | None = None
     created_at: datetime
 
     @field_validator("created_at")
@@ -62,9 +68,35 @@ class UserRead(UserBase):
 
 
 class UserUpdate(BaseModel):
-    """Profile update — only the display name is editable in v1."""
+    """Profile update — display name and narration voice."""
 
     name: str = Field(..., min_length=1, max_length=255)
+    # Optional so a name-only PATCH keeps working unchanged. ``None`` means
+    # "leave it alone", which is why clearing back to the default is expressed
+    # by sending the default's id rather than by sending null.
+    tts_voice: str | None = Field(default=None, max_length=32)
+
+    @field_validator("tts_voice")
+    @classmethod
+    def _known_voice(cls, value: str | None) -> str | None:
+        """Reject unknown ids at the edge.
+
+        The synthesis path falls back silently for robustness, but accepting a
+        bad id here would save a preference that never takes effect and leave
+        the user wondering why the voice never changed.
+        """
+        if value is not None and not voices.is_valid(value):
+            raise ValueError("Unknown voice.")
+        return value
+
+
+class VoiceOption(BaseModel):
+    """One selectable narration voice."""
+
+    id: str
+    label: str
+    sex: str
+    accent: str
 
 
 class PasswordChangeRequest(BaseModel):

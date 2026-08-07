@@ -30,6 +30,7 @@ import {
   historyApi,
   refinementApi,
   systemApi,
+  userApi,
 } from '@/lib/api/endpoints';
 import {
   isTerminalStatus,
@@ -46,6 +47,7 @@ export const queryKeys = {
   tier: ['system', 'tier'] as const,
   setup: ['system', 'setup'] as const,
   setupProgress: ['system', 'setup', 'progress'] as const,
+  voices: ['system', 'voices'] as const,
   files: ['files'] as const,
   file: (id: number) => ['files', id] as const,
   refinement: (id: number, mode: string) => ['files', id, 'refine', mode] as const,
@@ -104,6 +106,21 @@ export function useTier() {
 /** Convenience: the tier letter alone, or null while it loads. */
 export function useTierValue(): Tier | null {
   return useTier().data?.tier ?? null;
+}
+
+/**
+ * The narration voices this install can offer.
+ *
+ * Cached hard, like the tier: the catalogue is a property of the downloaded
+ * speech model, so it cannot change while the app is running.
+ */
+export function useVoices() {
+  return useQuery({
+    queryKey: queryKeys.voices,
+    queryFn: userApi.voices,
+    staleTime: 60 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+  });
 }
 
 export function useFiles() {

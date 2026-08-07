@@ -85,10 +85,16 @@ def run_audio_generation(
             out_path = audio_file.absolute_audio_path(new_relpath)
 
             # Sequential loader (§6.4): load the voice → synthesize → free it.
+            # The narration voice is the owner's saved preference, read here
+            # rather than passed in by the caller so every entry point into
+            # audio generation honours it without having to remember to.
+            voice = uf.user.tts_voice
             spec = registry.resolve_tts(tier, decision.usable_gpu)
             with runtime.load_model(
                 spec,
-                loader=lambda: factory.get_tts_engine(tier, decision.usable_gpu),
+                loader=lambda: factory.get_tts_engine(
+                    tier, decision.usable_gpu, voice=voice
+                ),
             ) as tts_engine:
                 engine_name, duration = audio_file.render(
                     tts_engine, text, out_path, progress_id=pc.id

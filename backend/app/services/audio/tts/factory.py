@@ -32,10 +32,20 @@ _ENGINE_CLASSES: dict[Engine, type] = {
 }
 
 
-def get_tts_engine(tier: Tier, gpu_usable: bool) -> TTSEngine:
-    """Return the tier-appropriate TTS engine (see the module docstring)."""
+def get_tts_engine(
+    tier: Tier, gpu_usable: bool, voice: str | None = None
+) -> TTSEngine:
+    """Return the tier-appropriate TTS engine (see the module docstring).
+
+    ``voice`` is the listener's saved preference. It is only meaningful to
+    Kokoro — Piper's voice is baked into its .onnx file and Chatterbox clones
+    from a reference clip — so it is passed only to the engine that understands
+    it rather than forced into a shared constructor signature.
+    """
     engine = registry.resolve_tts(tier, gpu_usable).engine
     engine_cls = _ENGINE_CLASSES.get(engine)
     if engine_cls is None:  # pragma: no cover - resolve_tts only yields the three
         raise ValueError(f"No TTS engine wrapper for {engine!r}")
+    if engine is Engine.KOKORO:
+        return engine_cls(voice=voice)
     return engine_cls()

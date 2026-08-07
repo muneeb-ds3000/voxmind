@@ -42,8 +42,10 @@ from app.schemas.user import (
     PasswordChangeRequest,
     UserRead,
     UserUpdate,
+    VoiceOption,
 )
 from app.services import avatar as avatar_service
+from app.services.audio.tts import voices
 from app.services.auth import otp_service
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -54,11 +56,26 @@ def get_my_profile(current_user: CurrentUser) -> UserRead:
     return UserRead.model_validate(current_user)
 
 
-@router.patch("/me", response_model=UserRead, summary="Update own name")
+@router.get(
+    "/me/voices",
+    response_model=list[VoiceOption],
+    summary="Narration voices available for audio",
+)
+def list_voices() -> list[VoiceOption]:
+    """The selectable voices.
+
+    Served from the backend rather than hardcoded in the UI because the voice
+    catalogue is a property of the installed model, and the two must not be
+    able to drift apart.
+    """
+    return [VoiceOption(**vars(v)) for v in voices.VOICES]
+
+
+@router.patch("/me", response_model=UserRead, summary="Update own profile")
 def update_my_profile(
     data: UserUpdate, current_user: CurrentUser, db: DbSession
 ) -> UserRead:
-    user = user_crud.update_name(db, current_user, data.name)
+    user = user_crud.update_profile(db, current_user, data.name, data.tts_voice)
     return UserRead.model_validate(user)
 
 
