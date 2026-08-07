@@ -15,8 +15,13 @@ server-side by ``services.email`` and can be switched off entirely with
 
 from __future__ import annotations
 
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect
 
 from app.api.routes import (
     audio,
@@ -29,8 +34,36 @@ from app.api.routes import (
     users,
 )
 from app.core.config import settings
+from app.db.session import SessionLocal
+from app.models.processed_content import ProcessedContent
+from app.services.job_recovery import recover_interrupted_jobs
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Clean up after an unclean shutdown before serving any traffic.
+
+    Background tasks die with the process but leave their rows claiming to be
+    running, which the frontend renders as a job that never finishes. This is
+    the only place that can tell the difference, because at startup nothing is
+    running yet by definition.
+    """
+    try:
+        with SessionLocal() as db:
+            # A database with no schema yet is a first run (or a test binding a
+            # different engine): there is nothing to recover, and it is not an
+            # error. Checked rather than caught so real failures still surface.
+            if inspect(db.get_bind()).has_table(ProcessedContent.__tablename__):
+                recover_interrupted_jobs(db)
+    except Exception:  # noqa: BLE001 - never block startup on cleanup
+        logger.exception("Interrupted-job recovery failed; continuing startup.")
+    yield
+
 
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.PROJECT_NAME,
     version="0.1.0",
     description=(

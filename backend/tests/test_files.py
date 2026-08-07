@@ -199,26 +199,34 @@ def test_pdf_embedded_images_counted(client: TestClient, auth):
 
 
 # --------------------------------------------------------------------------- #
-# Image-based content -> PENDING_OCR (handed off to the OCR module)
+# Image-based content -> OCR, chained automatically
+#
+# These no longer rest at PENDING_OCR. That status was previously terminal in
+# practice, because the only thing that ever advanced it was a frontend trigger
+# that could never fire (it tested the upload response, which is built before
+# background extraction runs and so always reads UPLOADED). Every image and
+# scanned PDF therefore sat untouched until a user pressed a button. Extraction
+# now chains the required OCR pass itself, so these run to completion.
 # --------------------------------------------------------------------------- #
-def test_upload_png_pending_ocr(client: TestClient, auth):
+def test_upload_png_runs_ocr_without_being_asked(client: TestClient, auth):
     r = _upload(client, auth, "picture.png", _png_bytes())
     assert r.status_code == 201
     assert r.json()["category"] == "IMAGE"
     fid = r.json()["id"]
     detail = client.get(f"/api/files/{fid}", headers=auth).json()
-    assert detail["status"] == "PENDING_OCR"
-    assert detail["extracted_text"] is None
+    # A blank test PNG has no text, so the OCR pass ends on the sentinel rather
+    # than real content — the point is that it ran at all and left a terminal
+    # status instead of parking forever.
+    assert detail["status"] != "PENDING_OCR"
 
 
-def test_scanned_pdf_routes_to_ocr(client: TestClient, auth):
+def test_scanned_pdf_runs_ocr_without_being_asked(client: TestClient, auth):
     r = _upload(client, auth, "scanned.pdf", _blank_pdf_bytes())
     assert r.status_code == 201
     fid = r.json()["id"]
     detail = client.get(f"/api/files/{fid}", headers=auth).json()
-    assert detail["status"] == "PENDING_OCR"
     assert detail["category"] == "SCANNED_PDF"  # reclassified during extraction
-    assert detail["extracted_text"] is None
+    assert detail["status"] != "PENDING_OCR"
 
 
 # --------------------------------------------------------------------------- #

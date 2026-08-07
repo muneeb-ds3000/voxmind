@@ -22,7 +22,6 @@ import {
   formatPageCount,
   formatRelative,
 } from '@/lib/utils/format';
-import { needsImageAnalysis } from '@/types/api';
 
 interface QueueItem {
   id: string;
@@ -67,13 +66,12 @@ export default function AppHomePage() {
         );
         void queryClient.invalidateQueries({ queryKey: queryKeys.files });
 
-        // The REQUIRED path auto-triggers: an image or scanned PDF has no text
-        // at all until /process runs, so making the user click for it would be
-        // pointless friction (Decision 3). The OPTIONAL embedded-image path is
-        // never auto-triggered here — that stays the user's choice.
-        if (needsImageAnalysis({ status: uploaded.status })) {
-          void filesApi.process(uploaded.id).catch(() => undefined);
-        }
+        // The REQUIRED OCR path is NOT triggered here any more. It used to be,
+        // and it never once fired: the check read the status off the upload
+        // response, which is built before the server's background extraction
+        // runs and so is always UPLOADED — never PENDING_OCR. The backend now
+        // chains OCR itself at the end of extraction, which also survives the
+        // user closing the tab. See extraction/pipeline.run_extraction.
 
         // A single upload goes straight to its result; a batch stays put so the
         // queue remains visible.
