@@ -48,9 +48,6 @@ export function PublicFooter() {
             <p className="mt-2 text-caption text-muted">
               Your documents are processed on your own device and never uploaded.
             </p>
-            <p className="mt-1 text-caption text-muted">
-              Built by Muneeb Ahmad &amp; Khushbakht Khalid
-            </p>
           </div>
         </div>
 

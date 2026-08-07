@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 
-import { Avatar } from '@/components/layout/Avatar';
 import { CtaButton } from '@/components/marketing/CtaButton';
 import { Card } from '@/components/ui/Card';
 
@@ -9,14 +8,6 @@ export const metadata: Metadata = {
   description:
     'VoxMind turns documents and images into audio, entirely on your own computer.',
 };
-
-// The people behind the product. Deliberately no student IDs, supervisor, or
-// institution: this is the shipped app, and that framing belongs in the project
-// documentation rather than in front of users.
-const TEAM = [
-  { name: 'Muneeb Ahmad', id: 1 },
-  { name: 'Khushbakht Khalid', id: 2 },
-];
 
 const MODULES = [
   ['Document input', 'Reads text straight out of PDFs, Word, PowerPoint, EPUB, and more.'],
@@ -65,28 +56,6 @@ export default function AboutPage() {
             uses the network, and we say so plainly.
           </p>
         </div>
-      </section>
-
-      {/* Team */}
-      <section className="mt-16" aria-labelledby="team-heading">
-        <h2 id="team-heading" className="font-display text-h1 font-bold text-ink">
-          The team
-        </h2>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          {TEAM.map((member) => (
-            <Card key={member.name} className="flex items-center gap-4 p-5">
-              <Avatar name={member.name} userId={member.id} size="lg" />
-              <div>
-                <p className="font-display text-h3 font-bold text-ink">{member.name}</p>
-                <p className="text-caption text-muted">Co-creator</p>
-              </div>
-            </Card>
-          ))}
-        </div>
-        <p className="mt-4 text-body text-muted">
-          VoxMind was built by a small team who wanted a reading tool that
-          didn&rsquo;t send their documents to someone else&rsquo;s servers.
-        </p>
       </section>
 
       {/* How it was built */}

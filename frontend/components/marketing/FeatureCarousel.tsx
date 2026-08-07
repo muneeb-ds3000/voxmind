@@ -4,22 +4,14 @@
  * Landing feature carousel (brief §5.1 §2, §10.3 A).
  *
  * Embla, autoplay 5s with pause on hover/focus/off-screen, a 12% peek so it's
- * obvious there's more, dots + arrows. Under reduced motion the autoplay stops
- * and slides just cross-fade — enforced by checking the OS setting before
- * arming the interval.
+ * obvious there's more, and dots. Under reduced motion the autoplay stops and
+ * slides just cross-fade — enforced by checking the OS setting before arming
+ * the interval.
  */
 
 import useEmblaCarousel from 'embla-carousel-react';
 import { useReducedMotion } from 'motion/react';
-import {
-  BookOpen,
-  ChevronLeft,
-  ChevronRight,
-  Lock,
-  Sparkles,
-  Volume2,
-  Wand2,
-} from 'lucide-react';
+import { BookOpen, Lock, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { cn } from '@/lib/utils/cn';
@@ -155,7 +147,11 @@ export function FeatureCarousel() {
         </div>
       </div>
 
-      <div className="mt-5 flex items-center justify-between">
+      {/* Dots only. The prev/next arrows were removed as redundant: the track is
+          already draggable with a mouse and swipeable on touch, and the dots
+          remain a full keyboard- and screen-reader-accessible way to reach any
+          slide directly — so nothing was lost by dropping them. */}
+      <div className="mt-5 flex items-center">
         <div className="flex gap-1.5" role="tablist" aria-label="Choose slide">
           {SLIDES.map((slide, i) => (
             <button
@@ -172,36 +168,7 @@ export function FeatureCarousel() {
             />
           ))}
         </div>
-
-        {/* Arrows hidden on touch (no hover, and swipe already works). */}
-        <div className="hidden items-center gap-2 sm:flex">
-          <CarouselArrow direction="prev" onClick={() => emblaApi?.scrollPrev()} />
-          <CarouselArrow direction="next" onClick={() => emblaApi?.scrollNext()} />
-        </div>
       </div>
     </div>
-  );
-}
-
-function CarouselArrow({
-  direction,
-  onClick,
-}: {
-  direction: 'prev' | 'next';
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={direction === 'prev' ? 'Previous slide' : 'Next slide'}
-      className="flex size-9 items-center justify-center rounded-full border-[1.5px] border-line bg-card text-muted transition-colors hover:border-blue hover:text-blue-ink"
-    >
-      {direction === 'prev' ? (
-        <ChevronLeft className="size-4" aria-hidden="true" />
-      ) : (
-        <ChevronRight className="size-4" aria-hidden="true" />
-      )}
-    </button>
   );
 }

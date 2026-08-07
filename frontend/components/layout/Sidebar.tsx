@@ -13,12 +13,13 @@
  * below 1024 (owned by the shell, which passes `onNavigate` to close it).
  */
 
-import { Clock, FileText, Home, Plus, Settings, Zap } from 'lucide-react';
+import { Clock, FileText, Home, Settings, Zap } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { Companion } from '@/components/companion/Companion';
 import { LogoMark } from '@/components/layout/Logo';
+import { SidebarUpload } from '@/components/layout/SidebarUpload';
 import { cn } from '@/lib/utils/cn';
 
 const DESTINATIONS = [
@@ -70,20 +71,7 @@ export function Sidebar({
         )}
       </Link>
 
-      <Link
-        href="/app?upload=1"
-        onClick={onNavigate}
-        title={collapsed ? 'Upload' : undefined}
-        className={cn(
-          'mb-6 inline-flex items-center justify-center gap-2 rounded-md bg-blue',
-          'font-display font-bold text-white transition-all duration-[140ms]',
-          'ease-[var(--ease-spring)] hover:bg-blue-ink active:scale-[0.97]',
-          collapsed ? 'h-11 w-full' : 'h-11 w-full px-4',
-        )}
-      >
-        <Plus className="size-4" aria-hidden="true" />
-        {!collapsed && 'Upload'}
-      </Link>
+      <SidebarUpload collapsed={collapsed} onNavigate={onNavigate} />
 
       <ul className="flex flex-1 flex-col gap-1">
         {DESTINATIONS.map(({ href, label, icon: Icon, exact }) => {
