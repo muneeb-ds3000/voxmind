@@ -37,11 +37,6 @@ export default function LandingPage() {
                 </Button>
               </Link>
             </div>
-            <div className="mt-6 flex flex-wrap gap-2">
-              <Chip tone="blue">📄 Reads PDFs, docs &amp; images</Chip>
-              <Chip tone="mint">🔒 Nothing leaves your device</Chip>
-              <Chip tone="amber">🔊 Natural spoken audio</Chip>
-            </div>
           </div>
 
           <div className="flex justify-center lg:justify-end">
