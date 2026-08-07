@@ -36,7 +36,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     if (!isAuthenticated) {
-      router.replace('/login');
+      // The landing page, not /login — and this is load-bearing, not cosmetic.
+      // Signing out flips `isAuthenticated`, so this effect fires and would
+      // race whatever the sign-out handler navigated to; sending both to the
+      // same place removes the race outright.
+      //
+      // The two cases that genuinely want /login are already covered upstream
+      // and never reach here: proxy.ts bounces token-less deep links with a
+      // `next=` param, and the global 401 handler sends expired sessions to
+      // /login?expired=1.
+      router.replace('/');
       return;
     }
     if (user && !user.is_verified) {

@@ -9,8 +9,9 @@
  * menu at all.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Clock, FileText, LogOut, Settings, Zap } from 'lucide-react';
+import { LogOut, Settings } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -20,15 +21,23 @@ import { useAvatarUrl, useTier } from '@/lib/hooks/queries';
 import { useAuthStore } from '@/lib/stores/auth';
 import { cn } from '@/lib/utils/cn';
 
+/**
+ * Account-scoped only.
+ *
+ * This used to mirror the sidebar — My Documents, History, Settings, System &
+ * Tier — which was pure duplication: the sidebar carries all four permanently
+ * at >=1024px, and below that the drawer does. Two menus offering the same
+ * destinations also means two places to edit whenever navigation changes. What
+ * people expect from a top-right avatar is "things about me", not a second copy
+ * of the site map.
+ */
 const ITEMS = [
-  { href: '/app/files', label: 'My Documents', icon: FileText },
-  { href: '/app/history', label: 'History', icon: Clock },
-  { href: '/app/settings', label: 'Settings', icon: Settings },
-  { href: '/app/system', label: 'System & Tier', icon: Zap },
+  { href: '/app/settings', label: 'Account settings', icon: Settings },
 ] as const;
 
 export function ProfileMenu() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
   const { data: tier } = useTier();
@@ -155,7 +164,13 @@ export function ProfileMenu() {
                 onClick={async () => {
                   close();
                   await signOut();
-                  router.replace('/login');
+                  // Drop the previous user's documents, history and audio from
+                  // the cache. The 401 path already does this; an intentional
+                  // sign-out has the same requirement and was missing it.
+                  queryClient.clear();
+                  // The landing page, not /login: signing out is leaving the
+                  // app, not being asked to authenticate again.
+                  router.replace('/');
                 }}
                 className={cn(
                   'flex w-full items-center gap-3 px-4 py-2.5 text-body',

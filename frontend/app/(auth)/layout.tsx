@@ -1,5 +1,8 @@
 import Link from 'next/link';
 
+import { AuthBackLink } from '@/components/auth/AuthBackLink';
+import { LogoMark } from '@/components/layout/Logo';
+
 /**
  * Shared shell for all six auth screens (brief §6).
  *
@@ -26,11 +29,16 @@ export default function AuthLayout({
         <div className="absolute left-1/2 top-1/3 size-[620px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-wash blur-3xl opacity-60" />
       </div>
 
+      {/* Escape hatch. These screens are otherwise a dead end for anyone who
+          arrived by mistake: the auth shell carries no site header, so without
+          this the only way out is the browser's own back button. */}
+      <AuthBackLink />
+
       <Link
         href="/"
         className="relative mb-7 inline-flex items-center gap-2 rounded-sm"
       >
-        <span className="size-2.5 rounded-full bg-coral" aria-hidden="true" />
+        <LogoMark className="h-7 w-auto shrink-0" />
         <span className="font-display text-h2 font-extrabold tracking-tight text-ink">
           VoxMind
         </span>
