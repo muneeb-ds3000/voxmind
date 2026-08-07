@@ -30,6 +30,7 @@ import type {
   TierInfo,
   Token,
   UserRead,
+  VoiceOption,
 } from '@/types/api';
 
 /** Public endpoints must not send a stale bearer token. */
@@ -89,8 +90,23 @@ export const authApi = {
 export const userApi = {
   profile: () => api.get<UserRead>('/api/users/me'),
 
-  /** Only the display name is editable; email is read-only in v1 (Q14). */
+  /** Name and narration voice; email is read-only in v1 (Q14). */
   updateName: (name: string) => api.patch<UserRead>('/api/users/me', { name }),
+
+  /**
+   * Set the narration voice. The name is re-sent because PATCH validates it as
+   * required — this endpoint updates the profile, not one field.
+   */
+  updateVoice: (name: string, ttsVoice: string) =>
+    api.patch<UserRead>('/api/users/me', { name, tts_voice: ttsVoice }),
+
+  /**
+   * The selectable voices.
+   *
+   * Served by the backend rather than hardcoded here: the catalogue is a
+   * property of the installed speech model, and the two must not drift apart.
+   */
+  voices: () => api.get<VoiceOption[]>('/api/users/me/voices'),
 
   /** Step 1 of 3: verifies the current password, THEN mails a code. */
   requestPasswordChange: (currentPassword: string) =>

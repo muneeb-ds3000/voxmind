@@ -15,7 +15,7 @@ import { Segmented } from '@/components/ui/Segmented';
 import { Toggle } from '@/components/ui/Toggle';
 
 import { filesApi, userApi } from '@/lib/api/endpoints';
-import { queryKeys, useFiles } from '@/lib/hooks/queries';
+import { queryKeys, useFiles, useVoices } from '@/lib/hooks/queries';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { useAuthStore } from '@/lib/stores/auth';
 import { cn } from '@/lib/utils/cn';
@@ -178,6 +178,8 @@ function ReadingTab() {
 
   return (
     <Card className="max-w-xl space-y-6 p-6">
+      <VoiceRow />
+
       <Row label="Reading text size" hint="Applies to the document text only, not the interface.">
         <Segmented
           label="Reading text size"
@@ -250,6 +252,69 @@ function ReadingTab() {
         />
       </div>
     </Card>
+  );
+}
+
+/**
+ * Narration voice.
+ *
+ * A server-side preference, unlike the rest of this tab: the others are display
+ * settings the browser can apply on its own, but this one has to be known by
+ * the backend at synthesis time, so it lives on the account rather than in
+ * localStorage — and follows the user to another machine as a result.
+ */
+function VoiceRow() {
+  const { data: voices } = useVoices();
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const [saving, setSaving] = useState(false);
+
+  if (!user || !voices?.length) return null;
+
+  const current = user.tts_voice ?? voices[0].id;
+
+  const choose = async (voiceId: string) => {
+    if (voiceId === current) return;
+    setSaving(true);
+    // Optimistic: the picker should feel instant, and a failure rolls back
+    // below rather than leaving the UI ahead of the server.
+    const previous = user.tts_voice;
+    setUser({ ...user, tts_voice: voiceId });
+    try {
+      const updated = await userApi.updateVoice(user.name, voiceId);
+      setUser(updated);
+      toast.success('Voice updated. New audio will use it.');
+    } catch {
+      setUser({ ...user, tts_voice: previous });
+      toast.error('Couldn’t change the voice. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Row
+      label="Narration voice"
+      hint="Used for new audio. Documents you already converted keep their voice."
+    >
+      <select
+        aria-label="Narration voice"
+        value={current}
+        disabled={saving}
+        onChange={(e) => void choose(e.target.value)}
+        className={cn(
+          'h-10 min-w-[13rem] rounded-md border-[1.5px] border-line bg-card px-3',
+          'text-body text-ink transition-colors hover:border-muted',
+          'focus:border-blue focus:outline-none disabled:opacity-60',
+        )}
+      >
+        {voices.map((voice) => (
+          <option key={voice.id} value={voice.id}>
+            {voice.label} — {voice.sex}, {voice.accent}
+          </option>
+        ))}
+      </select>
+    </Row>
   );
 }
 

@@ -174,9 +174,15 @@ class _BoomTTS:
 
 
 def _mock_tts(monkeypatch, engine=None):
-    """Inject a fake TTS engine through the factory seam the pipeline uses."""
+    """Inject a fake TTS engine through the factory seam the pipeline uses.
+
+    Accepts ``voice`` because the pipeline passes the listener's preference
+    through; swallowing it here keeps the double matching the real signature.
+    """
     engine = engine or _FakeTTS()
-    monkeypatch.setattr(tts_factory, "get_tts_engine", lambda tier, gpu: engine)
+    monkeypatch.setattr(
+        tts_factory, "get_tts_engine", lambda tier, gpu, voice=None: engine
+    )
     return engine
 
 
@@ -238,23 +244,28 @@ def _list_wavs() -> list[Path]:
 # --------------------------------------------------------------------------- #
 # Registry — the "tts role" per tier (§8.6)
 # --------------------------------------------------------------------------- #
-def test_resolve_tts_selection_table():
-    """A+GPU→Chatterbox; A+no-GPU→Kokoro; B→Kokoro; C→Piper (BELOW_MIN→Piper)."""
-    assert registry.resolve_tts(Tier.A, True).engine is Engine.CHATTERBOX
-    assert registry.resolve_tts(Tier.A, False).engine is Engine.KOKORO
-    assert registry.resolve_tts(Tier.B, True).engine is Engine.KOKORO
-    assert registry.resolve_tts(Tier.B, False).engine is Engine.KOKORO
-    assert registry.resolve_tts(Tier.C, False).engine is Engine.PIPER
-    assert registry.resolve_tts(Tier.BELOW_MIN, False).engine is Engine.PIPER
+@pytest.mark.parametrize("tier", list(Tier))
+@pytest.mark.parametrize("gpu", [True, False])
+def test_resolve_tts_is_kokoro_on_every_tier(tier, gpu):
+    """One voice everywhere, GPU or not.
+
+    This replaces the old per-tier table (A+GPU→Chatterbox, C→Piper). Chatterbox
+    was dropped because its library caps generation at 1000 tokens — ~40s of
+    audio — with no parameter to raise it, so longer text was silently
+    truncated. Kokoro has no such ceiling and stays faster than real-time on
+    CPU, which is what lets a single engine serve every tier.
+    """
+    assert registry.resolve_tts(tier, gpu).engine is Engine.KOKORO
     # No Ollama tag — each engine wrapper carries its own voice-model id.
-    assert registry.resolve_tts(Tier.A, True).model is None
+    assert registry.resolve_tts(tier, gpu).model is None
 
 
 def test_check_tts_available_raises_when_engine_missing(monkeypatch):
-    monkeypatch.setattr(registry, "_piper_present", lambda: False)
+    # Tier C is Kokoro now, like every other tier.
+    monkeypatch.setattr(registry, "_kokoro_present", lambda: False)
     with pytest.raises(ModelUnavailableError) as exc:
         registry.check_tts_available(Tier.C, False)
-    assert "Piper" in str(exc.value)  # actionable install hint
+    assert "Kokoro" in str(exc.value)  # actionable install hint
 
 
 def test_check_tts_available_ok_when_present(monkeypatch):
@@ -267,18 +278,26 @@ def test_check_tts_available_ok_when_present(monkeypatch):
 # --------------------------------------------------------------------------- #
 # TTS factory — the exact selection/fallback table
 # --------------------------------------------------------------------------- #
-def test_factory_returns_engine_per_tier_and_gpu():
-    assert isinstance(tts_factory.get_tts_engine(Tier.A, True), ChatterboxEngine)
-    assert isinstance(tts_factory.get_tts_engine(Tier.A, False), KokoroEngine)
-    assert isinstance(tts_factory.get_tts_engine(Tier.B, False), KokoroEngine)
-    assert isinstance(tts_factory.get_tts_engine(Tier.C, False), PiperEngine)
-    assert isinstance(tts_factory.get_tts_engine(Tier.BELOW_MIN, False), PiperEngine)
+@pytest.mark.parametrize("tier", list(Tier))
+@pytest.mark.parametrize("gpu", [True, False])
+def test_factory_returns_kokoro_on_every_tier(tier, gpu):
+    assert isinstance(tts_factory.get_tts_engine(tier, gpu), KokoroEngine)
 
 
 def test_factory_instantiation_is_cheap_no_package_import():
     """Building an engine must not import its TTS package (lazy model load)."""
     engine = tts_factory.get_tts_engine(Tier.A, True)
-    assert engine.name == "chatterbox" and engine.sample_rate == 24000
+    assert engine.name == "kokoro" and engine.sample_rate == 24000
+
+
+def test_factory_passes_the_listeners_voice_through():
+    """The saved preference has to reach the engine, or it silently does nothing."""
+    engine = tts_factory.get_tts_engine(Tier.A, True, voice="am_michael")
+    assert engine._voice == "am_michael"
+    # British ids must bring their own pipeline language, or they mispronounce.
+    assert tts_factory.get_tts_engine(Tier.A, True, voice="bm_george")._lang_code == "b"
+    # An unknown id falls back rather than breaking playback entirely.
+    assert tts_factory.get_tts_engine(Tier.A, True, voice="nope")._voice == "af_heart"
 
 
 # --------------------------------------------------------------------------- #

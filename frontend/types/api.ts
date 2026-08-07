@@ -58,6 +58,16 @@ export type OtpPurpose = 'SIGNUP_VERIFY' | 'PASSWORD_RESET' | 'PASSWORD_CHANGE';
    Auth & user
    ========================================================================== */
 
+/** One selectable narration voice, as offered by the backend. */
+export interface VoiceOption {
+  id: string;
+  label: string;
+  /** "female" | "male" — kept as a string, since it mirrors the API verbatim. */
+  sex: string;
+  /** "American" | "British". */
+  accent: string;
+}
+
 export interface UserRead {
   id: number;
   name: string;
@@ -74,6 +84,14 @@ export interface UserRead {
    * just says whether to fetch one or fall back to generated initials.
    */
   has_avatar: boolean;
+  /**
+   * Saved narration voice id, or null for "use the default".
+   *
+   * Deliberately not resolved server-side: null is a real state the Settings UI
+   * shows as "Default", so someone who never chose a voice moves with the
+   * default if it ever changes, rather than being pinned to today's value.
+   */
+  tts_voice: string | null;
   created_at: string;
 }
 

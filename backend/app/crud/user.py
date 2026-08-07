@@ -98,9 +98,15 @@ def authenticate(db: Session, email: str, password: str) -> User | None:
     return user
 
 
-def update_name(db: Session, user: User, name: str) -> User:
-    """Update a user's display name."""
+def update_profile(db: Session, user: User, name: str, tts_voice: str | None) -> User:
+    """Update a user's display name and, when supplied, narration voice.
+
+    ``tts_voice=None`` means "not part of this request" rather than "clear it",
+    so a name-only update leaves an existing voice preference untouched.
+    """
     user.name = name
+    if tts_voice is not None:
+        user.tts_voice = tts_voice
     db.add(user)
     db.commit()
     db.refresh(user)

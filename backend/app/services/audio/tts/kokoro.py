@@ -18,26 +18,30 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.audio.tts import voices
 from app.services.audio.tts.base import AudioData, pcm16_from_float
 from app.services.models.errors import ModelUnavailableError
 
 # Model + voice identity — confirmed/adjusted at build time.
 MODEL_REPO = "hexgrad/Kokoro-82M"
-LANG_CODE = "a"          # 'a' = American English
-VOICE = "af_heart"
+VOICE = voices.DEFAULT_VOICE
 
 _SAMPLE_RATE = 24000
 
 
 class KokoroEngine:
-    """Tier B / Tier A-CPU voice. Builds the pipeline lazily; frees it on ``close``."""
+    """The voice for every tier. Builds the pipeline lazily; frees it on ``close``."""
 
     name = "kokoro"
     sample_rate = _SAMPLE_RATE
 
-    def __init__(self, voice: str = VOICE, lang_code: str = LANG_CODE) -> None:
-        self._voice = voice
-        self._lang_code = lang_code
+    def __init__(self, voice: str | None = None, lang_code: str | None = None) -> None:
+        # The language code is derived from the voice rather than passed
+        # alongside it: Kokoro's ids encode their own accent, and a British
+        # voice driven by an American pipeline mispronounces. An explicit
+        # override stays available for tests.
+        self._voice = voices.resolve(voice)
+        self._lang_code = lang_code or voices.lang_code_for(self._voice)
         self._pipeline: Any = None
 
     def synthesize(self, text: str) -> AudioData:
