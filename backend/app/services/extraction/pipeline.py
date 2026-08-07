@@ -88,6 +88,27 @@ def run_extraction(engine: Engine, processed_content_id: int) -> None:
                 uf.file_type,
             )
             file_crud.mark_failed(db, pc, _sanitize(exc))
+            return
+
+        needs_ocr = pc.status is ProcessingStatus.PENDING_OCR
+
+    # An image or scanned PDF has NO text until OCR runs, so the OCR pass is a
+    # continuation of extraction rather than a separate opt-in step, and it
+    # chains here — outside the session above, since process_file opens its own.
+    #
+    # This used to be the frontend's job, and it silently never happened: the
+    # trigger tested the status on the upload *response*, which is built before
+    # this background task runs and is therefore always UPLOADED, never
+    # PENDING_OCR. Every scanned PDF and every image sat untouched until someone
+    # noticed and pressed the button. Owning it here also means it no longer
+    # depends on a browser tab staying open.
+    #
+    # Only the REQUIRED path chains. Describing the embedded images inside a
+    # normal document leaves the row at EXTRACTED, so it stays opt-in.
+    if needs_ocr:
+        from app.services.image_understanding.pipeline import process_file
+
+        process_file(engine, processed_content_id)
 
 
 def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:

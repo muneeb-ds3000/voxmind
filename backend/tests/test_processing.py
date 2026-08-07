@@ -5,7 +5,16 @@ STORAGE_DIR to a temp dir, mirroring the Document Input tests. The OCR service
 and the image-description service are faked, but the OCR **quality check** and
 PDF **rasterization** run for real, so routing decisions are exercised genuinely.
 TestClient runs BackgroundTasks synchronously, so the final status is settled by
-the time ``/process`` returns; a follow-up GET reads the outcome.
+the time the request returns; a follow-up GET reads the outcome.
+
+ORDERING, and it is load-bearing: for images and scanned PDFs the OCR pass is
+now chained by extraction itself, so it runs during **upload**. Fakes for
+``ocr_service``/``description`` must therefore be installed BEFORE the upload
+call, not between upload and ``/process`` — patch late and the upload reaches
+the real Ollama models, which is slow, non-deterministic, and not what these
+tests mean to exercise. Tests for the REQUIRED path assert the outcome straight
+after upload; ``/process`` is only called explicitly by the OPTIONAL
+embedded-image tests, which are not chained.
 """
 
 from __future__ import annotations
@@ -102,9 +111,6 @@ def _detail(client, headers, fid):
 # --------------------------------------------------------------------------- #
 def test_image_with_useful_text_extracts_via_ocr(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
-    assert _detail(client, auth, fid)["status"] == "PENDING_OCR"
-
     monkeypatch.setattr(
         ocr_service,
         "run_ocr",
@@ -114,7 +120,9 @@ def test_image_with_useful_text_extracts_via_ocr(client: TestClient, monkeypatch
             engine="fake",
         ),
     )
-    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 200
+
+    # No /process call: uploading an image is enough, because OCR is chained.
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     detail = _detail(client, auth, fid)
     assert detail["status"] == "EXTRACTED"
@@ -125,8 +133,6 @@ def test_image_with_useful_text_extracts_via_ocr(client: TestClient, monkeypatch
 
 def test_textless_image_is_described_on_tier_a(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
-
     # OCR yields nothing useful -> A/B fall back to a VLM description.
     monkeypatch.setattr(
         ocr_service, "run_ocr",
@@ -136,7 +142,8 @@ def test_textless_image_is_described_on_tier_a(client: TestClient, monkeypatch):
         description, "describe_image",
         lambda path, tier: "A red square on a white background.",
     )
-    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     detail = _detail(client, auth, fid)
     assert detail["status"] == "EXTRACTED"
@@ -146,8 +153,6 @@ def test_textless_image_is_described_on_tier_a(client: TestClient, monkeypatch):
 
 def test_textless_image_returns_sentinel_on_tier_c(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
-
     monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
     reset_tier_cache()
     monkeypatch.setattr(
@@ -158,7 +163,8 @@ def test_textless_image_returns_sentinel_on_tier_c(client: TestClient, monkeypat
         description, "describe_image",
         lambda *a, **k: pytest.fail("Tier C must not call the image model"),
     )
-    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     detail = _detail(client, auth, fid)
     assert detail["extraction_method"] == "NONE"
@@ -170,10 +176,6 @@ def test_textless_image_returns_sentinel_on_tier_c(client: TestClient, monkeypat
 # --------------------------------------------------------------------------- #
 def test_scanned_pdf_extracts_via_ocr(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
-    pre = _detail(client, auth, fid)
-    assert pre["category"] == "SCANNED_PDF" and pre["status"] == "PENDING_OCR"
-
     # Rasterization runs for real; OCR is faked to return useful text.
     monkeypatch.setattr(
         ocr_service,
@@ -184,9 +186,11 @@ def test_scanned_pdf_extracts_via_ocr(client: TestClient, monkeypatch):
             engine="fake",
         ),
     )
-    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
 
     detail = _detail(client, auth, fid)
+    assert detail["category"] == "SCANNED_PDF"  # reclassified during extraction
     assert detail["status"] == "EXTRACTED"
     assert detail["extraction_method"] == "OCR"
     assert "Recovered scanned" in detail["extracted_text"]
@@ -194,12 +198,11 @@ def test_scanned_pdf_extracts_via_ocr(client: TestClient, monkeypatch):
 
 def test_scanned_pdf_without_text_records_sentinel(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
-
     monkeypatch.setattr(
         ocr_service, "run_ocr", lambda paths, tier: OCRResult(text="", engine="fake")
     )
-    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
 
     detail = _detail(client, auth, fid)
     assert detail["extraction_method"] == "NONE"
@@ -346,9 +349,6 @@ def test_summary_is_flagged_stale_after_later_image_analysis(
 
 def test_ocr_outcome_stamps_image_analysis_time(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
-    assert _detail(client, auth, fid)["image_analysis_completed_at"] is None
-
     monkeypatch.setattr(
         ocr_service,
         "run_ocr",
@@ -358,7 +358,8 @@ def test_ocr_outcome_stamps_image_analysis_time(client: TestClient, monkeypatch)
             engine="fake",
         ),
     )
-    client.post(f"/api/files/{fid}/process", headers=auth)
+
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     assert _detail(client, auth, fid)["image_analysis_completed_at"] is not None
 
@@ -368,14 +369,13 @@ def test_ocr_outcome_stamps_image_analysis_time(client: TestClient, monkeypatch)
 # --------------------------------------------------------------------------- #
 def test_unexpected_error_is_sanitized(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     def boom(paths, tier):
         raise RuntimeError("Traceback: secret internal detail at line 42")
 
     monkeypatch.setattr(ocr_service, "run_ocr", boom)
-    # The request itself still succeeds (failure happens in the background task).
-    assert client.post(f"/api/files/{fid}/process", headers=auth).status_code == 200
+    # The upload itself still succeeds — the chained OCR fails in the background.
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     st = client.get(f"/api/files/{fid}/status", headers=auth).json()
     assert st["status"] == "FAILED"
@@ -386,7 +386,6 @@ def test_unexpected_error_is_sanitized(client: TestClient, monkeypatch):
 
 def test_model_unavailable_surfaces_actionable_message(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     def boom(paths, tier):
         raise ModelUnavailableError(
@@ -395,7 +394,7 @@ def test_model_unavailable_surfaces_actionable_message(client: TestClient, monke
         )
 
     monkeypatch.setattr(ocr_service, "run_ocr", boom)
-    client.post(f"/api/files/{fid}/process", headers=auth)
+    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     st = client.get(f"/api/files/{fid}/status", headers=auth).json()
     assert st["status"] == "FAILED"

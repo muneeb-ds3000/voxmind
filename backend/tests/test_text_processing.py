@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import app.api.routes.files as files_routes
+import app.services.image_understanding.pipeline as iu_pipeline
 from app.core.config import settings
 from app.models.enums import ProcessingStatus
 from app.core.tiers import reset_tier_cache
@@ -191,11 +192,22 @@ def test_summarize_conflict_when_already_running(client: TestClient, monkeypatch
     assert "already running" in second.json()["detail"].lower()
 
 
-def test_summarize_not_ready_returns_409(client: TestClient):
-    auth = _register(client, EMAIL_A)
-    # An image is PENDING_OCR with no extracted_text yet → not ready for text ops.
+def _upload_still_awaiting_ocr(client: TestClient, monkeypatch, auth) -> int:
+    """An image parked at PENDING_OCR: uploaded, but with no text yet.
+
+    Extraction now chains the OCR pass automatically, so an ordinary upload runs
+    to completion (and would reach the real models here). Stubbing that one hop
+    holds the file in the mid-pipeline state these readiness checks are about.
+    """
+    monkeypatch.setattr(iu_pipeline, "process_file", lambda *a, **k: None)
     fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
     assert _detail(client, auth, fid)["status"] == "PENDING_OCR"
+    return fid
+
+
+def test_summarize_not_ready_returns_409(client: TestClient, monkeypatch):
+    auth = _register(client, EMAIL_A)
+    fid = _upload_still_awaiting_ocr(client, monkeypatch, auth)
 
     r = client.post(f"/api/files/{fid}/summarize", headers=auth)
     assert r.status_code == 409
@@ -205,7 +217,7 @@ def test_summarize_not_ready_returns_409(client: TestClient):
 def test_explain_not_ready_returns_409(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
     _force_tier(monkeypatch, "A")           # so the 409 is about readiness, not tier
-    fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
+    fid = _upload_still_awaiting_ocr(client, monkeypatch, auth)
 
     r = client.post(f"/api/files/{fid}/explain", headers=auth)
     assert r.status_code == 409

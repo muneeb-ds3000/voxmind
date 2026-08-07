@@ -28,6 +28,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.api.routes.audio as audio_routes
 import app.models  # noqa: F401  (registers tables on Base.metadata)
+import app.services.image_understanding.pipeline as iu_pipeline
 from app.core.config import settings
 from app.core.tiers import reset_tier_cache
 from app.core.tiers.tier import Tier
@@ -537,9 +538,12 @@ def test_generate_other_users_file_404(client: TestClient, monkeypatch):
     ).status_code == 404
 
 
-def test_generate_not_ready_returns_409(client: TestClient):
+def test_generate_not_ready_returns_409(client: TestClient, monkeypatch):
+    # An image still awaiting OCR has no extracted_text → not ready for audio.
+    # Extraction chains the OCR pass itself now, so that one hop is stubbed to
+    # hold the file mid-pipeline rather than letting it run to completion.
     auth = _register(client, EMAIL_A)
-    # An image is PENDING_OCR with no extracted_text → not ready for audio.
+    monkeypatch.setattr(iu_pipeline, "process_file", lambda *a, **k: None)
     fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
     assert _detail(client, auth, fid)["status"] == "PENDING_OCR"
     r = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
