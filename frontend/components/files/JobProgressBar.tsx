@@ -9,6 +9,13 @@ function formatElapsed(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** "48s", "1m 32s" — a duration being reported, not a clock ticking. */
+function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total}s`;
+  return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, '0')}s`;
+}
+
 const STATUS_LABEL: Partial<Record<ProcessingStatus, string>> = {
   EXTRACTING: 'Reading the document',
   PENDING_OCR: 'Reading the text in this image',
@@ -40,6 +47,18 @@ export function JobProgressBar({
   progress: JobProgress | null;
   className?: string;
 }) {
+  // Finished: report how long it took rather than dropping the number at the
+  // exact moment it becomes interesting. The bar sits at 100% and stops moving.
+  if (progress?.done) {
+    return (
+      <ProgressBar
+        className={className}
+        value={100}
+        label={`${progress.stage} — done in ${formatDuration(progress.elapsed_seconds)}`}
+      />
+    );
+  }
+
   const stage = progress?.stage ?? STATUS_LABEL[status] ?? 'Working';
   const elapsed = progress ? ` · ${formatElapsed(progress.elapsed_seconds)}` : '';
 

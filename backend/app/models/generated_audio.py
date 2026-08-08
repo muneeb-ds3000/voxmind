@@ -32,6 +32,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     String,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -53,10 +54,18 @@ class GeneratedAudio(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
-    # One-to-one with ProcessedContent: unique + not null (the ERD's 1:1).
+    # One row per (document, output mode) — NOT the ERD's original 1:1.
+    #
+    # The 1:1 meant a document could hold exactly one audio file, so generating
+    # a summary reading destroyed the full-text reading that was already there,
+    # and the UI had no way to say which of the three modes had audio: it read a
+    # single document-level status, and so showed "Listen" complete for all
+    # three the moment any one of them was generated.
+    #
+    # Uniqueness moves to the pair (see __table_args__). Files on disk were
+    # already per-mode ("audio/<user>/<pc>/full_text.wav"), so nothing collides.
     processed_content_id: Mapped[int] = mapped_column(
         ForeignKey("processed_content.id", ondelete="CASCADE"),
-        unique=True,
         nullable=False,
     )
 
@@ -102,10 +111,19 @@ class GeneratedAudio(Base):
         server_default=func.now(),
     )
 
+    __table_args__ = (
+        # One audio per document per mode. Full text, a summary reading, and an
+        # explanation reading now coexist instead of overwriting one another.
+        UniqueConstraint(
+            "processed_content_id",
+            "output_mode",
+            name="uq_generated_audio_content_mode",
+        ),
+    )
+
     # --- relationship ---
     # Forward-only to the finalized ProcessedContent (no reverse attribute added
-    # to that model — same discipline as UploadedFile.user). The unique FK is what
-    # enforces the one-to-one.
+    # to that model — same discipline as UploadedFile.user).
     processed_content: Mapped["ProcessedContent"] = relationship("ProcessedContent")
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid

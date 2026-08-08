@@ -440,7 +440,8 @@ def test_explain_raises_on_tier_c(db_session):
 # --------------------------------------------------------------------------- #
 # crud.audio — one-to-one upsert
 # --------------------------------------------------------------------------- #
-def test_upsert_creates_then_updates_in_place(db_session):
+def test_upsert_updates_in_place_within_a_mode(db_session):
+    """Re-running the SAME mode replaces that mode's row rather than adding one."""
     pc = _make_pc(db_session, extracted_text="body")
     first = audio_crud.upsert(
         db_session, pc.id,
@@ -451,18 +452,52 @@ def test_upsert_creates_then_updates_in_place(db_session):
     )
     assert first.id is not None and first.audio_format == "wav"
 
-    second = audio_crud.upsert(
+    again = audio_crud.upsert(
         db_session, pc.id,
-        output_mode=OutputMode.SUMMARIZE,
-        file_path="audio/1/1/summarize.wav",
-        duration_seconds=2.5,
+        output_mode=OutputMode.FULL_TEXT,
+        file_path="audio/1/1/full_text.wav",
+        duration_seconds=3.0,
         engine="kokoro",
     )
-    assert second.id == first.id                         # same row (1:1)
-    assert second.output_mode is OutputMode.SUMMARIZE
-    got = audio_crud.get_by_processed_content(db_session, pc.id)
-    assert got.id == first.id and got.file_path.endswith("summarize.wav")
-    assert got.duration_seconds == 2.5 and got.engine == "kokoro"
+    assert again.id == first.id
+    assert again.duration_seconds == 3.0 and again.engine == "kokoro"
+    assert len(audio_crud.list_for_processed_content(db_session, pc.id)) == 1
+
+
+def test_each_mode_keeps_its_own_audio(db_session):
+    """The three readings coexist.
+
+    They used to overwrite each other: audio was 1:1 with the document, so
+    generating a summary reading destroyed the full-text one already there, and
+    the UI could only report a single document-level "has audio" — which is why
+    finishing one mode marked all three complete.
+    """
+    pc = _make_pc(db_session, extracted_text="body")
+    for mode, seconds in (
+        (OutputMode.FULL_TEXT, 1.0),
+        (OutputMode.SUMMARIZE, 2.5),
+        (OutputMode.EXPLAIN, 4.0),
+    ):
+        audio_crud.upsert(
+            db_session, pc.id,
+            output_mode=mode,
+            file_path=f"audio/1/1/{mode.value}.wav",
+            duration_seconds=seconds,
+            engine="kokoro",
+        )
+
+    assert len(audio_crud.list_for_processed_content(db_session, pc.id)) == 3
+
+    # Each mode resolves to its own recording.
+    for mode, seconds in (
+        (OutputMode.FULL_TEXT, 1.0),
+        (OutputMode.SUMMARIZE, 2.5),
+        (OutputMode.EXPLAIN, 4.0),
+    ):
+        got = audio_crud.get_by_processed_content(db_session, pc.id, mode)
+        assert got.output_mode is mode
+        assert got.duration_seconds == seconds
+        assert got.file_path.endswith(f"{mode.value}.wav")
 
 
 # --------------------------------------------------------------------------- #
@@ -503,7 +538,13 @@ def test_summarize_audio_generates_summary_then_speaks(client: TestClient, monke
     assert client.get(f"/api/files/{fid}/audio/info", headers=auth).json()["mode"] == "summarize"
 
 
-def test_regenerate_different_mode_updates_single_audio(client: TestClient, monkeypatch):
+def test_generating_a_second_mode_keeps_the_first(client: TestClient, monkeypatch):
+    """Both readings survive, on disk and in the API.
+
+    Generating a second mode used to delete the first one's file and overwrite
+    the single row, so a full-text reading you had waited minutes for vanished
+    the moment you asked for a summary reading.
+    """
     auth = _register(client, EMAIL_A)
     _force_tier(monkeypatch, "A")
     fid = _extracted_txt(client, auth, "Alpha sentence. Beta sentence.")
@@ -513,10 +554,20 @@ def test_regenerate_different_mode_updates_single_audio(client: TestClient, monk
     client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
     assert {p.name for p in _list_wavs()} == {"full_text.wav"}
 
-    # Switch mode → the single row is updated, the old file is deleted.
     client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "summarize"})
-    assert {p.name for p in _list_wavs()} == {"summarize.wav"}   # exactly one, replaced
-    assert client.get(f"/api/files/{fid}/audio/info", headers=auth).json()["mode"] == "summarize"
+    assert {p.name for p in _list_wavs()} == {"full_text.wav", "summarize.wav"}
+
+    info = client.get(f"/api/files/{fid}/audio/info", headers=auth).json()
+    assert set(info["by_mode"]) == {"full_text", "summarize"}
+    assert info["by_mode"]["full_text"]["available"] is True
+    # Explain was never generated, and must not claim to exist.
+    assert "explain" not in info["by_mode"]
+
+    # Each mode streams its own recording.
+    for mode in ("full_text", "summarize"):
+        r = client.get(f"/api/files/{fid}/audio?mode={mode}", headers=auth)
+        assert r.status_code == 200
+    assert client.get(f"/api/files/{fid}/audio?mode=explain", headers=auth).status_code == 404
 
 
 def test_tts_failure_is_sanitized(client: TestClient, monkeypatch):
@@ -720,13 +771,15 @@ def test_audio_info_reports_availability(client: TestClient, monkeypatch):
     before = client.get(f"/api/files/{fid}/audio/info", headers=auth).json()
     assert before == {
         "available": False, "mode": None, "duration_seconds": None,
-        "format": None, "engine": None,
+        "format": None, "engine": None, "by_mode": {},
     }
 
     _generate(client, auth, monkeypatch, fid)
     after = client.get(f"/api/files/{fid}/audio/info", headers=auth).json()
     assert after["available"] is True
     assert after["mode"] == "full_text" and after["format"] == "wav"
+    # Only the mode that was generated appears — the others must not be implied.
+    assert set(after["by_mode"]) == {"full_text"}
 
 
 def test_audio_info_other_users_file_404(client: TestClient, monkeypatch):

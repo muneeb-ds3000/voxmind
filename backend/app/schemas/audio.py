@@ -45,6 +45,13 @@ class AudioInfo(BaseModel):
     duration_seconds: float | None = None
     format: str | None = None
     engine: str | None = None
+    # Every mode that has audio, keyed by mode value ("full_text", ...).
+    #
+    # The result page needs all three at once: it has to mark "Listen" done for
+    # the mode on screen and NOT for the others, and offer play instead of
+    # regenerate only where a recording actually exists. Fetching this per mode
+    # would be three requests to render one page.
+    by_mode: dict[str, "AudioInfo"] = {}
 
     @classmethod
     def unavailable(cls) -> "AudioInfo":

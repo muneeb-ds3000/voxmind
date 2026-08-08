@@ -31,14 +31,42 @@ class Voice:
     accent: str   # "American" | "British"
 
 
-VOICES: tuple[Voice, ...] = (
-    Voice("af_heart", "Heart", "female", "American"),
-    Voice("af_bella", "Bella", "female", "American"),
-    Voice("am_michael", "Michael", "male", "American"),
-    Voice("am_adam", "Adam", "male", "American"),
-    Voice("bf_emma", "Emma", "female", "British"),
-    Voice("bm_george", "George", "male", "British"),
+# Every English voice in the snapshot. Non-English ones are omitted because the
+# rest of the pipeline is English-only by design (§12.7) — offering a Japanese
+# voice to read an English document would just sound broken.
+_ENGLISH_VOICE_IDS: tuple[str, ...] = (
+    # American female
+    "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore",
+    "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky",
+    # American male
+    "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael",
+    "am_onyx", "am_puck", "am_santa",
+    # British female
+    "bf_alice", "bf_emma", "bf_isabella", "bf_lily",
+    # British male
+    "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
 )
+
+_ACCENTS = {"a": "American", "b": "British"}
+_SEXES = {"f": "female", "m": "male"}
+
+
+def _describe(voice_id: str) -> Voice:
+    """Read a voice's accent and sex out of its own id.
+
+    Derived rather than tabulated: the id already encodes both, so a hand-kept
+    table would be 28 more lines that could silently disagree with the model.
+    """
+    prefix, name = voice_id.split("_", 1)
+    return Voice(
+        id=voice_id,
+        label=name.capitalize(),
+        sex=_SEXES[prefix[1]],
+        accent=_ACCENTS[prefix[0]],
+    )
+
+
+VOICES: tuple[Voice, ...] = tuple(_describe(v) for v in _ENGLISH_VOICE_IDS)
 
 DEFAULT_VOICE = "af_heart"
 

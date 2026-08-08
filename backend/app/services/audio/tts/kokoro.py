@@ -56,6 +56,24 @@ class KokoroEngine:
         pcm = _concat_float_to_pcm(chunks)
         return AudioData(pcm=pcm, sample_rate=self.sample_rate)
 
+    def set_voice(self, voice: str | None) -> None:
+        """Switch voice without rebuilding the pipeline.
+
+        Kokoro takes the voice per call, not at construction, so one loaded
+        pipeline serves every voice of the same accent. That matters for the
+        Settings previews: building a fresh engine per voice made each new
+        preview pay the model load again (measured at ~80s), when only the first
+        one needs to.
+
+        Returns silently for a voice from the other accent — the caller checks
+        ``lang_code`` when that matters.
+        """
+        self._voice = voices.resolve(voice)
+
+    @property
+    def lang_code(self) -> str:
+        return self._lang_code
+
     def close(self) -> None:
         self._pipeline = None
 

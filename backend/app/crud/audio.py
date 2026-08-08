@@ -25,13 +25,32 @@ from app.models.processed_content import ProcessedContent
 
 
 def get_by_processed_content(
-    db: Session, processed_content_id: int
+    db: Session, processed_content_id: int, mode: OutputMode | None = None
 ) -> GeneratedAudio | None:
-    """The single GeneratedAudio for a ProcessedContent, or ``None``."""
+    """Audio for a ProcessedContent, or ``None``.
+
+    With ``mode``, returns that mode's audio specifically — the normal case now
+    that the three modes coexist. Without it, returns the most recently updated
+    one, which is what a caller that just wants "is there any audio" means.
+    """
     stmt = select(GeneratedAudio).where(
         GeneratedAudio.processed_content_id == processed_content_id
     )
-    return db.scalar(stmt)
+    if mode is not None:
+        stmt = stmt.where(GeneratedAudio.output_mode == mode)
+    else:
+        stmt = stmt.order_by(GeneratedAudio.updated_at.desc())
+    return db.scalars(stmt).first()
+
+
+def list_for_processed_content(
+    db: Session, processed_content_id: int
+) -> list[GeneratedAudio]:
+    """Every mode's audio for a document, so the UI can show per-mode state."""
+    stmt = select(GeneratedAudio).where(
+        GeneratedAudio.processed_content_id == processed_content_id
+    )
+    return list(db.scalars(stmt))
 
 
 def upsert(
@@ -44,14 +63,14 @@ def upsert(
     engine: str | None,
     audio_format: str | None = None,
 ) -> GeneratedAudio:
-    """Create the GeneratedAudio, or update the existing one in place (1:1).
+    """Create this mode's GeneratedAudio, or update it in place.
 
-    Regenerating for a different mode overwrites ``output_mode``/``file_path``/
-    ``duration_seconds``/``engine`` on the single row — so exactly one audio
-    exists per file at any time, tagged with the mode it currently speaks.
+    Keyed on (document, mode), so regenerating full-text audio no longer
+    destroys the summary reading that was already there. Each mode's row is
+    independent.
     """
     audio_format = audio_format or settings.AUDIO_FORMAT
-    audio = get_by_processed_content(db, processed_content_id)
+    audio = get_by_processed_content(db, processed_content_id, output_mode)
     if audio is None:
         audio = GeneratedAudio(
             processed_content_id=processed_content_id,

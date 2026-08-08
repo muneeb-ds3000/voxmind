@@ -108,6 +108,15 @@ export const userApi = {
    */
   voices: () => api.get<VoiceOption[]>('/api/users/me/voices'),
 
+  /**
+   * A short spoken sample, so a voice can be heard before it is chosen.
+   *
+   * A blob URL for the same reason as document audio: a bearer token cannot
+   * ride on a raw `<audio src>`. The caller owns the URL and must revoke it.
+   */
+  voiceSampleUrl: (voiceId: string) =>
+    api.blobUrl(`/api/users/me/voices/${voiceId}/sample`),
+
   /** Step 1 of 3: verifies the current password, THEN mails a code. */
   requestPasswordChange: (currentPassword: string) =>
     api.post<OtpStatusResponse>('/api/users/me/change-password/request', {
@@ -165,15 +174,32 @@ export const audioApi = {
   generate: (id: number, mode: OutputMode) =>
     api.post<AudioJobResponse>(`/api/files/${id}/audio`, { mode }),
 
-  info: (id: number) => api.get<AudioInfo>(`/api/files/${id}/audio/info`),
+  /**
+   * Availability for one mode, plus `by_mode` covering all three.
+   *
+   * The result page needs every mode at once — it marks "Listen" done only for
+   * the mode on screen, and offers play instead of regenerate only where a
+   * recording exists.
+   */
+  info: (id: number, mode?: OutputMode) =>
+    api.get<AudioInfo>(
+      `/api/files/${id}/audio/info${mode ? `?mode=${mode}` : ''}`,
+    ),
 
   /**
    * Playback source. Fetched as a blob because a bearer token cannot ride on a
    * raw `<audio src>`. The caller owns the returned URL and must revoke it.
+   *
+   * `mode` picks which reading to play; omitting it plays the most recent, so
+   * older callers keep working.
    */
-  streamUrl: (id: number) => api.blobUrl(`/api/files/${id}/audio`),
+  streamUrl: (id: number, mode?: OutputMode) =>
+    api.blobUrl(`/api/files/${id}/audio${mode ? `?mode=${mode}` : ''}`),
 
-  downloadUrl: (id: number) => api.blobUrl(`/api/files/${id}/audio/download`),
+  downloadUrl: (id: number, mode?: OutputMode) =>
+    api.blobUrl(
+      `/api/files/${id}/audio/download${mode ? `?mode=${mode}` : ''}`,
+    ),
 };
 
 /* ==========================================================================

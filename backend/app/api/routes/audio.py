@@ -123,10 +123,19 @@ def _ensure_audio_job_allowed(pc: ProcessedContent | None) -> None:
 # --------------------------------------------------------------------------- #
 @router.get("/{file_id}/audio", summary="Stream generated audio (playback)")
 def stream_audio(
-    file_id: int, request: Request, current_user: CurrentUser, db: DbSession
+    file_id: int,
+    request: Request,
+    current_user: CurrentUser,
+    db: DbSession,
+    mode: OutputMode | None = None,
 ) -> Response:
-    """Serve the WAV for in-browser playback; honors HTTP Range for seeking."""
-    _uf, _pc, audio = _load_owned_audio(db, current_user.id, file_id)
+    """Serve the WAV for in-browser playback; honors HTTP Range for seeking.
+
+    ``mode`` selects which reading to play now that the three coexist. Omitting
+    it keeps the pre-existing behaviour (the most recent audio), so links made
+    before modes were separated still resolve.
+    """
+    _uf, _pc, audio = _load_owned_audio(db, current_user.id, file_id, mode)
     path = audio_file.absolute_audio_path(audio.file_path)
     if not path.exists():
         raise _audio_not_found()
@@ -138,10 +147,14 @@ def stream_audio(
 # --------------------------------------------------------------------------- #
 @router.get("/{file_id}/audio/download", summary="Download generated audio")
 def download_audio(
-    file_id: int, request: Request, current_user: CurrentUser, db: DbSession
+    file_id: int,
+    request: Request,
+    current_user: CurrentUser,
+    db: DbSession,
+    mode: OutputMode | None = None,
 ) -> Response:
     """Serve the WAV with a ``Content-Disposition: attachment`` (download)."""
-    uf, _pc, audio = _load_owned_audio(db, current_user.id, file_id)
+    uf, _pc, audio = _load_owned_audio(db, current_user.id, file_id, mode)
     path = audio_file.absolute_audio_path(audio.file_path)
     if not path.exists():
         raise _audio_not_found()
@@ -158,31 +171,54 @@ def download_audio(
     summary="Whether audio exists for a file, and its metadata",
 )
 def get_audio_info(
-    file_id: int, current_user: CurrentUser, db: DbSession
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+    mode: OutputMode | None = None,
 ) -> AudioInfo:
-    """The audio block the frontend reads to render the result page (FR-18)."""
+    """The audio block the frontend reads to render the result page (FR-18).
+
+    ``by_mode`` carries every mode that has audio, so the result page can mark
+    "Listen" done for the mode being viewed and only that one. Previously this
+    reported a single document-level answer, which is why generating full-text
+    audio made Summarize and Explain both look finished.
+    """
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _file_not_found()
     pc = uf.processed_content
-    audio = audio_crud.get_by_processed_content(db, pc.id) if pc is not None else None
-    return AudioInfo.unavailable() if audio is None else AudioInfo.from_orm_audio(audio)
+    if pc is None:
+        return AudioInfo.unavailable()
+
+    all_audio = audio_crud.list_for_processed_content(db, pc.id)
+    by_mode = {a.output_mode.value: AudioInfo.from_orm_audio(a) for a in all_audio}
+
+    selected = next(
+        (a for a in all_audio if mode is None or a.output_mode is mode), None
+    )
+    info = AudioInfo.unavailable() if selected is None else AudioInfo.from_orm_audio(selected)
+    info.by_mode = by_mode
+    return info
 
 
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
-def _load_owned_audio(db, user_id: int, file_id: int):
+def _load_owned_audio(db, user_id: int, file_id: int, mode: OutputMode | None = None):
     """Return ``(uf, pc, GeneratedAudio)`` for the owner, or raise 404.
 
     Ownership is checked first (404 for another user's file), then the presence of
-    generated audio (404 if none yet) — neither leaks the other.
+    generated audio (404 if none yet) — neither leaks the other. With ``mode``,
+    "present" means *that mode* has audio, so asking to play a summary reading
+    that was never generated 404s instead of quietly playing the full text.
     """
     uf = file_crud.get_file_for_user(db, user_id, file_id)
     if uf is None:
         raise _file_not_found()
     pc = uf.processed_content
-    audio = audio_crud.get_by_processed_content(db, pc.id) if pc is not None else None
+    audio = (
+        audio_crud.get_by_processed_content(db, pc.id, mode) if pc is not None else None
+    )
     if audio is None:
         raise _audio_not_found()
     return uf, pc, audio

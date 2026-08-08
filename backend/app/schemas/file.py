@@ -162,7 +162,11 @@ class JobProgressRead(BaseModel):
     total: int
     # False when there is only one unit; the client must not render a percentage.
     determinate: bool
+    # While running: time so far. Once done: the final duration, frozen.
     elapsed_seconds: float
+    # True once the job has finished, which is what lets the UI switch from
+    # "2:14 elapsed" to "Generated in 2m 14s" instead of dropping the number.
+    done: bool = False
 
 
 class FileStatus(BaseModel):
