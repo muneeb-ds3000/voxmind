@@ -25,6 +25,7 @@ import {
 } from 'react';
 
 import {
+  audioApi,
   avatarApi,
   filesApi,
   historyApi,
@@ -106,6 +107,21 @@ export function useTier() {
 /** Convenience: the tier letter alone, or null while it loads. */
 export function useTierValue(): Tier | null {
   return useTier().data?.tier ?? null;
+}
+
+/**
+ * Which modes of a document already have audio.
+ *
+ * Read by the result page so it can offer play instead of regenerate, and mark
+ * "Listen" complete for the mode on screen only. Invalidated whenever audio is
+ * generated.
+ */
+export function useAudioInfo(id: number, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.audioInfo(id),
+    queryFn: () => audioApi.info(id),
+    enabled,
+  });
 }
 
 /**

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { Copy, Download, Headphones } from 'lucide-react';
+import { Copy, Download, Headphones, Play, RefreshCw } from 'lucide-react';
 import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -24,6 +24,7 @@ import { ApiError } from '@/lib/api/client';
 import { audioApi, exportApi, filesApi } from '@/lib/api/endpoints';
 import {
   queryKeys,
+  useAudioInfo,
   useFileDetail,
   useJobProgress,
   useOptimisticJob,
@@ -72,12 +73,17 @@ export default function FileDetailPage({
 
   const { data: file, isPending, error } = useFileDetail(fileId);
   const jobProgress = useJobProgress(fileId);
+  const { data: audioInfo } = useAudioInfo(fileId);
   const { defaultMode, autoAnalyzeImages } = usePrefs();
   // Open on the user's preferred mode — but never on a mode this tier can't do.
   const [mode, setMode] = useState<OutputMode>(
     defaultMode === 'explain' && !canExplain(tier) ? 'full_text' : defaultMode,
   );
   const [busyMode, setBusyMode] = useState<OutputMode | null>(null);
+
+  // Audio for the mode currently on screen — not "does this document have any
+  // audio", which is what made all three modes look finished at once.
+  const existingAudio = audioInfo?.by_mode?.[mode] ?? null;
 
   const imagePassRunning = file ? isImagePassRunning(file) : false;
   const job = useOptimisticJob(imagePassRunning);
@@ -138,13 +144,38 @@ export default function FileDetailPage({
     }
   };
 
+  /** Play audio this mode already has — no regeneration. */
+  const handlePlay = async () => {
+    if (!file || !existingAudio) return;
+    await audio.load({
+      fileId,
+      filename: file.original_filename,
+      mode,
+      durationSeconds: existingAudio.duration_seconds,
+    });
+  };
+
   const handleListen = async () => {
+    if (!file) return;
+    // Existing audio plays; it is not rebuilt. This used to regenerate
+    // unconditionally, so the only way to hear a finished recording was to
+    // spend minutes making it again.
+    if (existingAudio) {
+      await handlePlay();
+      return;
+    }
+    await handleRegenerate();
+  };
+
+  /** Rebuild this mode's audio, e.g. after changing voice. */
+  const handleRegenerate = async () => {
     if (!file) return;
     setBusyMode(mode);
     try {
       await audioApi.generate(fileId, mode);
       await refresh();
-      const info = await audioApi.info(fileId);
+      const info = await audioApi.info(fileId, mode);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.audioInfo(fileId) });
       if (info.available) {
         await audio.load({
           fileId,
@@ -204,7 +235,11 @@ export default function FileDetailPage({
         </div>
 
         <div className="mt-6">
-          <PipelineStepper file={file} tier={tier} />
+          <PipelineStepper
+            file={file}
+            tier={tier}
+            hasAudioForMode={Boolean(existingAudio)}
+          />
         </div>
       </header>
 
@@ -279,15 +314,37 @@ export default function FileDetailPage({
 
               {content !== null && (
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Play vs make: the label has to tell the truth, because the
+                      two cost wildly different amounts of time. */}
                   <Button
-                    variant="secondary"
+                    variant={existingAudio ? 'primary' : 'secondary'}
                     size="sm"
-                    leadingIcon={<Headphones className="size-4" aria-hidden="true" />}
+                    leadingIcon={
+                      existingAudio ? (
+                        <Play className="size-4" aria-hidden="true" />
+                      ) : (
+                        <Headphones className="size-4" aria-hidden="true" />
+                      )
+                    }
                     loading={busyMode === mode}
                     onClick={handleListen}
                   >
-                    Listen
+                    {existingAudio ? 'Play' : 'Listen'}
                   </Button>
+                  {existingAudio && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leadingIcon={
+                        <RefreshCw className="size-4" aria-hidden="true" />
+                      }
+                      loading={busyMode === mode}
+                      onClick={() => void handleRegenerate()}
+                      title="Make this audio again with the current voice"
+                    >
+                      Regenerate
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"

@@ -100,9 +100,11 @@ def run_audio_generation(
                     tts_engine, text, out_path, progress_id=pc.id
                 )
 
-            # One-to-one upsert: delete the previous file first if the mode (and so
-            # the path) changed, then update the single row in place.
-            existing = audio_crud.get_by_processed_content(db, pc.id)
+            # Per-mode upsert. Only THIS mode's previous file is replaced — the
+            # other modes' recordings are left alone, which is the whole point
+            # of keying audio on (document, mode). Regenerating full text used
+            # to delete a summary reading that was already there.
+            existing = audio_crud.get_by_processed_content(db, pc.id, mode)
             if existing is not None and existing.file_path != new_relpath:
                 audio_file.delete_audio_relpath(existing.file_path)
             audio_crud.upsert(
@@ -115,6 +117,7 @@ def run_audio_generation(
             )
 
             file_crud.update_status(db, pc, ProcessingStatus.COMPLETED)
+            job_progress.finish(pc.id)
 
         except ExplainNotAvailableError as exc:
             # A tier flip between the endpoint check and here — sanitized message.
@@ -127,10 +130,10 @@ def run_audio_generation(
             logger.exception("Audio generation failed for pc_id=%s (mode=%s)", pc.id, mode)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
         finally:
-            # Progress is per-run state, not a record of what happened —
-            # clear it however the job ended so a finished or failed job never
-            # leaves a bar frozen part-way.
-            job_progress.clear(pc.id)
+            # A job that failed must not leave a bar frozen part-way; one that
+            # succeeded keeps its duration so the UI can report how long it
+            # took instead of discarding the number the moment it matters.
+            job_progress.discard_if_unfinished(pc.id)
 
 
 def _has_extracted_text(pc: ProcessedContent) -> bool:

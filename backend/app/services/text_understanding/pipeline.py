@@ -64,6 +64,7 @@ def run_summarize(engine: Engine, processed_content_id: int) -> None:
                 pc.extracted_text or "", tier, progress_id=pc.id
             )
             file_crud.set_summary(db, pc, summary)
+            job_progress.finish(pc.id)
         except ModelUnavailableError as exc:
             logger.exception("Model unavailable summarizing pc_id=%s", pc.id)
             file_crud.mark_failed(db, pc, str(exc))  # already short + actionable
@@ -71,10 +72,10 @@ def run_summarize(engine: Engine, processed_content_id: int) -> None:
             logger.exception("Summarize failed for pc_id=%s", pc.id)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
         finally:
-            # Progress is per-run state, not a record of what happened —
-            # clear it however the job ended so a finished or failed job never
-            # leaves a bar frozen part-way.
-            job_progress.clear(pc.id)
+            # A job that failed must not leave a bar frozen part-way; one that
+            # succeeded keeps its duration so the UI can report how long it
+            # took instead of discarding the number the moment it matters.
+            job_progress.discard_if_unfinished(pc.id)
 
 
 def run_explain(engine: Engine, processed_content_id: int) -> None:
@@ -97,6 +98,7 @@ def run_explain(engine: Engine, processed_content_id: int) -> None:
                 pc.extracted_text or "", tier, progress_id=pc.id
             )
             file_crud.set_explanation(db, pc, explanation)
+            job_progress.finish(pc.id)
         except ExplainNotAvailableError as exc:
             # A tier flip between the endpoint check and here — record cleanly.
             logger.info("Explain not available for pc_id=%s: %s", pc.id, exc)
@@ -108,10 +110,10 @@ def run_explain(engine: Engine, processed_content_id: int) -> None:
             logger.exception("Explain failed for pc_id=%s", pc.id)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
         finally:
-            # Progress is per-run state, not a record of what happened —
-            # clear it however the job ended so a finished or failed job never
-            # leaves a bar frozen part-way.
-            job_progress.clear(pc.id)
+            # A job that failed must not leave a bar frozen part-way; one that
+            # succeeded keeps its duration so the UI can report how long it
+            # took instead of discarding the number the moment it matters.
+            job_progress.discard_if_unfinished(pc.id)
 
 
 def _ready_for_text(pc: ProcessedContent) -> bool:
@@ -169,6 +171,7 @@ def run_refine(
             # Records the turn AND promotes the result to the live column.
             refinement_crud.add_turn(db, pc, mode, instruction, result)
             file_crud.update_status(db, pc, ProcessingStatus.EXTRACTED)
+            job_progress.finish(pc.id)
 
         except refine_service.RefineNotAvailableError as exc:
             logger.info("Refine not available for pc_id=%s: %s", pc.id, exc)
@@ -180,7 +183,7 @@ def run_refine(
             logger.exception("Refine failed for pc_id=%s (mode=%s)", pc.id, mode)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
         finally:
-            # Progress is per-run state, not a record of what happened —
-            # clear it however the job ended so a finished or failed job never
-            # leaves a bar frozen part-way.
-            job_progress.clear(pc.id)
+            # A job that failed must not leave a bar frozen part-way; one that
+            # succeeded keeps its duration so the UI can report how long it
+            # took instead of discarding the number the moment it matters.
+            job_progress.discard_if_unfinished(pc.id)

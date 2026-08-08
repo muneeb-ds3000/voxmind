@@ -21,6 +21,7 @@ from fastapi import (
     File,
     HTTPException,
     Request,
+    Response,
     UploadFile,
     status,
 )
@@ -45,8 +46,10 @@ from app.schemas.user import (
     VoiceOption,
 )
 from app.services import avatar as avatar_service
+from app.services.audio import voice_sample
 from app.services.audio.tts import voices
 from app.services.auth import otp_service
+from app.services.models.errors import ModelUnavailableError
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -69,6 +72,37 @@ def list_voices() -> list[VoiceOption]:
     able to drift apart.
     """
     return [VoiceOption(**vars(v)) for v in voices.VOICES]
+
+
+@router.get(
+    "/me/voices/{voice_id}/sample",
+    summary="A short spoken sample of one voice",
+    response_class=Response,
+)
+def get_voice_sample(voice_id: str, current_user: CurrentUser) -> Response:
+    """Let someone hear a voice before committing to it.
+
+    Rendered once and cached on disk, so the first request costs about a second
+    and the rest are file reads. Auth-gated like every other audio route, even
+    though the content is not user data — an unauthenticated endpoint that runs
+    a speech model on demand is a free denial-of-service.
+    """
+    if not voices.is_valid(voice_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Unknown voice."
+        )
+    try:
+        path = voice_sample.get_or_render(voice_id)
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    return Response(
+        content=path.read_bytes(),
+        media_type="audio/wav",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.patch("/me", response_model=UserRead, summary="Update own profile")

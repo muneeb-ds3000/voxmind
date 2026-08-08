@@ -40,10 +40,20 @@ class JobProgress:
     current: int        # completed units
     total: int          # total units; > 1 only when genuinely countable
     started_at: float   # monotonic seconds, for elapsed time
+    # Set once by ``finish``: how long the job took, frozen. ``None`` while it
+    # is still running, which is also how the UI tells the two apart.
+    finished_seconds: float | None = None
 
     @property
     def elapsed_seconds(self) -> float:
+        """Time since the start, or the final duration once finished."""
+        if self.finished_seconds is not None:
+            return self.finished_seconds
         return max(0.0, time.monotonic() - self.started_at)
+
+    @property
+    def done(self) -> bool:
+        return self.finished_seconds is not None
 
     @property
     def determinate(self) -> bool:
@@ -89,3 +99,35 @@ def clear(processed_content_id: int) -> None:
     """Stop tracking. Safe to call for a job that was never started."""
     with _lock:
         _jobs.pop(processed_content_id, None)
+
+
+def discard_if_unfinished(processed_content_id: int) -> None:
+    """Drop a job unless it completed — the ``finally`` counterpart to ``finish``.
+
+    A job that ended badly must not leave a bar frozen part-way, but one that
+    succeeded should keep its duration to report. Calling ``clear`` in a blanket
+    ``finally`` would erase both.
+    """
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is not None and job.finished_seconds is None:
+            _jobs.pop(processed_content_id, None)
+
+
+def finish(processed_content_id: int) -> None:
+    """Mark the job complete, keeping how long it took.
+
+    ``clear`` throws the timing away, which meant the one number a user actually
+    wants — "that took 90 seconds" — existed for the whole job and then vanished
+    at the moment it became meaningful. This freezes the elapsed time instead,
+    so the UI can report the result rather than only the wait.
+
+    Still in-memory and still not persisted: it is feedback about something that
+    just happened, not a record. A restart forgetting it is correct.
+    """
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is None:
+            return
+        job.finished_seconds = job.elapsed_seconds
+        job.current = job.total

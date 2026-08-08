@@ -187,7 +187,10 @@ export interface JobProgress {
   current: number;
   total: number;
   determinate: boolean;
+  /** Time so far while running; the final duration once `done`. */
   elapsed_seconds: number;
+  /** True once finished, so the UI reports a duration instead of a clock. */
+  done: boolean;
 }
 
 export interface FileStatus {
@@ -207,6 +210,16 @@ export interface AudioInfo {
   duration_seconds: number | null;
   format: string | null;
   engine: string | null;
+  /**
+   * Every mode that has audio, keyed by mode ("full_text" | "summarize" |
+   * "explain").
+   *
+   * Audio used to be one recording per document, so the UI only knew whether a
+   * document had *any* audio — which is why generating one mode marked all
+   * three "Listen" steps complete. Each mode is now independent, and this is
+   * how a screen sees all three without three requests.
+   */
+  by_mode: Partial<Record<OutputMode, AudioInfo>>;
 }
 
 export interface AudioJobResponse {

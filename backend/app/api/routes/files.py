@@ -176,6 +176,7 @@ def get_file_status(
                 total=progress.total,
                 determinate=progress.determinate,
                 elapsed_seconds=round(progress.elapsed_seconds, 1),
+                done=progress.done,
             )
         ),
     )

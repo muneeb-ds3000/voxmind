@@ -43,11 +43,33 @@ _INLINE = re.compile(
 )
 
 
+# Typography. Word's default template gives 11pt body and a Heading 2 barely
+# larger than it, so a document whose sections are all `##` came out looking
+# flat — one big coloured title and an undifferentiated wall beneath it.
+#
+# These are applied to the document's own styles rather than to each run, so the
+# result stays editable: changing "Heading 2" in Word restyles every heading at
+# once, which is what someone who opens this in Word will expect.
+_BODY_PT = 12
+
+# Sized so adjacent levels are actually distinguishable at a glance. `##` is by
+# far the most common heading in our output, so Heading 2 gets a size that reads
+# as a real section head rather than emphasised body text.
+_HEADING_PT = {1: 17, 2: 15, 3: 13, 4: 12}
+
+# The product's own blue (--blue-ink in globals.css), so an exported document
+# looks like it came from VoxMind rather than from Word's default template.
+_HEADING_RGB = (0x1F, 0x62, 0xD6)
+_TITLE_PT = 26
+
+
 def markdown_to_docx(text: str, *, title: str | None = None) -> bytes:
     """Render Markdown ``text`` as a .docx file and return its bytes."""
     from docx import Document
 
     document = Document()
+    _apply_theme(document)
+
     if title:
         document.add_heading(title, level=0)
 
@@ -57,6 +79,37 @@ def markdown_to_docx(text: str, *, title: str | None = None) -> bytes:
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def _apply_theme(document) -> None:
+    """Give the document a real visual hierarchy before anything is written."""
+    from docx.shared import Pt, RGBColor
+
+    colour = RGBColor(*_HEADING_RGB)
+
+    # Body. Lists and quotes inherit from Normal, so this covers them too.
+    normal = document.styles["Normal"]
+    normal.font.size = Pt(_BODY_PT)
+
+    for level, size in _HEADING_PT.items():
+        try:
+            style = document.styles[f"Heading {level}"]
+        except KeyError:  # pragma: no cover - present in the default template
+            continue
+        style.font.size = Pt(size)
+        style.font.bold = True
+        style.font.color.rgb = colour
+        # Word's built-in headings inherit a lighter face; the body font keeps
+        # the document looking like one piece rather than two.
+        style.font.name = normal.font.name
+
+    try:
+        title_style = document.styles["Title"]
+    except KeyError:  # pragma: no cover - present in the default template
+        return
+    title_style.font.size = Pt(_TITLE_PT)
+    title_style.font.bold = True
+    title_style.font.color.rgb = colour
 
 
 # --------------------------------------------------------------------------- #

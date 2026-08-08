@@ -26,7 +26,11 @@ type StepState = 'done' | 'current' | 'upcoming' | 'skipped' | 'unavailable';
 
 const STEPS = ['Upload', 'Read text', 'Analyze images', 'Choose output', 'Listen'];
 
-function resolveStates(file: FileDetail, tier: Tier | null): StepState[] {
+function resolveStates(
+  file: FileDetail,
+  tier: Tier | null,
+  hasAudioForMode: boolean,
+): StepState[] {
   const hasText = Boolean(file.extracted_text);
   const hasOutput = Boolean(file.summary || file.explanation);
   const running = file.status === 'EXTRACTING' || file.status === 'SUMMARIZING';
@@ -60,9 +64,16 @@ function resolveStates(file: FileDetail, tier: Tier | null): StepState[] {
   else if (file.status === 'SUMMARIZING') output = 'current';
   else if (hasText) output = 'current';
 
-  // 5 — Listen.
+  // 5 — Listen, for the mode being viewed.
+  //
+  // `hasAudioForMode` rather than the document status, which is the whole point:
+  // status is document-wide, so generating full-text audio set it to COMPLETED
+  // and every mode's Listen step turned green — including a Summarize the user
+  // had never generated. Audio is per mode now, so this asks about the mode on
+  // screen. The status still drives the *running* state, since only one job
+  // runs at a time.
   let listen: StepState = 'upcoming';
-  if (file.status === 'COMPLETED') listen = 'done';
+  if (hasAudioForMode) listen = 'done';
   else if (file.status === 'GENERATING_AUDIO') listen = 'current';
 
   return [upload, readText, images, output, listen];
@@ -71,11 +82,14 @@ function resolveStates(file: FileDetail, tier: Tier | null): StepState[] {
 export function PipelineStepper({
   file,
   tier,
+  hasAudioForMode = false,
 }: {
   file: FileDetail;
   tier: Tier | null;
+  /** Whether the mode currently on screen already has audio. */
+  hasAudioForMode?: boolean;
 }) {
-  const states = resolveStates(file, tier);
+  const states = resolveStates(file, tier, hasAudioForMode);
 
   return (
     <ol className="flex items-start gap-1 overflow-x-auto pb-1" aria-label="Progress">

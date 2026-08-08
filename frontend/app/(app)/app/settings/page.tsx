@@ -2,7 +2,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AvatarPanel } from '@/components/settings/AvatarPanel';
@@ -292,29 +292,98 @@ function VoiceRow() {
     }
   };
 
+  // Grouped, because a flat list of 28 names is a wall. Accent then sex is the
+  // order people actually choose in.
+  const groups = ['American', 'British'].flatMap((accent) =>
+    ['female', 'male'].map((sex) => ({
+      label: `${accent} · ${sex}`,
+      items: voices.filter((v) => v.accent === accent && v.sex === sex),
+    })),
+  );
+
   return (
     <Row
       label="Narration voice"
       hint="Used for new audio. Documents you already converted keep their voice."
     >
-      <select
-        aria-label="Narration voice"
-        value={current}
-        disabled={saving}
-        onChange={(e) => void choose(e.target.value)}
-        className={cn(
-          'h-10 min-w-[13rem] rounded-md border-[1.5px] border-line bg-card px-3',
-          'text-body text-ink transition-colors hover:border-muted',
-          'focus:border-blue focus:outline-none disabled:opacity-60',
-        )}
-      >
-        {voices.map((voice) => (
-          <option key={voice.id} value={voice.id}>
-            {voice.label} — {voice.sex}, {voice.accent}
-          </option>
-        ))}
-      </select>
+      <div className="flex items-center gap-2">
+        <select
+          aria-label="Narration voice"
+          value={current}
+          disabled={saving}
+          onChange={(e) => void choose(e.target.value)}
+          className={cn(
+            'h-10 min-w-[13rem] rounded-md border-[1.5px] border-line bg-card px-3',
+            'text-body text-ink transition-colors hover:border-muted',
+            'focus:border-blue focus:outline-none disabled:opacity-60',
+          )}
+        >
+          {groups
+            .filter((group) => group.items.length > 0)
+            .map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.items.map((voice) => (
+                  <option key={voice.id} value={voice.id}>
+                    {voice.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+        </select>
+        <VoicePreviewButton voiceId={current} />
+      </div>
     </Row>
+  );
+}
+
+/**
+ * Plays a short sample of one voice.
+ *
+ * Its own `<audio>` element rather than the app's player dock: this is a
+ * two-second audition inside Settings, and hijacking the dock would interrupt a
+ * document someone is listening to.
+ */
+function VoicePreviewButton({ voiceId }: { voiceId: string }) {
+  const [loading, setLoading] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const urlRef = useRef<string | null>(null);
+
+  // Blob URLs are leaked memory until revoked, and this button can be pressed
+  // many times while someone auditions voices.
+  useEffect(
+    () => () => {
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      audioRef.current?.pause();
+    },
+    [],
+  );
+
+  const play = async () => {
+    setLoading(true);
+    try {
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      const url = await userApi.voiceSampleUrl(voiceId);
+      urlRef.current = url;
+      audioRef.current ??= new Audio();
+      audioRef.current.src = url;
+      await audioRef.current.play();
+    } catch {
+      toast.error('Couldn’t play a sample of that voice.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      loading={loading}
+      onClick={() => void play()}
+      title="Hear this voice"
+    >
+      Preview
+    </Button>
   );
 }
 
