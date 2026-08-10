@@ -114,7 +114,7 @@ def test_image_with_useful_text_extracts_via_ocr(client: TestClient, monkeypatch
     monkeypatch.setattr(
         ocr_service,
         "run_ocr",
-        lambda paths, tier: OCRResult(
+        lambda paths, tier, **kw: OCRResult(
             text="This sign clearly reads exit ahead now.",
             avg_confidence=95.0,
             engine="fake",
@@ -136,7 +136,7 @@ def test_textless_image_is_described_on_tier_a(client: TestClient, monkeypatch):
     # OCR yields nothing useful -> A/B fall back to a VLM description.
     monkeypatch.setattr(
         ocr_service, "run_ocr",
-        lambda paths, tier: OCRResult(text="", avg_confidence=None, engine="fake"),
+        lambda paths, tier, **kw: OCRResult(text="", avg_confidence=None, engine="fake"),
     )
     monkeypatch.setattr(
         description, "describe_image",
@@ -157,7 +157,7 @@ def test_textless_image_returns_sentinel_on_tier_c(client: TestClient, monkeypat
     reset_tier_cache()
     monkeypatch.setattr(
         ocr_service, "run_ocr",
-        lambda paths, tier: OCRResult(text="", engine="fake"),
+        lambda paths, tier, **kw: OCRResult(text="", engine="fake"),
     )
     monkeypatch.setattr(
         description, "describe_image",
@@ -180,7 +180,7 @@ def test_scanned_pdf_extracts_via_ocr(client: TestClient, monkeypatch):
     monkeypatch.setattr(
         ocr_service,
         "run_ocr",
-        lambda paths, tier: OCRResult(
+        lambda paths, tier, **kw: OCRResult(
             text="Recovered scanned document text with plenty of words here.",
             avg_confidence=88.0,
             engine="fake",
@@ -199,7 +199,7 @@ def test_scanned_pdf_extracts_via_ocr(client: TestClient, monkeypatch):
 def test_scanned_pdf_without_text_records_sentinel(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
     monkeypatch.setattr(
-        ocr_service, "run_ocr", lambda paths, tier: OCRResult(text="", engine="fake")
+        ocr_service, "run_ocr", lambda paths, tier, **kw: OCRResult(text="", engine="fake")
     )
 
     fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
@@ -301,7 +301,7 @@ def test_scanned_pdf_records_rasterized_page_count(client: TestClient, monkeypat
     monkeypatch.setattr(
         ocr_service,
         "run_ocr",
-        lambda paths, tier: OCRResult(
+        lambda paths, tier, **kw: OCRResult(
             text="Recovered scanned document text with plenty of words here.",
             avg_confidence=88.0,
             engine="fake",
@@ -352,7 +352,7 @@ def test_ocr_outcome_stamps_image_analysis_time(client: TestClient, monkeypatch)
     monkeypatch.setattr(
         ocr_service,
         "run_ocr",
-        lambda paths, tier: OCRResult(
+        lambda paths, tier, **kw: OCRResult(
             text="This sign clearly reads exit ahead now.",
             avg_confidence=95.0,
             engine="fake",

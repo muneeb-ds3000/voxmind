@@ -284,3 +284,73 @@ def test_equation_dense_ocr_text_fails_the_quality_gate():
     # this routes to VLM description, on Tier C to the no-readable-text sentinel.
     assert useful is False
     assert "alphanumeric" in reason
+
+
+# --------------------------------------------------------------------------- #
+# Page progress for scanned PDFs
+# --------------------------------------------------------------------------- #
+def test_ocr_reports_progress_per_page(monkeypatch, tmp_path):
+    """A long scan must not sit behind an indeterminate bar for minutes.
+
+    OCR runs at roughly three seconds a page, so a forty page document spent two
+    minutes looking indistinguishable from a hung job. Pages are countable, so
+    they are counted.
+    """
+    from app.services import job_progress
+
+    seen: list[tuple[int, int]] = []
+
+    class _PerPage:
+        name = "fake"
+
+        def recognize(self, paths):
+            # One page at a time is the whole point — record what progress says.
+            p = job_progress.get(99)
+            if p is not None:
+                seen.append((p.current, p.total))
+            return OCRResult(text=f"page {len(seen)}", avg_confidence=90.0, engine="fake")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(engines, "get_engine", lambda kind: _PerPage())
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+
+    pages = []
+    for i in range(4):
+        p = tmp_path / f"page{i}.png"
+        p.write_bytes(b"x")
+        pages.append(p)
+
+    result = ocr_service.run_ocr(pages, Tier.C, progress_id=99)
+
+    assert [c for c, _ in seen] == [0, 1, 2, 3]      # advanced once per page
+    assert {t for _, t in seen} == {4}               # against the real page count
+    assert result.text.count("page") == 4            # every page's text kept
+    assert result.avg_confidence == 90.0             # confidence merged, not lost
+    job_progress.clear(99)
+
+
+def test_ocr_without_progress_id_batches_as_before(monkeypatch, tmp_path):
+    """The no-progress path must not change: one call with every page."""
+    calls: list[int] = []
+
+    class _Batch:
+        name = "fake"
+
+        def recognize(self, paths):
+            calls.append(len(paths))
+            return OCRResult(text="all", avg_confidence=None, engine="fake")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(engines, "get_engine", lambda kind: _Batch())
+    pages = []
+    for i in range(3):
+        p = tmp_path / f"p{i}.png"
+        p.write_bytes(b"x")
+        pages.append(p)
+
+    ocr_service.run_ocr(pages, Tier.C)
+    assert calls == [3]      # one batched call, not three
