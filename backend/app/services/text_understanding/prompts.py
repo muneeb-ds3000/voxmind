@@ -34,22 +34,46 @@ _NO_PREAMBLE = (
     "you are doing, and do not add closing remarks."
 )
 
+# Shared: what must never be compressed away. Phrased as "load-bearing
+# specifics" rather than as a list of technical artifacts, because the app is
+# not only for academic and official documents — a novel has no definitions or
+# figures, and naming those would push the model to mine a story for dates
+# instead of characters and events. Names and "what the text treats as
+# important" carry the rule across genres; the closing line tells the model to
+# follow the source's own shape rather than a document type we guessed at.
+_KEEP_SPECIFICS = (
+    "- Keep the specifics that carry the meaning: names, figures, dates, defined "
+    "terms, and the distinctions the text draws between similar things. "
+    "Generalising these away is what makes a summary useless. Follow the text's "
+    "own shape — if it argues a case, keep the argument; if it tells a story, "
+    "keep who is involved and what happens."
+)
+
 # Summarize (FR-12): shorter than the source, key points only, plain wording.
+#
+# The length rule is a bound with an explicit override, not a target. Measured
+# on Gemma 12B: the previous "about a THIRD, never more than half" produced 0.17
+# of the source and dropped 8 of 14 figures — it was trading content for
+# brevity. Removing the bound entirely fixed retention but cost structure (0.43
+# of the source and no bullets at all: a restructured paraphrase, not a summary).
+# Keeping the bound while permitting it to be exceeded gets both.
 SUMMARIZE_PROMPT = (
     "Summarize the text below.\n\n"
     "Requirements:\n"
-    "- Aim for about a THIRD of the original length, and never more than half. "
-    "Without an explicit target the model tends to paraphrase at nearly full "
-    "length, which is not a summary.\n"
-    "- Keep only the key points; drop minor detail, examples, and repetition. "
-    "Cutting a supporting detail is the right call when it does not change the "
-    "main point.\n"
+    "- Keep every point a reader would need. Drop only repetition, asides, and "
+    "detail whose removal changes nothing.\n"
+    f"{_KEEP_SPECIFICS} Never trade one of these away to be shorter.\n"
+    "- Subject to that, be concise: aim for roughly a third of the original and "
+    "do not exceed half. If everything important will not fit, keep the "
+    "information and let it run longer.\n"
+    "- Cover the whole text. Do not spend the summary on the opening and "
+    "compress everything after it.\n"
+    "- The text below is the only factual authority. Add nothing that is not in "
+    "it.\n"
     "- Use simple, direct wording; prefer short sentences.\n"
-    "- Format it in Markdown so it is easy to scan: use `##` headings when the "
-    "text covers more than one topic, and `-` bullet points for lists of points. "
+    "- Format it in Markdown so it is easy to scan: `##` headings for each "
+    "topic, and `-` bullets for any list of points, findings, types, or steps. "
     "Use a short paragraph instead when the text is too brief to need sections.\n"
-    "- Do not add any information, figures, or conclusions that are not in the "
-    "text.\n"
     f"- {_NO_PREAMBLE}\n\n"
     "Text:\n{text}"
 )
@@ -60,8 +84,14 @@ COMBINE_SUMMARY_PROMPT = (
     "Below are partial summaries of consecutive sections of one document. "
     "Combine them into a single coherent summary.\n\n"
     "Requirements:\n"
+    "- Every section must still be represented. Do not let the earlier sections "
+    "crowd out the later ones — a reader should be able to tell what the whole "
+    "document covered, not just how it began.\n"
     "- Merge overlapping points; say nothing twice.\n"
-    "- Keep it shorter than the partial summaries put together.\n"
+    "- Keep the names, figures, dates, and defined terms the partial summaries "
+    "kept. They survived one round of compression because they matter.\n"
+    "- Keep it shorter than the partial summaries put together, but not at the "
+    "cost of dropping a section entirely.\n"
     "- Format it in Markdown with `##` headings for the main topics and `-` "
     "bullet points where several points belong together.\n"
     f"- {_NO_PREAMBLE}\n\n"
@@ -76,9 +106,16 @@ EXPLAIN_PROMPT = (
     "Requirements:\n"
     "- Use simple, everyday words and short sentences. Avoid jargon; when a "
     "technical term is unavoidable, define it in plain language the first time.\n"
-    "- Go into MORE depth than the original: unpack dense sentences, spell out "
-    "the reasoning, and make explicit anything the text assumes the reader "
-    "already knows. The explanation will normally be longer than the source.\n"
+    # "Go into MORE depth" was the wording here, and it is the same vague
+    # instruction that made refinement pad: asked for *more*, a model adds words.
+    # Naming the operation — surface what the text leaves implicit — gives it
+    # something specific to do, and the length follows from the work rather than
+    # being the goal.
+    "- Make explicit what the text leaves implicit: unpack dense sentences, spell "
+    "out the reasoning and the connections between ideas, and state anything it "
+    "assumes the reader already knows. The explanation will normally be longer "
+    "than the source, but length is a by-product, not the aim.\n"
+    f"{_KEEP_SPECIFICS}\n"
     "- Stay grounded in the text. Elaborate on what it says; do not introduce "
     "outside facts, figures, or claims of your own.\n"
     "- Format it in Markdown so it is easy to follow: `##` headings for each "
