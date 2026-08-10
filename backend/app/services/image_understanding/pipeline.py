@@ -131,7 +131,9 @@ def _process_scanned_pdf(
     try:
         pages = _rasterize_pdf(pdf_path, settings.SCANNED_PDF_DPI, pages_dir)
         page_count = len(pages)
-        result = ocr_service.run_ocr(pages, tier)
+        # Pages are countable, and a long scan is minutes of work — report
+        # them rather than leaving an indeterminate bar that looks hung.
+        result = ocr_service.run_ocr(pages, tier, progress_id=pc.id)
     finally:
         shutil.rmtree(pages_dir, ignore_errors=True)
 

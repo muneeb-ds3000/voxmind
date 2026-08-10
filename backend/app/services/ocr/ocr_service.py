@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from app.core.tiers.tier import Tier
+from app.services import job_progress
 from app.services.models import ollama_client, registry, runtime
 from app.services.models.registry import ModelSpec, Task
 from app.services.ocr import engines, quality
@@ -33,13 +34,31 @@ _OCR_FALLBACK_PROMPT = (
 )
 
 
-def run_ocr(image_paths: Sequence[str | Path], tier: Tier) -> OCRResult:
-    """Extract text from one or more images using the tier's OCR engine."""
+def run_ocr(
+    image_paths: Sequence[str | Path],
+    tier: Tier,
+    progress_id: int | None = None,
+) -> OCRResult:
+    """Extract text from one or more images using the tier's OCR engine.
+
+    ``progress_id`` is the ``ProcessedContent`` id to report page progress
+    under. A scanned PDF is OCR'd at roughly three seconds a page, so a forty
+    page scan spent two minutes behind an indeterminate bar — indistinguishable
+    from a job that has hung. Pages are the one thing here that is genuinely
+    countable, so they are counted.
+
+    Pages are fed to the engine one at a time when progress is being reported.
+    That is not extra work: both engines already loop over the paths internally,
+    so this moves the loop out rather than adding one.
+    """
     paths = [Path(p) for p in image_paths]
     spec = registry.resolve(tier, Task.OCR)
 
     with runtime.load_model(spec, lambda: engines.get_engine(spec.engine)) as engine:
-        result = engine.recognize(paths)
+        if progress_id is None or len(paths) < 2:
+            result = engine.recognize(paths)
+        else:
+            result = _recognize_with_progress(engine, paths, progress_id)
     logger.info(
         "OCR via %s: %d chars, avg_confidence=%s",
         result.engine,
@@ -60,6 +79,34 @@ def run_ocr(image_paths: Sequence[str | Path], tier: Tier) -> OCRResult:
                 )
 
     return result
+
+
+def _recognize_with_progress(engine, paths: list[Path], progress_id: int) -> OCRResult:
+    """Recognize page by page, reporting each one, then merge into one result.
+
+    Merging keeps the shape the callers already expect: joined text, a mean
+    confidence over the pages that reported one, and the engine name.
+    """
+    job_progress.start(progress_id, "Reading pages", total=len(paths))
+
+    texts: list[str] = []
+    confidences: list[float] = []
+    engine_name = getattr(engine, "name", "ocr")
+
+    for path in paths:
+        page = engine.recognize([path])
+        if page.text.strip():
+            texts.append(page.text.strip())
+        if page.avg_confidence is not None:
+            confidences.append(page.avg_confidence)
+        engine_name = page.engine or engine_name
+        job_progress.advance(progress_id)
+
+    return OCRResult(
+        text="\n".join(texts).strip(),
+        avg_confidence=(sum(confidences) / len(confidences)) if confidences else None,
+        engine=engine_name,
+    )
 
 
 def _gemma_ocr_fallback(spec: ModelSpec, paths: Sequence[Path]) -> str:
