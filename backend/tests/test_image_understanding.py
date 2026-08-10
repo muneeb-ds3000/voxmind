@@ -25,7 +25,7 @@ from app.services.models import ollama_client
 def test_describe_image_tier_b_uses_gemma(monkeypatch, tmp_path):
     ready = {}
     monkeypatch.setattr(
-        ollama_client, "ensure_ready", lambda model, host=None: ready.update(model=model)
+        ollama_client, "require_ready", lambda model, host=None: ready.update(model=model)
     )
     monkeypatch.setattr(
         ollama_client,
@@ -42,7 +42,7 @@ def test_describe_image_tier_b_uses_gemma(monkeypatch, tmp_path):
 
 def test_describe_image_tier_c_returns_sentinel(monkeypatch, tmp_path):
     monkeypatch.setattr(
-        ollama_client, "ensure_ready",
+        ollama_client, "require_ready",
         lambda *a, **k: pytest.fail("Tier C has no image model"),
     )
     monkeypatch.setattr(
@@ -55,7 +55,7 @@ def test_describe_image_tier_c_returns_sentinel(monkeypatch, tmp_path):
 
 
 def test_describe_image_empty_response_falls_back_to_sentinel(monkeypatch, tmp_path):
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(ollama_client, "generate_with_image", lambda *a, **k: "   ")
     img = tmp_path / "pic.png"
     img.write_bytes(b"x")
@@ -70,7 +70,7 @@ def test_describe_embedded_images_orders_numerically(monkeypatch, tmp_path):
     embedded.mkdir()
     for n in (1, 2, 10):  # created out of lexical order on purpose
         (embedded / f"img_{n}.png").write_bytes(b"x")
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
         ollama_client,
         "generate_with_image",

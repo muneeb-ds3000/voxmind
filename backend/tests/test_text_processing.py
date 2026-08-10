@@ -92,7 +92,7 @@ def _detail(client, headers, fid):
 
 
 def _mock_llm(monkeypatch, reply: str) -> None:
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
         ollama_client, "generate_text", lambda model, prompt, host=None: reply
     )
@@ -228,7 +228,7 @@ def test_summarize_llm_error_is_sanitized(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
     _force_tier(monkeypatch, "A")
     fid = _extracted_txt(client, auth, "Body text to summarize.")
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
 
     def boom(model, prompt, host=None):
         raise RuntimeError("Traceback: secret internal detail at line 99")
@@ -256,7 +256,7 @@ def test_summarize_model_unavailable_surfaces_actionable(
             "Start it with `ollama serve`."
         )
 
-    monkeypatch.setattr(ollama_client, "ensure_ready", boom)
+    monkeypatch.setattr(ollama_client, "require_ready", boom)
     client.post(f"/api/files/{fid}/summarize", headers=auth)
 
     st = client.get(f"/api/files/{fid}/status", headers=auth).json()

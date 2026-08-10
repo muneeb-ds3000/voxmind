@@ -104,7 +104,7 @@ def refine_text(
     # Ollama manages its own model residency, so this follows summarize/explain:
     # verify the model is there, then generate. No sequential loader — that is for
     # in-process engines (OCR, TTS), not the local Ollama server.
-    ollama_client.ensure_ready(spec.model)
+    ollama_client.require_ready(spec.model)
     result = ollama_client.generate_text(spec.model, prompt).strip()
 
     if not result:

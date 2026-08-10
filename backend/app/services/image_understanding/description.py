@@ -49,7 +49,7 @@ def describe_image(image_path: str | Path, tier: Tier) -> str:
     if spec.engine is not Engine.OLLAMA or not spec.model:
         return TIER_C_IMAGE_SENTINEL
 
-    ollama_client.ensure_ready(spec.model)
+    ollama_client.require_ready(spec.model)
     description = ollama_client.generate_with_image(
         spec.model, _IMAGE_PROMPT, image_path
     ).strip()

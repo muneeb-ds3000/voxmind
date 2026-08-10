@@ -295,3 +295,56 @@ def test_force_free_overrides_residency(monkeypatch):
     with runtime.load_model(spec, lambda: model, force_free=True):
         pass
     assert model.closed is True
+
+
+# --------------------------------------------------------------------------- #
+# The offline guarantee: processing must never download
+# --------------------------------------------------------------------------- #
+def test_require_ready_never_downloads(fake_client):
+    """A missing model is an error at processing time, not a download.
+
+    Processing used to call ``ensure_ready``, which pulls. A model can go
+    missing -- deleted by hand, an interrupted first-run setup -- and the result
+    was that clicking Explain on a machine the user believed was offline began
+    an 8 GB download mid-request. Downloading belongs to setup, which asks first
+    and shows progress.
+    """
+    with pytest.raises(ModelUnavailableError) as exc:
+        ollama_client.require_ready("gemma3:12b")     # fake_client has only 4b
+
+    assert fake_client.pulled == []                   # nothing was fetched
+    assert "ollama pull gemma3:12b" in str(exc.value)  # and it says how to fix it
+
+
+def test_require_ready_passes_when_the_model_is_there(fake_client):
+    ollama_client.require_ready("gemma3:4b")
+    assert fake_client.pulled == []
+
+
+def test_ensure_ready_still_pulls_for_provisioning(fake_client):
+    """Setup keeps the downloading behaviour -- that is what setup is for."""
+    ollama_client.ensure_ready("gemma3:12b")
+    assert fake_client.pulled == ["gemma3:12b"]
+
+
+def test_no_processing_path_can_download():
+    """Guards the boundary itself, not one call site.
+
+    Asserted over the source because the failure mode is someone adding a new
+    processing path and reaching for the familiar name.
+    """
+    import pathlib
+
+    processing = [
+        "app/services/text_understanding/summarize.py",
+        "app/services/text_understanding/explain.py",
+        "app/services/text_understanding/refine.py",
+        "app/services/ocr/ocr_service.py",
+        "app/services/image_understanding/description.py",
+    ]
+    for path in processing:
+        source = pathlib.Path(path).read_text(encoding="utf-8")
+        assert "ensure_ready(" not in source, (
+            f"{path} calls ensure_ready, which downloads. Processing must use "
+            "require_ready -- see the offline guarantee."
+        )
