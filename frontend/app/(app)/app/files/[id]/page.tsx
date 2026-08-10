@@ -47,6 +47,7 @@ import {
   isSummaryStale,
   type FileDetail,
   type OutputMode,
+  type ProcessingStatus,
   isRefinableMode,
   isTextJobRunning,
 } from '@/types/api';
@@ -87,6 +88,60 @@ export default function FileDetailPage({
 
   const imagePassRunning = file ? isImagePassRunning(file) : false;
   const job = useOptimisticJob(imagePassRunning);
+
+  // Which mode a job just finished for. Scopes the "done in 1m 12s" line to the
+  // mode it belongs to, so switching tabs does not briefly show the previous
+  // operation's result against the new one.
+  const [completedFor, setCompletedFor] = useState<OutputMode | null>(null);
+  const previousStatus = useRef<ProcessingStatus | null>(null);
+
+  // Reacting to the job ENDING, which the POST cannot report: it returns as
+  // soon as the work is scheduled. Everything that should happen "when the
+  // audio is ready" has to happen here instead.
+  useEffect(() => {
+    if (!file) return;
+    const was = previousStatus.current;
+    previousStatus.current = file.status;
+    if (was === null || was === file.status) return;
+
+    const finishedAudio = was === 'GENERATING_AUDIO';
+    const finishedText = was === 'SUMMARIZING';
+    if (!finishedAudio && !finishedText) return;
+
+    setBusyMode(null);
+    setCompletedFor(mode);
+
+    if (!finishedAudio) return;
+    void (async () => {
+      // Now the file exists, so this answer is real — unlike asking straight
+      // after the POST, which is what left the page with no player and a
+      // button still offering to generate what it had just generated.
+      const info = await audioApi.info(fileId, mode).catch(() => null);
+      if (!info) return;
+      queryClient.setQueryData(queryKeys.audioInfo(fileId), info);
+      if (info.available) {
+        await audio.load({
+          fileId,
+          filename: file.original_filename,
+          mode,
+          durationSeconds: info.duration_seconds,
+        });
+      }
+    })();
+    // `mode` is read, not depended on: this must fire on the status change
+    // alone, or switching tabs would replay a completion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file?.status]);
+
+  // The dock belongs to the mode whose audio it is playing. Leaving it up while
+  // the user reads a different mode implies that mode has audio when it may
+  // not, so a track from another mode (or file) is dismissed on switch.
+  useEffect(() => {
+    const track = audio.track;
+    if (track && (track.fileId !== fileId || track.mode !== mode)) {
+      audio.clear();
+    }
+  }, [mode, fileId, audio]);
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.file(fileId) });
@@ -172,24 +227,19 @@ export default function FileDetailPage({
     if (!file) return;
     setBusyMode(mode);
     try {
+      // POST returns as soon as the job is SCHEDULED — generation happens in a
+      // background task. Asking for the audio here would ask before it exists,
+      // which is exactly what went wrong: `info.available` came back false, the
+      // player never loaded, and the cached info stayed empty, so the button
+      // still read "Listen" and a second press started a second generation.
+      // The completion effect below picks it up when the job actually ends.
       await audioApi.generate(fileId, mode);
       await refresh();
-      const info = await audioApi.info(fileId, mode);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.audioInfo(fileId) });
-      if (info.available) {
-        await audio.load({
-          fileId,
-          filename: file.original_filename,
-          mode,
-          durationSeconds: info.duration_seconds,
-        });
-      }
     } catch (err) {
+      setBusyMode(null);
       toast.error(
         err instanceof ApiError ? err.message : 'Couldn’t make the audio. Try again.',
       );
-    } finally {
-      setBusyMode(null);
     }
   };
 
@@ -383,10 +433,17 @@ export default function FileDetailPage({
                 Determinate only when the backend reports real countable steps
                 (a chunked document, multi-segment audio); indeterminate
                 otherwise, because a single model call has nothing to count. */}
+            {/* Stays up after the job ends when it finished for THIS mode, so
+                the final duration is actually seen. It used to unmount the
+                instant the status went terminal, which meant the completion
+                time was rendered for zero frames — the backend reported it
+                correctly and nothing ever showed it. Scoped by mode so a
+                finished summary does not caption a different tab. */}
             {(isTextJobRunning(file) ||
               file.status === 'GENERATING_AUDIO' ||
               file.status === 'EXTRACTING' ||
-              busyMode !== null) && (
+              busyMode !== null ||
+              (jobProgress?.done && completedFor === mode)) && (
               <JobProgressBar status={file.status} progress={jobProgress} />
             )}
             <ProvenanceBadge file={file} tier={tier} onAnalyze={handleAnalyze} />
