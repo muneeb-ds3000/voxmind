@@ -26,14 +26,10 @@ from app.services.audio.tts.kokoro import KokoroEngine
 
 logger = logging.getLogger(__name__)
 
-# Deliberately chosen to expose the things voices differ on: a number, an
-# abbreviation, a decimal, and a question. Short enough to render fast, long
-# enough to judge pace and clarity.
-SAMPLE_TEXT = (
-    "This is how I sound when I read your documents. "
-    "The report covers 38 pages and took 4.7 seconds to process. "
-    "Shall we begin?"
-)
+# Generic on purpose. An earlier version quoted a specific document ("38
+# pages…"), which reads as a claim about the file you are looking at rather than
+# a demonstration of the voice.
+SAMPLE_TEXT = "This is how I sound when reading your document."
 
 # One synthesis at a time. Two people opening Settings together would otherwise
 # load the model twice and race on the same output path.
