@@ -57,7 +57,7 @@ def summarize_text(text: str, tier: Tier, progress_id: int | None = None) -> str
 # --------------------------------------------------------------------------- #
 def _summarize_llm(text: str, model: str, progress_id: int | None = None) -> str:
     chunks = chunker.chunk_text(text)
-    ollama_client.ensure_ready(model)
+    ollama_client.require_ready(model)
 
     if len(chunks) <= 1:
         # One model call: no second unit to count, so no progress is reported and

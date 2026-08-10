@@ -57,7 +57,7 @@ def explain_text(text: str, tier: Tier, progress_id: int | None = None) -> str:
 
 def _explain_llm(text: str, model: str, progress_id: int | None = None) -> str:
     chunks = chunker.chunk_text(text)
-    ollama_client.ensure_ready(model)
+    ollama_client.require_ready(model)
 
     # One chunk means one model call — nothing to count, so nothing is reported
     # and the UI shows an indeterminate bar instead of a fabricated percentage.

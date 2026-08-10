@@ -65,7 +65,7 @@ def run_ocr(image_paths: Sequence[str | Path], tier: Tier) -> OCRResult:
 def _gemma_ocr_fallback(spec: ModelSpec, paths: Sequence[Path]) -> str:
     """Transcribe each image with Gemma and join the results."""
     assert spec.model is not None  # Tier A fallback always carries a model tag
-    ollama_client.ensure_ready(spec.model)
+    ollama_client.require_ready(spec.model)
     parts: list[str] = []
     for path in paths:
         out = ollama_client.generate_with_image(spec.model, _OCR_FALLBACK_PROMPT, path)

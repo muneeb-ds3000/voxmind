@@ -70,17 +70,10 @@ def list_models(host: str | None = None) -> list[str]:
         return []
 
 
-def ensure_ready(model: str, host: str | None = None) -> None:
-    """Verify the server is up and ``model`` is present, pulling it if missing.
-
-    Raises ``ModelUnavailableError`` (actionable) if the server is unreachable or
-    the model cannot be pulled. Pulling is the local-first equivalent of the
-    installer's selective download (§7.3) scoped to just this model.
-    """
-    host = host or settings.OLLAMA_HOST
-    client = _get_client(host)
+def _installed_models(host: str) -> list[str]:
+    """Model tags the local server has, or an actionable error if it is down."""
     try:
-        available = _model_names(client.list())
+        return _model_names(_get_client(host).list())
     except ModelUnavailableError:
         raise
     except Exception as exc:  # noqa: BLE001 - connection refused, timeout, etc.
@@ -89,12 +82,48 @@ def ensure_ready(model: str, host: str | None = None) -> None:
             "Start it with `ollama serve`."
         ) from exc
 
-    if model in available:
+
+def require_ready(model: str, host: str | None = None) -> None:
+    """Verify the server is up and ``model`` is present. NEVER downloads.
+
+    This is what the processing paths use, and the distinction from
+    ``ensure_ready`` is the offline guarantee rather than a style preference.
+
+    Summarize, Explain, OCR-fallback and image description used to call
+    ``ensure_ready``, which pulls a missing model. A model can go missing —
+    deleted by hand, an interrupted first-run setup — and the result was that
+    clicking Explain on a machine the user believed was offline would silently
+    begin an 8 GB download in the middle of the request. Rare, but it is the one
+    place the code could do the exact thing the product says it never does, and
+    it failed slowly and without explanation.
+
+    Downloading belongs to first-run setup, which asks first and shows progress.
+    Here, a missing model is an error with the command to fix it.
+    """
+    host = host or settings.OLLAMA_HOST
+    if model in _installed_models(host):
+        return
+    raise ModelUnavailableError(
+        f"The model '{model}' is not installed. Run `ollama pull {model}`, "
+        "or re-run setup to download it."
+    )
+
+
+def ensure_ready(model: str, host: str | None = None) -> None:
+    """Verify the server is up and ``model`` is present, pulling it if missing.
+
+    For the PROVISIONING path only, where downloading is the point — the
+    local-first equivalent of the installer's selective download (§7.3) scoped
+    to one model. Processing paths must use ``require_ready``, which never
+    reaches the network.
+    """
+    host = host or settings.OLLAMA_HOST
+    if model in _installed_models(host):
         return
 
     logger.info("Model %s not present in Ollama; pulling it.", model)
     try:
-        client.pull(model)
+        _get_client(host).pull(model)
     except Exception as exc:  # noqa: BLE001
         raise ModelUnavailableError(
             f"The model '{model}' is not available and could not be pulled. "
