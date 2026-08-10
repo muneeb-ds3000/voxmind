@@ -13,12 +13,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import (
     ExtractionMethod,
     FileCategory,
     FileType,
+    OutputMode,
     ProcessingStatus,
 )
 from app.models.uploaded_file import UploadedFile
@@ -177,3 +178,18 @@ class FileStatus(BaseModel):
     # Null whenever nothing is being tracked — which includes every single-step
     # job, not just idle records.
     progress: JobProgressRead | None = None
+
+
+class ContentEdit(BaseModel):
+    """A user's own edit to the text of one output mode.
+
+    Markdown, not rich text: everything downstream reads Markdown — the speech
+    layer strips it, the Word export maps `##` to real headings, the viewer
+    renders it. An editor emitting HTML would break all three, so the editor
+    speaks the format the rest of the app already speaks.
+    """
+
+    mode: OutputMode
+    # Generous but bounded. Extracted text of a long PDF is legitimately large;
+    # an unbounded field is a way to fill the disk one request at a time.
+    text: str = Field(..., min_length=1, max_length=1_000_000)

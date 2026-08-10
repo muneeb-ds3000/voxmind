@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 
+from app.services.text_reflow import unwrap_wrapped_lines
+
 # --- structural markers (line-level) --------------------------------------- #
 # "## Wind Power" -> "Wind Power." so the voice pauses instead of running the
 # heading into the next sentence.
@@ -68,7 +70,7 @@ def strip_markdown_for_speech(text: str | None) -> str:
     # Rejoin PDF line-wraps BEFORE markers are stripped, while `- ` and `##`
     # still mark which lines own their own line. Stripping first made two
     # separate bullets look like one wrapped sentence, and they were merged.
-    out = _unwrap_lines(out)
+    out = unwrap_wrapped_lines(out)
 
     # Block structure first, so inline rules see clean line starts.
     out = _FENCE.sub("", out)
@@ -93,53 +95,6 @@ def strip_markdown_for_speech(text: str | None) -> str:
     out = _TRAILING_WS.sub("", out)
     out = _MULTI_BLANK.sub("\n\n", out)
     return out.strip()
-
-
-# A line that continues the previous one starts lowercase or with a connective —
-# as opposed to a new heading, a list item, or a fresh sentence.
-_CONTINUES = re.compile(r"^[a-z(\[\"'‘“]")
-# Hyphen split across a line break: "require-\nments" -> "requirements".
-_HYPHEN_BREAK = re.compile(r"(\w)-\n(\w)")
-# Lines that own their own line: merging one into its neighbour would run a
-# heading into the prose beneath it, or fuse two list items into one sentence.
-_STRUCTURAL = re.compile(r"^[ \t]*(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|>|\|)")
-
-
-def _unwrap_lines(text: str) -> str:
-    """Rejoin lines that a PDF wrapped mid-sentence.
-
-    Extracted text carries the *page's* line breaks, not the prose's. A TTS
-    engine pauses at every newline, so a sentence broken across three lines was
-    read with two pauses inside it — the "unnatural pauses" a listener notices
-    immediately, because they fall where the column ended rather than where the
-    thought did.
-
-    Only breaks that clearly continue a sentence are joined: the previous line
-    must not end in sentence punctuation, and the next must look like a
-    continuation rather than a new heading or list item. Paragraph breaks (blank
-    lines) are always kept — those pauses are real.
-    """
-    text = _HYPHEN_BREAK.sub(r"\1\2", text)
-
-    out: list[str] = []
-    for block in text.split("\n\n"):
-        lines = [ln.strip() for ln in block.split("\n")]
-        merged: list[str] = []
-        for line in lines:
-            if (
-                merged
-                and merged[-1]
-                and line
-                and merged[-1][-1] not in ".!?:;"
-                and _CONTINUES.match(line)
-                and not _STRUCTURAL.match(line)
-                and not _STRUCTURAL.match(merged[-1])
-            ):
-                merged[-1] = f"{merged[-1]} {line}"
-            else:
-                merged.append(line)
-        out.append("\n".join(merged))
-    return "\n\n".join(out)
 
 
 def _narrate_tables(text: str) -> str:

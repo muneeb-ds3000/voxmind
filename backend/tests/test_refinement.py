@@ -487,3 +487,90 @@ def test_restore_works_on_tier_c_even_though_refining_does_not(
     assert body["current"] == "VERSION ONE"
     assert body["available"] is False      # but no NEW refinements here
     assert body["reason"]
+
+
+# --------------------------------------------------------------------------- #
+# Manual editing — the user's own edits, not the model's
+# --------------------------------------------------------------------------- #
+def test_editing_a_summary_records_a_turn_and_promotes_it(client: TestClient, monkeypatch):
+    """A hand edit joins the same version history a refinement would.
+
+    One thread, not two: the live text has a single history, and "who changed
+    this" is answerable from it.
+    """
+    auth = _register(client, "edit-a@example.com")
+    _force_tier(monkeypatch, "A")
+    fid = _uploaded_txt(client, auth, "Body text for the document.")
+    _seed_summary(client, auth, monkeypatch, fid, "Original summary.")
+
+    r = client.patch(
+        f"/api/files/{fid}/content",
+        headers=auth,
+        json={"mode": "summarize", "text": "My own wording."},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"] == "My own wording."
+
+    thread = client.get(f"/api/files/{fid}/refine/summarize", headers=auth).json()
+    instructions = [turn["instruction"] for turn in thread["turns"]]
+    assert instructions[0] is None                     # baseline: the pre-edit text
+    assert instructions[-1] == "(edited by hand)"
+    assert thread["turns"][0]["result"] == "Original summary."
+
+
+def test_editing_full_text_writes_straight_through(client: TestClient, monkeypatch):
+    """Full text has no refinement thread, so an edit simply replaces it."""
+    auth = _register(client, "edit-b@example.com")
+    _force_tier(monkeypatch, "A")
+    fid = _uploaded_txt(client, auth, "Original body.")
+
+    r = client.patch(
+        f"/api/files/{fid}/content",
+        headers=auth,
+        json={"mode": "full_text", "text": "Corrected body."},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["extracted_text"] == "Corrected body."
+
+
+def test_editing_something_not_generated_yet_is_409(client: TestClient, monkeypatch):
+    """Nothing to edit — and this must not become a back door for authoring one."""
+    auth = _register(client, "edit-c@example.com")
+    _force_tier(monkeypatch, "A")
+    fid = _uploaded_txt(client, auth, "Body text.")
+
+    r = client.patch(
+        f"/api/files/{fid}/content",
+        headers=auth,
+        json={"mode": "summarize", "text": "Invented summary."},
+    )
+    assert r.status_code == 409
+
+
+def test_blank_edit_is_rejected(client: TestClient, monkeypatch):
+    auth = _register(client, "edit-d@example.com")
+    _force_tier(monkeypatch, "A")
+    fid = _uploaded_txt(client, auth, "Body text.")
+    _seed_summary(client, auth, monkeypatch, fid, "Original summary.")
+
+    r = client.patch(
+        f"/api/files/{fid}/content",
+        headers=auth,
+        json={"mode": "summarize", "text": "   "},
+    )
+    assert r.status_code in (409, 422)
+
+
+def test_editing_another_users_file_is_404(client: TestClient, monkeypatch):
+    auth_a = _register(client, "edit-owner@example.com")
+    _force_tier(monkeypatch, "A")
+    fid = _uploaded_txt(client, auth_a, "Body text.")
+    _seed_summary(client, auth_a, monkeypatch, fid, "Original summary.")
+    auth_b = _register(client, "edit-other@example.com")
+
+    r = client.patch(
+        f"/api/files/{fid}/content",
+        headers=auth_b,
+        json={"mode": "summarize", "text": "Theirs."},
+    )
+    assert r.status_code == 404

@@ -162,6 +162,15 @@ export const filesApi = {
   /** Tiers A/B only — 400 on Tier C. Gate with `canExplain(tier)` first. */
   explain: (id: number) => api.post<FileDetail>(`/api/files/${id}/explain`),
 
+  /**
+   * Save the user's own edit to one mode's text.
+   *
+   * For Summarize/Explain the backend records this as a turn in the same
+   * refinement thread, so the version history stays single and complete.
+   */
+  editContent: (id: number, mode: OutputMode, text: string) =>
+    api.patch<FileDetail>(`/api/files/${id}/content`, { mode, text }),
+
   /** Cascades: deletes the record, the upload, and any generated audio. */
   remove: (id: number) => api.delete<void>(`/api/files/${id}`),
 };

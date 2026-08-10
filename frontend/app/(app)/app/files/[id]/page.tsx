@@ -1,11 +1,12 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { Copy, Download, Headphones, Play, RefreshCw } from 'lucide-react';
+import { Copy, Download, Headphones, Pencil, Play, RefreshCw } from 'lucide-react';
 import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
+import { ContentEditor } from '@/components/files/ContentEditor';
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
@@ -93,6 +94,8 @@ export default function FileDetailPage({
   // mode it belongs to, so switching tabs does not briefly show the previous
   // operation's result against the new one.
   const [completedFor, setCompletedFor] = useState<OutputMode | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const previousStatus = useRef<ProcessingStatus | null>(null);
 
   // Reacting to the job ENDING, which the POST cannot report: it returns as
@@ -196,6 +199,31 @@ export default function FileDetailPage({
       }
     } finally {
       setBusyMode(null);
+    }
+  };
+
+  const handleSaveEdit = async (text: string) => {
+    setSavingEdit(true);
+    try {
+      await filesApi.editContent(fileId, mode, text);
+      await refresh();
+      // The thread gained a turn (the edit is recorded as one), and any audio
+      // for this mode now speaks text that no longer exists.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.refinement(fileId, mode),
+      });
+      setEditing(false);
+      toast.success(
+        existingAudio
+          ? 'Saved. Regenerate the audio to hear your changes.'
+          : 'Saved.',
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : 'Couldn’t save your changes.',
+      );
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -395,6 +423,16 @@ export default function FileDetailPage({
                       Regenerate
                     </Button>
                   )}
+                  {/* Editing by hand sits beside asking the model to edit —
+                      two routes to the same outcome, neither hidden. */}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={<Pencil className="size-4" aria-hidden="true" />}
+                    onClick={() => setEditing((open) => !open)}
+                  >
+                    {editing ? 'Editing' : 'Edit'}
+                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -477,6 +515,14 @@ export default function FileDetailPage({
                   {mode === 'summarize' ? 'Summarize this' : 'Explain this'}
                 </Button>
               </div>
+            ) : editing ? (
+              <ContentEditor
+                key={`${mode}:${file.updated_at ?? ''}`}
+                initialText={content}
+                saving={savingEdit}
+                onSave={handleSaveEdit}
+                onCancel={() => setEditing(false)}
+              />
             ) : mode === 'full_text' ? (
               <ExtractedTextView
                 text={file.extracted_text}
