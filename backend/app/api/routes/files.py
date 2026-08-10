@@ -33,6 +33,7 @@ from app.models.enums import FileCategory, OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.schemas.file import (
+    ContentEdit,
     FileDetail,
     FileRead,
     FileStatus,
@@ -43,7 +44,7 @@ from app.schemas.refinement import (
     RefinementTurnRead,
     RefineRequest,
 )
-from app.services import document_export, job_progress, storage
+from app.services import content_edit, document_export, job_progress, storage
 from app.services.audio import audio_file
 from app.services.extraction import detector
 from app.services.extraction.detector import (
@@ -148,6 +149,42 @@ def get_file(file_id: int, current_user: CurrentUser, db: DbSession) -> FileDeta
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
+    return FileDetail.from_orm_file(uf)
+
+
+@router.patch(
+    "/{file_id}/content",
+    response_model=FileDetail,
+    summary="Save the user's own edit to the text for one mode",
+)
+def edit_file_content(
+    file_id: int,
+    data: ContentEdit,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> FileDetail:
+    """Replace the text for a mode with the user's edited version.
+
+    A companion to refinement rather than a replacement for it: refinement is
+    "ask the model to change this", and this is "I will change it myself". For
+    Summarize and Explain the edit is recorded as a turn in the same thread, so
+    the version history stays complete and the previous wording is restorable.
+    """
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+    pc = uf.processed_content
+    if pc is None:
+        raise _not_found()
+
+    try:
+        content_edit.edit_content(db, pc, data.mode, data.text)
+    except content_edit.ContentNotEditableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+
+    db.refresh(uf)
     return FileDetail.from_orm_file(uf)
 
 
