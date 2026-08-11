@@ -23,7 +23,7 @@ from app.core.config import settings
 from app.core.tiers.tier import Tier
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
-from app.services import job_progress
+from app.services import job_progress, token_stream
 from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import (
     COMBINE_SUMMARY_PROMPT,
@@ -63,9 +63,7 @@ def _summarize_llm(text: str, model: str, progress_id: int | None = None) -> str
         # One model call: no second unit to count, so no progress is reported and
         # the UI shows an indeterminate bar rather than a fabricated percentage.
         single = chunks[0] if chunks else text
-        return ollama_client.generate_text(
-            model, SUMMARIZE_PROMPT.format(text=single)
-        ).strip()
+        return _generate(model, SUMMARIZE_PROMPT.format(text=single), progress_id)
 
     # map: summarize each chunk; reduce: combine the partials into one summary.
     # Genuinely countable — one unit per chunk, plus the combine pass.
@@ -82,12 +80,31 @@ def _summarize_llm(text: str, model: str, progress_id: int | None = None) -> str
 
     if progress_id is not None:
         job_progress.set_stage(progress_id, "Combining")
-    result = ollama_client.generate_text(
-        model, COMBINE_SUMMARY_PROMPT.format(parts="\n\n".join(partials))
-    ).strip()
+    # Only the combine step streams. The per-chunk partials are working notes
+    # that the combine pass rewrites, so showing them would put text on screen
+    # and then take it away — the map phase reports countable steps instead.
+    result = _generate(
+        model,
+        COMBINE_SUMMARY_PROMPT.format(parts="\n\n".join(partials)),
+        progress_id,
+    )
     if progress_id is not None:
         job_progress.advance(progress_id)
     return result
+
+
+def _generate(model: str, prompt: str, stream_id: int | None) -> str:
+    """Generate, streaming to any watching client when there is one to watch.
+
+    The returned text is what gets persisted either way; the stream is purely a
+    view of it arriving. Falls back to the plain call when nobody is following,
+    so a background job with no browser attached does no extra work.
+    """
+    if stream_id is None or not token_stream.is_active(stream_id):
+        return ollama_client.generate_text(model, prompt).strip()
+    return ollama_client.generate_text_streamed(
+        model, prompt, lambda delta: token_stream.publish(stream_id, delta)
+    )
 
 
 # --------------------------------------------------------------------------- #

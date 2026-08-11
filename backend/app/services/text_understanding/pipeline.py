@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.core.tiers import Tier, get_active_tier
 from app.crud import file as file_crud
-from app.services import job_progress
+from app.services import job_progress, token_stream
 from app.crud import refinement as refinement_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
@@ -60,6 +60,7 @@ def run_summarize(engine: Engine, processed_content_id: int) -> None:
         try:
             tier = get_active_tier().tier
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+            token_stream.start(pc.id)
             summary = summarize_service.summarize_text(
                 pc.extracted_text or "", tier, progress_id=pc.id
             )
@@ -76,6 +77,9 @@ def run_summarize(engine: Engine, processed_content_id: int) -> None:
             # succeeded keeps its duration so the UI can report how long it
             # took instead of discarding the number the moment it matters.
             job_progress.discard_if_unfinished(pc.id)
+            # Close the live view however the job ended, or a reader waits
+            # forever on text that will never arrive.
+            token_stream.finish(pc.id)
 
 
 def run_explain(engine: Engine, processed_content_id: int) -> None:
@@ -94,6 +98,7 @@ def run_explain(engine: Engine, processed_content_id: int) -> None:
                 return
 
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+            token_stream.start(pc.id)
             explanation = explain_service.explain_text(
                 pc.extracted_text or "", tier, progress_id=pc.id
             )
@@ -114,6 +119,9 @@ def run_explain(engine: Engine, processed_content_id: int) -> None:
             # succeeded keeps its duration so the UI can report how long it
             # took instead of discarding the number the moment it matters.
             job_progress.discard_if_unfinished(pc.id)
+            # Close the live view however the job ended, or a reader waits
+            # forever on text that will never arrive.
+            token_stream.finish(pc.id)
 
 
 def _ready_for_text(pc: ProcessedContent) -> bool:
@@ -160,6 +168,7 @@ def run_refine(
             ]
 
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+            token_stream.start(pc.id)
             result = refine_service.refine_text(
                 source=pc.extracted_text or "",
                 current=current,
@@ -187,3 +196,6 @@ def run_refine(
             # succeeded keeps its duration so the UI can report how long it
             # took instead of discarding the number the moment it matters.
             job_progress.discard_if_unfinished(pc.id)
+            # Close the live view however the job ended, or a reader waits
+            # forever on text that will never arrive.
+            token_stream.finish(pc.id)

@@ -22,7 +22,7 @@ import logging
 from app.core.tiers.tier import Tier
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
-from app.services import job_progress
+from app.services import job_progress, token_stream
 from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import EXPLAIN_PROMPT
 
@@ -67,10 +67,22 @@ def _explain_llm(text: str, model: str, progress_id: int | None = None) -> str:
 
     parts = []
     for chunk in chunks:
-        parts.append(
-            ollama_client.generate_text(model, EXPLAIN_PROMPT.format(text=chunk)).strip()
-        )
+        # Every chunk's output ends up in the result, so all of it streams.
+        parts.append(_generate(model, EXPLAIN_PROMPT.format(text=chunk), progress_id))
         if track:
             job_progress.advance(progress_id)
 
     return "\n\n".join(part for part in parts if part).strip()
+
+
+def _generate(model: str, prompt: str, stream_id: int | None) -> str:
+    """Generate, streaming to any watching client when there is one to watch.
+
+    The returned text is what gets persisted either way; the stream is purely a
+    view of it arriving.
+    """
+    if stream_id is None or not token_stream.is_active(stream_id):
+        return ollama_client.generate_text(model, prompt).strip()
+    return ollama_client.generate_text_streamed(
+        model, prompt, lambda delta: token_stream.publish(stream_id, delta)
+    )

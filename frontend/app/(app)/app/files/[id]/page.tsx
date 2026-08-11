@@ -31,6 +31,7 @@ import {
   useOptimisticJob,
   useTierValue,
 } from '@/lib/hooks/queries';
+import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
 import { usePrefs } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
@@ -86,6 +87,11 @@ export default function FileDetailPage({
   // Audio for the mode currently on screen — not "does this document have any
   // audio", which is what made all three modes look finished at once.
   const existingAudio = audioInfo?.by_mode?.[mode] ?? null;
+
+  // Only while a text job is in flight — outside that there is nothing to
+  // follow, and an open connection would sit idle.
+  const textJobRunning = file ? isTextJobRunning(file) : false;
+  const streamedText = useGenerationStream(fileId, textJobRunning);
 
   const imagePassRunning = file ? isImagePassRunning(file) : false;
   const job = useOptimisticJob(imagePassRunning);
@@ -499,7 +505,18 @@ export default function FileDetailPage({
               A CSS animation rather than a motion wrapper, so no residual
               transform is left to break the sticky bar above. */}
           <Card key={mode} className="animate-rise mt-5 p-5 sm:p-7">
-            {content === null ? (
+            {/* Live text wins over the empty state while a job runs: there is
+                something real to read, so showing "No summary yet" beside it
+                would be both wrong and disheartening. */}
+            {streamedText ? (
+              <div>
+                <MarkdownView>{streamedText}</MarkdownView>
+                <p className="mt-4 flex items-center gap-2 text-caption text-muted">
+                  <span className="inline-block size-1.5 animate-pulse rounded-full bg-blue" />
+                  Still writing…
+                </p>
+              </div>
+            ) : content === null ? (
               <div className="py-8 text-center">
                 <Companion mood="idle" size="sm" className="mx-auto" />
                 <p className="mt-3 text-body text-muted">

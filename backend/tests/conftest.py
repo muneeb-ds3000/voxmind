@@ -99,3 +99,29 @@ def _never_mutate_the_real_ollama_store(monkeypatch):
     monkeypatch.setattr(
         provisioner, "_remove_ollama", lambda tag: False, raising=True
     )
+
+
+@pytest.fixture(autouse=True)
+def _streaming_delegates_to_the_plain_call(monkeypatch):
+    """Route streamed generation through ``generate_text`` for every test.
+
+    Summarize and Explain stream by default, so they call
+    ``generate_text_streamed``. Tests mock ``generate_text`` — and mocking one
+    seam while the code uses another meant the suite silently reached the real
+    Ollama model, which is slow, non-deterministic, and not what those tests
+    mean to exercise.
+
+    Delegating keeps every existing double working and, more importantly, makes
+    it impossible for a new test to reach a live model through this path by
+    forgetting about it. A test that genuinely wants to exercise streaming
+    overrides this with its own patch.
+    """
+    from app.services.models import ollama_client
+
+    def _delegate(model, prompt, on_delta, host=None):
+        text = ollama_client.generate_text(model, prompt, host=host)
+        if text:
+            on_delta(text)
+        return text.strip()
+
+    monkeypatch.setattr(ollama_client, "generate_text_streamed", _delegate)
