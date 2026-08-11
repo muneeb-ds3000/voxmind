@@ -332,6 +332,54 @@ export const api = {
    * a blob with the Authorization header and wrapped in an object URL
    * (Impl. Ref. §12.4). Callers own the URL and must revokeObjectURL it.
    */
+  /**
+   * Follow a newline-delimited-JSON stream, calling `onLine` per object.
+   *
+   * `fetch` rather than `EventSource`, because EventSource cannot send an
+   * Authorization header and every endpoint here is bearer-authenticated — the
+   * same constraint that makes audio a blob fetch.
+   *
+   * Aborting is the caller's job via `signal`; abandoning a read leaves the
+   * connection open. The generation itself is unaffected either way — the
+   * stream is an observer, and the result is written to the database
+   * regardless of whether anyone is watching.
+   */
+  async streamNdjson(
+    path: string,
+    onLine: (value: Record<string, unknown>) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const headers = new Headers();
+    const token = tokenStore.get();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+
+    const response = await fetch(`${BASE_URL}${path}`, { headers, signal });
+    if (!response.ok || !response.body) throw await toApiError(response);
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      // A chunk can split a line, so only whole lines are parsed and the
+      // remainder is carried forward.
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          onLine(JSON.parse(line));
+        } catch {
+          // A malformed line is not worth killing the stream over.
+        }
+      }
+    }
+  },
+
   async blobUrl(path: string): Promise<string> {
     const headers = new Headers();
     const token = tokenStore.get();

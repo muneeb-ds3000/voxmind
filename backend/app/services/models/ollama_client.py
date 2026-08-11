@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -151,6 +152,47 @@ def generate_text(model: str, prompt: str, host: str | None = None) -> str:
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
     )
     return _extract_text(resp)
+
+
+def generate_text_streamed(
+    model: str,
+    prompt: str,
+    on_delta: Callable[[str], None],
+    host: str | None = None,
+) -> str:
+    """Generate text, reporting each piece as it arrives, and return the whole.
+
+    The return value is what matters — callers persist that, exactly as with
+    ``generate_text``. ``on_delta`` is a side channel for showing progress, and
+    is deliberately allowed to fail without affecting generation: a browser that
+    disconnected mid-summary must not take the job down with it.
+    """
+    resp = _get_client(host).generate(
+        model=model,
+        prompt=prompt,
+        options=_runtime_options(),
+        keep_alive=settings.OLLAMA_KEEP_ALIVE,
+        stream=True,
+    )
+
+    parts: list[str] = []
+    for piece in resp:
+        delta = _delta_of(piece)
+        if not delta:
+            continue
+        parts.append(delta)
+        try:
+            on_delta(delta)
+        except Exception:  # noqa: BLE001 - a broken observer is not a failed job
+            logger.debug("Stream observer raised; continuing generation.", exc_info=True)
+    return "".join(parts).strip()
+
+
+def _delta_of(piece: Any) -> str:
+    """The text of one streamed chunk, dict-shaped or object-shaped."""
+    if isinstance(piece, dict):
+        return piece.get("response") or ""
+    return getattr(piece, "response", "") or ""
 
 
 def generate_with_image(

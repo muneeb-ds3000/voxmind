@@ -171,6 +171,18 @@ export const filesApi = {
   editContent: (id: number, mode: OutputMode, text: string) =>
     api.patch<FileDetail>(`/api/files/${id}/content`, { mode, text }),
 
+  /**
+   * Follow the text of a running Summarize/Explain job as it is produced.
+   *
+   * Purely a view of work already happening — the result is written to the
+   * database by the background task whether anyone watches or not.
+   */
+  followGeneration: (
+    id: number,
+    onLine: (value: Record<string, unknown>) => void,
+    signal?: AbortSignal,
+  ) => api.streamNdjson(`/api/files/${id}/stream`, onLine, signal),
+
   /** Cascades: deletes the record, the upload, and any generated audio. */
   remove: (id: number) => api.delete<void>(`/api/files/${id}`),
 };

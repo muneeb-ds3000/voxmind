@@ -11,6 +11,7 @@ status ``UPLOADED``.
 
 from __future__ import annotations
 
+import json
 import os
 from urllib.parse import quote
 
@@ -23,6 +24,8 @@ from fastapi import (
     UploadFile,
     status,
 )
+
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
@@ -44,7 +47,13 @@ from app.schemas.refinement import (
     RefinementTurnRead,
     RefineRequest,
 )
-from app.services import content_edit, document_export, job_progress, storage
+from app.services import (
+    content_edit,
+    document_export,
+    job_progress,
+    storage,
+    token_stream,
+)
 from app.services.audio import audio_file
 from app.services.extraction import detector
 from app.services.extraction.detector import (
@@ -186,6 +195,55 @@ def edit_file_content(
 
     db.refresh(uf)
     return FileDetail.from_orm_file(uf)
+
+
+@router.get(
+    "/{file_id}/stream",
+    summary="Live text from a running Summarize/Explain job",
+    response_class=StreamingResponse,
+)
+def stream_generation(
+    file_id: int, current_user: CurrentUser, db: DbSession
+) -> StreamingResponse:
+    """Stream the text as the model produces it.
+
+    Newline-delimited JSON rather than Server-Sent Events: the browser cannot
+    use EventSource here because it has no way to send the bearer token, so the
+    client reads this with fetch anyway — and NDJSON is simpler to parse
+    incrementally than SSE framing while still carrying an explicit end and
+    error, which a bare text stream cannot.
+
+    Purely an observer. The job writes its result to the database exactly as it
+    always did; disconnecting here does not cancel or alter anything. If no
+    generation is running the stream ends immediately rather than hanging.
+
+    Everything is local — the producer is this process, the consumer is the
+    browser on the same machine.
+    """
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+    pc = uf.processed_content
+    if pc is None:
+        raise _not_found()
+
+    content_id = pc.id
+
+    def lines():
+        for delta, error in token_stream.follow(content_id):
+            if error:
+                yield json.dumps({"error": error}) + "\n"
+            elif delta:
+                yield json.dumps({"delta": delta}) + "\n"
+        yield json.dumps({"done": True}) + "\n"
+
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        # Proxies and browsers will happily sit on a partial response otherwise,
+        # which defeats the entire point of streaming it.
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get(
