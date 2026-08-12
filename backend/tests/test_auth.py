@@ -141,6 +141,44 @@ def test_get_and_update_profile(client: TestClient):
     assert r.json()["name"] == "Alice B."
 
 
+def test_cleaner_listening_defaults_on_and_round_trips(client: TestClient):
+    """A new account gets the cleaner narration; the switch can turn it off."""
+    _signup(client)
+    headers = _auth_header(client)
+
+    assert client.get("/api/users/me", headers=headers).json()[
+        "tts_skip_redundant_headings"
+    ] is True
+
+    r = client.patch(
+        "/api/users/me",
+        json={"name": "Alice", "tts_skip_redundant_headings": False},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    assert r.json()["tts_skip_redundant_headings"] is False
+    assert client.get("/api/users/me", headers=headers).json()[
+        "tts_skip_redundant_headings"
+    ] is False
+
+
+def test_a_name_only_update_leaves_narration_preferences_alone(client: TestClient):
+    """The bug this prevents: renaming yourself silently resets your settings."""
+    _signup(client)
+    headers = _auth_header(client)
+    client.patch(
+        "/api/users/me",
+        json={"name": "Alice", "tts_skip_redundant_headings": False},
+        headers=headers,
+    )
+
+    client.patch("/api/users/me", json={"name": "Alice B."}, headers=headers)
+
+    assert client.get("/api/users/me", headers=headers).json()[
+        "tts_skip_redundant_headings"
+    ] is False
+
+
 def test_change_password_flow(client: TestClient):
     _signup(client)
     headers = _auth_header(client)

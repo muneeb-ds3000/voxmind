@@ -87,6 +87,19 @@ class User(Base):
     # than fail, so retiring a voice cannot strand an account.
     tts_voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
+    # Skip section labels the heading above already covered, when narrating.
+    #
+    # A preference rather than a per-request flag, for the same reason
+    # ``tts_voice`` is one: audio is generated from several entry points (the
+    # endpoint, a regenerate, job recovery after a restart) and a listening
+    # choice that only some of them honour is a bug waiting to happen.
+    #
+    # NOT NULL with a default, because "no opinion" and "off" would otherwise be
+    # indistinguishable, and this defaults to on.
+    tts_skip_redundant_headings: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+
     # Makes stateless JWTs revocable in bulk (§5.11).
     #
     # §5.2 chose stateless tokens deliberately, and the price is that a token

@@ -109,6 +109,16 @@ class ProcessedContent(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Which section labels narration should leave unspoken, as JSON:
+    # ``{"hash": <of the text judged>, "skip": [<normalised heading>, ...]}``.
+    #
+    # Cached because deciding costs a language-model call, and the answer is a
+    # property of the text rather than of any one recording — regenerating audio,
+    # or switching voice, must not pay for it again. The hash is what makes that
+    # safe: edit the text and the entry no longer matches, so it is recomputed
+    # rather than applied to content it was never judged against.
+    narration_labels: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # Sanitized, user-facing message on failure (FR-21 — never a stack trace).
     error_message: Mapped[str | None] = mapped_column(String(1000), nullable=True)
 

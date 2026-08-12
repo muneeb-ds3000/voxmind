@@ -132,23 +132,36 @@ def ensure_ready(model: str, host: str | None = None) -> None:
         ) from exc
 
 
-def _runtime_options() -> dict[str, Any]:
+def _runtime_options(temperature: float | None = None) -> dict[str, Any]:
     """Per-request Ollama options.
 
-    Only ``num_ctx``, and it matters enormously — see ``OLLAMA_NUM_CTX``. Ollama
-    reloads the model whenever this value changes, so it is one fixed number for
-    every call rather than something sized per prompt: a resident model is worth
-    far more than a marginally smaller KV cache.
+    ``num_ctx`` matters enormously — see ``OLLAMA_NUM_CTX``. Ollama reloads the
+    model whenever this value changes, so it is one fixed number for every call
+    rather than something sized per prompt: a resident model is worth far more
+    than a marginally smaller KV cache. (Changing ``temperature`` does not force
+    a reload, so it is safe to vary per call.)
+
+    ``temperature`` is left to Ollama's default unless a caller asks. Prose
+    wants some variation; a classification does not, and a caller that will
+    persist the answer needs the same input to give the same result.
     """
-    return {"num_ctx": settings.OLLAMA_NUM_CTX}
+    options: dict[str, Any] = {"num_ctx": settings.OLLAMA_NUM_CTX}
+    if temperature is not None:
+        options["temperature"] = temperature
+    return options
 
 
-def generate_text(model: str, prompt: str, host: str | None = None) -> str:
+def generate_text(
+    model: str,
+    prompt: str,
+    host: str | None = None,
+    temperature: float | None = None,
+) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
-        options=_runtime_options(),
+        options=_runtime_options(temperature),
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
     )
     return _extract_text(resp)

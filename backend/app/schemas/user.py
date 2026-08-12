@@ -51,6 +51,10 @@ class UserRead(UserBase):
     # than resolved, so the Settings UI can show "Default" as a real state
     # instead of silently pre-selecting a voice the user never chose.
     tts_voice: str | None = None
+    # Whether narration skips section labels the heading above already covered.
+    # Always a real boolean, never None — the column has a default, so there is
+    # no "unset" state for the UI to represent.
+    tts_skip_redundant_headings: bool = True
     created_at: datetime
 
     @field_validator("created_at")
@@ -68,13 +72,17 @@ class UserRead(UserBase):
 
 
 class UserUpdate(BaseModel):
-    """Profile update — display name and narration voice."""
+    """Profile update — display name and narration preferences."""
 
     name: str = Field(..., min_length=1, max_length=255)
     # Optional so a name-only PATCH keeps working unchanged. ``None`` means
     # "leave it alone", which is why clearing back to the default is expressed
     # by sending the default's id rather than by sending null.
     tts_voice: str | None = Field(default=None, max_length=32)
+    # Same convention: ``None`` is "not part of this request". A boolean cannot
+    # express that on its own, so the absent case has to be modelled explicitly
+    # or every name-only PATCH would silently reset the preference to False.
+    tts_skip_redundant_headings: bool | None = None
 
     @field_validator("tts_voice")
     @classmethod

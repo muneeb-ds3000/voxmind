@@ -373,6 +373,114 @@ def test_full_text_returns_extracted_verbatim(db_session):
     assert out == "The complete body, read aloud."
 
 
+TEMPLATED_NOTES = (
+    "## 1. Risk Event\n"
+    "## Definition / Concept\n"
+    "A risk event may affect the project.\n\n"
+    "## 2. Project Risk Management\n"
+    "## Definition / Concept\n"
+    "It is a systematic process.\n\n"
+    "## 3. Types of Risk\n"
+    "## Definition / Concept\n"
+    "Risks fall into two camps.\n"
+)
+
+
+def test_full_text_skips_labels_the_heading_above_already_covered(db_session):
+    pc = _make_pc(db_session, extracted_text=TEMPLATED_NOTES)
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A
+    )
+    assert "Definition" not in out
+    # The section's own name — the part the listener actually needs — remains,
+    # as does every word of the document's content.
+    assert "Risk Event." in out
+    assert "A risk event may affect the project." in out
+
+
+def test_the_preference_reaches_narration(db_session):
+    """Turning it off must actually restore the labels, or the switch is a lie."""
+    pc = _make_pc(db_session, extracted_text=TEMPLATED_NOTES)
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A, skip_redundant_headings=False
+    )
+    assert "Definition / Concept." in out
+
+
+def test_label_decisions_are_cached_so_a_rerun_costs_nothing(db_session, monkeypatch):
+    """Regenerating audio, or switching voice, must not re-ask the model."""
+    from app.services.audio import heading_labels
+
+    calls = []
+
+    def _judge(text, tier):
+        calls.append(text)
+        return {"definition / concept"}
+
+    monkeypatch.setattr(heading_labels, "labels_to_skip", _judge)
+
+    pc = _make_pc(db_session, extracted_text=TEMPLATED_NOTES)
+    first = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A
+    )
+    second = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A
+    )
+
+    assert len(calls) == 1, "the second narration re-asked the model"
+    assert first == second
+    assert "Definition" not in first
+
+
+def test_editing_the_text_invalidates_the_cached_decision(db_session, monkeypatch):
+    """A verdict must never be applied to content it was not judged against."""
+    from app.services.audio import heading_labels
+
+    calls = []
+
+    def _judge(text, tier):
+        calls.append(text)
+        return set()
+
+    monkeypatch.setattr(heading_labels, "labels_to_skip", _judge)
+
+    pc = _make_pc(db_session, extracted_text=TEMPLATED_NOTES)
+    OutputModeController.resolve_source_text(db_session, pc, OutputMode.FULL_TEXT, Tier.A)
+
+    pc.extracted_text = TEMPLATED_NOTES + "\n## 4. More Risk\n## Definition / Concept\nMore.\n"
+    db_session.add(pc)
+    db_session.commit()
+    OutputModeController.resolve_source_text(db_session, pc, OutputMode.FULL_TEXT, Tier.A)
+
+    assert len(calls) == 2, "a stale decision was reused after the text changed"
+
+
+def test_a_corrupt_cache_costs_a_recomputation_not_the_recording(db_session, monkeypatch):
+    from app.services.audio import heading_labels
+
+    monkeypatch.setattr(heading_labels, "labels_to_skip", lambda text, tier: set())
+
+    pc = _make_pc(db_session, extracted_text=TEMPLATED_NOTES)
+    pc.narration_labels = "{not json at all"
+    db_session.add(pc)
+    db_session.commit()
+
+    out = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A
+    )
+    assert "A risk event may affect the project." in out
+
+
+def test_narration_preference_never_changes_the_stored_text(db_session):
+    """The screen and the download must keep every heading."""
+    pc = _make_pc(db_session, extracted_text=TEMPLATED_NOTES)
+    OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A
+    )
+    db_session.refresh(pc)
+    assert pc.extracted_text == TEMPLATED_NOTES
+
+
 def test_full_text_blank_raises(db_session):
     pc = _make_pc(db_session, extracted_text="   ")
     with pytest.raises(ValueError):
@@ -815,3 +923,113 @@ def test_real_piper_synthesizes_valid_wav(tmp_path):
     assert out.exists() and out.stat().st_size > 44   # more than a bare WAV header
     assert duration > 0
     assert abs(audio_file.wav_duration_seconds(out) - duration) < 1e-6
+
+
+# --------------------------------------------------------------------------- #
+# Muted passages — the reader's own choice, not a judgement
+# --------------------------------------------------------------------------- #
+MUTABLE = (
+    "## Memory Management\n"
+    "(Operating System - Finals Preparation)\n\n"
+    "Memory is one of the most important resources.\n"
+    "A program must be loaded into main memory.\n"
+)
+
+
+def test_a_muted_passage_is_not_spoken(db_session):
+    from app.services.audio import narration_prefs
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["A program must be loaded into main memory."])
+    db_session.add(pc)
+    db_session.commit()
+
+    spoken = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A
+    )
+    assert "A program must be loaded" not in spoken
+    assert "Memory is one of the most important resources." in spoken
+
+
+def test_muting_never_changes_the_stored_text(db_session):
+    """The page and the download must still show the whole document."""
+    from app.services.audio import narration_prefs
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["A program must be loaded into main memory."])
+    db_session.add(pc)
+    db_session.commit()
+    OutputModeController.resolve_source_text(db_session, pc, OutputMode.FULL_TEXT, Tier.A)
+
+    db_session.refresh(pc)
+    assert pc.extracted_text == MUTABLE
+
+
+def test_muting_applies_even_with_cleaner_listening_off(db_session):
+    """Turning off the automatic tidying is not a request to hear what you muted."""
+    from app.services.audio import narration_prefs
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["A program must be loaded into main memory."])
+    db_session.add(pc)
+    db_session.commit()
+
+    spoken = OutputModeController.resolve_source_text(
+        db_session, pc, OutputMode.FULL_TEXT, Tier.A, skip_redundant_headings=False
+    )
+    assert "A program must be loaded" not in spoken
+
+
+def test_muted_choices_survive_an_automatic_recompute(db_session):
+    """A machine judgement being redone must not quietly un-mute a passage."""
+    from app.services.audio import narration_prefs
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["A program must be loaded into main memory."])
+    narration_prefs.remember_automatic(pc, "some-digest", {"a label"}, {"a line"})
+    db_session.add(pc)
+    db_session.commit()
+
+    assert narration_prefs.muted_lines(pc) == {"a program must be loaded into main memory."}
+
+
+def test_setting_muted_lines_replaces_rather_than_appends(db_session):
+    from app.services.audio import narration_prefs
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["one", "two"])
+    stored = narration_prefs.set_muted_lines(pc, ["three"])
+    assert stored == {"three"}
+
+
+def test_muting_endpoint_round_trips(client: TestClient):
+    headers = _register(client, "mute@x.com")
+    fid = client.post(
+        "/api/files/upload",
+        headers=headers,
+        files={"file": ("notes.txt", MUTABLE.encode(), "text/plain")},
+    ).json()["id"]
+
+    r = client.put(
+        f"/api/files/{fid}/narration/muted",
+        headers=headers,
+        json={"lines": ["A program must be loaded into main memory."]},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["lines"] == ["a program must be loaded into main memory."]
+
+    got = client.get(f"/api/files/{fid}/narration/muted", headers=headers)
+    assert got.json()["lines"] == ["a program must be loaded into main memory."]
+
+
+def test_muting_another_users_file_is_404(client: TestClient):
+    alice = _register(client, "alice_mute@x.com")
+    fid = client.post(
+        "/api/files/upload",
+        headers=alice,
+        files={"file": ("notes.txt", MUTABLE.encode(), "text/plain")},
+    ).json()["id"]
+    bob = _register(client, "bob_mute@x.com")
+
+    r = client.put(f"/api/files/{fid}/narration/muted", headers=bob, json={"lines": []})
+    assert r.status_code == 404

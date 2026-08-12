@@ -79,7 +79,16 @@ def run_audio_generation(
 
             file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
 
-            text = OutputModeController.resolve_source_text(db, pc, mode, tier)
+            # Both narration preferences are read from the owner here rather
+            # than passed in, so every entry point — the endpoint, a regenerate,
+            # job recovery after a restart — honours them identically.
+            text = OutputModeController.resolve_source_text(
+                db,
+                pc,
+                mode,
+                tier,
+                skip_redundant_headings=uf.user.tts_skip_redundant_headings,
+            )
 
             new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)
             out_path = audio_file.absolute_audio_path(new_relpath)

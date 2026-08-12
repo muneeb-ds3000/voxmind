@@ -68,3 +68,20 @@ class AudioInfo(BaseModel):
             format=audio.audio_format,
             engine=audio.engine,
         )
+
+
+class MutedLinesRequest(BaseModel):
+    """Body of ``PUT /api/files/{id}/narration/muted``.
+
+    The complete set, not a delta. The client knows every passage it is showing
+    as muted, so replacing the set makes the call idempotent — a retry after a
+    dropped connection cannot double-apply, and the two can never drift.
+    """
+
+    lines: list[str] = []
+
+
+class MutedLinesResponse(BaseModel):
+    """What is muted for this document after the change."""
+
+    lines: list[str] = []

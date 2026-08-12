@@ -19,6 +19,7 @@ the voice pauses, and list items keep their sentence boundary.
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from app.services.text_reflow import unwrap_wrapped_lines
 
@@ -28,6 +29,13 @@ from app.services.text_reflow import unwrap_wrapped_lines
 _HEADING = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+(?P<text>.+?)[ \t]*#*[ \t]*$", re.MULTILINE)
 # "- item" / "* item" / "+ item" -> "item"
 _BULLET = re.compile(r"^[ \t]*[-*+][ \t]+", re.MULTILINE)
+# The glyphs a PDF or Word file uses for a bullet, which Markdown does not.
+# Extracted text is full of them, and unlike `-` they were surviving all the way
+# into the TTS input — `document_export` has stripped these for its own output
+# since tables landed, so speech was the odd one out.
+# The private-use characters are Word's Symbol/Wingdings bullets, which have no
+# pronunciation at all — they must not survive into anything a voice reads.
+_GLYPH_BULLET = re.compile("^[ \t]*[•●▪‣◦·–—-][ \t]*", re.MULTILINE)
 # "1. item" -> "item" (the number is noise when heard in sequence)
 _ORDERED = re.compile(r"^[ \t]*\d+[.)][ \t]+", re.MULTILINE)
 # "> quoted" -> "quoted"
@@ -47,6 +55,9 @@ _EMPHASIS = re.compile(r"(\*{1,3}|_{1,3})(?P<text>.+?)\1", re.DOTALL)
 _CODE = re.compile(r"`+([^`]*)`+")
 # Leftover markers that survived (unbalanced emphasis is common in LLM output).
 _STRAY = re.compile(r"[*_`]{1,3}")
+# A heading marker that only reaches the start of a line after its list bullet
+# is removed — see where this is applied.
+_STRAY_HEADING = re.compile(r"^#{1,6}[ \t]+", re.MULTILINE)
 # Table pipes: "| a | b |" -> "a   b"
 _TABLE_ROW = re.compile(r"^[ \t]*\|(?P<row>.+)\|[ \t]*$", re.MULTILINE)
 # A table's separator row ("|---|:--:|") is pure formatting.
@@ -56,11 +67,28 @@ _MULTI_BLANK = re.compile(r"\n{3,}")
 _TRAILING_WS = re.compile(r"[ \t]+$", re.MULTILINE)
 
 
-def strip_markdown_for_speech(text: str | None) -> str:
+def strip_markdown_for_speech(
+    text: str | None,
+    *,
+    skip_redundant_headings: bool = True,
+    skip_labels: set[str] | None = None,
+    skip_lines: set[str] | None = None,
+) -> str:
     """Return ``text`` with Markdown formatting removed, shaped for a TTS engine.
 
     Structure is preserved as *pauses* (blank lines and sentence-ending
     punctuation) rather than as symbols, because that is all a voice can convey.
+
+    ``skip_redundant_headings`` drops section labels the listener does not need
+    — see ``_drop_redundant_headings``. It is the caller's choice because the
+    rule is a judgement about listening, not a fact about the text.
+
+    ``skip_labels`` names exactly which of them to drop (normalised heading
+    text). A caller with a database and a tier — ``OutputModeController`` — can
+    have those judged by the language model, which distinguishes a template
+    label from a heading that names something. Passing nothing keeps this
+    function pure: it decides by repeat count alone, needing no model, no
+    network and no session, which is what every test and every fallback wants.
     """
     if not text:
         return ""
@@ -72,6 +100,15 @@ def strip_markdown_for_speech(text: str | None) -> str:
     # separate bullets look like one wrapped sentence, and they were merged.
     out = unwrap_wrapped_lines(out)
 
+    # While `##` still marks which lines are headings, and before tables are
+    # narrated into prose that would hide the line structure this reads.
+    if skip_redundant_headings:
+        out = _drop_redundant_headings(out, skip_labels)
+    # Outside that branch on purpose. `skip_lines` carries passages the reader
+    # muted by hand as well as the automatic judgements, and switching off the
+    # tidying is not a request to be read the paragraphs you asked to skip.
+    out = _drop_reader_only_lines(out, skip_lines)
+
     # Block structure first, so inline rules see clean line starts.
     out = _FENCE.sub("", out)
     out = _RULE.sub("", out)
@@ -79,7 +116,13 @@ def strip_markdown_for_speech(text: str | None) -> str:
     out = _HEADING.sub(lambda m: _as_sentence(m.group("text")), out)
     out = _QUOTE.sub("", out)
     out = _BULLET.sub("", out)
+    out = _GLYPH_BULLET.sub("", out)
     out = _ORDERED.sub("", out)
+    # A hash left at the start of a line once its bullet is gone. Headings are
+    # handled above, before the markers that hide them: "- # column1 {" is a
+    # list item, not a heading, so the heading rule rightly skips it — and then
+    # removing the "- " strands the "#" for the voice to read out.
+    out = _STRAY_HEADING.sub("", out)
 
     # Inline markers.
     out = _LINK.sub(lambda m: m.group("label"), out)
@@ -95,6 +138,109 @@ def strip_markdown_for_speech(text: str | None) -> str:
     out = _TRAILING_WS.sub("", out)
     out = _MULTI_BLANK.sub("\n\n", out)
     return out.strip()
+
+
+# --- redundant section labels ---------------------------------------------- #
+# How often a heading's text must appear before it reads as a template label
+# rather than as the name of something.
+#
+# Three, not two, and the difference is not academic. A template is applied to
+# most of a document's sections, so it appears many times — "Definition" turns
+# up 16 times in one of these files. A content heading that repeats does so
+# twice, by coincidence: "Step 1", "1. Hygiene Factors", "Technical Capability",
+# "Cost / Price". At a threshold of two, those were dropped in the one place
+# they happened to sit under another heading and kept in the other — the same
+# heading treated two ways inside one document, which is precisely the
+# inconsistency this work exists to remove.
+#
+# Measured across five documents: three gives no false positives at all, and
+# costs only a label spoken twice in a document that used it twice.
+_MIN_LABEL_REPEATS = 3
+
+
+def _drop_redundant_headings(text: str, skip_labels: set[str] | None = None) -> str:
+    """Remove headings whose parent heading already told the listener where they are.
+
+    Academic notes apply a template to every section: "1. Risk Event" is
+    immediately followed by "Definition / Concept", then the definition. On the
+    page the label is a useful signpost you skip over with your eyes. Read aloud
+    it is dead air, thirteen times over, between the section name and its
+    content.
+
+    A heading is dropped only when BOTH hold:
+
+    * it is **stacked** — the previous non-blank line is itself a heading, so
+      the scene is already set and this line adds no location; and
+    * its text **repeats** in the document, marking it as a label the author
+      reuses rather than the name of a particular thing.
+
+    Both, because either alone removes content the listener wants. Stacking
+    alone deletes "1. Risk Event" (it sits under the document title) and "Rule
+    1: The basic logic of probability". Repetition alone deletes "Key Points",
+    which stands above a bullet list after a paragraph of prose and is the only
+    cue that the prose has ended.
+
+    The test is per *occurrence*, not per heading text — the same words can be
+    redundant in one place and load-bearing in another, and that distinction is
+    positional. Nothing here touches the stored text; this shapes speech only.
+
+    ``skip_labels`` replaces the repeat-count test with an explicit set, so a
+    caller that had the shortlist judged by the model (``heading_labels``) can
+    say which ones to drop. The stacking test still applies either way: it is
+    positional, and only this function has the positions.
+    """
+    lines = text.split("\n")
+
+    repeats: Counter[str] = Counter()
+    for line in lines:
+        heading = _HEADING.match(line)
+        if heading:
+            repeats[_label_key(heading.group("text"))] += 1
+
+    def is_label(key: str) -> bool:
+        if skip_labels is not None:
+            return key in skip_labels
+        return repeats[key] >= _MIN_LABEL_REPEATS
+
+    out: list[str] = []
+    previous_was_heading = False
+    for line in lines:
+        heading = _HEADING.match(line)
+        if heading:
+            key = _label_key(heading.group("text"))
+            if previous_was_heading and is_label(key):
+                continue
+            previous_was_heading = True
+            out.append(line)
+            continue
+        # Blank lines do not break the stack: `## A` and `## B` are adjacent
+        # headings whether or not the document put a blank line between them.
+        if line.strip():
+            previous_was_heading = False
+        out.append(line)
+
+    return "\n".join(out)
+
+
+def _drop_reader_only_lines(text: str, skip_lines: set[str] | None) -> str:
+    """Remove whole lines the caller judged to be for a reader, not a listener.
+
+    A subtitle, an editorial aside, a pointer to a figure. Which lines those are
+    is not decidable from their shape — see ``reader_only`` — so the decision
+    arrives already made and this only applies it.
+
+    Matching happens here, before the Markdown is stripped, because that is when
+    the line still looks like the one that was judged.
+    """
+    if not skip_lines:
+        return text
+    kept = [line for line in text.split("\n") if _label_key(line) not in skip_lines]
+    return "\n".join(kept)
+
+
+def _label_key(text: str) -> str:
+    """Compare heading texts by their words, ignoring case and spacing."""
+    return " ".join(text.split()).casefold()
 
 
 def _narrate_tables(text: str) -> str:
