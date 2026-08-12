@@ -55,3 +55,4 @@ Thumbs.db
 # here rather than relying on a global gitignore, so a fresh clone by any
 # teammate excludes it too.
 .claude/settings.local.json
+.claude/settings.local.json.bak

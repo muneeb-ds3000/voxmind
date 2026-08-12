@@ -76,6 +76,56 @@ def test_headings_become_real_word_headings():
     assert all("##" not in t for t in _texts(doc))
 
 
+def test_headings_carry_no_colour():
+    """Hierarchy is size and weight; Word's template supplies a blue that isn't ours."""
+    doc = _open(document_export.markdown_to_docx(SAMPLE, title="A Report"))
+    for name in ("Title", "Heading 1", "Heading 2", "Heading 3", "Heading 4"):
+        colour = doc.styles[name].font.color
+        assert colour.rgb is not None and str(colour.rgb) == "000000", name
+        # An explicit RGB is not enough — Word resolves w:themeColor first.
+        assert colour.theme_color is None, f"{name} kept a theme colour"
+
+
+def test_headings_are_bold_and_larger_than_the_body():
+    doc = _open(document_export.markdown_to_docx(SAMPLE))
+    body = doc.styles["Normal"].font.size
+    for name in ("Heading 1", "Heading 2", "Heading 3"):
+        style = doc.styles[name]
+        assert style.font.bold, name
+        assert style.font.size > body, name
+
+
+def test_heading_sizes_descend_by_level():
+    doc = _open(document_export.markdown_to_docx(SAMPLE))
+    sizes = [doc.styles[f"Heading {n}"].font.size for n in (1, 2, 3, 4)]
+    assert sizes == sorted(sizes, reverse=True), sizes
+
+
+def test_a_heading_is_promoted_whatever_length_follows_it():
+    """The inconsistency this replaces: promotion hung on the NEXT line's length.
+
+    Both of these are headings in the same document with the same role. One
+    introduced a sentence and became a styled heading; the other introduced a
+    short bullet and stayed body text.
+    """
+    doc = _open(
+        document_export.markdown_to_docx(
+            "Definition\n\nA long explanatory sentence that runs well past sixty "
+            "characters in total.\n\nKey Points\n\n- Short one\n- Another\n"
+        )
+    )
+    headings = {p.text for p in doc.paragraphs if p.style.name.startswith("Heading")}
+    assert {"Definition", "Key Points"} <= headings, headings
+
+
+def test_glyph_bullets_convert_even_when_the_text_already_has_headings():
+    """Extracted PDF text now arrives with real `##` AND literal `•` bullets."""
+    doc = _open(document_export.markdown_to_docx("## Key Points\n\n• First\n• Second\n"))
+    styles = _styles(doc)
+    assert any(s.startswith("List Bullet") for s in styles), styles
+    assert "•" not in "\n".join(_texts(doc))
+
+
 def test_bullets_become_list_paragraphs():
     doc = _open(document_export.markdown_to_docx(SAMPLE))
     assert any(s.startswith("List Bullet") for s in _styles(doc))

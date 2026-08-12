@@ -10,6 +10,10 @@ average-chars-per-page check and reroute low-text PDFs to OCR.
 
 pdfplumber is used opportunistically for table-bearing pages (Impl. Ref. §9.1);
 if it is unavailable or errors, plain text extraction still stands.
+
+Headings are recovered from the page's typography (``headings.py``) and written
+into the text as Markdown, because a PDF's structure exists only in its fonts and
+is otherwise destroyed here — everything downstream would be left guessing.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from app.services.extraction import tables
+from app.services.extraction import headings, layout, tables
 from app.services.extraction.extractors import ExtractionResult
 
 logger = logging.getLogger(__name__)
@@ -39,11 +43,21 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
 
     with fitz.open(file_path) as doc:
         page_count = doc.page_count
+        # Read the typography once, before any page is flattened to a string.
+        page_headings = headings.detect(doc)
+        # Running headers and footers, found once across the whole document.
+        furniture = layout.boilerplate(doc)
+        # A wholly bold document has a bold body, not bold emphasis.
+        bold_means_emphasis = headings.bold_is_meaningful(doc)
+
         for index, page in enumerate(doc):
-            page_text = table_pages.get(index)
-            if page_text is None:
-                # "text" sort=True approximates human reading order.
-                page_text = page.get_text("text", sort=True)
+            page_text = _render_page(
+                page,
+                page_headings.get(index, {}),
+                table_pages.get(index, []),
+                furniture,
+                bold_means_emphasis,
+            )
             if page_text:
                 text_parts.append(page_text)
             if embedded_dir is not None:
@@ -57,12 +71,55 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     )
 
 
-def _pages_with_tables(file_path: Path) -> dict[int, str]:
-    """Page index -> that page's text with its tables as Markdown.
+def _render_page(
+    page,
+    page_headings: dict[str, int],
+    page_tables: list,
+    furniture: set[str],
+    bold_means_emphasis: bool = True,
+) -> str:
+    """One page as Markdown: prose from its typography, tables from their rules.
+
+    The two renderers see different things and neither replaces the other.
+    pdfplumber finds ruling lines, so it owns the grids; it returns flat text
+    everywhere else, which would throw away the bullets, nesting and emphasis
+    that ``layout`` recovers. So each table is cut out by position and the bands
+    between them are rendered from the page's spans.
+    """
+    bands = [(top, bottom) for top, bottom, _ in page_tables]
+    prose = layout.render(page, page_headings, bands, furniture, bold_means_emphasis)
+
+    if not page_tables:
+        return prose
+
+    # Rebuild top to bottom so a table stays where the author put it.
+    parts: list[str] = []
+    cursor = 0.0
+    for top, bottom, markdown in page_tables:
+        above = layout.render(page, page_headings, _outside(bands, cursor, top), furniture, bold_means_emphasis)
+        if above:
+            parts.append(above)
+        parts.append(markdown)
+        cursor = bottom
+
+    trailing = layout.render(page, page_headings, _outside(bands, cursor, page.rect.y1), furniture, bold_means_emphasis)
+    if trailing:
+        parts.append(trailing)
+
+    return "\n\n".join(parts).strip()
+
+
+def _outside(bands: list, top: float, bottom: float) -> list[tuple[float, float]]:
+    """Skip-bands that keep only the slice between ``top`` and ``bottom``."""
+    return [(-1e9, top), (bottom, 1e9), *bands]
+
+
+def _pages_with_tables(file_path: Path) -> dict[int, list]:
+    """Page index -> its tables as ``(top, bottom, markdown)``.
 
     Only pages that actually contain a table appear. A failure here is not an
-    error: the caller falls back to plain PyMuPDF text, which is what every page
-    used before tables were handled at all.
+    error: the caller renders the page as prose, which is what every page did
+    before tables were handled at all.
     """
     try:
         import pdfplumber
@@ -70,17 +127,17 @@ def _pages_with_tables(file_path: Path) -> dict[int, str]:
         logger.info("pdfplumber not installed; tables will be read as plain text.")
         return {}
 
-    rendered: dict[int, str] = {}
+    found: dict[int, list] = {}
     try:
         with pdfplumber.open(file_path) as pdf:
             for index, page in enumerate(pdf.pages):
-                text = tables.page_text_with_tables(page)
-                if text:
-                    rendered[index] = text
+                page_tables = tables.find(page)
+                if page_tables:
+                    found[index] = page_tables
     except Exception:  # noqa: BLE001 - never let table detection break extraction
         logger.warning("Table extraction failed; falling back to plain text.", exc_info=True)
         return {}
-    return rendered
+    return found
 
 
 def _save_page_images(doc, page, embedded_dir: Path) -> int:
