@@ -13,18 +13,27 @@ material — "a diagram showing a decision under consideration" is the explanati
 of what a decision tree is. Any pattern sharp enough to catch the apparatus
 deletes the content sitting next to it.
 
-The distinction is not in the shape of the line, it is in what the line is *for*.
-So the same split that works for headings works here: a generous structural
-filter proposes candidates and decides nothing, and the model answers the one
-question a rule cannot — would a listener lose anything if this went unsaid?
+The distinction is not in the shape of the line, it is in what the line is *for*,
+so a language model was tried on exactly that question. It was measured rather
+than trusted, and it did not earn its place: across three prompt revisions it
+gave "Diagram Important" and "Diagram important" opposite verdicts — decided by
+a capital letter — and in its most useful setting it dropped a formula and the
+explanation of a CSS selector. Losing content is the expensive direction, and an
+inconsistency of that kind is the very thing this work exists to remove.
 
-Two properties make that safe, and both are structural rather than a matter of
-prompting. The model returns verdicts, never text, so the document cannot be
-reworded, truncated or hallucinated by passing through it — asking a 12B model to
-reproduce nine thousand tokens instead dropped five real lines, spliced three
-others together and invented two, in sixty-seven seconds. And every failure path
-— no model, wrong tier, unparseable reply — resolves to keeping everything,
-because silence is a smaller harm than a missing sentence.
+What remains is only what can be proven, which is less than one would like and
+completely dependable:
+
+* A line built **entirely from pointing words** — "Diagram is IMPORTANT here" —
+  names no fact, defines no term and finishes no sentence, so removing it cannot
+  cost a listener anything.
+* A parenthetical **directly under the title** is a subtitle, settled by where it
+  sits rather than by what it says.
+
+Everything else is spoken. A reader who disagrees mutes it, and that is the
+better trade: a judgement made once, exactly, by someone who can see the page —
+instead of one the software re-guesses on every document and sometimes gets
+wrong in the direction that loses their notes.
 """
 
 from __future__ import annotations
@@ -33,9 +42,8 @@ import logging
 import re
 
 from app.core.tiers.tier import Tier
-from app.services.audio.heading_labels import Candidate, model_for, parse_verdicts
+from app.services.audio.heading_labels import Candidate
 from app.services.extraction.typography import normalise
-from app.services.models import ollama_client
 from app.services.text_reflow import unwrap_wrapped_lines
 
 logger = logging.getLogger(__name__)
@@ -175,88 +183,31 @@ def subtitle_keys(text: str) -> set[str]:
 def lines_to_skip(text: str, tier: Tier) -> set[str]:
     """Normalised text of the lines narration should leave unsaid.
 
-    A floor and a judgement. Lines made only of pointing words are dropped
-    outright — deterministic, identical every run, and incapable of losing
-    content. Everything else is put to the model, which is right about the clear
-    cases and wobbles at the margin, so it is asked in the conservative
-    direction: it can only ever *add* to what the floor already found.
+    Deterministic, and deliberately so. A model layer used to sit on top of this,
+    judging the lines the rules could not settle, and it was measured rather than
+    trusted: across three prompt revisions it gave "Diagram Important" and
+    "Diagram important" opposite verdicts — decided by a capital letter — and in
+    its most useful setting it also dropped a formula and the explanation of a
+    CSS selector. Content loss is the expensive direction, and a rule that cannot
+    see capitals cannot be inconsistent about them.
+
+    So only what is provable stays: a line built entirely from pointing words
+    says nothing whatever about the subject, and a parenthetical directly under
+    the title is a subtitle by position. Everything else is spoken, and a reader
+    who disagrees mutes it — a judgement they make once, exactly, instead of one
+    the software guesses at every time.
+
+    ``tier`` is unused and kept: the signature is the seam the caller and the
+    test guards already know, and this may earn a model layer back if a better
+    one appears.
     """
     shortlist = candidates(text)
     if not shortlist:
         return set()
 
     subtitles = subtitle_keys(text)
-    certain = {c.key for c in shortlist if _is_pure_pointer(c.text) or c.key in subtitles}
-    remaining = [c for c in shortlist if c.key not in certain]
-    if not remaining:
-        return certain
-
-    model = model_for(tier)
-    if model is None:
-        return certain   # no model: the floor still stands
-
-    try:
-        ollama_client.require_ready(model)   # never downloads
-        return certain | _judged(remaining, model)
-    except Exception:  # noqa: BLE001 - narration must never depend on the model
-        logger.info("Reader-only judgement unavailable; keeping every line.", exc_info=True)
-        return certain
-
-
-# --------------------------------------------------------------------------- #
-# Asking
-# --------------------------------------------------------------------------- #
-PROMPT = """This document is about to be read aloud to someone who cannot see \
-the page.
-
-Below are lines from it. For each, decide whether the listener would lose \
-anything if it were left unsaid.
-
-SKIP it only if its ENTIRE job is to direct a reader's eye, so that a listener \
-loses nothing at all. Those lines say nothing about the subject itself:
-  "(Finals Preparation)"        - a subtitle
-  "(Diagram is IMPORTANT here)" - a note to the reader
-  "See the figure above"        - a pointer to something visual
-  "These are complete notes, perfect for exams" - about the document, not its topic
-
-KEEP everything that says something about the subject, even in brackets, and \
-even while mentioning a diagram. All of these are content:
-  "(Each EMV = Probability x Impact)"   - a formula
-  "(Selects all <p> inside <div>)"      - explains what something does
-  "(high/medium/low)"                   - a scale
-  "(amount, timing, etc.)"              - continues the sentence above
-  "a diagram showing a decision"        - explains what a thing IS
-
-Decide with one test. After removing the line, has the listener lost a fact, a \
-definition, a formula, an example, or half a sentence?
-  - Lost something about the subject  -> KEEP
-  - Lost only a direction to look at the page, or a remark about the notes \
-themselves -> SKIP
-
-Two lines that look alike must get the same answer.
-
-{items}
-
-Reply with one line per item, exactly: <number>. KEEP or <number>. SKIP
-No other text."""
-
-
-def _judged(shortlist: list[Candidate], model: str) -> set[str]:
-    items = "\n".join(
-        f'{index}. "{c.text}"'
-        + (f'   (the line after it reads: "{c.lead}")' if c.lead else "")
-        for index, c in enumerate(shortlist, start=1)
-    )
-    reply = ollama_client.generate_text(model, PROMPT.format(items=items), temperature=0.0)
-
-    verdicts = parse_verdicts(reply, len(shortlist))
-    if not verdicts:
-        raise ValueError("The model returned no usable verdicts.")
-
     return {
-        candidate.key
-        for index, candidate in enumerate(shortlist, start=1)
-        if verdicts.get(index) == "SKIP"
+        c.key for c in shortlist if _is_pure_pointer(c.text) or c.key in subtitles
     }
 
 

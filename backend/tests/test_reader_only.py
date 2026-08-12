@@ -13,27 +13,11 @@ import pytest
 from app.core.tiers.tier import Tier
 from app.services.audio import reader_only
 from app.services.models import ollama_client
-from app.services.models.errors import ModelUnavailableError
 
 # conftest neutralises `lines_to_skip` for the whole suite so nothing reaches a
 # live model by accident. These tests are about that function, so they hold the
 # real one, captured at import before any fixture patches the module.
 JUDGE = reader_only.lines_to_skip
-
-
-@pytest.fixture
-def model_says(monkeypatch):
-    """Run the judged path with a scripted reply instead of a real model."""
-    monkeypatch.setattr(ollama_client, "require_ready", lambda model, host=None: None)
-
-    def _reply(text: str):
-        monkeypatch.setattr(
-            ollama_client,
-            "generate_text",
-            lambda model, prompt, host=None, temperature=None: text,
-        )
-
-    return _reply
 
 
 # --------------------------------------------------------------------------- #
@@ -138,56 +122,42 @@ def test_table_rows_are_never_candidates():
 
 
 # --------------------------------------------------------------------------- #
-# The model only ever adds to the floor
+# No model, by design
+#
+# A model layer used to judge the lines these rules cannot settle. It gave
+# "Diagram Important" and "Diagram important" opposite verdicts, and in its most
+# useful setting dropped a formula and the explanation of a CSS selector. What is
+# left decides only what it can prove, and a reader mutes the rest.
 # --------------------------------------------------------------------------- #
-NOTES = "(Simplified & Exam-Friendly Notes)\nMemory is a resource of the system.\n"
+AMBIGUOUS = "(Simplified & Exam-Friendly Notes)\nMemory is a resource of the system.\n"
 
 
-def test_the_model_can_drop_a_line_the_floor_cannot(model_says):
-    model_says("1. SKIP")
-    assert JUDGE(NOTES, Tier.A)
+def test_nothing_here_ever_reaches_a_model(monkeypatch):
+    """Narration must not depend on a model being installed, or on its mood."""
 
-
-def test_a_kept_verdict_leaves_the_line_in(model_says):
-    model_says("1. KEEP")
-    assert JUDGE(NOTES, Tier.A) == set()
-
-
-@pytest.mark.parametrize("reply", ["", "I am not sure", "maybe?"])
-def test_an_unusable_reply_keeps_every_line(model_says, reply):
-    model_says(reply)
-    assert JUDGE(NOTES, Tier.A) == set()
-
-
-def test_a_missing_model_keeps_every_line(monkeypatch):
-    def _missing(model, host=None):
-        raise ModelUnavailableError("not installed")
-
-    monkeypatch.setattr(ollama_client, "require_ready", _missing)
-    assert JUDGE(NOTES, Tier.A) == set()
-
-
-def test_the_floor_still_stands_without_a_model(monkeypatch):
-    """A failure costs the judged lines, never the certain ones."""
-    def _missing(model, host=None):
-        raise ModelUnavailableError("not installed")
-
-    monkeypatch.setattr(ollama_client, "require_ready", _missing)
-    assert JUDGE("DIAGRAM IMPORTANT HERE\nMemory is a resource.\n", Tier.A)
-
-
-def test_tier_c_never_asks_but_keeps_the_floor(monkeypatch):
-    def _never(model, host=None):  # pragma: no cover
-        raise AssertionError("Tier C runs no instruction-following model")
+    def _never(*args, **kwargs):  # pragma: no cover - the point is it is not called
+        raise AssertionError("reader_only must decide without a model")
 
     monkeypatch.setattr(ollama_client, "require_ready", _never)
-    assert JUDGE("DIAGRAM IMPORTANT HERE\nMemory is a resource.\n", Tier.C)
-    assert JUDGE(NOTES, Tier.C) == set()
+    monkeypatch.setattr(ollama_client, "generate_text", _never)
+    JUDGE(AMBIGUOUS, Tier.A)
 
 
-def test_a_document_with_nothing_to_ask_about_never_calls_a_model(monkeypatch):
-    def _never(model, host=None):  # pragma: no cover
-        raise AssertionError("nothing to ask about")
+def test_a_line_the_rules_cannot_prove_is_spoken():
+    """Not under a title and not purely a pointer: kept, and mutable by hand."""
+    text = "Some opening prose.\n(Simplified & Exam-Friendly Notes)\nMore prose.\n"
+    assert JUDGE(text, Tier.A) == set()
 
-    monkeypatch.setattr(ollama_client, "require_ready", _never)
-    assert JUDGE("Memory is a resource of the computer system.\n", Tier.A) == set()
+
+@pytest.mark.parametrize(
+    "spelling", ["Diagram Important", "Diagram important", "DIAGRAM IMPORTANT"]
+)
+def test_the_same_line_gets_the_same_answer_every_time(spelling):
+    """The inconsistency that removed the model: capitals must not decide."""
+    text = f"## A Section\n{spelling}\nBody text that follows on.\n"
+    assert len(JUDGE(text, Tier.A)) == 1, spelling
+
+
+def test_the_answer_does_not_depend_on_the_tier():
+    text = "## A Section\nDIAGRAM IMPORTANT HERE\nBody text that follows on.\n"
+    assert JUDGE(text, Tier.A) == JUDGE(text, Tier.C)
