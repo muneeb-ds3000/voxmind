@@ -7,6 +7,11 @@
  * separating them for display is a presentation decision — they read
  * completely differently and a reader deserves to know which is which.
  *
+ * The body is Markdown, not plain text. Extraction emits tables as Markdown
+ * tables and recovers the document's headings from its typography, so rendering
+ * this as raw paragraphs showed the reader literal `##` and rows of `|` — the
+ * exact failure `MarkdownView` was written to prevent for Summarize output.
+ *
  * Fallbacks are the important part. If the parser finds nothing, EVERYTHING
  * renders as body: a presentation bug must never hide the user's document.
  */
@@ -14,6 +19,7 @@
 import { ChevronDown, ImageIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import { MarkdownView } from '@/components/files/MarkdownView';
 import { cn } from '@/lib/utils/cn';
 import {
   imageCountMismatch,
@@ -25,10 +31,14 @@ export function ExtractedTextView({
   text,
   embeddedImageCount,
   imagesSectionId,
+  renderBody,
 }: {
   text: string | null;
   embeddedImageCount: number;
   imagesSectionId?: string;
+  /** Render the body. Defaults to plain Markdown; the result page passes a
+   *  variant whose blocks can be muted for narration. */
+  renderBody?: (body: string) => React.ReactNode;
 }) {
   const parsed = parseExtractedText(text);
   const [bodyOpen, setBodyOpen] = useState(true);
@@ -61,15 +71,8 @@ export function ExtractedTextView({
         </SectionHeading>
 
         {bodyOpen && (
-          <div className="reading-column mt-4">
-            {body
-              .split(/\n{2,}/)
-              .filter(Boolean)
-              .map((paragraph, index) => (
-                <p key={index} className="whitespace-pre-wrap">
-                  {paragraph}
-                </p>
-              ))}
+          <div className="mt-4">
+            {renderBody ? renderBody(body) : <MarkdownView>{body}</MarkdownView>}
           </div>
         )}
       </section>

@@ -159,7 +159,6 @@ export function useFileDetail(
   options?: Partial<UseQueryOptions<FileDetail>>,
 ) {
   const queryClient = useQueryClient();
-  const lastStatus = useRef<ProcessingStatus | null>(null);
   // A ref, not state: this is only ever read inside refetchInterval to decide
   // the backoff. Holding it as state would re-render the whole tree on every
   // poll for a value nothing renders.
@@ -178,8 +177,26 @@ export function useFileDetail(
     queryKey: queryKeys.fileStatus(id),
     queryFn: async () => {
       const result = await filesApi.status(id);
-      if (lastStatus.current !== null && lastStatus.current !== result.status) {
-        // The record changed underneath us — pull the fields /status omits.
+      // Compared against the DETAIL the page is rendering, not against the
+      // previous poll. Two bugs lived in that difference, and both ended the
+      // same way: a document that had finished sitting under "Reading" forever.
+      //
+      // The previous poll is unknown on the first tick, and the old guard read
+      // that as "nothing changed". So when a job finished before the first poll
+      // — routine now that extraction takes a second or two against a 1.5s
+      // interval — the poll saw a terminal status, suppressed the refetch, and
+      // then stopped itself because the status was terminal. Nothing ever asked
+      // again. It was also held in a ref that outlived `id`, so moving between
+      // files compared one document's status against another's.
+      const shown = queryClient.getQueryData<FileDetail>(queryKeys.file(id))?.status;
+      if (shown !== undefined && shown !== result.status) {
+        // Refetched rather than written through from `result`. Copying the
+        // status across on its own would put the record ahead of its content —
+        // "EXTRACTED" beside an `extracted_text` still null, so the page stops
+        // saying "Reading" and shows an empty document instead. One refetch
+        // brings the status and the text together, and the screen goes from
+        // reading straight to readable.
+        //
         // `exact`, because queryKeys.file(id) is a PREFIX of this query's own
         // key: without it the poll invalidates itself from inside its own
         // queryFn and fires a redundant /status request.
@@ -188,7 +205,6 @@ export function useFileDetail(
           exact: true,
         });
       }
-      lastStatus.current = result.status;
       return result;
     },
     enabled: isRunning,

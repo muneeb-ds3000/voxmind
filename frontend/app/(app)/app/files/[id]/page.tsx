@@ -10,6 +10,8 @@ import { ContentEditor } from '@/components/files/ContentEditor';
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
+import { MutableMarkdown } from '@/components/files/MutableMarkdown';
+import { NarrationOptions } from '@/components/files/NarrationOptions';
 import { RefinementPanel } from '@/components/files/RefinementPanel';
 import { ImageAnalysisCard } from '@/components/files/ImageAnalysisCard';
 import { PipelineStepper } from '@/components/files/PipelineStepper';
@@ -34,6 +36,8 @@ import {
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
 import { usePrefs } from '@/lib/stores/prefs';
+import { useImageAnalysisSkipped } from '@/lib/stores/skippedImages';
+import { useMutedLines } from '@/lib/hooks/useMutedLines';
 import { cn } from '@/lib/utils/cn';
 import {
   formatFileType,
@@ -76,6 +80,8 @@ export default function FileDetailPage({
 
   const { data: file, isPending, error } = useFileDetail(fileId);
   const jobProgress = useJobProgress(fileId);
+  const [imagesSkipped, skipImages] = useImageAnalysisSkipped(fileId);
+  const mutedLines = useMutedLines(fileId);
   const { data: audioInfo } = useAudioInfo(fileId);
   const { defaultMode, autoAnalyzeImages } = usePrefs();
   // Open on the user's preferred mode — but never on a mode this tier can't do.
@@ -333,6 +339,8 @@ export default function FileDetailPage({
           tier={tier}
           isRunning={job.isRunning}
           onAnalyze={handleAnalyze}
+          onSkip={skipImages}
+          skipped={imagesSkipped}
           onJumpToImages={() =>
             document
               .getElementById(IMAGES_SECTION_ID)
@@ -469,6 +477,15 @@ export default function FileDetailPage({
                   </Button>
                 </div>
               )}
+
+              {/* Beneath the actions rather than among them: it changes what
+                  Listen produces, so it belongs with Listen — but it is a
+                  setting, not a verb, and reads wrong in a row of buttons. */}
+              {content !== null && (
+                <div className="mt-3 border-t border-line pt-3">
+                  <NarrationOptions />
+                </div>
+              )}
             </div>
           </div>
 
@@ -545,6 +562,14 @@ export default function FileDetailPage({
                 text={file.extracted_text}
                 embeddedImageCount={file.embedded_image_count}
                 imagesSectionId={IMAGES_SECTION_ID}
+                renderBody={(body) => (
+                  <MutableMarkdown
+                    muted={mutedLines.muted}
+                    onToggle={mutedLines.toggle}
+                  >
+                    {body}
+                  </MutableMarkdown>
+                )}
               />
             ) : (
               // Summarize/Explain are generated as Markdown so they can carry

@@ -59,12 +59,18 @@ export function ImageAnalysisCard({
   tier,
   isRunning,
   onAnalyze,
+  onSkip,
+  skipped = false,
   onJumpToImages,
 }: {
   file: FileDetail;
   tier: Tier | null;
   isRunning: boolean;
   onAnalyze: () => void;
+  /** Dismiss the optional prompt. Only that prompt can be dismissed. */
+  onSkip?: () => void;
+  skipped?: boolean;
+  /** Scroll to the descriptions. Only meaningful once they exist. */
   onJumpToImages?: () => void;
 }) {
   const state = resolveState(file, tier, isRunning);
@@ -117,6 +123,11 @@ export function ImageAnalysisCard({
   }
 
   if (state === 'optional-available') {
+    // Waved off: the prompt goes, and the provenance badge beside the output
+    // carries on saying the images are not included, with the same action
+    // attached. Asking twice on one screen is what made it feel duplicated.
+    if (skipped) return null;
+
     return (
       <div className={shell('border-line bg-card')}>
         <Row mood="idle">
@@ -130,8 +141,8 @@ export function ImageAnalysisCard({
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <Button onClick={onAnalyze}>Analyze images</Button>
-            {onJumpToImages && (
-              <Button variant="ghost" onClick={onJumpToImages}>
+            {onSkip && (
+              <Button variant="ghost" onClick={onSkip}>
                 Skip for now
               </Button>
             )}
