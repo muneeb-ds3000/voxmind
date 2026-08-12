@@ -18,9 +18,20 @@ from __future__ import annotations
 
 import re
 
-# A continuation starts lowercase or with an opening bracket/quote — as opposed
-# to a new sentence, a heading, or a list item.
-_CONTINUES = re.compile(r"^[a-z(\[\"'‘“]")
+# A continuation starts lowercase, with a digit, or with an opening
+# bracket/quote — as opposed to a new sentence, a heading, or a list item.
+#
+# Digits belong here because a wrap lands mid-number as readily as mid-word:
+# "…explained in this file at page" / "8" was read aloud as a sentence followed
+# by a bare "8", and "…processes, numbered 11.1 to" / "11.6. Each one feeds into
+# the next." made the voice stop dead in the middle of a range.
+#
+# The obvious worry is a page-number footer being glued onto the prose above it.
+# In practice `_joins` already refuses when the previous line ends a sentence,
+# which is where a page break almost always falls — and across five real
+# documents (95 pages) this changed exactly the two lines above and nothing
+# else.
+_CONTINUES = re.compile(r"^[a-z0-9(\[\"'‘“]")
 # Hyphen split across a line break: "require-\nments" -> "requirements".
 _HYPHEN_BREAK = re.compile(r"(\w)-\n(\w)")
 # Lines that own their own line. Merging one into a neighbour would run a

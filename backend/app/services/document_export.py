@@ -45,9 +45,15 @@ _INLINE = re.compile(
 )
 
 
-# Typography. Word's default template gives 11pt body and a Heading 2 barely
-# larger than it, so a document whose sections are all `##` came out looking
-# flat — one big coloured title and an undifferentiated wall beneath it.
+# Typography. Word's default template gives 11pt body, a Heading 2 barely larger
+# than it, and a blue theme colour on every heading — so an exported document
+# announced itself in colour while barely distinguishing a section head from the
+# prose under it.
+#
+# The rule here is the one a printed handout uses: size and weight carry the
+# hierarchy, and nothing carries it with colour. Headings are bold and clearly
+# larger; body text is plain. That reads the same in greyscale, photocopied, and
+# on a screen at any contrast setting — which colour does not.
 #
 # These are applied to the document's own styles rather than to each run, so the
 # result stays editable: changing "Heading 2" in Word restyles every heading at
@@ -56,13 +62,16 @@ _BODY_PT = 12
 
 # Sized so adjacent levels are actually distinguishable at a glance. `##` is by
 # far the most common heading in our output, so Heading 2 gets a size that reads
-# as a real section head rather than emphasised body text.
-_HEADING_PT = {1: 17, 2: 15, 3: 13, 4: 12}
+# as a real section head rather than emphasised body text. Heading 4 matches the
+# body size and is separated by weight alone — past that, extra sizes stop
+# helping and just look inconsistent.
+_HEADING_PT = {1: 18, 2: 15, 3: 13, 4: 12}
+_TITLE_PT = 20
 
-# The product's own blue (--blue-ink in globals.css), so an exported document
-# looks like it came from VoxMind rather than from Word's default template.
-_HEADING_RGB = (0x1F, 0x62, 0xD6)
-_TITLE_PT = 26
+# Explicit black. Word's built-in headings carry a blue *theme* colour, so
+# leaving the colour alone is not the same as having none — it has to be
+# overridden or the template's blue comes back.
+_INK = (0x00, 0x00, 0x00)
 
 
 def markdown_to_docx(text: str, *, title: str | None = None) -> bytes:
@@ -85,13 +94,12 @@ def markdown_to_docx(text: str, *, title: str | None = None) -> bytes:
 
 def _apply_theme(document) -> None:
     """Give the document a real visual hierarchy before anything is written."""
-    from docx.shared import Pt, RGBColor
-
-    colour = RGBColor(*_HEADING_RGB)
+    from docx.shared import Pt
 
     # Body. Lists and quotes inherit from Normal, so this covers them too.
     normal = document.styles["Normal"]
     normal.font.size = Pt(_BODY_PT)
+    _ink(normal)
 
     for level, size in _HEADING_PT.items():
         try:
@@ -100,7 +108,8 @@ def _apply_theme(document) -> None:
             continue
         style.font.size = Pt(size)
         style.font.bold = True
-        style.font.color.rgb = colour
+        style.font.italic = False   # Word's Heading 4 is italic by default
+        _ink(style)
         # Word's built-in headings inherit a lighter face; the body font keeps
         # the document looking like one piece rather than two.
         style.font.name = normal.font.name
@@ -111,7 +120,41 @@ def _apply_theme(document) -> None:
         return
     title_style.font.size = Pt(_TITLE_PT)
     title_style.font.bold = True
-    title_style.font.color.rgb = colour
+    _ink(title_style)
+    title_style.font.name = normal.font.name
+    _remove_title_rule(title_style)
+
+
+def _ink(style) -> None:
+    """Force plain black, clearing any theme colour the template supplies.
+
+    ``font.color.rgb`` alone leaves ``w:themeColor`` in place on the built-in
+    heading styles, and Word resolves the theme first — so the attribute has to
+    go, not just be accompanied by an explicit value.
+    """
+    from docx.oxml.ns import qn
+    from docx.shared import RGBColor
+
+    style.font.color.rgb = RGBColor(*_INK)
+
+    colour = style.element.find(qn("w:rPr"))
+    colour = colour.find(qn("w:color")) if colour is not None else None
+    if colour is None:
+        return
+    for attribute in ("themeColor", "themeTint", "themeShade"):
+        colour.attrib.pop(qn(f"w:{attribute}"), None)
+
+
+def _remove_title_rule(title_style) -> None:
+    """Drop the coloured underline Word draws beneath the Title style."""
+    from docx.oxml.ns import qn
+
+    properties = title_style.element.find(qn("w:pPr"))
+    if properties is None:
+        return
+    borders = properties.find(qn("w:pBdr"))
+    if borders is not None:
+        properties.remove(borders)
 
 
 # --- plain-text structure --------------------------------------------------- #
@@ -133,22 +176,33 @@ def _with_inferred_structure(text: str) -> str:
     page's line breaks, so every line became body text and the export came out
     flat under one title — the styling was applied and had nothing to apply to.
 
-    Two conversions, both reversible in appearance and neither destructive:
-    glyph bullets become Markdown bullets, and lines that read as headings are
-    promoted to `##`. Only runs when the text contains no Markdown headings of
-    its own, so model output is never second-guessed.
+    Two conversions, neither destructive, gated differently:
+
+    * **Glyph bullets** (`• item`) become Markdown bullets, and page line-wraps
+      are closed. These always run. A PDF writes its bullets as `•` whether or
+      not it also has headings, and Markdown has no idea what that character is.
+    * **Heading promotion** only runs when the text has no Markdown headings of
+      its own, so neither model output nor a PDF whose real headings were
+      recovered from its fonts is second-guessed by a word-length heuristic.
+
+    Splitting the two matters: once ``headings.py`` began marking real headings
+    in extracted PDF text, a single combined gate saw the `##` markers, skipped
+    everything, and handed back bullets that were still literal `•` characters.
     """
-    # `_HEADING` is not MULTILINE (it classifies one line at a time), so it
-    # cannot answer "does this document contain headings" — searching with it
-    # silently said no for every Markdown document, and model output was being
-    # put through plain-text inference it never needed.
-    if not text.strip() or _ANY_HEADING.search(text):
+    if not text.strip():
         return text
 
     # Close the page's line-wraps first, or a wrapped bullet becomes a bullet
     # plus a stray paragraph, and a wrapped heading candidate is judged on half
     # a line.
     text = unwrap_wrapped_lines(text)
+
+    # `_HEADING` is not MULTILINE (it classifies one line at a time), so it
+    # cannot answer "does this document contain headings" — searching with it
+    # silently said no for every Markdown document, and model output was being
+    # put through plain-text inference it never needed.
+    infer_headings = not _ANY_HEADING.search(text)
+
     lines = text.split("\n")
     out: list[str] = []
     for index, raw in enumerate(lines):
@@ -157,7 +211,7 @@ def _with_inferred_structure(text: str) -> str:
         if glyph:
             out.append(f"{glyph.group('indent')}- {glyph.group('text').strip()}")
             continue
-        if _looks_like_heading(line, lines, index):
+        if infer_headings and _looks_like_heading(line, lines, index):
             out.append(f"## {line.strip()}")
             continue
         out.append(line)
@@ -170,6 +224,14 @@ def _looks_like_heading(line: str, lines: list[str], index: int) -> bool:
     Requires a short line with no terminal punctuation, not already a list item,
     and followed by real content. The "followed by content" test is what keeps
     the last line of a wrapped paragraph from being promoted.
+
+    It deliberately does not ask how *long* the following line is. It used to,
+    and that was the source of the inconsistency this replaces: "Definition /
+    Concept" introducing a sentence was promoted, while "Why Do We Need It?"
+    introducing a short bullet was left as body text — two lines with the same
+    role in the same document, formatted differently in the download. Line
+    wrapping is already closed by ``unwrap_wrapped_lines`` above, so the length
+    test was guarding against a case that no longer reaches here.
     """
     text = line.strip()
     if not text or len(text) > _HEADING_MAX_CHARS:
@@ -183,10 +245,9 @@ def _looks_like_heading(line: str, lines: list[str], index: int) -> bool:
     if not any(ch.isalpha() for ch in text):
         return False
 
-    following = next((ln.strip() for ln in lines[index + 1 :] if ln.strip()), "")
-    # A heading introduces something. A short line followed by nothing, or by
-    # another short line, is more likely a stray fragment or a table cell.
-    return len(following) > _HEADING_MAX_CHARS
+    # A heading introduces something. A short line followed by nothing is a
+    # trailing fragment — a page number, a caption, a torn-off word.
+    return any(ln.strip() for ln in lines[index + 1 :])
 
 
 _TABLE_ROW = re.compile(r"^[ \t]*\|(?P<row>.+)\|[ \t]*$")
