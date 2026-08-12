@@ -92,6 +92,14 @@ export interface UserRead {
    * default if it ever changes, rather than being pinned to today's value.
    */
   tts_voice: string | null;
+  /**
+   * Skip section labels the heading above already covered, when narrating.
+   *
+   * Never null — the column has a default, so there is no "unset" state. Only
+   * the spoken form is affected; the text on screen and in the download keeps
+   * every heading.
+   */
+  tts_skip_redundant_headings: boolean;
   created_at: string;
 }
 

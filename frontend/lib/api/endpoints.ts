@@ -101,6 +101,19 @@ export const userApi = {
     api.patch<UserRead>('/api/users/me', { name, tts_voice: ttsVoice }),
 
   /**
+   * Turn "skip repeated section labels" on or off for narration.
+   *
+   * Same shape as `updateVoice` and for the same reason: PATCH validates `name`
+   * as required, so it is re-sent. Omitting `tts_voice` leaves it alone — the
+   * backend reads an absent preference as "not part of this request".
+   */
+  updateSkipRedundantHeadings: (name: string, skip: boolean) =>
+    api.patch<UserRead>('/api/users/me', {
+      name,
+      tts_skip_redundant_headings: skip,
+    }),
+
+  /**
    * The selectable voices.
    *
    * Served by the backend rather than hardcoded here: the catalogue is a
@@ -194,6 +207,20 @@ export const filesApi = {
 export const audioApi = {
   generate: (id: number, mode: OutputMode) =>
     api.post<AudioJobResponse>(`/api/files/${id}/audio`, { mode }),
+
+  /** Passages this document will not read aloud. */
+  mutedLines: (id: number) =>
+    api.get<{ lines: string[] }>(`/api/files/${id}/narration/muted`),
+
+  /**
+   * Replace the muted set.
+   *
+   * The whole set rather than a delta, matching the endpoint: the page always
+   * knows everything it is showing as muted, and replacing makes a retry after
+   * a dropped connection harmless.
+   */
+  setMutedLines: (id: number, lines: string[]) =>
+    api.put<{ lines: string[] }>(`/api/files/${id}/narration/muted`, { lines }),
 
   /**
    * Availability for one mode, plus `by_mode` covering all three.
