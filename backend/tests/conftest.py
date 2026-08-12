@@ -125,3 +125,32 @@ def _streaming_delegates_to_the_plain_call(monkeypatch):
         return text.strip()
 
     monkeypatch.setattr(ollama_client, "generate_text_streamed", _delegate)
+
+
+@pytest.fixture(autouse=True)
+def _heading_judgement_never_reaches_a_live_model(monkeypatch):
+    """Make narration decide labels by counting, not by calling Ollama.
+
+    Narrating a document now asks the model which repeated section labels a
+    listener can do without. That is one small call in production and a real
+    one: a plain Full Text audio test took 6.1 seconds and its result depended
+    on a model being installed — the same trap as the streaming seam above, in a
+    path no test mentions the model in.
+
+    Redirected at ``labels_to_skip`` — the one seam this feature owns — rather
+    than at ``require_ready``, which Summarize, Explain and OCR also call and
+    which has tests of its own. The substitute is the module's real counting
+    fallback, so what the suite exercises is the behaviour the product uses on a
+    machine with no model installed, which most machines running these tests
+    are. A test that wants the judged path patches this back.
+    """
+    from app.services.audio import heading_labels, reader_only
+
+    def _count_instead(text, tier):
+        return heading_labels._by_counting(heading_labels.candidates(text))
+
+    monkeypatch.setattr(heading_labels, "labels_to_skip", _count_instead)
+    # The same trap, one module over: deciding which lines exist only for a
+    # reader is also a model call, from a path no test mentions a model in.
+    # Keeping every line is what the product does with no model installed.
+    monkeypatch.setattr(reader_only, "lines_to_skip", lambda text, tier: set())

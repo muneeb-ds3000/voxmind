@@ -109,7 +109,13 @@ def get_voice_sample(voice_id: str, current_user: CurrentUser) -> Response:
 def update_my_profile(
     data: UserUpdate, current_user: CurrentUser, db: DbSession
 ) -> UserRead:
-    user = user_crud.update_profile(db, current_user, data.name, data.tts_voice)
+    user = user_crud.update_profile(
+        db,
+        current_user,
+        data.name,
+        data.tts_voice,
+        data.tts_skip_redundant_headings,
+    )
     return UserRead.model_validate(user)
 
 

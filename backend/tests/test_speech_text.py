@@ -76,6 +76,145 @@ def test_table_becomes_speakable_text():
 
 
 # --------------------------------------------------------------------------- #
+# Redundant section labels
+#
+# Academic notes template every section: "1. Risk Event" then "Definition /
+# Concept" then the definition. Read aloud, the middle line is dead air between
+# the section's name and its content — thirteen times over in one document.
+# --------------------------------------------------------------------------- #
+NOTES = (
+    "## 1. Risk Event\n"
+    "## Definition / Concept\n"
+    "A risk event is a discrete occurrence that may affect the project.\n\n"
+    "## Key Points\n"
+    "- It can swing either way.\n\n"
+    "## 2. Project Risk Management\n"
+    "## Definition / Concept\n"
+    "Project Risk Management is a systematic process.\n\n"
+    "## 3. Types of Risk\n"
+    "## Definition / Concept\n"
+    "Risks fall into two broad camps.\n"
+)
+
+
+def test_a_repeated_label_under_a_heading_is_not_spoken():
+    assert "Definition" not in strip(NOTES)
+
+
+def test_the_heading_above_it_still_is():
+    """The section's own name is the thing the listener actually needs."""
+    out = strip(NOTES)
+    assert "Risk Event." in out
+    assert "Project Risk Management." in out
+
+
+def test_a_repeated_label_that_follows_content_is_kept():
+    """"Key Points" sits after prose — it is the only cue the list has begun."""
+    assert "Key Points." in strip(NOTES)
+
+
+def test_a_unique_heading_under_a_heading_is_kept():
+    """Stacking alone is not enough, or a chapter title under a number vanishes."""
+    out = strip("## Chapter 3\n## The Journey Begins\nHe set out at dawn.\n")
+    assert "Chapter 3." in out
+    assert "The Journey Begins." in out
+
+
+def test_a_blank_line_does_not_break_the_stack():
+    """`## A` and `## B` are adjacent whether or not a blank line separates them."""
+    text = (
+        "## Section One\n\n## Summary\nBody.\n\n"
+        "## Section Two\n\n## Summary\nMore.\n\n"
+        "## Section Three\n\n## Summary\nMore still.\n"
+    )
+    assert "Summary" not in strip(text)
+
+
+def test_a_heading_that_repeats_only_twice_is_left_alone():
+    """The regression four real documents exposed.
+
+    A template is applied to most sections and turns up many times; a content
+    heading that repeats does so twice, by coincidence — "Step 1", "1. Hygiene
+    Factors", "Technical Capability". At a threshold of two those were dropped
+    in the one place they happened to be stacked and kept in the other, which
+    is the same heading formatted two ways in one document.
+    """
+    text = (
+        "## Estimating Effort\n"
+        "## Step 1\n"
+        "Count the inputs.\n\n"
+        "## Step 1\n"
+        "Count them again next quarter.\n"
+    )
+    assert strip(text).count("Step 1.") == 2
+
+
+def test_a_label_used_across_most_sections_is_still_dropped():
+    """The counterpart — raising the bar must not stop it doing its job."""
+    text = "".join(
+        f"## Section {n}\n## Definition\nThe body of section {n}.\n\n" for n in range(1, 5)
+    )
+    assert "Definition" not in strip(text)
+
+
+def test_the_rule_can_be_turned_off():
+    out = strip(NOTES, skip_redundant_headings=False)
+    assert "Definition / Concept." in out
+
+
+def test_nothing_is_dropped_from_a_document_with_no_repeated_labels():
+    text = "## Alpha\n## Beta\nBody text here.\n\n## Gamma\nMore body text.\n"
+    out = strip(text)
+    for heading in ("Alpha.", "Beta.", "Gamma."):
+        assert heading in out
+
+
+def test_the_document_text_itself_is_never_lost():
+    """Only headings are ever removed — never a word of content."""
+    out = strip(NOTES)
+    assert "A risk event is a discrete occurrence" in out
+    assert "Project Risk Management is a systematic process" in out
+
+
+# --------------------------------------------------------------------------- #
+# Bullet glyphs — a PDF writes "•", and it was reaching the voice
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("glyph", ["•", "●", "▪", "‣", "◦"])
+def test_pdf_bullet_glyphs_do_not_reach_the_voice(glyph):
+    out = strip(f"{glyph}  Wind power is reliable offshore.")
+    assert glyph not in out
+    assert "Wind power is reliable offshore." in out
+
+
+# --------------------------------------------------------------------------- #
+# Line wraps that land on a number
+#
+# A PDF wraps where the column ends, which is as likely to be mid-number as
+# mid-word. The voice then stops dead and reads the digits as their own thought.
+# --------------------------------------------------------------------------- #
+def test_a_wrap_before_a_bare_number_is_closed():
+    out = strip("It is explained in this file at page\n8")
+    assert "at page 8" in out
+
+
+def test_a_wrap_inside_a_range_is_closed():
+    out = strip("PMBOK numbers the processes 11.1 to\n11.6. Each feeds the next.")
+    assert "11.1 to 11.6." in out
+
+
+def test_a_page_number_after_a_finished_sentence_is_not_swallowed():
+    """The guard that keeps the rule safe: a full stop ends the line, full stop."""
+    out = strip("The team continued through the quarter.\n12\nA new section begins.")
+    assert "quarter. 12" not in out
+
+
+def test_a_numbered_list_item_is_never_merged_into_the_line_above():
+    out = strip("These are the steps we follow\n1. Count the inputs\n2. Weight them")
+    assert "follow 1." not in out
+    assert "Count the inputs" in out and "Weight them" in out
+
+
+# --------------------------------------------------------------------------- #
 # Edge cases — never raise
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("value", [None, "", "   ", "\n\n"])

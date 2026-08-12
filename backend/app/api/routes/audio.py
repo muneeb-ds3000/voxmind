@@ -39,9 +39,15 @@ from app.crud import audio as audio_crud
 from app.crud import file as file_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
-from app.services.audio import audio_file
+from app.services.audio import audio_file, narration_prefs
 from app.services.audio.pipeline import run_audio_generation
-from app.schemas.audio import AudioGenerateRequest, AudioInfo, AudioJobResponse
+from app.schemas.audio import (
+    AudioGenerateRequest,
+    AudioInfo,
+    AudioJobResponse,
+    MutedLinesRequest,
+    MutedLinesResponse,
+)
 
 router = APIRouter(prefix="/files", tags=["audio"])
 
@@ -199,6 +205,55 @@ def get_audio_info(
     info = AudioInfo.unavailable() if selected is None else AudioInfo.from_orm_audio(selected)
     info.by_mode = by_mode
     return info
+
+
+@router.get(
+    "/{file_id}/narration/muted",
+    response_model=MutedLinesResponse,
+    summary="Passages the reader has muted for narration",
+)
+def get_muted_lines(
+    file_id: int, current_user: CurrentUser, db: DbSession
+) -> MutedLinesResponse:
+    """Which passages this document will not read aloud."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _file_not_found()
+    pc = uf.processed_content
+    if pc is None:
+        return MutedLinesResponse(lines=[])
+    return MutedLinesResponse(lines=sorted(narration_prefs.muted_lines(pc)))
+
+
+@router.put(
+    "/{file_id}/narration/muted",
+    response_model=MutedLinesResponse,
+    summary="Choose which passages narration should skip",
+)
+def set_muted_lines(
+    file_id: int, body: MutedLinesRequest, current_user: CurrentUser, db: DbSession
+) -> MutedLinesResponse:
+    """Replace the muted set for this document.
+
+    Only narration is affected. The stored text is untouched, so the page and
+    the Word download still show the whole document — muting a passage is a
+    statement about listening, not an edit.
+
+    Existing audio is deliberately left alone: it was correct when it was made,
+    and silently deleting a recording someone is part-way through would be worse
+    than letting them regenerate when they choose to.
+    """
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _file_not_found()
+    pc = uf.processed_content
+    if pc is None:
+        raise _file_not_found()
+
+    stored = narration_prefs.set_muted_lines(pc, body.lines)
+    db.add(pc)
+    db.commit()
+    return MutedLinesResponse(lines=sorted(stored))
 
 
 # --------------------------------------------------------------------------- #
