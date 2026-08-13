@@ -217,6 +217,7 @@ export default function FileDetailPage({
   const handleSaveEdit = async (text: string) => {
     setSavingEdit(true);
     try {
+      const mutedBefore = mutedLines.muted.size;
       await filesApi.editContent(fileId, mode, text);
       await refresh();
       // The thread gained a turn (the edit is recorded as one), and any audio
@@ -225,10 +226,18 @@ export default function FileDetailPage({
         queryKey: queryKeys.refinement(fileId, mode),
       });
       setEditing(false);
+
+      // A mute is keyed on the line it was applied to, so editing that line
+      // orphans it and the backend drops it. Saying so is the point: otherwise
+      // the passage quietly starts being read aloud again with nothing to
+      // explain why.
+      const orphaned = mutedBefore - (await mutedLines.reload());
       toast.success(
-        existingAudio
-          ? 'Saved. Regenerate the audio to hear your changes.'
-          : 'Saved.',
+        orphaned > 0
+          ? `Saved. ${orphaned} muted passage${orphaned === 1 ? '' : 's'} changed, so ${orphaned === 1 ? 'it' : 'they'} will be read aloud again.`
+          : existingAudio
+            ? 'Saved. Regenerate the audio to hear your changes.'
+            : 'Saved.',
       );
     } catch (err) {
       toast.error(

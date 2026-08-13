@@ -28,11 +28,16 @@ document.
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy.orm import Session
 
 from app.crud import refinement as refinement_crud
 from app.models.enums import OutputMode
 from app.models.processed_content import ProcessedContent
+from app.services.audio import narration_prefs
+
+logger = logging.getLogger(__name__)
 
 #: Recorded as the instruction on a manually edited turn. Read by the UI to
 #: label the version, and by nothing else — the model never sees it, because a
@@ -61,6 +66,13 @@ def edit_content(
         if not (pc.extracted_text or "").strip():
             raise ContentNotEditableError("This document has no extracted text yet.")
         pc.extracted_text = cleaned
+        # A muted passage is keyed on the line it was applied to. Editing that
+        # line orphans the key, and the passage silently starts being read aloud
+        # again — nothing broken, nothing said. Pruning here makes it something
+        # the endpoint can report instead of a surprise during playback.
+        orphaned = narration_prefs.prune_muted_lines(pc, cleaned)
+        if orphaned:
+            logger.info("Edit orphaned %d muted passage(s) on content %s", orphaned, pc.id)
         db.add(pc)
         db.commit()
         db.refresh(pc)
