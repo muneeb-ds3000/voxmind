@@ -51,6 +51,32 @@ def muted_lines(pc: ProcessedContent) -> set[str]:
     return {str(line) for line in _load(pc).get("muted", [])}
 
 
+def prune_muted_lines(pc: ProcessedContent, text: str) -> int:
+    """Drop muted entries that no longer match any line of ``text``.
+
+    A mute is keyed on the line it was applied to, so editing that line orphans
+    it: the key stops matching and the passage quietly starts being read aloud
+    again. Nothing was wrong with the software and nothing told the reader.
+
+    Pruning on edit turns that into something observable — the caller reports
+    how many were dropped — and stops the record accumulating keys for text that
+    no longer exists. Returns the number removed.
+    """
+    current = muted_lines(pc)
+    if not current:
+        return 0
+
+    present = {normalise(line) for line in (text or "").split("\n") if line.strip()}
+    surviving = current & present
+    if surviving == current:
+        return 0
+
+    data = _load(pc)
+    data["muted"] = sorted(surviving)
+    _save(pc, data)
+    return len(current) - len(surviving)
+
+
 def set_muted_lines(pc: ProcessedContent, lines: list[str]) -> set[str]:
     """Replace the muted set. Returns what is stored afterwards.
 

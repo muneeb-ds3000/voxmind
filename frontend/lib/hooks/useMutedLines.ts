@@ -73,5 +73,22 @@ export function useMutedLines(fileId: number) {
     [fileId, muted],
   );
 
-  return { muted, toggle, ready };
+  /**
+   * Re-read the muted set from the server, returning how many remain.
+   *
+   * Needed after an edit: the backend drops mutes whose line no longer exists,
+   * and the page compares the count to tell the reader that a passage they
+   * silenced will be spoken again.
+   */
+  const reload = useCallback(async () => {
+    try {
+      const res = await audioApi.mutedLines(fileId);
+      setMuted(new Set(res.lines));
+      return res.lines.length;
+    } catch {
+      return muted.size;   // unchanged as far as anyone can tell
+    }
+  }, [fileId, muted]);
+
+  return { muted, toggle, reload, ready };
 }

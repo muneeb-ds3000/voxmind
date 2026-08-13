@@ -1033,3 +1033,60 @@ def test_muting_another_users_file_is_404(client: TestClient):
 
     r = client.put(f"/api/files/{fid}/narration/muted", headers=bob, json={"lines": []})
     assert r.status_code == 404
+
+
+def test_editing_a_muted_line_drops_its_mute(db_session):
+    """Otherwise the mute silently stops applying and the passage returns."""
+    from app.services.audio import narration_prefs
+    from app.services.content_edit import edit_content
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["A program must be loaded into main memory."])
+    db_session.add(pc)
+    db_session.commit()
+
+    edited = MUTABLE.replace(
+        "A program must be loaded into main memory.",
+        "A program is loaded into memory before it runs.",
+    )
+    edit_content(db_session, pc, OutputMode.FULL_TEXT, edited)
+
+    assert narration_prefs.muted_lines(pc) == set()
+
+
+def test_editing_elsewhere_leaves_other_mutes_alone(db_session):
+    """Changing one paragraph must not un-mute a different one."""
+    from app.services.audio import narration_prefs
+    from app.services.content_edit import edit_content
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["A program must be loaded into main memory."])
+    db_session.add(pc)
+    db_session.commit()
+
+    edited = MUTABLE.replace(
+        "Memory is one of the most important resources.",
+        "Memory is the most important resource of all.",
+    )
+    edit_content(db_session, pc, OutputMode.FULL_TEXT, edited)
+
+    assert narration_prefs.muted_lines(pc) == {
+        "a program must be loaded into main memory."
+    }
+
+
+def test_pruning_reports_how_many_were_orphaned(db_session):
+    from app.services.audio import narration_prefs
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    narration_prefs.set_muted_lines(pc, ["Line one.", "Line two.", "Line three."])
+    dropped = narration_prefs.prune_muted_lines(pc, "Line two.\nSomething else.\n")
+    assert dropped == 2
+    assert narration_prefs.muted_lines(pc) == {"line two."}
+
+
+def test_pruning_a_document_with_no_mutes_is_a_no_op(db_session):
+    from app.services.audio import narration_prefs
+
+    pc = _make_pc(db_session, extracted_text=MUTABLE)
+    assert narration_prefs.prune_muted_lines(pc, "Anything at all.") == 0
