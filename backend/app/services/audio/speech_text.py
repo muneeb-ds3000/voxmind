@@ -113,6 +113,8 @@ def strip_markdown_for_speech(
     out = _FENCE.sub("", out)
     out = _RULE.sub("", out)
     out = _narrate_tables(out)
+    # After tables, so a pipe row is already prose and cannot look like markup.
+    out = _narrate_code(out)
     out = _HEADING.sub(lambda m: _as_sentence(m.group("text")), out)
     out = _QUOTE.sub("", out)
     out = _BULLET.sub("", out)
@@ -241,6 +243,104 @@ def _drop_reader_only_lines(text: str, skip_lines: set[str] | None) -> str:
 def _label_key(text: str) -> str:
     """Compare heading texts by their words, ignoring case and spacing."""
     return " ".join(text.split()).casefold()
+
+
+# --- code --------------------------------------------------------------- #
+# A tag, a closing tag, a doctype: "<p>", "</head>", "<!DOCTYPE html>".
+_TAG = re.compile(r"<[/!]?[a-zA-Z][^>]*>")
+# An HTML comment, which is not spoken text either.
+_HTML_COMMENT = re.compile(r"<!--.*?-->")
+# A CSS declaration or block: "float: left;", "{", "}".
+_CSS = re.compile(r"[{}]|^\s*[-a-zA-Z]+\s*:\s*[^;]+;\s*$")
+
+# Below this share of the line surviving once tags and comments are removed,
+# the line is markup rather than a sentence that mentions markup.
+_MARKUP_REMAINDER = 0.4
+# One line of markup inside prose is a reference; two in a row is an example.
+_MIN_CODE_RUN = 2
+
+_CODE_CUE = "Code example."
+
+
+def _is_markup(line: str) -> bool:
+    """Whether the line is markup rather than prose that mentions it."""
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if _CSS.search(stripped):
+        return True
+    if not _TAG.search(stripped):
+        return False
+    remainder = _HTML_COMMENT.sub("", _TAG.sub("", stripped)).strip()
+    return len(remainder) < len(stripped) * _MARKUP_REMAINDER
+
+
+def _narrate_code(text: str) -> str:
+    """Announce blocks of markup instead of spelling them out.
+
+    "</head>" read aloud is "less than slash head greater than" — four words of
+    punctuation carrying nothing. A ten-line HTML example is forty such words,
+    and a listener cannot reconstruct the code from them anyway. So a run of
+    markup becomes one spoken cue: they learn there was an example and move on.
+
+    Two things are deliberately NOT swept up by this:
+
+    * **Formulas.** "Score = 0.9 x 0.1 = 0.09" and "Effort (E) = a x (KLOC)^b"
+      are as punctuation-dense as any tag, and they are the substance of a
+      lecture on estimation. Detection is by tag and brace, never by density,
+      precisely so the two do not share a rule.
+    * **A single tag inside a sentence.** "<div> = Box/container" is a glossary
+      entry; a whole page of them is the lesson. Those keep their words and
+      lose only the angle brackets, so the voice says "div = Box/container".
+    """
+    lines = text.split("\n")
+    flags = [_is_markup(line) for line in lines]
+
+    # A line penned in by markup on both sides belongs to the block, whatever
+    # its own ratio says. "<p>This is a paragraph.</p>" carries enough words to
+    # look like prose on its own, and judging it alone split the example in two
+    # and left the middle line spoken as "pThis is a paragraph.p".
+    for index in range(1, len(flags) - 1):
+        if not flags[index] and flags[index - 1] and flags[index + 1]:
+            if lines[index].strip() and _TAG.search(lines[index]):
+                flags[index] = True
+
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        if not flags[index]:
+            out.append(_as_prose(lines[index]))
+            index += 1
+            continue
+
+        run = index
+        while run < len(lines) and flags[run]:
+            run += 1
+        if run - index >= _MIN_CODE_RUN:
+            out.append(_CODE_CUE)
+        else:
+            out.append(_as_prose(lines[index]))
+        index = run
+
+    return "\n".join(out)
+
+
+def _as_prose(line: str) -> str:
+    """A line that mentions markup, said the way a person would read it.
+
+    A tag standing on its own becomes its name — "<div> = Box" reads "div =
+    Box". A tag wrapping words is removed entirely rather than renamed, because
+    "<p>Hello</p>" is not "pHellop". Comments to the reader go: they are notes
+    on the code, not part of it.
+    """
+    out = _HTML_COMMENT.sub("", line)
+    out = _STANDALONE_TAG.sub(lambda m: m.group(0).strip("<>/"), out)
+    out = _TAG.sub("", out)
+    return out.rstrip()
+
+
+# A tag with whitespace or a line edge on both sides — named, not wrapping.
+_STANDALONE_TAG = re.compile(r"(?<![^\s(,])<[/!]?[a-zA-Z][^>]*>(?=$|[\s,.)])")
 
 
 def _narrate_tables(text: str) -> str:

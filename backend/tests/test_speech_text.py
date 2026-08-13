@@ -230,3 +230,78 @@ def test_plain_prose_is_unchanged():
 def test_hyphenated_words_and_minus_signs_survive():
     """The bullet rule is line-anchored, so mid-sentence hyphens are safe."""
     assert strip("A well-known audio-based system") == "A well-known audio-based system"
+
+
+# --------------------------------------------------------------------------- #
+# Code — announced, not spelled out
+#
+# "</head>" read aloud is "less than slash head greater than": four words of
+# punctuation carrying nothing, and a ten-line example is forty of them.
+# --------------------------------------------------------------------------- #
+HTML_EXAMPLE = (
+    "Simple HTML Page:\n"
+    "<!DOCTYPE html>\n"
+    "<html>\n"
+    "<head>\n"
+    "<title>My Page</title>\n"
+    "</head>\n"
+    "<body>\n"
+    "<p>This is a paragraph.</p>\n"
+    "</body>\n"
+    "</html>\n"
+    "HTML Elements follow.\n"
+)
+
+
+def test_a_block_of_markup_becomes_one_spoken_cue():
+    out = strip(HTML_EXAMPLE)
+    assert "Code example." in out
+    assert "head" not in out.replace("Code example.", "")
+    assert "Simple HTML Page:" in out and "HTML Elements follow." in out
+
+
+def test_a_line_inside_the_block_is_not_left_behind():
+    """It carries words, so judged alone it escaped and was read as "pHellop"."""
+    out = strip(HTML_EXAMPLE)
+    assert "This is a paragraph" not in out
+    assert out.count("Code example.") == 1, out
+
+
+@pytest.mark.parametrize(
+    ("line", "spoken"),
+    [
+        ("<div> = Box/container", "div = Box/container"),
+        ("<ul>, <ol>, <li> = Lists", "ul, ol, li = Lists"),
+        ("<h1> to <h6> = Headings", "h1 to h6 = Headings"),
+    ],
+)
+def test_a_tag_named_in_a_sentence_keeps_its_words(line, spoken):
+    """A glossary entry is the lesson; only the brackets are unspeakable."""
+    assert strip(line) == spoken
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "Score = 0.9 x 0.1 = 0.09.",
+        "Effort (E) = a x (KLOC)^b",
+        "a = 2.4, b = 1.05",
+        "P(Alt 1) + P(Alt 2) = 0.25 + 0.30",
+    ],
+)
+def test_a_formula_is_never_mistaken_for_code(formula):
+    """As punctuation-dense as any tag, and the substance of the lecture.
+
+    Detection is by tag and brace, never by density, so the two cannot share a
+    rule.
+    """
+    assert strip(formula) == formula
+
+
+def test_a_css_block_is_announced_too():
+    css = "#column1 {\n  float: left;\n  width: 200px;\n}\n"
+    assert strip(css) == "Code example."
+
+
+def test_a_comment_to_the_reader_is_not_spoken():
+    assert "Normal text" not in strip("<div> = Box  <!-- Normal text -->")
