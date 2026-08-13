@@ -1,12 +1,13 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
+import dynamic from 'next/dynamic';
 import { Copy, Download, Headphones, Pencil, Play, RefreshCw } from 'lucide-react';
 import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
-import { ContentEditor } from '@/components/files/ContentEditor';
+
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
@@ -57,6 +58,22 @@ import {
   isRefinableMode,
   isTextJobRunning,
 } from '@/types/api';
+
+// Loaded only when someone actually edits. The editor carries ProseMirror and
+// its table plugins, and most visits to a document never open it — putting that
+// in the page bundle would make everyone pay for a feature few use on any one
+// visit. `ssr: false` because it needs a real DOM to mount into.
+const RichEditor = dynamic(
+  () => import('@/components/files/RichEditor').then((m) => m.RichEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-lg border-[1.5px] border-line p-6 text-body text-muted">
+        Opening the editor…
+      </div>
+    ),
+  },
+);
 
 const IMAGES_SECTION_ID = 'images-in-document';
 
@@ -559,7 +576,7 @@ export default function FileDetailPage({
                 </Button>
               </div>
             ) : editing ? (
-              <ContentEditor
+              <RichEditor
                 key={`${mode}:${file.updated_at ?? ''}`}
                 initialText={content}
                 saving={savingEdit}
