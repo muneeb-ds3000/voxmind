@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from app.services.extraction.typography import (
     add_gap_spaces,
     normalise,
+    place_markers,
     translate_symbols,
 )
 
@@ -425,6 +426,11 @@ def _with_emphasis(spans: list, bold_means_emphasis: bool = True) -> str:
     Adjacent spans of the same style are merged first: a PDF splits a phrase
     wherever it likes, and "**Quantifies** **areas**" is both uglier and, where
     the split falls mid-word, wrong.
+
+    Where the markers may then go is `place_markers`' problem, and shared with
+    the Word path on purpose — this function had its own copy of that placement
+    and its own copy of the same bug, which is how a defect gets fixed in one
+    format and not the other.
     """
     groups: list[tuple[str, str]] = []
     for span in spans:
@@ -434,15 +440,4 @@ def _with_emphasis(spans: list, bold_means_emphasis: bool = True) -> str:
         else:
             groups.append((style, span["text"]))
 
-    parts: list[str] = []
-    for style, text in groups:
-        if not style or not text.strip():
-            parts.append(text)
-            continue
-        # Markers must sit tight against the words — "** bold **" is literal
-        # asterisks in every Markdown renderer.
-        leading = text[: len(text) - len(text.lstrip())]
-        trailing = text[len(text.rstrip()) :]
-        parts.append(f"{leading}{style}{text.strip()}{style}{trailing}")
-
-    return "".join(parts).strip()
+    return place_markers(groups).strip()

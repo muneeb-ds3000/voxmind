@@ -17,6 +17,7 @@ recognise.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 # A gap wider than this fraction of the font size was a space on the page.
 # Generous enough to catch a narrow inter-word gap, tight enough that ordinary
@@ -96,6 +97,94 @@ def marker_for(bold: bool, italic: bool) -> str:
     return ""
 
 
+_ASCII_PUNCTUATION = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+
+def _is_punctuation(char: str) -> bool:
+    return bool(char) and (
+        char in _ASCII_PUNCTUATION or unicodedata.category(char).startswith("P")
+    )
+
+
+def _can_open(first: str, before: str) -> bool:
+    """Whether a marker placed before ``first`` will actually open emphasis.
+
+    Markdown will not open on a marker that is followed by punctuation unless
+    what precedes it is a space or punctuation too — the rule that stops ``2*3 *
+    4`` from turning a sum into italics. A PDF that sets one period in bold
+    produces exactly that shape: ``selector**.**class``.
+    """
+    if not first or first.isspace():
+        return False
+    if not _is_punctuation(first):
+        return True
+    return before == "" or before.isspace() or _is_punctuation(before)
+
+
+def _can_close(last: str, after: str) -> bool:
+    """Whether a marker placed after ``last`` will actually close emphasis.
+
+    The mirror of ``_can_open``: a marker preceded by punctuation only closes if
+    what follows is a space or punctuation. ``**Vishing (Voice Phishing)**A``
+    fails on the bracket, and the whole run stays literal.
+    """
+    if not last or last.isspace():
+        return False
+    if not _is_punctuation(last):
+        return True
+    return after == "" or after.isspace() or _is_punctuation(after)
+
+
+def place_markers(groups: list[tuple[str, str]]) -> str:
+    """Write ``(marker, text)`` groups out as Markdown that actually emphasises.
+
+    Markers must sit tight against the words — ``** bold **`` is literal
+    asterisks in every renderer — so surrounding whitespace moves outside them.
+
+    Punctuation at the very edge of a run needs the same treatment, for a reason
+    that is less obvious and was wrong in 5 of the 46 test documents. Markdown
+    decides whether a marker opens or closes by looking at the characters on
+    either side of it, so a bold run ending in a bracket, pressed against the
+    next word, cannot close and the asterisks are printed instead:
+
+        **Vishing (Voice Phishing)**Attackers use phone calls...
+
+    Moving the bracket outside the marker keeps every character of the text and
+    costs only the emphasis on that one bracket. Where nothing but punctuation
+    was emphasised — a PDF setting a single period in bold, giving
+    ``selector**.**class`` — the markers are dropped entirely, because there is
+    no word there to emphasise and the asterisks would only be printed.
+    """
+    parts: list[str] = []
+
+    for index, (marker, text) in enumerate(groups):
+        if not marker or not text.strip():
+            parts.append(text)
+            continue
+
+        leading = text[: len(text) - len(text.lstrip())]
+        trailing = text[len(text.rstrip()) :]
+        core = text.strip()
+
+        # What sits immediately outside each marker, once whitespace is out.
+        before = leading[-1:] or ("".join(parts)[-1:])
+        following = "".join(t for _, t in groups[index + 1 :])
+
+        while core and not _can_close(core[-1], trailing[:1] or following[:1]):
+            trailing = core[-1] + trailing
+            core = core[:-1]
+        while core and not _can_open(core[0], leading[-1:] or before):
+            leading = leading + core[0]
+            core = core[1:]
+
+        if not core:
+            parts.append(text)
+            continue
+        parts.append(f"{leading}{marker}{core}{marker}{trailing}")
+
+    return "".join(parts)
+
+
 def emphasise(runs: list[tuple[str, bool, bool]]) -> str:
     """Render ``(text, bold, italic)`` runs as Markdown.
 
@@ -106,9 +195,7 @@ def emphasise(runs: list[tuple[str, bool, bool]]) -> str:
     ``**step****-by****-step**``, which renders as literal asterisks rather than
     bold text.
 
-    Markers must also sit tight against the words: ``** bold **`` is not
-    emphasis in any Markdown renderer, so surrounding whitespace is moved
-    outside the marker.
+    ``place_markers`` then decides where the markers can actually go.
     """
     groups: list[tuple[str, str]] = []
     for text, bold, italic in runs:
@@ -120,12 +207,4 @@ def emphasise(runs: list[tuple[str, bool, bool]]) -> str:
         else:
             groups.append((marker, text))
 
-    parts: list[str] = []
-    for marker, text in groups:
-        if not marker or not text.strip():
-            parts.append(text)
-            continue
-        leading = text[: len(text) - len(text.lstrip())]
-        trailing = text[len(text.rstrip()) :]
-        parts.append(f"{leading}{marker}{text.strip()}{marker}{trailing}")
-    return "".join(parts)
+    return place_markers(groups)
