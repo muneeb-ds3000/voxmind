@@ -26,7 +26,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable} h-full`}>
+    // `data-scroll-behavior` is what asks Next to suspend the smooth scrolling
+    // this app sets globally, for the length of a route change. Up to Next 15 it
+    // did that unasked; 16 leaves the page's own setting alone unless told, and
+    // without it every navigation animates its way to the top of the new page
+    // instead of arriving there — most visible leaving a document you had
+    // scrolled halfway down.
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${display.variable} ${body.variable} h-full`}
+    >
       <body className="flex min-h-full flex-col bg-paper text-ink">
         {/* Skip link (§14). First in the tab order, invisible until focused. */}
         <a
