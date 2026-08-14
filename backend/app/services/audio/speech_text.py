@@ -63,6 +63,18 @@ _TABLE_ROW = re.compile(r"^[ \t]*\|(?P<row>.+)\|[ \t]*$", re.MULTILINE)
 # A table's separator row ("|---|:--:|") is pure formatting.
 _TABLE_SEP = re.compile(r"^[ \t]*\|[ \t:|-]+\|[ \t]*$", re.MULTILINE)
 
+# A backslash before punctuation is Markdown's way of saying "this character is
+# itself, not a marker" — `\*` is an asterisk, not the start of emphasis. The
+# backslash is notation and was never meant to be heard, but nothing here removed
+# it, so a document that says `\*` was read aloud as "backslash asterisk".
+#
+# Extracted text rarely contains these. Text that has been through the rich
+# editor is full of them: the editor stores what Markdown requires, so a lesson
+# about HTML comes back with `\<div>` on 595 lines across the test documents. The
+# escape is resolved before the inline rules run, so `\*` is an asterisk by the
+# time emphasis is stripped and cannot be mistaken for a marker.
+_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+
 _MULTI_BLANK = re.compile(r"\n{3,}")
 _TRAILING_WS = re.compile(r"[ \t]+$", re.MULTILINE)
 
@@ -99,6 +111,13 @@ def strip_markdown_for_speech(
     # still mark which lines own their own line. Stripping first made two
     # separate bullets look like one wrapped sentence, and they were merged.
     out = unwrap_wrapped_lines(out)
+
+    # Before every rule below, because all of them read markers. A tag arriving
+    # as `\<div>` is not recognised as a tag, so the block it opens is read out
+    # character by character instead of being announced as code — and that is
+    # the common case, not the rare one: 595 lines across the test documents come
+    # back this way once they have been through the rich editor.
+    out = _ESCAPE.sub(r"\1", out)
 
     # While `##` still marks which lines are headings, and before tables are
     # narrated into prose that would hide the line structure this reads.

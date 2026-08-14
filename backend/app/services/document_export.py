@@ -36,13 +36,32 @@ _FENCE = re.compile(r"^[ \t]*(?:```|~~~)")
 
 # --- inline formatting ------------------------------------------------------ #
 # Ordered longest-first so `**bold**` is never read as two `*italic*` markers.
+#
+# The leading lookbehind keeps an *escaped* marker out of the match. `\*` means
+# a literal asterisk, and a document that spells out `\*\*Example:\*\*` wants
+# those characters on the page, not bold text — reading it as a marker both
+# bolded the wrong span and stranded a backslash inside it.
 _INLINE = re.compile(
+    r"(?<!\\)(?:"
     r"(?P<bold_italic>\*\*\*(?P<bi>.+?)\*\*\*)"
     r"|(?P<bold>\*\*(?P<b>.+?)\*\*|__(?P<b2>.+?)__)"
     r"|(?P<italic>\*(?P<i>[^*]+?)\*|_(?P<i2>[^_]+?)_)"
     r"|(?P<code>`(?P<c>[^`]+?)`)"
     r"|(?P<link>\[(?P<label>[^\]]*)\]\([^)]*\))"
+    r")"
 )
+
+# Markdown's "this character is itself": `\<` is a less-than sign, and the
+# backslash is notation. Text that has been through the rich editor carries these
+# wherever the document contains a character Markdown would otherwise read as
+# markup — an HTML lesson comes back with `\<div>` — and without this the
+# backslashes were printed into the exported document.
+_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+
+
+def _literal(text: str) -> str:
+    """Resolve Markdown escapes to the characters they stand for."""
+    return _ESCAPE.sub(r"\1", text)
 
 
 # Typography. Word's default template gives 11pt body, a Heading 2 barely larger
@@ -366,7 +385,8 @@ def _render(document, block: dict) -> None:
 
     if kind == "h":
         # Cap at Word's Heading 4 — deeper nesting stops being visually distinct.
-        document.add_heading(block["text"], level=min(block["level"], 4))
+        # A heading takes no inline runs, so it resolves its own escapes.
+        document.add_heading(_literal(block["text"]), level=min(block["level"], 4))
         return
 
     if kind in ("ul", "ol"):
@@ -447,26 +467,28 @@ def _add_runs(paragraph, text: str) -> None:
     position = 0
     for match in _INLINE.finditer(text):
         if match.start() > position:
-            paragraph.add_run(text[position : match.start()])
+            paragraph.add_run(_literal(text[position : match.start()]))
 
         if match.group("bold_italic"):
-            run = paragraph.add_run(match.group("bi"))
+            run = paragraph.add_run(_literal(match.group("bi")))
             run.bold = True
             run.italic = True
         elif match.group("bold"):
-            run = paragraph.add_run(match.group("b") or match.group("b2"))
+            run = paragraph.add_run(_literal(match.group("b") or match.group("b2")))
             run.bold = True
         elif match.group("italic"):
-            run = paragraph.add_run(match.group("i") or match.group("i2"))
+            run = paragraph.add_run(_literal(match.group("i") or match.group("i2")))
             run.italic = True
         elif match.group("code"):
+            # Not `_literal`: a backtick span is already verbatim, so a backslash
+            # inside it is a backslash the reader asked for.
             run = paragraph.add_run(match.group("c"))
             run.font.name = "Consolas"
         elif match.group("link"):
             # Keep the label; a bare URL is noise in a document meant to be read.
-            paragraph.add_run(match.group("label"))
+            paragraph.add_run(_literal(match.group("label")))
 
         position = match.end()
 
     if position < len(text):
-        paragraph.add_run(text[position:])
+        paragraph.add_run(_literal(text[position:]))

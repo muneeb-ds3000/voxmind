@@ -216,6 +216,12 @@ def lines_to_skip(text: str, tier: Tier) -> set[str]:
 # --------------------------------------------------------------------------- #
 _MARKUP = re.compile(r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)")
 _EMPHASIS = re.compile(r"\*{1,3}|_{1,3}|`")
+# `\*` is an asterisk the document means literally, not a marker. Resolved before
+# the decorations are stripped, or the marker rule takes the asterisk and leaves
+# the backslash behind — and a line wearing stray backslashes stopped matching
+# the rules that offer it to the reader. A figure caption that had always been
+# mutable quietly became unmutable the first time its document was edited.
+_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 
 
 _TRAILING_ASIDE = re.compile(r"\s*[(\[][^)\]]{0,60}[)\]][.!]?$")
@@ -243,7 +249,7 @@ def _points_at_the_page(bare: str) -> bool:
 
 def _bare(line: str) -> str:
     """The line's words, without the Markdown that decorates them."""
-    return _EMPHASIS.sub("", _MARKUP.sub("", line)).strip()
+    return _EMPHASIS.sub("", _ESCAPE.sub(r"\1", _MARKUP.sub("", line))).strip()
 
 
 def _is_table_ish(line: str) -> bool:
