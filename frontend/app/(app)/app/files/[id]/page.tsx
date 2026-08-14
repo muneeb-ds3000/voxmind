@@ -23,6 +23,7 @@ import {
 import { StatusChip } from '@/components/files/StatusChip';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Modal } from '@/components/ui/Modal';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States';
 import { ApiError } from '@/lib/api/client';
 import { audioApi, exportApi, filesApi } from '@/lib/api/endpoints';
@@ -125,6 +126,21 @@ export default function FileDetailPage({
   const [completedFor, setCompletedFor] = useState<OutputMode | null>(null);
   const [editing, setEditing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+  // Typed but unsaved. Leaving the editor by any route used to discard it
+  // without a word — closing the panel with the Edit button, or switching to
+  // another mode, both simply threw the work away.
+  const [unsavedEdits, setUnsavedEdits] = useState(false);
+  // What to do once the reader has said the work can go.
+  const [discardThen, setDiscardThen] = useState<(() => void) | null>(null);
+
+  /** Run `leave`, unless it would silently cost the reader something. */
+  const guardEditing = (leave: () => void) => {
+    if (editing && unsavedEdits) {
+      setDiscardThen(() => leave);
+      return;
+    }
+    leave();
+  };
   const previousStatus = useRef<ProcessingStatus | null>(null);
 
   // Reacting to the job ENDING, which the POST cannot report: it returns as
@@ -232,6 +248,16 @@ export default function FileDetailPage({
   };
 
   const handleSaveEdit = async (text: string) => {
+    // Clearing the document and saving is a real thing to do by accident, and
+    // the API rightly refuses it — but it refused in its own words ("String
+    // should have at least 1 character"), which tells the reader nothing about
+    // what they did. Answering here also keeps the editor open, so whatever
+    // they deleted is still one undo away.
+    if (!text.trim()) {
+      toast.error('A document cannot be empty. Type something, or undo to bring the text back.');
+      return;
+    }
+
     setSavingEdit(true);
     try {
       const mutedBefore = mutedLines.muted.size;
@@ -410,7 +436,7 @@ export default function FileDetailPage({
                     <button
                       key={m}
                       type="button"
-                      onClick={() => !disabled && setMode(m)}
+                      onClick={() => !disabled && guardEditing(() => setMode(m))}
                       disabled={disabled}
                       // Disabled, never hidden: a hidden feature is undiscoverable;
                       // a disabled one with a reason teaches the tier system.
@@ -469,7 +495,9 @@ export default function FileDetailPage({
                     variant="ghost"
                     size="sm"
                     leadingIcon={<Pencil className="size-4" aria-hidden="true" />}
-                    onClick={() => setEditing((open) => !open)}
+                    onClick={() =>
+                      editing ? guardEditing(() => setEditing(false)) : setEditing(true)
+                    }
                   >
                     {editing ? 'Editing' : 'Edit'}
                   </Button>
@@ -581,7 +609,8 @@ export default function FileDetailPage({
                 initialText={content}
                 saving={savingEdit}
                 onSave={handleSaveEdit}
-                onCancel={() => setEditing(false)}
+                onCancel={() => guardEditing(() => setEditing(false))}
+                onDirtyChange={setUnsavedEdits}
               />
             ) : mode === 'full_text' ? (
               <ExtractedTextView
@@ -620,6 +649,33 @@ export default function FileDetailPage({
           )}
         </>
       )}
+
+      {/* Leaving the editor with something typed used to cost it silently. The
+          reader is asked once, and only when there is actually work to lose. */}
+      <Modal
+        open={discardThen !== null}
+        onClose={() => setDiscardThen(null)}
+        title="Discard your changes?"
+        description="You have edits that have not been saved. Leaving the editor now will lose them."
+        tone="danger"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDiscardThen(null)}>
+              Keep editing
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                discardThen?.();
+                setDiscardThen(null);
+                setUnsavedEdits(false);
+              }}
+            >
+              Discard
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }
