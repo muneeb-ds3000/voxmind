@@ -2,6 +2,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
 import { Copy, Download, Headphones, Pencil, Play, RefreshCw } from 'lucide-react';
 import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -124,6 +125,7 @@ export default function FileDetailPage({
   // mode it belongs to, so switching tabs does not briefly show the previous
   // operation's result against the new one.
   const [completedFor, setCompletedFor] = useState<OutputMode | null>(null);
+  const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   // Typed but unsaved. Leaving the editor by any route used to discard it
@@ -141,6 +143,40 @@ export default function FileDetailPage({
     }
     leave();
   };
+
+  // The last way out of the editor, and the one nothing could catch: a link.
+  //
+  // `beforeunload` covers closing the tab, but it does not fire for navigation
+  // inside the app — the router simply swaps the page and the editor unmounts
+  // with whatever was typed in it. Every link in the shell leads somewhere:
+  // the sidebar, the account menu, the tier badge.
+  //
+  // Caught while it is still a click, before the router sees it, so the same
+  // question can be asked as everywhere else. Modified clicks and links to
+  // another origin are left alone — those open elsewhere and cost nothing.
+  useEffect(() => {
+    if (!editing || !unsavedEdits) return;
+
+    const intercept = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+      const anchor = (event.target as HTMLElement | null)?.closest?.('a[href]');
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      setDiscardThen(() => () => router.push(`${url.pathname}${url.search}`));
+    };
+
+    document.addEventListener('click', intercept, true);
+    return () => document.removeEventListener('click', intercept, true);
+  }, [editing, unsavedEdits, router]);
   const previousStatus = useRef<ProcessingStatus | null>(null);
 
   // Reacting to the job ENDING, which the POST cannot report: it returns as
@@ -269,6 +305,10 @@ export default function FileDetailPage({
         queryKey: queryKeys.refinement(fileId, mode),
       });
       setEditing(false);
+      // Saved is the definition of nothing left to lose. Without this the flag
+      // stayed true until the editor was opened again and reported itself
+      // clean, which is a correction rather than a fact.
+      setUnsavedEdits(false);
 
       // A mute is keyed on the line it was applied to, so editing that line
       // orphans it and the backend drops it. Saying so is the point: otherwise
