@@ -161,3 +161,20 @@ def test_the_same_line_gets_the_same_answer_every_time(spelling):
 def test_the_answer_does_not_depend_on_the_tier():
     text = "## A Section\nDIAGRAM IMPORTANT HERE\nBody text that follows on.\n"
     assert JUDGE(text, Tier.A) == JUDGE(text, Tier.C)
+
+
+def test_editing_a_document_does_not_change_what_can_be_muted():
+    r"""A line must be offered on the same terms after a trip through the editor.
+
+    The editor stores what Markdown requires, so a literal asterisk comes back
+    written `\*`. Read as a marker, that leaves a stray backslash in the line,
+    and the rules that offer it to the reader stopped matching — a figure
+    caption that had always been mutable became unmutable the first time its
+    document was edited, silently and for good.
+    """
+    plain = "Fig.aTwo directories before linking*/usr/jim/memo* to ast's directory"
+    edited = "Fig.aTwo directories before linking\\*/usr/jim/memo\\* to ast's directory"
+
+    assert [c.text for c in reader_only.candidates(plain)] == [
+        c.text for c in reader_only.candidates(edited)
+    ]

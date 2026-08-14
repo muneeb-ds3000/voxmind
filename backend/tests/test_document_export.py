@@ -157,6 +157,28 @@ def test_bold_and_italic_become_character_formatting():
     assert any(r.italic and r.text == "slanted" for r in runs)
 
 
+def test_an_escaped_character_is_printed_without_its_backslash():
+    """The backslash is Markdown's notation, not a character in the document.
+
+    Text edited in the rich editor comes back carrying these wherever the
+    document contains something Markdown would otherwise read as markup — an
+    HTML lesson returns with `\\<div>` — and they were printed as written.
+    """
+    doc = _open(document_export.markdown_to_docx("A tag looks like \\<div class=\"x\">."))
+    body = "\n".join(_texts(doc))
+    assert '<div class="x">' in body
+    assert "\\" not in body
+
+
+def test_an_escaped_marker_is_not_read_as_formatting():
+    """`\\*\\*Example:\\*\\*` asks for asterisks on the page, not bold text."""
+    doc = _open(document_export.markdown_to_docx("Literally \\*\\*Example:\\*\\* here."))
+    runs = [r for p in doc.paragraphs for r in p.runs]
+    body = "\n".join(_texts(doc))
+    assert "**Example:**" in body
+    assert not any(r.bold for r in runs), [(r.text, r.bold) for r in runs]
+
+
 def test_link_keeps_its_label_and_drops_the_url():
     doc = _open(document_export.markdown_to_docx("See [the appendix](http://x.test/a) now."))
     body = "\n".join(_texts(doc))

@@ -43,8 +43,20 @@ describe('two words never become one', () => {
     expect(out).not.toContain('fragmentationStill');
   });
 
-  it('joins a wrapped sentence with a space, not nothing', () => {
-    expect(roundTrip('A line\nwrapped here.')).toContain('A line wrapped here.');
+  it('keeps a wrapped sentence apart, and keeps the line it was wrapped on', () => {
+    // The danger is the two words fusing. Joining them with a space was the
+    // first fix and it went too far: a line is a unit the rest of the app reads,
+    // and narration offers the reader a pointer line like "Diagram Important:"
+    // to mute on its own. Once that line was absorbed into the sentence below
+    // it, muting the pointer would have silenced the content with it.
+    const out = roundTrip('A line\nwrapped here.');
+    expect(out).not.toContain('A linewrapped here.');
+    expect(out).toBe('A line\nwrapped here.');
+  });
+
+  it('keeps a pointer line off the sentence it points at', () => {
+    const out = roundTrip('Diagram Important:\nProducer and consumer share a buffer.');
+    expect(out.split('\n')[0]).toBe('Diagram Important:');
   });
 
   it('leaves a fenced code block alone', () => {
@@ -118,6 +130,81 @@ describe('the round trip keeps the structure', () => {
     ].join('\n');
 
     expect(content(roundTrip(document))).toBe(content(document));
+  });
+});
+
+describe('opening it twice changes nothing the first open did not', () => {
+  // The trip has to reach a fixed point on the first pass, not settle after a
+  // few. Anything else means a document keeps shifting each time it is opened,
+  // with nobody typing — and every shift invalidates the narration decisions
+  // cached against the text.
+  const isStable = (markdown: string) => {
+    const once = roundTrip(markdown);
+    return once === roundTrip(once);
+  };
+
+  it('keeps a nested list spaced the way it first wrote it', () => {
+    // Eleven documents were unstable and eight of them were only this. Coming
+    // back from HTML, one item of a list was tight and its neighbour loose —
+    // the same list spaced two ways — because tightness was read from where
+    // newlines fell in the editor's HTML. The second open then read those blank
+    // lines as meaning and loosened the rest.
+    const list = [
+      '- **Technical reviews before testing**',
+      '  - Many errors are removed before execution testing begins',
+      '- **Testing starts small and grows larger**',
+      '  - Begin with individual components',
+      '  - Gradually integrate into the full system',
+    ].join('\n');
+
+    expect(isStable(list)).toBe(true);
+    // And it stays tight, which is how extraction writes every list.
+    expect(roundTrip(list)).not.toMatch(/\n\n\s+- Begin with/);
+  });
+
+  it('does not add a backslash every time an HTML lesson is opened', () => {
+    // `<div>` is the subject of these documents, not markup, so Markdown has to
+    // escape it. The escape used to be stripped back out, which let the next
+    // open re-read the line as raw HTML — and inside raw HTML a backslash is
+    // just a character, so it was escaped again: `\*` became `\\\*`, then
+    // `\\\\\*`, growing on every open.
+    const lesson = ['<div id="header">...</div>', '', '*Problem: divs mean nothing*'].join('\n');
+
+    expect(isStable(lesson)).toBe(true);
+  });
+
+  it('keeps a tag on its own line separate from the text above it', () => {
+    // A tight list item renders its blocks with no `<p>` around them, so two
+    // blocks arrived as one run and came back merged — "Audio:" and the tag
+    // below it became a single line.
+    const media = ['- width/height = Size in pixels', '**Audio:**', '<audio controls>'].join('\n');
+    const out = roundTrip(media);
+
+    expect(out).toContain('<audio controls>');
+    expect(out).not.toMatch(/\*\*Audio:\*\*[^\n]*<audio controls>/);
+    expect(isStable(media)).toBe(true);
+  });
+
+  it('is stable on a document that mixes all of it', () => {
+    const document = [
+      '## Semantic HTML',
+      '',
+      '- **Old way**',
+      '  - Everything was a div',
+      '- **New way**',
+      '  - Tags say what they mean',
+      '',
+      '<section id="main">...</section>',
+      '',
+      'A note with a *literal* asterisk: 3 \\* 4.',
+      '',
+      '| Tag | Means |',
+      '| --- | --- |',
+      '| nav | Navigation |',
+      '',
+    ].join('\n');
+
+    expect(isStable(document)).toBe(true);
   });
 });
 

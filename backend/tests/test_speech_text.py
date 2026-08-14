@@ -303,5 +303,31 @@ def test_a_css_block_is_announced_too():
     assert strip(css) == "Code example."
 
 
+@pytest.mark.parametrize(
+    ("line", "spoken"),
+    [
+        # The rich editor stores what Markdown requires, so the same glossary
+        # entry comes back escaped. It has to be heard the same either way.
+        ("\\<div> = Box/container", "div = Box/container"),
+        ("\\<ul>, \\<ol>, \\<li> = Lists", "ul, ol, li = Lists"),
+    ],
+)
+def test_an_escaped_tag_is_heard_the_same_as_a_bare_one(line, spoken):
+    """A backslash is Markdown's notation and was being read out loud.
+
+    Worse than the stray word: an escaped tag is not recognised as a tag at all,
+    so the block it opens was spelled out instead of announced as code.
+    """
+    assert strip(line) == spoken
+
+
+def test_an_escaped_marker_does_not_become_the_word_backslash():
+    assert "\\" not in strip("Literally \\*\\*Example:\\*\\* here.")
+
+
+def test_an_escaped_block_of_markup_is_still_announced():
+    assert strip('\\<div class="jumbotron">\n  \\<h1>Welcome!\\</h1>\n\\</div>') == "Code example."
+
+
 def test_a_comment_to_the_reader_is_not_spoken():
     assert "Normal text" not in strip("<div> = Box  <!-- Normal text -->")
