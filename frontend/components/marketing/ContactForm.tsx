@@ -12,7 +12,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 
 import { Companion } from '@/components/companion/Companion';
 import { Button } from '@/components/ui/Button';
@@ -33,7 +33,7 @@ export function ContactForm() {
     register,
     handleSubmit,
     reset,
-    watch,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<ContactValues>({
     resolver: zodResolver(contactSchema),
@@ -41,7 +41,10 @@ export function ContactForm() {
     defaultValues: { name: '', email: '', subject: '', message: '', website: '' },
   });
 
-  const message = watch('message') ?? '';
+  // `useWatch` rather than the `watch` returned by `useForm`: that one is a
+  // plain function the React Compiler cannot memoize, so it opted the whole
+  // component out of compilation. This is the hook form of the same thing.
+  const message = useWatch({ control, name: 'message' }) ?? '';
 
   const onSubmit = async (values: ContactValues) => {
     setFormError(null);
