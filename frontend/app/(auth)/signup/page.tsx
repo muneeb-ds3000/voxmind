@@ -5,7 +5,7 @@ import { Check, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -32,7 +32,7 @@ function SignupForm() {
   const {
     register,
     handleSubmit,
-    watch,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<SignupValues>({
     resolver: zodResolver(signupSchema),
@@ -42,7 +42,10 @@ function SignupForm() {
     defaultValues: { email: params.get('email') ?? '' },
   });
 
-  const password = watch('password') ?? '';
+  // `useWatch` rather than the `watch` returned by `useForm`: that one is a
+  // plain function the React Compiler cannot memoize, so it opted the whole
+  // component out of compilation. This is the hook form of the same thing.
+  const password = useWatch({ control, name: 'password' }) ?? '';
 
   const onSubmit = async (values: SignupValues) => {
     setFormError(null);
