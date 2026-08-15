@@ -208,6 +208,26 @@ describe('opening it twice changes nothing the first open did not', () => {
   });
 });
 
+describe('an edit to the structure is an edit', () => {
+  // These four were judged to be no change at all and dropped on save, without
+  // a word, because the comparison collapsed every run of whitespace — which
+  // also collapses the difference between one paragraph and two, and between a
+  // bullet and a bullet nested under it.
+  it.each([
+    ['splitting a paragraph in two', 'Hello world', 'Hello\n\nworld'],
+    ['joining two paragraphs', 'Hello\n\nworld', 'Hello world'],
+    ['indenting a bullet under another', '- a\n- b', '- a\n  - b'],
+    ['outdenting a nested bullet', '- a\n  - b', '- a\n- b'],
+  ])('counts %s as a change', (_name, before, after) => {
+    expect(isMeaningfullyDifferent(before, after)).toBe(true);
+  });
+
+  it('still ignores whitespace that carries nothing', () => {
+    expect(isMeaningfullyDifferent('a  b', 'a b')).toBe(false);
+    expect(isMeaningfullyDifferent('a b   ', '   a b')).toBe(false);
+  });
+});
+
 describe('opening and closing is not an edit', () => {
   it('reports no meaningful change when only whitespace differs', () => {
     expect(isMeaningfullyDifferent('A  line', 'A line')).toBe(false);

@@ -28,6 +28,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   EDITOR_PARSE_OPTIONS,
   htmlToMarkdown,
+  isMeaningfullyDifferent,
   markdownToHtml,
 } from '../../lib/utils/markdownHtml';
 
@@ -174,6 +175,40 @@ describe('the editor gives back the document it was given', () => {
 
     expect(ed.isActive('bold')).toBe(true);
     expect(htmlToMarkdown(ed.getHTML())).toContain('**Some plain words.**');
+  });
+
+  it('opening it and saving is still not an edit, compared strictly', () => {
+    // The comparison had to get stricter to notice an indent, so the thing it
+    // must NOT start noticing is the editor's own reserialisation. Baseline and
+    // save both come from the editor here, which is the point.
+    const document = [
+      '## Sectors',
+      '',
+      'A wrapped sentence that the trip',
+      'will close up into one line.',
+      '',
+      '- Subdivisions of tracks',
+      '  - **Smallest storage unit**',
+      '',
+    ].join('\n');
+
+    const ed = open(document);
+    const baseline = htmlToMarkdown(ed.getHTML());
+
+    expect(isMeaningfullyDifferent(baseline, htmlToMarkdown(ed.getHTML()))).toBe(false);
+  });
+
+  it('notices a bullet being nested, through the editor', () => {
+    const ed = open('- alpha\n- beta\n');
+    const baseline = htmlToMarkdown(ed.getHTML());
+
+    // What the Tab key does inside a list: nest this item under the one above.
+    // The caret has to be in the second item for that to mean anything.
+    ed.commands.setTextSelection(ed.state.doc.content.size - 4);
+    ed.chain().focus().sinkListItem('listItem').run();
+    expect(htmlToMarkdown(ed.getHTML())).toContain('  - beta');
+
+    expect(isMeaningfullyDifferent(baseline, htmlToMarkdown(ed.getHTML()))).toBe(true);
   });
 
   it('is unchanged by opening it a second time', () => {
