@@ -282,6 +282,33 @@ export function htmlToMarkdown(html: string): string {
  * the text, and orphan any muted passages, for a change nobody made.
  */
 export function isMeaningfullyDifferent(before: string, after: string): boolean {
-  const normalise = (s: string) => s.replace(/\s+/g, ' ').trim();
-  return normalise(before) !== normalise(after);
+  return normaliseForComparison(before) !== normaliseForComparison(after);
+}
+
+/**
+ * The document with its typing ignored and its structure kept.
+ *
+ * The distinction is the whole job. Collapsing *every* run of whitespace, which
+ * is what this did, also collapses the difference between one paragraph and
+ * two, and between a bullet and a bullet nested under it — so four ordinary
+ * edits were judged to be no edit at all and thrown away on save, silently:
+ *
+ *     split a paragraph      "Hello world"  ->  "Hello\n\nworld"
+ *     join two paragraphs    "Hello\n\nworld"  ->  "Hello world"
+ *     indent a bullet        "- a\n- b"  ->  "- a\n  - b"
+ *     outdent a bullet       "- a\n  - b"  ->  "- a\n- b"
+ *
+ * A line break and the indent that starts a line both carry meaning in
+ * Markdown, so both survive here. Only what cannot carry meaning is flattened:
+ * runs of spaces inside a line, and whitespace at the end of one.
+ */
+function normaliseForComparison(markdown: string): string {
+  return markdown
+    .split('\n')
+    .map((line) => {
+      const indent = line.length - line.trimStart().length;
+      return ' '.repeat(indent) + line.trim().replace(/[ \t]+/g, ' ');
+    })
+    .join('\n')
+    .trim();
 }

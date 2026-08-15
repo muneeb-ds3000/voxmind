@@ -32,7 +32,7 @@ import {
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import {
@@ -67,10 +67,18 @@ export function RichEditor({
   // characters, and doing this on every render would put a full parse in the
   // typing path.
   const initialHtml = useMemo(() => markdownToHtml(initialText), [initialText]);
-  // What the document becomes purely by making the trip, with nobody typing.
-  // The yardstick for "did anything actually change" — see `handleSave`.
-  const baseline = useMemo(() => htmlToMarkdown(initialHtml), [initialHtml]);
   const [dirty, setDirty] = useState(false);
+
+  /**
+   * What the document becomes by being opened, with nobody typing.
+   *
+   * The yardstick for "did anything actually change" — see `handleSave`. Read
+   * back out of the editor rather than computed beside it, because the editor
+   * is part of the trip: it parses that HTML into a document of its own and
+   * serialises it again, and only a baseline that has been through the same
+   * journey can be compared with a save closely enough to notice an indent.
+   */
+  const baseline = useRef(htmlToMarkdown(initialHtml));
 
   const editor = useEditor({
     extensions: [StarterKit, TableKit.configure({ table: { resizable: true } })],
@@ -101,6 +109,7 @@ export function RichEditor({
   useEffect(() => {
     if (editor && !dirty) {
       editor.commands.setContent(initialHtml, { emitUpdate: false, parseOptions: EDITOR_PARSE_OPTIONS });
+      baseline.current = htmlToMarkdown(editor.getHTML());
     }
   }, [editor, initialHtml, dirty]);
 
@@ -131,7 +140,7 @@ export function RichEditor({
     // every muted passage.
     //
     // Comparing like with like leaves exactly one difference: what was typed.
-    if (!isMeaningfullyDifferent(baseline, markdown)) {
+    if (!isMeaningfullyDifferent(baseline.current, markdown)) {
       onCancel();
       return;
     }
