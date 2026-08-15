@@ -45,44 +45,45 @@ type MdNode = {
 const FLOW_PARENTS = new Set(['root', 'blockquote', 'listItem', 'footnoteDefinition']);
 
 /**
- * Turn a soft line break inside a paragraph into the space it means.
+ * Keep a line ending that the editor would otherwise throw away.
  *
- * Markdown wraps prose wherever the line ended, and a single newline inside a
- * paragraph is a space — not a break. Left as a newline it becomes a
- * whitespace-only text node in the HTML, and ProseMirror drops those, then
- * merges the two identical marks now sitting adjacent. That turned
- * "**external fragmentation**\n**Still has:**" into
+ * A newline between two bold runs is a whitespace-only text node, and
+ * ProseMirror discards those, then merges the two identical marks left sitting
+ * adjacent. That turned "**external fragmentation**\n**Still has:**" into
  * "**external fragmentationStill has:**": two real words fused into one that
  * does not exist, from nothing but opening the editor.
  *
- * Fixed in the tree rather than in the editor's parser options, because they do
- * not reach it: `preserveWhitespace: 'full'` keeps a newline that has words
- * beside it, and still discards a node that is only a newline. That was
- * retested — the editor-level test in `richEditorRoundTrip` fuses the two words
- * again the moment this plugin is removed, whatever the parse options say.
+ * Parse options do not save it. `preserveWhitespace: 'full'` keeps a newline
+ * that has words beside it and still discards a node that is only a newline —
+ * retested here, and the editor-level test fuses the words again the moment
+ * this plugin is removed, whatever the options say.
  *
- * So a break with nothing but whitespace around it cannot survive, and the two
- * lines in the corpus that pay for it (a bold line directly under another bold
- * line) merge. A break with words beside it is left alone by the narrowing
- * below, which is the case that mattered.
+ * The first fix for that made the break a space, which stopped the fusion and
+ * cost the line: two pointer lines in the corpus were merged into the sentence
+ * below them, and narration offers a pointer line like "Diagram Important:" to
+ * be muted on its own. Muting it would have silenced the content with it.
+ *
+ * So the break is told to the editor as a *break* — a `<br>`, which ProseMirror
+ * keeps because it is an element rather than whitespace. Both words survive and
+ * so does the line. Written back out as two spaces and a newline rather than a
+ * backslash, because everything downstream already treats trailing whitespace
+ * as nothing: the narrator strips it and reads two lines, and a stray backslash
+ * would have been read aloud.
  */
-function softBreaksAreSpaces() {
+function lineBreaksSurviveTheEditor() {
   return (tree: unknown) => {
     const walk = (node: MdNode) => {
-      // Only a node that is *nothing but* the break. That is the one ProseMirror
-      // drops, and turning it into a space is what keeps it alive.
-      //
-      // A node with words in it keeps its newline, because the line that newline
-      // ends is a unit the rest of the app reads. Flattening every break cost
-      // the reader real control: "Diagram Important:" is a pointer at the page
-      // that narration lets you mute, and once it was joined to the sentence
-      // below it, muting the pointer would have silenced the content too. Across
-      // the test documents that took the mutable lines from 72 down to 64, in 11
-      // of the 46.
-      if (node.type === 'text' && typeof node.value === 'string' && /^\s+$/.test(node.value)) {
-        node.value = ' ';
+      if (node.children) {
+        node.children = node.children.map((child) => {
+          if (child.type !== 'text' || typeof child.value !== 'string') return child;
+          // A node that is *nothing but* whitespace is the one ProseMirror drops.
+          if (!/^\s+$/.test(child.value)) return child;
+          // If that whitespace was a line ending, say so in the one way the
+          // editor cannot throw away. Otherwise it is a space, and stays one.
+          return child.value.includes('\n') ? { type: 'break' } : { ...child, value: ' ' };
+        });
+        node.children.forEach(walk);
       }
-      node.children?.forEach(walk);
     };
     walk(tree as MdNode);
   };
@@ -219,7 +220,7 @@ const toHtmlPipeline = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(tagsInProseAreText)
-  .use(softBreaksAreSpaces)
+  .use(lineBreaksSurviveTheEditor)
   .use(remarkRehype)
   .use(rehypeStringify);
 
@@ -243,6 +244,13 @@ const toMarkdownPipeline = unified()
     strong: '*',
     fences: true,
     rule: '-',
+    handlers: {
+      // Two spaces and a newline, not the backslash remark reaches for first.
+      // Both are a hard break; only one of them is invisible to everything that
+      // reads this text afterwards. A backslash at the end of a line is a
+      // character the narrator has no rule for, and it would be spoken.
+      break: () => '  \n',
+    },
   });
 
 /**
