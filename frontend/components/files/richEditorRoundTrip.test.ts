@@ -80,17 +80,19 @@ describe('the editor gives back the document it was given', () => {
     expect(out.split('\n')[0]).toBe('Diagram Important:');
   });
 
-  it('cannot keep the line when the break is all there is between two marks', () => {
-    // The known cost, pinned so it is a decision and not a surprise. Between
-    // "**a**" and "**b**" the whole text node is the newline, and ProseMirror
-    // discards a whitespace-only node whatever the parse options say — so the
-    // break has to become a space or the two words fuse. Two lines in the test
-    // corpus land here. Fusing is the worse failure, so this is the trade.
+  it('keeps the line even when the break is all there is between two marks', () => {
+    // The hard case: between "**a**" and "**b**" the whole text node is the
+    // newline, and ProseMirror discards a whitespace-only node whatever the
+    // parse options say. Making it a space stopped the words fusing and lost
+    // the line; making it a `<br>` keeps both, because an element is not
+    // whitespace and survives the trip.
     const out = throughTheEditor('- **Smallest storage unit**\n**Diagram Required in Exam:**');
 
-    expect(out).toContain('Smallest storage unit');
-    expect(out).toContain('Diagram Required in Exam:');
     expect(out).not.toContain('unitDiagram');
+    expect(out).toContain('Smallest storage unit');
+    // Still two lines, not one sentence.
+    expect(out.split('\n').length).toBeGreaterThan(1);
+    expect(out).toMatch(/\*\*Diagram Required in Exam:\*\*/);
   });
 
   it('keeps headings, lists, emphasis and tables', () => {
@@ -144,6 +146,38 @@ describe('the editor gives back the document it was given', () => {
     const rows = tableRows(htmlToMarkdown(ed.getHTML()));
 
     expect(rows.every((r) => columns(r) === 1)).toBe(true);
+  });
+
+  describe('the two table controls that are deliberately absent', () => {
+    // Both of these exist in the editor's own extension and are easy to add to
+    // the toolbar. These tests are here so that whoever is tempted sees the
+    // price first: Markdown has no way to write either down, and the cost does
+    // not land on the formatting — it lands on the words.
+
+    it('merging cells would fuse the words in them', () => {
+      const ed = open(TABLE);
+      const cells: number[] = [];
+      ed.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'tableCell' || node.type.name === 'tableHeader') cells.push(pos);
+      });
+      ed.commands.setCellSelection({ anchorCell: cells[2], headCell: cells[3] });
+      ed.chain().mergeCells().run();
+
+      // A merged cell is a colspan, which Markdown cannot express. Both cells'
+      // text ends up in one, run together, and the neighbour is left blank.
+      expect(htmlToMarkdown(ed.getHTML())).toContain('FireProperty');
+    });
+
+    it('turning the header row off would blank it, not remove it', () => {
+      const ed = open(TABLE);
+      ed.chain().focus().toggleHeaderRow().run();
+      const rows = tableRows(htmlToMarkdown(ed.getHTML()));
+
+      // A GFM table has exactly one header row and no way to say "none", so the
+      // headings are pushed into the body and an empty row takes their place.
+      expect(rows[0].replace(/[|\s]/g, '')).toBe('');
+      expect(rows.some((r) => r.includes('Type'))).toBe(true);
+    });
   });
 
   it('removes the table completely when asked', () => {
