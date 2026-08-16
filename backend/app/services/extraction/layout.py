@@ -362,6 +362,9 @@ def _write(
 ) -> str:
     out: list[str] = []
     previous = ""   # "heading" | "bullet" | "text"
+    bullet_x: float | None = None   # where the open bullet's marker sits
+    last_y: float | None = None
+    leading = _leading_of(rows)
 
     for row in rows:
         text = row.plain
@@ -375,6 +378,8 @@ def _write(
             _separate(out)
             out.append(f"{'#' * level} {text}")
             previous = "heading"
+            bullet_x = None
+            last_y = row.y
             continue
 
         marked = _with_emphasis(row.spans, bold_means_emphasis)
@@ -384,18 +389,76 @@ def _write(
                 _separate(out)
             out.append(f"{'  ' * _level_of(row, levels)}- {marked}")
             previous = "bullet"
+            bullet_x = row.bullet_at
+            last_y = row.y
             continue
 
-        # Plain text. After a heading it starts a paragraph; after a bullet it is
-        # the rest of that bullet's sentence, wrapped by the page — Markdown
-        # takes an unindented line under a list item as its continuation, which
-        # is exactly right.
+        # Plain text. After a heading it starts a paragraph. After a bullet it
+        # depends on where the page put it, and getting that wrong is expensive:
+        # an unindented line under a list item is a *continuation* to Markdown,
+        # so a new section written directly beneath a bullet was swallowed by it.
+        # A whole run of headings — "2. Checklists", "3. Assumptions analysis",
+        # "4. Diagramming techniques" — ended up inside the bullet above them,
+        # and the reader saw one unbroken paragraph where the document had four.
+        #
+        # The page distinguishes them plainly, in two ways. A line that wraps
+        # the one above is set at the body's own leading; a line that begins
+        # something new is pushed down by the space between paragraphs. And a
+        # line that wraps a bullet is indented under that bullet's *text*, while
+        # one that leaves the list returns to the margin, left of its marker.
+        #
+        # In the risk notes those are 17pt against 25pt, and 144pt against 72pt:
+        # not close calls. Either signal alone is enough to end the block.
+        starts_block = last_y is not None and row.y - last_y > leading * _NEW_BLOCK_LEADING
+        leaves_list = (
+            previous == "bullet" and bullet_x is not None and row.x0 < bullet_x - _WRAP_SLACK
+        )
+        if (starts_block or leaves_list) and previous in ("bullet", "text"):
+            _separate(out)
+            previous = "heading"   # so the branch below leaves it alone
+            bullet_x = None
+
         if previous == "heading":
             _separate(out)
         out.append(marked)
         previous = "text" if previous != "bullet" else "bullet"
+        last_y = row.y
 
     return "\n".join(out).strip()
+
+
+# How far left of a bullet's marker a line must start before it counts as
+# leaving the list rather than wrapping inside it. A wrapped line is indented
+# *past* the marker — 126pt marker, 144pt wrap in the risk notes — and a new
+# block returns to the margin at 72pt, so the gap being judged is tens of
+# points. This only has to absorb the jitter of a glyph's reported left edge.
+_WRAP_SLACK = 2.0
+
+# How much further apart than the body's own leading two lines must be before
+# the space between them reads as a paragraph break rather than a line break.
+# Measured on the risk notes: wrapped lines sit 17pt apart and new blocks 25pt,
+# so anything from about 1.15 to 1.45 separates them. The middle of that range
+# leaves room for a document with tighter paragraph spacing than this one.
+_NEW_BLOCK_LEADING = 1.3
+
+
+def _leading_of(rows: list[_Row]) -> float:
+    """The page's *tightest* ordinary line spacing, as the page reports it.
+
+    Taken from the document rather than assumed, because leading follows the
+    font size and every deck sets its own.
+
+    A low percentile rather than the median, which was the first attempt and was
+    wrong: on a page that is mostly bullets, most gaps are the *paragraph* gap,
+    so the median measured the thing being detected and nothing was ever far
+    enough apart to count. The tight end of the distribution is where a wrapped
+    line lives, which is the spacing this needs to know. Low rather than the
+    minimum so one stray superscript cannot define the page.
+    """
+    gaps = sorted(b.y - a.y for a, b in zip(rows, rows[1:]) if 0 < b.y - a.y < 100)
+    if not gaps:
+        return 0.0
+    return gaps[len(gaps) // 5]
 
 
 def _separate(out: list[str]) -> None:
