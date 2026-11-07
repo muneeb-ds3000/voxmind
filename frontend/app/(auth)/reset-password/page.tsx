@@ -112,7 +112,7 @@ function ResetPasswordForm() {
 
   if (!email) {
     return (
-      <Card className="p-7 text-center">
+      <Card className="p-7 text-center sm:p-10">
         <h1 className="font-display text-h1 font-bold text-ink">
           Which address?
         </h1>
@@ -130,7 +130,7 @@ function ResetPasswordForm() {
   }
 
   return (
-    <Card className="p-7">
+    <Card className="p-7 sm:p-10">
       <h1 className="font-display text-h1 font-bold text-ink">
         Set a new password
       </h1>

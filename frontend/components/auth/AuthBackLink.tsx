@@ -38,7 +38,7 @@ export function AuthBackLink() {
         if (cameFromThisSite) router.back();
         else router.push('/');
       }}
-      className="absolute left-5 top-6 inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-body font-medium text-muted transition-colors hover:bg-paper-alt hover:text-ink sm:left-8"
+      className="inline-flex items-center gap-1.5 rounded-md border-[1.5px] border-line bg-card px-3.5 py-2 text-body font-medium text-muted transition-colors hover:bg-paper-alt hover:text-ink"
     >
       <ArrowLeft className="size-4" aria-hidden="true" />
       Back

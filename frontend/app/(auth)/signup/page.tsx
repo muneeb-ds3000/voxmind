@@ -77,7 +77,7 @@ function SignupForm() {
   };
 
   return (
-    <Card className="p-7">
+    <Card className="p-7 sm:p-10">
       <h1 className="font-display text-h1 font-bold text-ink">Create your account</h1>
       <p className="mt-1.5 text-body text-muted">
         We&rsquo;ll send a code to confirm your email address.

@@ -71,7 +71,7 @@ function LoginForm() {
   };
 
   return (
-    <Card className="p-7">
+    <Card className="p-7 sm:p-10">
       <h1 className="font-display text-h1 font-bold text-ink">Log in</h1>
       <p className="mt-1.5 text-body text-muted">
         Welcome back. Your documents are where you left them.

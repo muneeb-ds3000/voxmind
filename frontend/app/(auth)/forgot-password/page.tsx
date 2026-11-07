@@ -49,7 +49,7 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <Card className="p-7">
+    <Card className="p-7 sm:p-10">
       <h1 className="font-display text-h1 font-bold text-ink">
         Reset your password
       </h1>
