@@ -145,6 +145,72 @@ async def upload_file(
     return FileRead.from_orm_file(uf)
 
 
+_SAMPLE_SHOWCASE_FILENAME = "VoxMind_Interactive_Guide.md"
+_SAMPLE_SHOWCASE_MARKDOWN = """# Welcome to VoxMind — Your Local-First Reading Buddy
+
+VoxMind transforms **documents, slides, and scanned images** into structured text, plain-language explanations, concise summaries, and natural spoken audio — *100% locally on your own computer*.
+
+## 1. The Five-Stage Local Pipeline
+
+Every file you drop into VoxMind flows through five modular stages without ever leaving your machine:
+
+- **Format Normalization:** Accepts PDF, DOCX, PPTX, EPUB, RTF, TXT, Markdown, and 5 image formats up to 50 MB.
+- **Structure & Layout Extraction:** Preserves headings, lists, emphasis, and tables while automatically routing scanned pages to local OCR.
+- **Optional Image Understanding:** Describes diagrams and embedded figures when running on Tier A or Tier B hardware.
+- **AI Text Understanding:** Generates structured **Summaries** (all tiers) or plain-language **Explanations** (Tier A and Tier B).
+- **Neural Speech Synthesis:** Converts any output mode into natural spoken audio with per-line mute control.
+
+## 2. Hardware-Adaptive Three-Tier Architecture
+
+| Tier | Target Hardware | Text & Vision Stack | Speech Engine |
+| --- | --- | --- | --- |
+| Tier A | 16 GB+ RAM & 16 GB+ VRAM | Unified VLM (Gemma 3 12B) + RapidOCR | Kokoro-82M Neural TTS |
+| Tier B | 8 GB+ RAM (Mid-range) | Multimodal LLM (Qwen 2.5 VL) + RapidOCR | Kokoro-82M / Piper Neural TTS |
+| Tier C | 4 GB+ RAM (CPU lightweight) | Compact Summarizer + RapidOCR | Piper Fast Neural TTS |
+
+## 3. Try Interactive Reading & Narration Controls
+
+Diagram Important:
+
+Click the mute icon beside any line in **Full text** view (such as the pointer label above) to exclude it from spoken narration, or click **Edit** in the toolbar to modify headings, lists, and tables directly in the rich editor.
+"""
+
+
+@router.post(
+    "/sample",
+    response_model=FileRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a ready-to-explore sample showcase document",
+)
+def create_sample_file(
+    current_user: CurrentUser,
+    db: DbSession,
+) -> FileRead:
+    """Seed a sample Markdown showcase document so users can test reading, editing, and audio."""
+    content = _SAMPLE_SHOWCASE_MARKDOWN.strip().encode("utf-8")
+    detection = detector.detect(_SAMPLE_SHOWCASE_FILENAME, content)
+    uf = file_crud.create_file_record(
+        db,
+        user_id=current_user.id,
+        original_filename=_SAMPLE_SHOWCASE_FILENAME,
+        file_type=detection.file_type,
+        category=detection.category,
+        mime_type=detection.mime_type,
+        size_bytes=len(content),
+    )
+    uf.stored_path = storage.save_upload(current_user.id, uf.id, ".md", content)
+    file_crud.set_extracted_text(
+        db,
+        uf.processed_content,
+        _SAMPLE_SHOWCASE_MARKDOWN.strip(),
+        embedded_image_count=0,
+        page_count=1,
+    )
+    db.commit()
+    db.refresh(uf)
+    return FileRead.from_orm_file(uf)
+
+
 @router.get("", response_model=list[FileRead], summary="List my files")
 def list_files(current_user: CurrentUser, db: DbSession) -> list[FileRead]:
     """The current user's files, newest first."""

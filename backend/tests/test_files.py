@@ -325,3 +325,16 @@ def test_user_isolation(client: TestClient, auth):
 
     # Alice still owns it and the row was not deleted by Bob's attempt.
     assert client.get(f"/api/files/{fid}", headers=alice).status_code == 200
+
+
+def test_create_sample_file_creates_and_extracts_markdown(client: TestClient, auth):
+    r = client.post("/api/files/sample", headers=auth)
+    assert r.status_code == 201
+    body = r.json()
+    assert body["original_filename"] == "VoxMind_Interactive_Guide.md"
+    assert body["file_type"] == "MARKDOWN"
+
+    detail = client.get(f"/api/files/{body['id']}", headers=auth).json()
+    assert detail["status"] == "EXTRACTED"
+    assert "Welcome to VoxMind" in (detail["extracted_text"] or "")
+    assert "| Tier | Target Hardware |" in (detail["extracted_text"] or "")

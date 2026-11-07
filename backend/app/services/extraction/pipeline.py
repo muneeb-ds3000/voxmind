@@ -31,7 +31,7 @@ from app.crud import file as file_crud
 from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
-from app.services import storage
+from app.services import job_progress, storage
 from app.services.extraction.extractors import (
     ExtractionResult,
     docx as docx_extractor,
@@ -72,25 +72,29 @@ _EMBEDS_IMAGES = {FileType.PDF, FileType.DOCX, FileType.PPTX}
 
 def run_extraction(engine: Engine, processed_content_id: int) -> None:
     """BackgroundTask entrypoint: extract one file and record the outcome."""
-    with Session(bind=engine, expire_on_commit=False) as db:
-        pc = file_crud.get_processed_content(db, processed_content_id)
-        if pc is None:  # pragma: no cover - record vanished (e.g. deleted)
-            return
-        uf = pc.uploaded_file
+    job_progress.start(processed_content_id, "Extracting document structure")
+    try:
+        with Session(bind=engine, expire_on_commit=False) as db:
+            pc = file_crud.get_processed_content(db, processed_content_id)
+            if pc is None:  # pragma: no cover - record vanished (e.g. deleted)
+                return
+            uf = pc.uploaded_file
 
-        file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
-        try:
-            _route(db, uf, pc)
-        except Exception as exc:  # noqa: BLE001 - we sanitize and never re-raise
-            logger.exception(
-                "Extraction failed for uploaded_file_id=%s (%s)",
-                uf.id,
-                uf.file_type,
-            )
-            file_crud.mark_failed(db, pc, _sanitize(exc))
-            return
+            file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
+            try:
+                _route(db, uf, pc)
+            except Exception as exc:  # noqa: BLE001 - we sanitize and never re-raise
+                logger.exception(
+                    "Extraction failed for uploaded_file_id=%s (%s)",
+                    uf.id,
+                    uf.file_type,
+                )
+                file_crud.mark_failed(db, pc, _sanitize(exc))
+                return
 
-        needs_ocr = pc.status is ProcessingStatus.PENDING_OCR
+            needs_ocr = pc.status is ProcessingStatus.PENDING_OCR
+    finally:
+        job_progress.clear(processed_content_id)
 
     # An image or scanned PDF has NO text until OCR runs, so the OCR pass is a
     # continuation of extraction rather than a separate opt-in step, and it

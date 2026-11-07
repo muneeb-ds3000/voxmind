@@ -160,6 +160,9 @@ export const filesApi = {
   upload: (file: File, handlers?: { onProgress?: (p: number) => void; signal?: AbortSignal }) =>
     api.upload<FileRead>('/api/files/upload', file, handlers ?? {}),
 
+  /** Seed a ready-to-explore sample showcase document for instant demo/testing. */
+  createSample: () => api.post<FileRead>('/api/files/sample'),
+
   /**
    * OCR / image understanding.
    *
