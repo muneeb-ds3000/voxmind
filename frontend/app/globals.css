@@ -65,8 +65,8 @@
   --dur-orb:  3000ms;
 
   /* --- Content widths --------------------------------------------------- */
-  --w-app:     1100px;  /* app content column */
-  --w-reading: 68ch;    /* the reading column — see §2.3 */
+  --w-app:     1520px;  /* app content column (240px sidebar + 1520px = 1760px) */
+  --w-reading: 72ch;    /* comfortable reading measure inside cards */
   /* Public marketing & auth shell width. Sized so 1920px+ desktop viewports at
      100% zoom have balanced page margins rather than wide empty side gutters,
      while inner reading copy still caps line length for comfortable reading. */

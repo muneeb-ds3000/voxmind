@@ -3,11 +3,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Copy, Download, Headphones, Pencil, Play, RefreshCw } from 'lucide-react';
+import { BookOpen, Clock, Copy, Download, Headphones, ListTree, Pencil, Play, RefreshCw, VolumeX } from 'lucide-react';
+import { motion } from 'motion/react';
 import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
+import { Chip } from '@/components/ui/Card';
 
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
@@ -403,9 +405,23 @@ export default function FileDetailPage({
     (mode === 'summarize' && isSummaryStale(file)) ||
     (mode === 'explain' && isExplanationStale(file));
 
+  const docStats = computeDocStats(content);
+
+  const scrollToHeading = (headingText: string) => {
+    const container = document.getElementById('document-reading-card');
+    if (!container) return;
+    const nodes = container.querySelectorAll('h1, h2, h3, h4, strong');
+    for (const node of Array.from(nodes)) {
+      if (node.textContent?.toLowerCase().includes(headingText.toLowerCase())) {
+        node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+    }
+  };
+
   return (
-    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
-      <header>
+    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+      <header className="rounded-xl border-[1.5px] border-line bg-card p-6 shadow-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-h1 font-bold text-ink">
@@ -416,6 +432,25 @@ export default function FileDetailPage({
           <StatusChip status={file.status} />
         </div>
 
+        {docStats && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            <Chip tone="blue">
+              <BookOpen className="size-3.5" aria-hidden="true" />
+              <span className="tabular">{docStats.words.toLocaleString()}</span> words · ~{docStats.readMins} min read
+            </Chip>
+            <Chip tone="mint">
+              <Clock className="size-3.5" aria-hidden="true" />
+              ~{docStats.listenMins} min audio listen
+            </Chip>
+            {mode === 'full_text' && mutedLines.muted.size > 0 && (
+              <Chip tone="amber">
+                <VolumeX className="size-3.5" aria-hidden="true" />
+                <span className="tabular">{mutedLines.muted.size}</span> muted {mutedLines.muted.size === 1 ? 'line' : 'lines'}
+              </Chip>
+            )}
+          </div>
+        )}
+
         <div className="mt-6">
           <PipelineStepper
             file={file}
@@ -423,6 +458,25 @@ export default function FileDetailPage({
             hasAudioForMode={Boolean(existingAudio)}
           />
         </div>
+
+        {docStats && docStats.headings.length >= 2 && !editing && (
+          <div className="mt-5 flex flex-wrap items-center gap-1.5 border-t border-line pt-4">
+            <span className="mr-1 inline-flex items-center gap-1 text-caption font-semibold text-muted">
+              <ListTree className="size-3.5 text-blue-ink" aria-hidden="true" />
+              Jump to:
+            </span>
+            {docStats.headings.map((h) => (
+              <button
+                key={h}
+                type="button"
+                onClick={() => scrollToHeading(h)}
+                className="max-w-[16rem] truncate rounded-full border border-line bg-paper-alt px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-blue/40 hover:bg-blue-wash hover:text-blue-ink"
+              >
+                {h}
+              </button>
+            ))}
+          </div>
+        )}
       </header>
 
       <div className="mt-7">
@@ -469,28 +523,34 @@ export default function FileDetailPage({
               edges so text does not slide visibly under a half-width strip. */}
           <div className="sticky top-16 z-10 -mx-4 mt-8 border-b-[1.5px] border-line bg-paper/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-full border border-line bg-paper-alt p-1">
                 {MODES.map(({ mode: m, label }) => {
                   const disabled = m === 'explain' && !canExplain(tier);
+                  const active = mode === m;
                   return (
                     <button
                       key={m}
                       type="button"
                       onClick={() => !disabled && guardEditing(() => setMode(m))}
                       disabled={disabled}
-                      // Disabled, never hidden: a hidden feature is undiscoverable;
-                      // a disabled one with a reason teaches the tier system.
                       title={disabled ? 'Explain needs Tier A or B' : undefined}
-                      aria-pressed={mode === m}
+                      aria-pressed={active}
                       className={cn(
-                        'rounded-full px-4 py-2 text-label font-semibold transition-colors duration-[140ms]',
-                        mode === m
-                          ? 'bg-blue text-white'
-                          : 'bg-paper-alt text-muted hover:text-ink',
+                        'relative rounded-full px-4 py-1.5 text-label font-semibold transition-colors duration-[140ms]',
+                        active
+                          ? 'text-white'
+                          : 'text-muted hover:text-ink',
                         disabled && 'cursor-not-allowed opacity-60',
                       )}
                     >
-                      {label}
+                      {active && (
+                        <motion.span
+                          layoutId="file-mode-pill"
+                          className="absolute inset-0 rounded-full bg-blue"
+                          transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                        />
+                      )}
+                      <span className="relative z-10">{label}</span>
                     </button>
                   );
                 })}
@@ -615,7 +675,7 @@ export default function FileDetailPage({
               genuinely changed, and a silent swap reads as if nothing happened.
               A CSS animation rather than a motion wrapper, so no residual
               transform is left to break the sticky bar above. */}
-          <Card key={mode} className="animate-rise mt-5 p-5 sm:p-7">
+          <Card id="document-reading-card" key={mode} className="animate-rise mt-5 p-5 sm:p-8">
             {/* Live text wins over the empty state while a job runs: there is
                 something real to read, so showing "No summary yet" beside it
                 would be both wrong and disheartening. */}
@@ -724,6 +784,22 @@ function contentFor(file: FileDetail, mode: OutputMode): string | null {
   if (mode === 'full_text') return file.extracted_text;
   if (mode === 'summarize') return file.summary;
   return file.explanation;
+}
+
+function computeDocStats(content: string | null) {
+  if (!content) return null;
+  const words = content.trim().split(/\s+/).filter(Boolean).length;
+  const readMins = Math.max(1, Math.round(words / 220));
+  const listenMins = Math.max(1, Math.round(words / 155));
+  const headings: string[] = [];
+  for (const line of content.split('\n')) {
+    const match = /^(#{1,3})\s+(.+)$/.exec(line.trim());
+    if (match && match[2]) {
+      const clean = match[2].replace(/\*\*|\*|`/g, '').trim();
+      if (clean && !headings.includes(clean)) headings.push(clean);
+    }
+  }
+  return { words, readMins, listenMins, headings: headings.slice(0, 8) };
 }
 
 /**

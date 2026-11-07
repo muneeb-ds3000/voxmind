@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { FileTypeIcon } from '@/components/files/FileTypeIcon';
 import { StatusChip } from '@/components/files/StatusChip';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { SpotlightCard } from '@/components/ui/Motion';
 import { cn } from '@/lib/utils/cn';
 import {
   formatBytes,
@@ -45,14 +46,15 @@ export function FileCard({ file, selected, onSelectChange }: FileItemProps) {
   const selectable = onSelectChange !== undefined;
 
   const body = (
-    <div
+    <SpotlightCard
+      tone={file.status === 'COMPLETED' ? 'mint' : file.status === 'FAILED' ? 'coral' : 'blue'}
       className={cn(
-        'flex h-full flex-col rounded-lg border-[1.5px] bg-card p-4 transition-all duration-[140ms]',
-        selected ? 'border-blue shadow-card' : 'border-line hover:-translate-y-0.5 hover:shadow-card',
+        'flex h-full flex-col p-5',
+        selected && 'border-blue ring-2 ring-blue/20',
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="flex size-10 items-center justify-center rounded-md bg-paper-alt text-muted">
+        <span className="flex size-10 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
           <FileTypeIcon fileType={file.file_type} category={file.category} />
         </span>
         {selectable ? (
@@ -66,7 +68,7 @@ export function FileCard({ file, selected, onSelectChange }: FileItemProps) {
         )}
       </div>
 
-      <p className="mt-3 line-clamp-2 font-display text-h3 font-bold text-ink">
+      <p className="mt-3.5 line-clamp-2 font-display text-h3 font-bold text-ink">
         {file.original_filename}
       </p>
       <p className="mt-1 text-caption text-muted">{metaLine(file)}</p>
@@ -78,7 +80,7 @@ export function FileCard({ file, selected, onSelectChange }: FileItemProps) {
           <StatusChip status={file.status} />
         </div>
       )}
-    </div>
+    </SpotlightCard>
   );
 
   // In selection mode the whole card toggles; otherwise it's a link to detail.
@@ -105,33 +107,36 @@ export function FileRow({ file, selected, onSelectChange }: FileItemProps) {
   const selectable = onSelectChange !== undefined;
 
   const inner = (
-    <div
+    <SpotlightCard
+      tone={file.status === 'COMPLETED' ? 'mint' : file.status === 'FAILED' ? 'coral' : 'blue'}
       className={cn(
-        'flex items-center gap-4 rounded-lg border-[1.5px] bg-card p-3.5 transition-all duration-[140ms]',
-        selected ? 'border-blue shadow-card' : 'border-line hover:shadow-card',
+        'p-4',
+        selected && 'border-blue ring-2 ring-blue/20',
       )}
     >
-      {selectable && (
-        <Checkbox
-          checked={Boolean(selected)}
-          onChange={onSelectChange}
-          aria-label={`Select ${file.original_filename}`}
-        />
-      )}
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-paper-alt text-muted">
-        <FileTypeIcon fileType={file.file_type} category={file.category} className="size-4.5" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-display text-h3 font-bold text-ink">
-          {file.original_filename}
-        </p>
-        <p className="truncate text-caption text-muted">{metaLine(file)}</p>
+      <div className="flex items-center gap-4">
+        {selectable && (
+          <Checkbox
+            checked={Boolean(selected)}
+            onChange={onSelectChange}
+            aria-label={`Select ${file.original_filename}`}
+          />
+        )}
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
+          <FileTypeIcon fileType={file.file_type} category={file.category} className="size-4.5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-display text-h3 font-bold text-ink">
+            {file.original_filename}
+          </p>
+          <p className="truncate text-caption text-muted">{metaLine(file)}</p>
+        </div>
+        <span className="hidden shrink-0 text-caption text-muted sm:block">
+          {formatRelative(file.created_at)}
+        </span>
+        <StatusChip status={file.status} />
       </div>
-      <span className="hidden shrink-0 text-caption text-muted sm:block">
-        {formatRelative(file.created_at)}
-      </span>
-      <StatusChip status={file.status} />
-    </div>
+    </SpotlightCard>
   );
 
   if (selectable) {

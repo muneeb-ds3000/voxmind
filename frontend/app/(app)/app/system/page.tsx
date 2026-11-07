@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { Companion } from '@/components/companion/Companion';
 import { Button } from '@/components/ui/Button';
 import { Card, Chip } from '@/components/ui/Card';
+import { FadeInView, SpotlightCard, StaggerGroup, StaggerItem } from '@/components/ui/Motion';
 import { ErrorState, Skeleton } from '@/components/ui/States';
 import { systemApi } from '@/lib/api/endpoints';
 import { queryKeys, useTier } from '@/lib/hooks/queries';
@@ -73,64 +74,76 @@ export default function SystemPage() {
   const copy = TIER_COPY[activeTier];
 
   return (
-    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
+    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
       {/* Tier hero */}
-      <Card className="flex flex-col gap-5 p-6 sm:flex-row sm:items-center">
-        <TierMedallion tier={activeTier} />
-        <div className="flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-display text-h1 font-bold text-ink">
-              {activeTier === 'BELOW_MIN' ? 'Below minimum' : `Tier ${activeTier}`}
-            </h2>
-            <Chip tone="neutral">{copy.name}</Chip>
-            {tier.overridden && <Chip tone="amber">Manually set</Chip>}
+      <FadeInView>
+        <SpotlightCard tone="mint" className="p-6 sm:p-7">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+            <TierMedallion tier={activeTier} />
+            <div className="flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-h1 font-bold text-ink">
+                  {activeTier === 'BELOW_MIN' ? 'Below minimum' : `Tier ${activeTier}`}
+                </h2>
+                <Chip tone="neutral">{copy.name}</Chip>
+                {tier.overridden && <Chip tone="amber">Manually set</Chip>}
+              </div>
+              <p className="mt-1 text-body text-muted">{copy.line}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <TierFlag on={tier.usable_gpu} onLabel="GPU accelerated" offLabel="CPU only" />
+                {tier.cpu_limited && <Chip tone="amber">CPU-limited</Chip>}
+                {tier.is_apple_silicon && <Chip tone="blue">Apple Silicon</Chip>}
+              </div>
+            </div>
+            <Companion mood={copy.mood} size="lg" className="hidden sm:block" />
           </div>
-          <p className="mt-1 text-body text-muted">{copy.line}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <TierFlag on={tier.usable_gpu} onLabel="GPU accelerated" offLabel="CPU only" />
-            {tier.cpu_limited && <Chip tone="amber">CPU-limited</Chip>}
-            {tier.is_apple_silicon && <Chip tone="blue">Apple Silicon</Chip>}
-          </div>
-        </div>
-        <Companion mood={copy.mood} size="lg" className="hidden sm:block" />
-      </Card>
+        </SpotlightCard>
+      </FadeInView>
 
       {/* Detected hardware */}
       <h3 className="mt-8 font-display text-h2 font-bold text-ink">
         What we detected
       </h3>
-      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <HardwareCard
-          icon={<MemoryStick className="size-4" aria-hidden="true" />}
-          label="Memory"
-          value={`${tier.signals.ram_gb.toFixed(1)} GB`}
-        />
-        <HardwareCard
-          icon={<Monitor className="size-4" aria-hidden="true" />}
-          label="Graphics"
-          value={tier.signals.gpu_name ?? (tier.usable_gpu ? 'Accelerator' : 'Integrated / none')}
-          sub={tier.signals.vram_gb ? `${tier.signals.vram_gb.toFixed(0)} GB VRAM` : undefined}
-        />
-        <HardwareCard
-          icon={<Cpu className="size-4" aria-hidden="true" />}
-          label="Processor"
-          value={
-            tier.signals.cpu_cores_physical
-              ? `${tier.signals.cpu_cores_physical} cores`
-              : 'Detected'
-          }
-          sub={tier.signals.has_avx2 ? 'AVX2 ✓' : 'No AVX2'}
-        />
-        <HardwareCard
-          icon={<HardDrive className="size-4" aria-hidden="true" />}
-          label="Free disk"
-          value={
-            tier.signals.free_disk_gb != null
-              ? `${tier.signals.free_disk_gb.toFixed(0)} GB`
-              : '—'
-          }
-        />
-      </div>
+      <StaggerGroup className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StaggerItem>
+          <HardwareCard
+            icon={<MemoryStick className="size-4 text-blue-ink" aria-hidden="true" />}
+            label="Memory"
+            value={`${tier.signals.ram_gb.toFixed(1)} GB`}
+          />
+        </StaggerItem>
+        <StaggerItem>
+          <HardwareCard
+            icon={<Monitor className="size-4 text-mint-ink" aria-hidden="true" />}
+            label="Graphics"
+            value={tier.signals.gpu_name ?? (tier.usable_gpu ? 'Accelerator' : 'Integrated / none')}
+            sub={tier.signals.vram_gb ? `${tier.signals.vram_gb.toFixed(0)} GB VRAM` : undefined}
+          />
+        </StaggerItem>
+        <StaggerItem>
+          <HardwareCard
+            icon={<Cpu className="size-4 text-blue-ink" aria-hidden="true" />}
+            label="Processor"
+            value={
+              tier.signals.cpu_cores_physical
+                ? `${tier.signals.cpu_cores_physical} cores`
+                : 'Detected'
+            }
+            sub={tier.signals.has_avx2 ? 'AVX2 ✓' : 'No AVX2'}
+          />
+        </StaggerItem>
+        <StaggerItem>
+          <HardwareCard
+            icon={<HardDrive className="size-4 text-amber-ink" aria-hidden="true" />}
+            label="Free disk"
+            value={
+              tier.signals.free_disk_gb != null
+                ? `${tier.signals.free_disk_gb.toFixed(0)} GB`
+                : '—'
+            }
+          />
+        </StaggerItem>
+      </StaggerGroup>
 
       {/* Feature availability */}
       <h3 className="mt-8 font-display text-h2 font-bold text-ink">
@@ -264,7 +277,7 @@ function HardwareCard({
   sub?: string;
 }) {
   return (
-    <Card className="p-4">
+    <SpotlightCard tone="blue" className="h-full p-5">
       <p className="flex items-center gap-1.5 text-caption font-semibold text-muted">
         {icon}
         {label}
@@ -273,7 +286,7 @@ function HardwareCard({
         {value}
       </p>
       {sub && <p className="text-caption text-muted">{sub}</p>}
-    </Card>
+    </SpotlightCard>
   );
 }
 

@@ -9,10 +9,11 @@
  * keeping.
  */
 
-import { Download, Loader2, Pause, Play, X } from 'lucide-react';
+import { Download, Loader2, Pause, Play, RotateCcw, RotateCw, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 
+import { SoundWave } from '@/components/ui/Motion';
 import { audioApi } from '@/lib/api/endpoints';
 import { useAudioStore } from '@/lib/stores/audio';
 import { usePrefs } from '@/lib/stores/prefs';
@@ -83,6 +84,14 @@ export function AudioDock() {
     setProgress(next, duration);
   };
 
+  const skipBy = (deltaSeconds: number) => {
+    const el = audioRef.current;
+    if (!el || !duration) return;
+    const next = Math.max(0, Math.min(duration, el.currentTime + deltaSeconds));
+    el.currentTime = next;
+    setProgress(next, duration);
+  };
+
   const handleDownload = async () => {
     if (!track) return;
     try {
@@ -117,29 +126,54 @@ export function AudioDock() {
       )}
 
       <div className="mx-auto flex w-full max-w-app items-center gap-3 px-4 py-3 sm:gap-4 sm:px-6">
-        <button
-          type="button"
-          onClick={() => setPlaying(!isPlaying)}
-          disabled={isLoading || !track}
-          aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="flex size-10 shrink-0 items-center justify-center rounded-full bg-blue text-white transition-transform duration-[140ms] ease-[var(--ease-spring)] active:scale-95 disabled:opacity-60"
-        >
-          {isLoading ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-          ) : isPlaying ? (
-            <Pause className="size-4" aria-hidden="true" />
-          ) : (
-            <Play className="ml-0.5 size-4" aria-hidden="true" />
-          )}
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => skipBy(-10)}
+            disabled={isLoading || !track || !duration}
+            aria-label="Rewind 10 seconds"
+            title="Rewind 10s"
+            className="hidden rounded-full p-2 text-muted transition-colors hover:bg-paper-alt hover:text-ink disabled:opacity-40 sm:inline-flex"
+          >
+            <RotateCcw className="size-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPlaying(!isPlaying)}
+            disabled={isLoading || !track}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-blue text-white transition-transform duration-[140ms] ease-[var(--ease-spring)] active:scale-95 disabled:opacity-60"
+          >
+            {isLoading ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : isPlaying ? (
+              <Pause className="size-4" aria-hidden="true" />
+            ) : (
+              <Play className="ml-0.5 size-4" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => skipBy(10)}
+            disabled={isLoading || !track || !duration}
+            aria-label="Forward 10 seconds"
+            title="Forward 10s"
+            className="hidden rounded-full p-2 text-muted transition-colors hover:bg-paper-alt hover:text-ink disabled:opacity-40 sm:inline-flex"
+          >
+            <RotateCw className="size-4" aria-hidden="true" />
+          </button>
+        </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
+          <div className="flex items-center gap-2.5">
+            <SoundWave playing={isPlaying} bars={5} tone="blue" className="h-4 shrink-0" />
             <p className="truncate text-label font-semibold text-ink">
               {isLoading ? 'Loading audio…' : track?.filename}
             </p>
             {track && (
-              <span className="shrink-0 text-caption text-muted">
+              <span className="shrink-0 rounded-full bg-blue-wash px-2 py-0.5 text-caption font-semibold text-blue-ink">
                 {MODE_LABEL[track.mode]}
               </span>
             )}

@@ -8,6 +8,7 @@ import { FileCard, FileRow } from '@/components/files/FileCard';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Modal } from '@/components/ui/Modal';
+import { FadeInView, StaggerGroup, StaggerItem } from '@/components/ui/Motion';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States';
 import { useFiles, useUndoableFileDelete } from '@/lib/hooks/queries';
 import { useDebounce } from '@/lib/hooks/useDebounce';
@@ -107,9 +108,9 @@ export default function DocumentsPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
+    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+      <FadeInView className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted"
@@ -166,7 +167,7 @@ export default function DocumentsPage() {
             </ViewToggle>
           </div>
         </div>
-      </div>
+      </FadeInView>
 
       {/* Selection bar */}
       {selectionMode && (
@@ -220,22 +221,23 @@ export default function DocumentsPage() {
             description="Try a different search or clear the status filter."
           />
         ) : libraryView === 'grid' ? (
-          <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <StaggerGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {visible.map((file) => (
-              <FileCard
-                key={file.id}
-                file={file}
-                selected={selected.has(file.id)}
-                onSelectChange={
-                  selectionMode ? (on) => toggleOne(file.id, on) : undefined
-                }
-              />
+              <StaggerItem key={file.id}>
+                <FileCard
+                  file={file}
+                  selected={selected.has(file.id)}
+                  onSelectChange={
+                    selectionMode ? (on) => toggleOne(file.id, on) : undefined
+                  }
+                />
+              </StaggerItem>
             ))}
-          </div>
+          </StaggerGroup>
         ) : (
-          <ul className="space-y-2">
+          <StaggerGroup className="space-y-2.5">
             {visible.map((file) => (
-              <li key={file.id}>
+              <StaggerItem key={file.id}>
                 <FileRow
                   file={file}
                   selected={selected.has(file.id)}
@@ -243,9 +245,9 @@ export default function DocumentsPage() {
                     selectionMode ? (on) => toggleOne(file.id, on) : undefined
                   }
                 />
-              </li>
+              </StaggerItem>
             ))}
-          </ul>
+          </StaggerGroup>
         )}
 
         {/* When not already selecting, a long-press-free way in: a hint row. */}

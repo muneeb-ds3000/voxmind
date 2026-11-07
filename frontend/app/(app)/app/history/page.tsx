@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { FileTypeIcon } from '@/components/files/FileTypeIcon';
 import { Chip } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { FadeInView, SpotlightCard, StaggerGroup, StaggerItem } from '@/components/ui/Motion';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States';
 import { useHistory, useUndoableFileDelete } from '@/lib/hooks/queries';
 import { useDebounce } from '@/lib/hooks/useDebounce';
@@ -94,8 +95,8 @@ export default function HistoryPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+      <FadeInView className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted"
@@ -122,7 +123,7 @@ export default function HistoryPage() {
             </option>
           ))}
         </select>
-      </div>
+      </FadeInView>
 
       <div className="mt-6">
         {isPending ? (
@@ -151,17 +152,17 @@ export default function HistoryPage() {
                 >
                   {group.label}
                 </h2>
-                <ul className="stagger space-y-2">
+                <StaggerGroup className="space-y-2.5">
                   {group.items.map((entry) => (
-                    <li key={entry.file_id}>
+                    <StaggerItem key={entry.file_id}>
                       <HistoryRow
                         entry={entry}
                         onPlay={() => handlePlay(entry)}
                         onDelete={() => handleDelete(entry)}
                       />
-                    </li>
+                    </StaggerItem>
                   ))}
-                </ul>
+                </StaggerGroup>
               </section>
             ))}
 
@@ -201,14 +202,15 @@ function HistoryRow({
   if (produced.length === 0 && entry.has_extracted_text) produced.push('Text');
 
   return (
-    <div className="flex items-center gap-4 rounded-lg border-[1.5px] border-line bg-card p-3.5 transition-shadow duration-[140ms] hover:shadow-card">
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-paper-alt text-muted">
-        <FileTypeIcon
-          fileType={entry.file_type}
-          category={entry.category}
-          className="size-4.5"
-        />
-      </span>
+    <SpotlightCard tone={entry.audio ? 'mint' : 'blue'} className="p-4">
+      <div className="flex items-center gap-4">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
+          <FileTypeIcon
+            fileType={entry.file_type}
+            category={entry.category}
+            className="size-4.5"
+          />
+        </span>
 
       <div className="min-w-0 flex-1">
         <p className="truncate font-display text-h3 font-bold text-ink">
@@ -261,6 +263,7 @@ function HistoryRow({
           <Trash2 className="size-4" aria-hidden="true" />
         </button>
       </div>
-    </div>
+      </div>
+    </SpotlightCard>
   );
 }

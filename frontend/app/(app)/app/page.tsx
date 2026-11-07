@@ -1,7 +1,7 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { ArrowRight, BookOpen, Cpu, FileText, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -9,14 +9,23 @@ import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
 import { DropZone } from '@/components/files/DropZone';
+import { FileTypeIcon } from '@/components/files/FileTypeIcon';
 import { StatusChip } from '@/components/files/StatusChip';
+import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import {
+  FadeInView,
+  SpotlightCard,
+  StaggerGroup,
+  StaggerItem,
+} from '@/components/ui/Motion';
 import { EmptyState, ProgressBar, Skeleton } from '@/components/ui/States';
 import { ApiError } from '@/lib/api/client';
 import { filesApi } from '@/lib/api/endpoints';
-import { queryKeys, useFiles } from '@/lib/hooks/queries';
+import { queryKeys, useFiles, useTier } from '@/lib/hooks/queries';
 import { useAuthStore } from '@/lib/stores/auth';
 import {
+  formatBytes,
   formatFileType,
   formatImageCount,
   formatPageCount,
@@ -36,10 +45,35 @@ export default function AppHomePage() {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const { data: files, isPending } = useFiles();
+  const { data: tierInfo } = useTier();
   const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [loadingSample, setLoadingSample] = useState(false);
 
-  const recent = files?.slice(0, 5) ?? [];
+  const recent = files?.slice(0, 6) ?? [];
   const firstRun = !isPending && (files?.length ?? 0) === 0;
+  const totalDocs = files?.length ?? 0;
+  const readyDocs = (files ?? []).filter(
+    (f) => f.status === 'EXTRACTED' || f.status === 'COMPLETED',
+  ).length;
+  const totalBytes = (files ?? []).reduce((sum, f) => sum + f.size_bytes, 0);
+
+  const handleLoadSample = async () => {
+    setLoadingSample(true);
+    try {
+      const created = await filesApi.createSample();
+      await queryClient.invalidateQueries({ queryKey: queryKeys.files });
+      toast.success('Sample showcase document loaded.');
+      router.push(`/app/files/${created.id}`);
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError
+          ? error.message
+          : 'Couldn’t load the sample document.',
+      );
+    } finally {
+      setLoadingSample(false);
+    }
+  };
 
   /**
    * Uploads run SEQUENTIALLY, matching Tier B/C concurrency of 1–2 jobs.
@@ -94,20 +128,81 @@ export default function AppHomePage() {
     : 'Ready when you are.';
 
   return (
-    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
-      <div className="flex items-center gap-4">
-        <Companion mood={queue.some((q) => q.status === 'uploading') ? 'thinking' : 'happy'} size="md" />
-        <div>
-          <h2 className="font-display text-h1 font-bold text-ink">
-            {user?.name ? `Hi, ${user.name.split(' ')[0]}.` : 'Hi.'}
-          </h2>
-          <p className="text-body text-muted">{greeting}</p>
-        </div>
-      </div>
+    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+      {/* Bento Workspace Pulse Header */}
+      <FadeInView className="grid gap-4 lg:grid-cols-[1.25fr_0.75fr]">
+        <SpotlightCard tone="blue" className="flex flex-col justify-between gap-5 p-6 sm:flex-row sm:items-center sm:p-7">
+          <div className="flex items-center gap-4">
+            <Companion
+              mood={queue.some((q) => q.status === 'uploading') ? 'thinking' : 'happy'}
+              size="md"
+            />
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-wash px-3 py-1 text-caption font-semibold text-blue-ink">
+                ✦ Local-first reading workspace
+              </span>
+              <h2 className="mt-2 font-display text-h1 font-bold text-ink">
+                {user?.name ? `Hi, ${user.name.split(' ')[0]}.` : 'Hi.'}
+              </h2>
+              <p className="text-body text-muted">{greeting}</p>
+            </div>
+          </div>
 
-      <div className="mt-7">
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={loadingSample}
+              leadingIcon={<Sparkles className="size-4 text-blue-ink" aria-hidden="true" />}
+              onClick={() => void handleLoadSample()}
+            >
+              Try sample document
+            </Button>
+          </div>
+        </SpotlightCard>
+
+        <div className="grid grid-cols-2 gap-4">
+          <Link href="/app/files" className="block h-full">
+            <SpotlightCard tone="blue" className="flex h-full flex-col justify-between p-5">
+              <div className="flex items-center justify-between text-muted">
+                <span className="text-caption font-semibold uppercase tracking-wide">Library</span>
+                <FileText className="size-4 text-blue-ink" aria-hidden="true" />
+              </div>
+              <div className="mt-3">
+                <p className="font-display text-h1 font-extrabold text-ink tabular">
+                  {totalDocs}
+                </p>
+                <p className="text-caption text-muted">
+                  {readyDocs} ready · {formatBytes(totalBytes)}
+                </p>
+              </div>
+            </SpotlightCard>
+          </Link>
+
+          <Link href="/app/system" className="block h-full">
+            <SpotlightCard tone="mint" className="flex h-full flex-col justify-between p-5">
+              <div className="flex items-center justify-between text-muted">
+                <span className="text-caption font-semibold uppercase tracking-wide">Hardware</span>
+                <Cpu className="size-4 text-mint-ink" aria-hidden="true" />
+              </div>
+              <div className="mt-3">
+                <p className="font-display text-h2 font-extrabold text-ink">
+                  {tierInfo?.tier && tierInfo.tier !== 'BELOW_MIN'
+                    ? `Tier ${tierInfo.tier}`
+                    : 'Local AI'}
+                </p>
+                <p className="text-caption text-mint-ink font-medium">
+                  {tierInfo?.usable_gpu ? 'GPU accelerated' : 'On-device CPU'}
+                </p>
+              </div>
+            </SpotlightCard>
+          </Link>
+        </div>
+      </FadeInView>
+
+      <FadeInView delay={0.06} className="mt-6">
         <DropZone onFiles={handleFiles} />
-      </div>
+      </FadeInView>
 
       {queue.length > 0 && (
         <ul className="mt-5 space-y-2">
@@ -122,8 +217,6 @@ export default function AppHomePage() {
                     <p className="text-caption text-coral-ink">{item.error}</p>
                   ) : (
                     <ProgressBar
-                      // A real byte percentage — the ONE place a determinate bar
-                      // is honest, since processing itself reports no progress.
                       value={item.status === 'done' ? 100 : item.progress}
                       className="mt-1.5"
                     />
@@ -145,33 +238,49 @@ export default function AppHomePage() {
 
       <section className="mt-10" aria-labelledby="recent-heading">
         <div className="flex items-baseline justify-between">
-          <h3 id="recent-heading" className="font-display text-h2 font-bold text-ink">
-            Recent
-          </h3>
-          {(files?.length ?? 0) > 5 && (
+          <div>
+            <h3 id="recent-heading" className="font-display text-h2 font-bold text-ink">
+              Recent documents
+            </h3>
+            <p className="text-caption text-muted">
+              Pick up where you left off — read, summarize, explain, or listen.
+            </p>
+          </div>
+          {(files?.length ?? 0) > 6 && (
             <Link
               href="/app/files"
-              className="rounded-sm text-caption font-semibold text-blue-ink underline-offset-2 hover:underline"
+              className="inline-flex items-center gap-1 rounded-sm text-caption font-semibold text-blue-ink underline-offset-2 hover:underline"
             >
-              See all
+              See all ({files?.length})
+              <ArrowRight className="size-3.5" aria-hidden="true" />
             </Link>
           )}
         </div>
 
         {isPending ? (
-          <div className="mt-4 space-y-2">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-16 w-full rounded-lg" />
+              <Skeleton key={i} className="h-28 w-full rounded-lg" />
             ))}
           </div>
         ) : firstRun ? (
           <EmptyState
-            className="mt-2"
+            className="mt-4"
             title="Nothing here yet."
-            description="Drop in a PDF, a Word file, or a photo of a page and VoxMind will read it out loud."
+            description="Drop in a PDF, a Word file, or a photo of a page — or load our interactive sample guide to explore every feature immediately."
+            action={
+              <Button
+                variant="secondary"
+                loading={loadingSample}
+                leadingIcon={<BookOpen className="size-4" aria-hidden="true" />}
+                onClick={() => void handleLoadSample()}
+              >
+                Load sample showcase document
+              </Button>
+            }
           />
         ) : (
-          <ul className="mt-4 space-y-2">
+          <StaggerGroup className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {recent.map((file) => {
               const meta = [
                 formatFileType(file.file_type),
@@ -181,24 +290,32 @@ export default function AppHomePage() {
               ].filter(Boolean);
 
               return (
-                <li key={file.id}>
-                  <Link href={`/app/files/${file.id}`} className="block rounded-lg">
-                    <Card className="flex items-center gap-4 p-4 transition-transform duration-[140ms] hover:-translate-y-0.5">
-                      <div className="min-w-0 flex-1">
+                <StaggerItem key={file.id}>
+                  <Link href={`/app/files/${file.id}`} className="block h-full rounded-lg">
+                    <SpotlightCard
+                      tone={file.status === 'COMPLETED' ? 'mint' : 'blue'}
+                      className="flex h-full flex-col justify-between gap-4 p-5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
+                          <FileTypeIcon fileType={file.file_type} category={file.category} />
+                        </span>
+                        <StatusChip status={file.status} />
+                      </div>
+                      <div className="min-w-0">
                         <p className="truncate font-display text-h3 font-bold text-ink">
                           {file.original_filename}
                         </p>
-                        <p className="mt-0.5 truncate text-caption text-muted">
+                        <p className="mt-1 truncate text-caption text-muted">
                           {meta.join(' · ')}
                         </p>
                       </div>
-                      <StatusChip status={file.status} />
-                    </Card>
+                    </SpotlightCard>
                   </Link>
-                </li>
+                </StaggerItem>
               );
             })}
-          </ul>
+          </StaggerGroup>
         )}
       </section>
     </div>

@@ -14,12 +14,15 @@
  */
 
 import { Clock, FileText, Home, Settings, Zap } from 'lucide-react';
+import { motion } from 'motion/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { Companion } from '@/components/companion/Companion';
 import { LogoMark } from '@/components/layout/Logo';
 import { SidebarUpload } from '@/components/layout/SidebarUpload';
+import { SoundWave } from '@/components/ui/Motion';
+import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
 
 const DESTINATIONS = [
@@ -38,6 +41,7 @@ export function Sidebar({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const isPlaying = useAudioStore((s) => s.isPlaying);
 
   const isActive = (href: string, exact: boolean) =>
     exact ? pathname === href : pathname.startsWith(href);
@@ -84,16 +88,23 @@ export function Sidebar({
                 title={collapsed ? label : undefined}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'flex items-center gap-3 rounded-md px-3 py-2.5 text-body font-medium',
+                  'relative flex items-center gap-3 rounded-md px-3 py-2.5 text-body font-medium',
                   'transition-colors duration-[140ms]',
                   collapsed && 'justify-center px-0',
                   active
-                    ? 'bg-blue-wash text-blue-ink'
+                    ? 'font-semibold text-blue-ink'
                     : 'text-muted hover:bg-paper-alt hover:text-ink',
                 )}
               >
-                <Icon className="size-4.5 shrink-0" aria-hidden="true" />
-                {!collapsed && label}
+                {active && (
+                  <motion.span
+                    layoutId="app-sidebar-pill"
+                    className="absolute inset-0 rounded-md border border-blue/20 bg-blue-wash"
+                    transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                  />
+                )}
+                <Icon className="relative z-10 size-4.5 shrink-0" aria-hidden="true" />
+                {!collapsed && <span className="relative z-10">{label}</span>}
               </Link>
             </li>
           );
@@ -106,12 +117,15 @@ export function Sidebar({
           'mt-4 flex flex-col items-center gap-2 border-t-[1.5px] border-line pt-4',
         )}
       >
-        <Companion mood="idle" size={collapsed ? 'xs' : 'sm'} />
-        {/* The tier deliberately does NOT appear here: it already sits in the
-            navbar beside the profile menu, and showing it in two corners at once
-            read as a duplicate rather than as reinforcement. "On device" stays —
-            that is the offline promise, not the tier. */}
-        {!collapsed && <p className="text-caption text-muted">✦ On device</p>}
+        <Companion mood={isPlaying ? 'listening' : 'idle'} size={collapsed ? 'xs' : 'sm'} />
+        {!collapsed && (
+          <div className="flex items-center gap-2">
+            {isPlaying && <SoundWave playing bars={5} tone="mint" className="h-3.5" />}
+            <p className="text-caption font-medium text-muted">
+              {isPlaying ? 'Playing audio' : '✦ On device'}
+            </p>
+          </div>
+        )}
       </div>
     </nav>
   );

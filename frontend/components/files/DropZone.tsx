@@ -16,6 +16,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useCallback, useRef, useState } from 'react';
 
 import { Companion } from '@/components/companion/Companion';
+import { Chip } from '@/components/ui/Card';
 import { cn } from '@/lib/utils/cn';
 import { formatBytes } from '@/lib/utils/format';
 
@@ -23,6 +24,14 @@ import { formatBytes } from '@/lib/utils/format';
 const ACCEPTED_EXTENSIONS = [
   'pdf', 'docx', 'doc', 'txt', 'epub', 'pptx', 'ppt', 'rtf', 'md', 'markdown',
   'jpg', 'jpeg', 'png', 'tiff', 'tif', 'heic', 'heif', 'webp',
+];
+
+const FORMAT_PILLS = [
+  { label: 'PDF', tone: 'blue' as const },
+  { label: 'Word (DOCX)', tone: 'blue' as const },
+  { label: 'PowerPoint', tone: 'blue' as const },
+  { label: 'EPUB & Markdown', tone: 'mint' as const },
+  { label: 'Images & Scanned OCR', tone: 'amber' as const },
 ];
 
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -124,13 +133,20 @@ export function DropZone({
           </p>
         ) : (
           <>
-            <p className="font-display text-h3 font-bold text-ink">
+            <p className="font-display text-h2 font-bold text-ink">
               {isDragging ? 'Drop it here' : 'Drop a file, or browse'}
             </p>
-            <p className="mx-auto mt-2 max-w-[46ch] text-body text-muted">
+            <p className="mx-auto mt-2 max-w-[50ch] text-body text-muted">
               PDF, Word, PowerPoint, EPUB, text, Markdown — or a photo of a page.
             </p>
-            <p className="mt-1 text-caption text-muted">Up to 50 MB</p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {FORMAT_PILLS.map((pill) => (
+                <Chip key={pill.label} tone={pill.tone}>
+                  {pill.label}
+                </Chip>
+              ))}
+            </div>
+            <p className="mt-2.5 text-caption text-muted">Up to 50 MB · Processed locally on this device</p>
           </>
         )}
 

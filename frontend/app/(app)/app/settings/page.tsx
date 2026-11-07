@@ -1,6 +1,7 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
+import { motion } from 'motion/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
+import { FadeInView } from '@/components/ui/Motion';
 import { Segmented } from '@/components/ui/Segmented';
 import { Toggle } from '@/components/ui/Toggle';
 
@@ -45,39 +47,47 @@ function SettingsInner() {
   const setTab = (id: TabId) => router.replace(`/app/settings?tab=${id}`);
 
   return (
-    <div className="mx-auto w-full max-w-app px-4 py-8 sm:px-6 sm:py-10">
+    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
       <h2 className="font-display text-h1 font-bold text-ink">Settings</h2>
 
       {/* URL-synced tabs, so a tab is linkable and survives refresh. */}
       <div
         role="tablist"
         aria-label="Settings sections"
-        className="mt-5 flex gap-1 overflow-x-auto border-b-[1.5px] border-line"
+        className="mt-5 flex w-fit flex-wrap gap-1.5 rounded-full border border-line bg-paper-alt p-1"
       >
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            role="tab"
-            aria-selected={active === tab.id}
-            onClick={() => setTab(tab.id)}
-            className={cn(
-              '-mb-px whitespace-nowrap border-b-2 px-4 py-2.5 text-body font-semibold transition-colors',
-              active === tab.id
-                ? 'border-blue text-blue-ink'
-                : 'border-transparent text-muted hover:text-ink',
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
+        {TABS.map((tab) => {
+          const isSelected = active === tab.id;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => setTab(tab.id)}
+              className={cn(
+                'relative whitespace-nowrap rounded-full px-4 py-2 text-body font-semibold transition-colors',
+                isSelected ? 'text-white' : 'text-muted hover:text-ink',
+              )}
+            >
+              {isSelected && (
+                <motion.span
+                  layoutId="settings-tab-indicator"
+                  className="absolute inset-0 rounded-full bg-blue"
+                  transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      <div className="mt-6">
+      <FadeInView key={active} className="mt-6" y={12}>
         {active === 'profile' && <ProfileTab />}
         {active === 'security' && <SecurityTab />}
         {active === 'reading' && <ReadingTab />}
         {active === 'data' && <DataTab />}
-      </div>
+      </FadeInView>
     </div>
   );
 }
