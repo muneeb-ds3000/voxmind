@@ -422,15 +422,42 @@
 
   .rich-editor th,
   .rich-editor td {
-    border: 1px solid var(--color-line);
+    /* `--line` is a hairline for card edges, and against white it is almost
+       invisible as a grid. A table is read by its rows, so the rule between
+       them has to be findable — this is the same colour the muted text uses,
+       at the weight the editor's own border uses. */
+    border: var(--table-rule-width, 1.5px) solid var(--table-rule-color, #C9C4BA);
     padding: 0.375rem 0.75rem;
     vertical-align: top;
+  }
+
+  /* A cell's paragraphs are the cell, so they bring no margin with them. The
+     gap this removes was the 0.75rem above every paragraph, applied inside each
+     cell and read as space between the rows. */
+  .rich-editor td > p,
+  .rich-editor th > p {
+    margin: 0;
+  }
+
+  .rich-editor td > p + p,
+  .rich-editor th > p + p {
+    margin-top: 0.5rem;
   }
 
   .rich-editor th {
     background: var(--color-paper-alt);
     text-align: left;
     font-weight: 600;
+  }
+
+  /* Selected text, while editing.
+     The app's wash is a background tint meant to sit behind a whole panel; as a
+     selection it was so faint you could not tell what you had highlighted. This
+     is the same blue with enough weight to read as a selection, and the text
+     stays ink rather than going white, so it is still legible mid-edit. */
+  .rich-editor ::selection {
+    background: rgb(77 150 255 / 0.32);
+    color: var(--color-ink);
   }
 
   /* The cell you are typing in, and the ones a drag has selected. Without a
