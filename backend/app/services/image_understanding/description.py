@@ -23,6 +23,7 @@ mockable ``ollama_client`` seam, so tests run without a live server.
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from app.core.tiers.tier import Tier
@@ -39,8 +40,19 @@ TIER_C_IMAGE_SENTINEL = "No readable text was found in this image."
 _IMAGE_PROMPT = (
     "You are describing an image for someone who cannot see it. In a few clear "
     "sentences, describe the main subject, the setting, any notable details, and "
-    "any visible text. Be factual and concise."
+    "any visible text. Be factual and concise. Do not include any introductory "
+    "preamble such as 'Here is a description of the image:'."
 )
+
+_PREAMBLE_RE = re.compile(
+    r"^(?:sure[!,.]?\s*)?(?:here(?:'s|\s+is)\s+(?:a\s+)?(?:brief\s+|concise\s+|clear\s+)?description\s+of\s+the\s+image\s*:\s*)",
+    re.IGNORECASE,
+)
+
+
+def _strip_preamble(text: str) -> str:
+    cleaned = _PREAMBLE_RE.sub("", text.strip()).strip()
+    return cleaned or text.strip()
 
 
 def describe_image(image_path: str | Path, tier: Tier) -> str:
@@ -50,10 +62,12 @@ def describe_image(image_path: str | Path, tier: Tier) -> str:
         return TIER_C_IMAGE_SENTINEL
 
     ollama_client.require_ready(spec.model)
-    description = ollama_client.generate_with_image(
+    raw = ollama_client.generate_with_image(
         spec.model, _IMAGE_PROMPT, image_path
     ).strip()
-    return description or TIER_C_IMAGE_SENTINEL
+    if not raw:
+        return TIER_C_IMAGE_SENTINEL
+    return _strip_preamble(raw)
 
 
 def describe_embedded_images(embedded_dir: str | Path, tier: Tier) -> list[str]:

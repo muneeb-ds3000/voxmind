@@ -51,14 +51,26 @@ _SYMBOL_TEXT = {
 _PRIVATE_USE_RANGE = re.compile("[\uf000-\uf0ff]")
 
 
-def translate_symbols(text: str) -> str:
-    """Replace private-use glyphs with real characters, dropping the meaningless."""
+def translate_known_symbols(text: str) -> str:
+    """Replace private-use glyphs whose meaning is unambiguous (arrows, checks, math)."""
     if not text:
         return text
     for glyph, replacement in _SYMBOL_TEXT.items():
         if glyph in text:
             text = text.replace(glyph, replacement)
+    return text
+
+
+def strip_private_use(text: str) -> str:
+    """Drop any remaining private-use glyphs (Wingdings/Symbol bullets and dingbats)."""
+    if not text:
+        return text
     return _PRIVATE_USE_RANGE.sub("", text)
+
+
+def translate_symbols(text: str) -> str:
+    """Replace private-use glyphs with real characters, dropping the meaningless."""
+    return strip_private_use(translate_known_symbols(text))
 
 
 def normalise(text: str) -> str:

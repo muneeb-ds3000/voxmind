@@ -49,6 +49,7 @@ import {
   formatImageCount,
   formatPageCount,
 } from '@/lib/utils/format';
+import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
   canEnrichWithImages,
   canExplain,
@@ -299,7 +300,17 @@ export default function FileDetailPage({
     setSavingEdit(true);
     try {
       const mutedBefore = mutedLines.muted.size;
-      await filesApi.editContent(fileId, mode, text);
+      let payloadText = text;
+      if (mode === 'full_text' && file?.extracted_text) {
+        const parsedExisting = parseExtractedText(file.extracted_text);
+        if (parsedExisting.parseOk && parsedExisting.images.length > 0) {
+          const appendix = parsedExisting.images
+            .map((img) => `[Embedded image ${img.index}: ${img.description}]`)
+            .join('\n\n');
+          payloadText = `${text.trim()}\n\n${appendix}`;
+        }
+      }
+      await filesApi.editContent(fileId, mode, payloadText);
       await refresh();
       // The thread gained a turn (the edit is recorded as one), and any audio
       // for this mode now speaks text that no longer exists.
@@ -706,7 +717,11 @@ export default function FileDetailPage({
             ) : editing ? (
               <RichEditor
                 key={`${mode}:${file.updated_at ?? ''}`}
-                initialText={content}
+                initialText={
+                  mode === 'full_text' && parseExtractedText(content).parseOk
+                    ? parseExtractedText(content).body
+                    : content
+                }
                 saving={savingEdit}
                 onSave={handleSaveEdit}
                 onCancel={() => guardEditing(() => setEditing(false))}
@@ -717,10 +732,11 @@ export default function FileDetailPage({
                 text={file.extracted_text}
                 embeddedImageCount={file.embedded_image_count}
                 imagesSectionId={IMAGES_SECTION_ID}
-                renderBody={(body) => (
+                renderBody={(body, images) => (
                   <MutableMarkdown
                     muted={mutedLines.muted}
                     onToggle={mutedLines.toggle}
+                    images={images}
                   >
                     {body}
                   </MutableMarkdown>
@@ -728,9 +744,13 @@ export default function FileDetailPage({
               />
             ) : (
               // Summarize/Explain are generated as Markdown so they can carry
-              // headings and bullets; render that structure rather than showing
-              // the raw `##` and `**` to the user.
-              <MarkdownView>{content}</MarkdownView>
+              // headings and bullets; render that structure with narration muting.
+              <MutableMarkdown
+                muted={mutedLines.muted}
+                onToggle={mutedLines.toggle}
+              >
+                {content}
+              </MutableMarkdown>
             )}
           </Card>
 

@@ -37,7 +37,8 @@ from app.services.extraction.typography import (
     add_gap_spaces,
     normalise,
     place_markers,
-    translate_symbols,
+    strip_private_use,
+    translate_known_symbols,
 )
 
 # Glyphs a PDF uses for a bullet. Markdown knows none of them.
@@ -47,7 +48,7 @@ from app.services.extraction.typography import (
 # they extract as U+F0B7, U+F06E and friends, characters no font the reader has
 # will draw and no voice can pronounce. One test document carried 150 of them.
 _BULLET_GLYPHS = "•●▪‣◦·▫◾◽"
-_PRIVATE_USE = "-"
+_PRIVATE_USE = "\uf000-\uf0ff"
 _ANY_BULLET = _BULLET_GLYPHS + _PRIVATE_USE
 # A line that is *only* a glyph: the marker drawn beside its text.
 _GLYPH_ONLY = re.compile(rf"^[{_ANY_BULLET}o]$")
@@ -184,9 +185,12 @@ def _rows(
                     continue
             # Once, here, so `plain` and the marked-up text agree and the
             # heading lookup sees the same string `headings` built its key from.
+            # Only known symbols (arrows, checkmarks, >=) are translated before
+            # bullet matching; private-use bullet glyphs (\uf06e, \uf06c, \uf0b7)
+            # are preserved until `_GLYPH_ONLY` and `_LEADING_GLYPH` have matched.
             add_gap_spaces(spans)
             for span in spans:
-                span["text"] = translate_symbols(span["text"])
+                span["text"] = translate_known_symbols(span["text"])
             lines.append(_Row(y=y0, x0=x0, x1=x1, spans=spans))
 
     lines = _reading_order(lines, page.rect.width)
@@ -211,7 +215,18 @@ def _rows(
             row.bullet_at = row.x0
             _strip_leading_glyph(row, match.group("glyph"))
 
-    return rows
+    # Strip any remaining private-use glyphs now that bullet markers have been
+    # identified, and drop any rows that became empty so ghost rows never skew
+    # the line-spacing calculation in `_leading_of`.
+    cleaned_rows: list[_Row] = []
+    for row in rows:
+        for span in row.spans:
+            span["text"] = strip_private_use(span["text"])
+        row.spans = [s for s in row.spans if s["text"].strip()]
+        if row.plain:
+            cleaned_rows.append(row)
+
+    return cleaned_rows
 
 
 # --------------------------------------------------------------------------- #
@@ -383,6 +398,10 @@ def _write(
             continue
 
         marked = _with_emphasis(row.spans, bold_means_emphasis)
+        # A non-heading line that starts with `#` (such as a Python comment `# Plain Coffee`
+        # in a code listing) must not be emitted as a Markdown heading.
+        if marked.startswith("#"):
+            marked = "\\" + marked
 
         if row.bullet_at is not None:
             if previous == "text":
@@ -420,8 +439,11 @@ def _write(
 
         if previous == "heading":
             _separate(out)
-        out.append(marked)
-        previous = "text" if previous != "bullet" else "bullet"
+        if previous == "bullet" and out:
+            out[-1] = f"{out[-1]} {marked}"
+        else:
+            out.append(marked)
+            previous = "text"
         last_y = row.y
 
     return "\n".join(out).strip()

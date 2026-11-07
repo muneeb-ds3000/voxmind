@@ -127,3 +127,187 @@ export function splitImageText(description: string): {
   }
   return { prose: description, imageText: null };
 }
+
+/**
+ * Escape raw HTML-like tags (`<div class="container">`, `<span>`, `<address>`)
+ * outside fenced code blocks and inline code spans so `react-markdown` renders
+ * them as visible literal text instead of stripping them as raw HTML.
+ *
+ * Line breaks are preserved 1-for-1 so line-based AST mappings (`MutableMarkdown`)
+ * remain exact.
+ */
+export function escapeRawHtmlTags(markdown: string): string {
+  if (!markdown || !markdown.includes('<')) return markdown;
+  let inFence = false;
+  return markdown
+    .split('\n')
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      return line
+        .split(/(`[^`]*`)/g)
+        .map((segment, idx) =>
+          idx % 2 === 1 ? segment : segment.replace(/<(?=[A-Za-z!/])/g, '\\<'),
+        )
+        .join('');
+    })
+    .join('\n');
+}
+
+/**
+ * Deterministically match analyzed embedded images to their natural lead-in
+ * paragraphs in the document body so diagrams appear inline where they belong
+ * in the reading flow (as well as in the bottom reference gallery).
+ */
+export function computeInlineImagePlacements(
+  source: string,
+  images?: ParsedImage[],
+): Map<number, ParsedImage[]> {
+  const placements = new Map<number, ParsedImage[]>();
+  if (!source || !images || images.length === 0) return placements;
+
+  const rawLines = source.split('\n');
+  interface CandidateBlock {
+    startLine: number;
+    endLine: number;
+    text: string;
+    isHeading: boolean;
+  }
+
+  const blocks: CandidateBlock[] = [];
+  let inFence = false;
+  let i = 0;
+
+  while (i < rawLines.length) {
+    const line = rawLines[i] ?? '';
+    const trimmed = line.trim();
+
+    if (/^```/.test(trimmed)) {
+      inFence = !inFence;
+      i += 1;
+      continue;
+    }
+    if (inFence || !trimmed) {
+      i += 1;
+      continue;
+    }
+    if (/^(?:[-*+]\s|\d+\.\s|\|)/.test(trimmed)) {
+      i += 1;
+      continue;
+    }
+
+    if (/^#{1,4}\s+/.test(trimmed)) {
+      blocks.push({
+        startLine: i + 1,
+        endLine: i + 1,
+        text: trimmed,
+        isHeading: true,
+      });
+      i += 1;
+      continue;
+    }
+
+    const startLine = i + 1;
+    const textParts: string[] = [trimmed];
+    while (i + 1 < rawLines.length) {
+      const nextTrimmed = (rawLines[i + 1] ?? '').trim();
+      if (
+        !nextTrimmed ||
+        /^```/.test(nextTrimmed) ||
+        /^#{1,4}\s+/.test(nextTrimmed) ||
+        /^(?:[-*+]\s|\d+\.\s|\|)/.test(nextTrimmed)
+      ) {
+        break;
+      }
+      textParts.push(nextTrimmed);
+      i += 1;
+    }
+    const endLine = i + 1;
+    blocks.push({
+      startLine,
+      endLine,
+      text: textParts.join(' '),
+      isHeading: false,
+    });
+    i += 1;
+  }
+
+  if (blocks.length === 0) return placements;
+
+  const scored: { endLine: number; score: number }[] = [];
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const b = blocks[idx]!;
+    if (b.isHeading) continue;
+
+    const prev = idx > 0 ? blocks[idx - 1] : undefined;
+    const prevIsStructureHeading =
+      prev?.isHeading &&
+      /\b(?:structure|architecture|diagram|figure|overview|workflow|visual)\b/i.test(
+        prev.text,
+      );
+
+    let score = 1;
+    if (
+      /\b(?:diagram|figure|illustration|flowchart|shown\s+below|image\s+below|pictured\s+below)\b/i.test(
+        b.text,
+      )
+    ) {
+      score = 3;
+    } else if (
+      prevIsStructureHeading ||
+      (/\b(?:structure|components|architecture|consists\s+of|illustrated|following\s+example)\b/i.test(
+        b.text,
+      ) &&
+        b.text.endsWith(':'))
+    ) {
+      score = 2;
+    }
+    scored.push({ endLine: b.endLine, score });
+  }
+
+  if (scored.length === 0) return placements;
+
+  const chosenLines: number[] = [];
+  const tryPick = (endLine: number) => {
+    if (chosenLines.length >= images.length) return;
+    if (chosenLines.some((l) => Math.abs(l - endLine) < 3)) return;
+    chosenLines.push(endLine);
+  };
+
+  for (const item of scored.filter((s) => s.score === 3)) {
+    tryPick(item.endLine);
+  }
+  for (const item of scored.filter((s) => s.score === 2)) {
+    tryPick(item.endLine);
+  }
+
+  if (chosenLines.length < images.length && images.length <= 6) {
+    const remaining = scored.filter((s) => !chosenLines.includes(s.endLine));
+    const needed = images.length - chosenLines.length;
+    for (let k = 0; k < needed && remaining.length > 0; k++) {
+      const pickIdx = Math.min(
+        remaining.length - 1,
+        Math.floor(((k + 1) * remaining.length) / (needed + 1)),
+      );
+      const candidate = remaining[pickIdx];
+      if (candidate && !chosenLines.includes(candidate.endLine)) {
+        chosenLines.push(candidate.endLine);
+      }
+    }
+  }
+
+  chosenLines.sort((a, b) => a - b);
+
+  chosenLines.forEach((endLine, idx) => {
+    const img = images[idx];
+    if (!img) return;
+    const existing = placements.get(endLine) ?? [];
+    existing.push(img);
+    placements.set(endLine, existing);
+  });
+
+  return placements;
+}

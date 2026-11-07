@@ -18,6 +18,7 @@ is otherwise destroyed here — everything downstream would be left guessing.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from app.services.extraction import headings, layout, tables
 from app.services.extraction.extractors import ExtractionResult
 
 logger = logging.getLogger(__name__)
+
+_TEMPLATE_IMAGE_MIN_PAGES = 3
 
 
 def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResult:
@@ -49,6 +52,10 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
         furniture = layout.boilerplate(doc)
         # A wholly bold document has a bold body, not bold emphasis.
         bold_means_emphasis = headings.bold_is_meaningful(doc)
+        # Repeated slide-template graphics (logos, watermarks) that recur across
+        # 3+ pages in a deck are furniture, not content figures.
+        template_xrefs = _template_image_xrefs(doc)
+        seen_hashes: set[str] = set()
 
         for index, page in enumerate(doc):
             page_text = _render_page(
@@ -61,7 +68,13 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
             if page_text:
                 text_parts.append(page_text)
             if embedded_dir is not None:
-                embedded_count += _save_page_images(doc, page, embedded_dir)
+                embedded_count += _save_page_images(
+                    doc,
+                    page,
+                    embedded_dir,
+                    skip_xrefs=template_xrefs,
+                    seen_hashes=seen_hashes,
+                )
 
     text = "\n".join(text_parts).strip()
     return ExtractionResult(
@@ -140,13 +153,32 @@ def _pages_with_tables(file_path: Path) -> dict[int, list]:
     return found
 
 
-def _save_page_images(doc, page, embedded_dir: Path) -> int:
-    """Extract embedded raster images on a page to disk; return how many."""
-    import fitz
+def _template_image_xrefs(doc) -> set[int]:
+    """Image xrefs that recur across 3+ pages (slide template banners/logos)."""
+    if doc.page_count < _TEMPLATE_IMAGE_MIN_PAGES:
+        return set()
+    counts: dict[int, int] = {}
+    for page in doc:
+        page_xrefs = {img[0] for img in page.get_images(full=True)}
+        for xref in page_xrefs:
+            counts[xref] = counts.get(xref, 0) + 1
+    return {xref for xref, c in counts.items() if c >= _TEMPLATE_IMAGE_MIN_PAGES}
 
+
+def _save_page_images(
+    doc,
+    page,
+    embedded_dir: Path,
+    *,
+    skip_xrefs: set[int] | None = None,
+    seen_hashes: set[str] | None = None,
+) -> int:
+    """Extract embedded raster images on a page to disk; return how many."""
     saved = 0
     for img in page.get_images(full=True):
         xref = img[0]
+        if skip_xrefs and xref in skip_xrefs:
+            continue
         try:
             info = doc.extract_image(xref)
         except Exception:  # pragma: no cover - skip an unreadable image
@@ -155,6 +187,11 @@ def _save_page_images(doc, page, embedded_dir: Path) -> int:
         data = info.get("image")
         if not data:
             continue
+        if seen_hashes is not None:
+            digest = hashlib.sha1(data).hexdigest()
+            if digest in seen_hashes:
+                continue
+            seen_hashes.add(digest)
         embedded_dir.mkdir(parents=True, exist_ok=True)
         # Index across the whole document by counting existing files.
         index = sum(1 for _ in embedded_dir.glob("img_*")) + 1

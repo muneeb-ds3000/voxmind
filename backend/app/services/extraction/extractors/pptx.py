@@ -24,6 +24,7 @@ the author did not write.
 
 from __future__ import annotations
 
+import re
 import zipfile
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from app.services.extraction.typography import emphasise
 # Markdown nesting for a slide's outline level. Decks rarely go past three, and
 # deeper than that stops being legible read aloud.
 _MAX_LEVEL = 2
+_LONE_PUNCT = re.compile(r"^[:;.,!?]+$")
 
 
 def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResult:
@@ -41,6 +43,7 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
 
     file_path = Path(file_path)
     presentation = Presentation(str(file_path))
+    slide_count = len(presentation.slides)
 
     blocks: list[str] = []
     for slide in presentation.slides:
@@ -56,16 +59,29 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
                 if markdown:
                     blocks.append(markdown)
 
+    # Merge any shape block that is just a standalone punctuation character (e.g.
+    # a stray ":" in a separate text frame) onto the preceding block.
+    merged_blocks: list[str] = []
+    for blk in blocks:
+        if _LONE_PUNCT.match(blk.strip()) and merged_blocks:
+            merged_blocks[-1] = merged_blocks[-1].rstrip() + blk.strip()
+        else:
+            merged_blocks.append(blk)
+
     # One blank line between shapes. A shape IS a block — a title, a bullet
     # list, a caption — and without the separation Markdown runs consecutive
     # lines together: a deck built entirely from loose text boxes came out as a
     # single paragraph forty slides long, and an indented bullet landing under a
     # plain line was read as a code block.
-    text = "\n\n".join(blocks).strip()
+    text = "\n\n".join(merged_blocks).strip()
     embedded_count = (
         _extract_media(file_path, embedded_dir) if embedded_dir is not None else 0
     )
-    return ExtractionResult(text=text, embedded_image_count=embedded_count)
+    return ExtractionResult(
+        text=text,
+        page_count=slide_count if slide_count > 0 else None,
+        embedded_image_count=embedded_count,
+    )
 
 
 # Placeholder roles, by name so a python-pptx enum change cannot silently break
@@ -99,7 +115,7 @@ def _text_frame(shape) -> list[str]:
     is_outline = role is not None and not is_title and role != "SUBTITLE"
 
     paragraphs = [
-        (p, _clean(_with_emphasis(p)))
+        (p, _clean(p.text if is_title else _with_emphasis(p)))
         for p in shape.text_frame.paragraphs
     ]
     paragraphs = [(p, line) for p, line in paragraphs if line]
@@ -114,6 +130,9 @@ def _text_frame(shape) -> list[str]:
 
     out: list[str] = []
     for paragraph, line in paragraphs:
+        if _LONE_PUNCT.match(line) and out:
+            out[-1] = out[-1].rstrip() + line
+            continue
         if is_title:
             # One heading per slide; further lines in the title shape are its
             # continuation, not more headings.
@@ -146,7 +165,10 @@ def _with_emphasis(paragraph) -> str:
     same as False — only an explicit True is emphasis the author applied.
     """
     return emphasise(
-        [(r.text, bool(r.font.bold), bool(r.font.italic)) for r in paragraph.runs]
+        [
+            (r.text.replace("\v", " ").replace("\x0b", " "), bool(r.font.bold), bool(r.font.italic))
+            for r in paragraph.runs
+        ]
     )
 
 

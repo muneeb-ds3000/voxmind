@@ -29,6 +29,8 @@ _MAX_LEVEL = 6
 
 def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResult:
     import docx  # python-docx
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     file_path = Path(file_path)
     document = docx.Document(str(file_path))
@@ -43,8 +45,26 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     # consecutive lines into one paragraph, so writing them out with a single
     # newline glued a heading-like lead-in onto the prose above it. Consecutive
     # list items are the exception: they must stay adjacent to remain one list.
+    # Iterating `iter_inner_content()` keeps tables where they appear in the
+    # document flow rather than pushing all tables to the end.
     blocks: list[str] = []
-    for paragraph in document.paragraphs:
+    items = (
+        list(document.iter_inner_content())
+        if hasattr(document, "iter_inner_content")
+        else [*document.paragraphs, *document.tables]
+    )
+    for item in items:
+        if isinstance(item, Table):
+            markdown = tables.rows_to_markdown(
+                [[cell.text for cell in row.cells] for row in item.rows]
+            )
+            if markdown:
+                blocks.append(markdown)
+            continue
+
+        if not isinstance(item, Paragraph):
+            continue
+        paragraph = item
         if not paragraph.text.strip():
             continue
         level = _heading_level(paragraph)
@@ -55,20 +75,13 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
         if level:
             blocks.append(f"{'#' * level} {paragraph.text.strip()}")
         elif indent is not None:
-            item = f"{'  ' * indent}- {_with_emphasis(paragraph).strip()}"
+            bullet_line = f"{'  ' * indent}- {_with_emphasis(paragraph).strip()}"
             if blocks and blocks[-1].lstrip().startswith("- "):
-                blocks[-1] += f"\n{item}"
+                blocks[-1] += f"\n{bullet_line}"
             else:
-                blocks.append(item)
+                blocks.append(bullet_line)
         else:
             blocks.append(_with_emphasis(paragraph).strip())
-
-    for table in document.tables:
-        markdown = tables.rows_to_markdown(
-            [[cell.text for cell in row.cells] for row in table.rows]
-        )
-        if markdown:
-            blocks.append(markdown)
 
     text = "\n\n".join(b for b in blocks if b.strip()).strip()
     embedded_count = (

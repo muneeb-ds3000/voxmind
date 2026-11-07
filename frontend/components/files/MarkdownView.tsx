@@ -4,6 +4,36 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 /**
+ * Escape raw HTML-like tags (`<div class="container">`, `<span>`, `<address>`)
+ * outside fenced code blocks and inline code spans so `react-markdown` renders
+ * them as visible literal text instead of stripping them as raw HTML.
+ *
+ * Line breaks are preserved 1-for-1 so line-based AST mappings (`MutableMarkdown`)
+ * remain exact.
+ */
+export function escapeRawHtmlTags(markdown: string): string {
+  if (!markdown || !markdown.includes('<')) return markdown;
+  let inFence = false;
+  return markdown
+    .split('\n')
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      // Split by inline code spans (`...`) so code spans stay untouched.
+      return line
+        .split(/(`[^`]*`)/g)
+        .map((segment, idx) =>
+          idx % 2 === 1 ? segment : segment.replace(/<(?=[A-Za-z!/])/g, '\\<'),
+        )
+        .join('');
+    })
+    .join('\n');
+}
+
+/**
  * Renders the Summarize / Explain output.
  *
  * Those prompts ask the model for Markdown structure — headings and bullet
@@ -19,6 +49,7 @@ import remarkGfm from 'remark-gfm';
  * and no injection surface here.
  */
 export function MarkdownView({ children }: { children: string }) {
+  const safeMarkdown = escapeRawHtmlTags(children);
   return (
     <div className="reading-column">
       <Markdown
@@ -86,7 +117,7 @@ export function MarkdownView({ children }: { children: string }) {
           ),
         }}
       >
-        {children}
+        {safeMarkdown}
       </Markdown>
     </div>
   );

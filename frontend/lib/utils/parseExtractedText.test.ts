@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  computeInlineImagePlacements,
+  escapeRawHtmlTags,
   imageCountMismatch,
   parseExtractedText,
   splitImageText,
@@ -152,5 +154,42 @@ describe('splitImageText', () => {
     const { prose, imageText } = splitImageText('A photograph of a lake.');
     expect(imageText).toBeNull();
     expect(prose).toBe('A photograph of a lake.');
+  });
+});
+
+describe('escapeRawHtmlTags', () => {
+  it('escapes raw HTML tags in prose while preserving inline code and line count', () => {
+    const input = 'Use <div class="container"> and `<span>` in HTML.\nNext line.';
+    const output = escapeRawHtmlTags(input);
+    expect(output).toBe(
+      'Use \\<div class="container"> and `<span>` in HTML.\nNext line.',
+    );
+    expect(output.split('\n')).toHaveLength(input.split('\n').length);
+  });
+});
+
+describe('computeInlineImagePlacements', () => {
+  it('places diagrams right after their lead-in paragraphs in document order', () => {
+    const doc = [
+      '## Decorator Design Pattern',
+      '',
+      "Let's understand this concept with a simple example and a diagram:",
+      '',
+      '- PlainCoffee is the base class.',
+      '',
+      '## Structure of the Decorator Pattern',
+      '',
+      'The Decorator Pattern consists of four key components:',
+      '',
+      '1. Component',
+    ].join('\n');
+
+    const placements = computeInlineImagePlacements(doc, [
+      { index: 1, description: 'Coffee class diagram.' },
+      { index: 2, description: 'UML structure diagram.' },
+    ]);
+
+    expect(placements.get(3)?.[0]?.index).toBe(1);
+    expect(placements.get(9)?.[0]?.index).toBe(2);
   });
 });

@@ -42,8 +42,10 @@ MATH_NOTATION_WARNING = (
 )
 
 # Characters that essentially only appear in mathematical/scientific content.
+# Prose arrows (→ ← ↔) and middle dots (·) are deliberately excluded because
+# study notes and slides routinely use them as bullet/flow punctuation.
 _STRONG_CHARS = frozenset(
-    "∫∬∮∑∏√∞∂∇≤≥≠≈≡≢∝∈∉∋⊂⊆⊃⊇∪∩∅∀∃∧∨¬⊕⊗⇒⇔→←↔±∓×÷·⋅°‰"
+    "∫∬∮∑∏√∞∂∇≠≈≡≢∝∈∉∋⊂⊆⊃⊇∪∩∅∀∃∧∨¬⊕⊗⇒⇔±∓×÷⋅‰"
     "½¼¾⅓⅔⅛"                      # vulgar fractions
     "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ"            # superscripts
     "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎"              # subscripts
@@ -58,29 +60,26 @@ _LATEX_RE = re.compile(
     r"|end\{(?:equation|align|matrix))"
 )
 
-# An ASCII "equation-like" run: a variable/number, an operator, then more of the
-# same — e.g. "x^2 +", "3 <= n", "a_i =". Counted as a strong indicator because
-# prose rarely chains these.
+# An ASCII "equation-like" run: a single-letter variable/number with an exponent
+# or subscript (e.g. "x^2", "a_1", "a_i"), relational chains, or Python-style
+# numeric exponents ("2**8", "n**2").
 #
-# ``**`` (Python-style exponent) requires word characters on BOTH sides: Summarize
-# and Explain now emit Markdown, and ``**bold**`` would otherwise read as four
-# exponent operators and flag every structured summary as mathematical.
+# Word boundaries on subscripts (`\b[A-Za-z]\s*_\s*(?:\d+|[A-Za-z])\b`) ensure
+# ordinary `snake_case` code identifiers (`get_cost`, `file_id`) are never
+# mistaken for mathematical subscripts.
 _ASCII_EQUATION_RE = re.compile(
-    r"(?:[A-Za-z]\s*[\^_]\s*[\dA-Za-z])"        # x^2, a_i
-    r"|(?:[<>]=|!=|==|\+\-)"                     # <=, >=, !=, ==
-    r"|(?:\w\*\*\w)"                             # 2**8, but not **bold**
-    r"|(?:\b\d+\s*/\s*\d+\s*[=+\-])"             # 3/4 = ...
+    r"(?:\b[A-Za-z]\s*\^\s*[\dA-Za-z]+\b)"
+    r"|(?:\b[A-Za-z]\s*_\s*(?:\d+|[A-Za-z])\b)"
+    r"|(?:\b[A-Za-z\d]+\s*(?:<=|>=)\s*[A-Za-z\d]+\b)"
+    r"|(?:\b[A-Za-z\d]+\*\*\d+\b)"
+    r"|(?:\b\d+\s*/\s*\d+\s*[=+\-])"
 )
 
-# Characters counted for the density gate: the strong set plus ASCII operators and
-# grouping that cluster in formulae.
-#
-# ``*``, ``_`` and ``#`` are deliberately EXCLUDED. In this corpus they are
-# Markdown emphasis and headings far more often than multiplication or subscripts,
-# and counting them let heavily formatted output drift over the density threshold.
-# The genuine math uses of those characters (``x^2``, ``a_i``) are already caught
-# as strong indicators above, so no signal is lost.
-_DENSITY_EXTRA = frozenset("=+-/^<>()[]{}|")
+# Characters counted for the density gate: the strong set plus core math
+# operators (`=`, `+`, `^`). Markdown punctuation (`*`, `_`, `#`, `-`, `|`,
+# `()`, `[]`, `<>`) is excluded so tables, lists, and HTML tags never trigger
+# false-positive math warnings.
+_DENSITY_EXTRA = frozenset("=+^")
 
 
 @dataclass(frozen=True)

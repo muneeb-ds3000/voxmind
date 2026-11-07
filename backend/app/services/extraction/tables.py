@@ -66,12 +66,34 @@ def find(page: Any) -> list[tuple[float, float, str]]:
 
 def _is_real_table(table: Any) -> bool:
     try:
-        rows = table.extract()
+        raw_rows = table.extract()
     except Exception:  # noqa: BLE001
         return False
+    if not raw_rows or len(raw_rows) < _MIN_ROWS:
+        return False
+
+    rows = [[_clean_cell(cell) for cell in row] for row in raw_rows]
+    rows = [r for r in rows if any(cell for cell in r)]
     if len(rows) < _MIN_ROWS:
         return False
-    return max((len(r) for r in rows), default=0) >= _MIN_COLS
+
+    width = max((len(r) for r in rows), default=0)
+    if width < _MIN_COLS:
+        return False
+    padded = [r + [""] * (width - len(r)) for r in rows]
+
+    # Prune columns that are empty across every row (e.g. background-shading
+    # boxes in PDFs that pdfplumber mistakes for a 2-column grid with a blank
+    # right column).
+    active_cols = [c for c in range(width) if any(r[c] for r in padded)]
+    if len(active_cols) < _MIN_COLS:
+        return False
+
+    # A genuine multi-column table has >=2 populated cells on most rows (or at
+    # least 2 rows), whereas a shaded paragraph block with one indented line has
+    # almost every row in a single column.
+    multi_col_rows = sum(1 for r in padded if sum(1 for c in active_cols if r[c]) >= 2)
+    return multi_col_rows >= 2
 
 
 def _to_markdown(table: Any) -> str:
@@ -104,6 +126,14 @@ def rows_to_markdown(raw_rows: list) -> str:
         return ""
     rows = [r + [""] * (width - len(r)) for r in rows]
 
+    # Drop completely empty columns so single-column boxes never render with a
+    # phantom blank column (`| text |  |`).
+    active_cols = [c for c in range(width) if any(r[c] for r in rows)]
+    if len(active_cols) < _MIN_COLS:
+        return ""
+    rows = [[r[c] for c in active_cols] for r in rows]
+    width = len(active_cols)
+
     header, *body = rows
     # A header row of blanks helps nobody; number the columns instead so the
     # spoken form still has labels to use.
@@ -126,7 +156,7 @@ def rows_to_markdown(raw_rows: list) -> str:
 # invisible in an editor and do not survive every tool that touches a file. This
 # pattern had already been silently reduced to a bare "-", which stripped the
 # leading hyphen off any cell that legitimately began with one.
-_PRIVATE_USE = re.compile("[-]\\s*")
+_PRIVATE_USE = re.compile("[\uf000-\uf0ff]\\s*")
 
 
 def _clean_cell(cell: Any) -> str:

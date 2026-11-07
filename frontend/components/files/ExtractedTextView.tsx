@@ -25,6 +25,7 @@ import {
   imageCountMismatch,
   parseExtractedText,
   splitImageText,
+  type ParsedImage,
 } from '@/lib/utils/parseExtractedText';
 
 export function ExtractedTextView({
@@ -38,7 +39,7 @@ export function ExtractedTextView({
   imagesSectionId?: string;
   /** Render the body. Defaults to plain Markdown; the result page passes a
    *  variant whose blocks can be muted for narration. */
-  renderBody?: (body: string) => React.ReactNode;
+  renderBody?: (body: string, images: ParsedImage[]) => React.ReactNode;
 }) {
   const parsed = parseExtractedText(text);
   const [bodyOpen, setBodyOpen] = useState(true);
@@ -72,7 +73,11 @@ export function ExtractedTextView({
 
         {bodyOpen && (
           <div className="mt-4">
-            {renderBody ? renderBody(body) : <MarkdownView>{body}</MarkdownView>}
+            {renderBody ? (
+              renderBody(body, parsed.images)
+            ) : (
+              <MarkdownView>{body}</MarkdownView>
+            )}
           </div>
         )}
       </section>
