@@ -119,7 +119,7 @@ export function FeatureCarousel() {
             return (
               <div
                 key={slide.title}
-                className="min-w-0 flex-[0_0_88%] sm:flex-[0_0_60%] lg:flex-[0_0_42%]"
+                className="min-w-0 flex-[0_0_88%] sm:flex-[0_0_58%] lg:flex-[0_0_38%] xl:flex-[0_0_31%]"
                 aria-roledescription="slide"
                 aria-label={`${i + 1} of ${SLIDES.length}`}
               >

@@ -19,22 +19,42 @@ const MODULES = [
 
 export default function AboutPage() {
   return (
-    <div className="mx-auto max-w-public px-5 py-14 sm:px-8">
-      <header className="max-w-2xl">
-        <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
-          A reading buddy that stays on your computer.
-        </h1>
-        <p className="mt-4 text-reading text-muted">
-          VoxMind takes the documents and images you already have and turns them
-          into something you can listen to — a full read-aloud, a short summary,
-          or a plain-language explanation. All of the understanding happens
-          locally, on your own machine.
-        </p>
+    <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
+      <header className="grid items-start gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:gap-12">
+        <div>
+          <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
+            A reading buddy that stays on your computer.
+          </h1>
+          <p className="mt-4 max-w-[62ch] text-reading text-muted">
+            VoxMind takes the documents and images you already have and turns them
+            into something you can listen to — a full read-aloud, a short summary,
+            or a plain-language explanation. All of the understanding happens
+            locally, on your own machine.
+          </p>
+        </div>
+
+        <Card className="bg-paper-alt p-6 sm:p-7">
+          <p className="text-label font-semibold text-blue-ink">At a glance</p>
+          <ul className="mt-3 space-y-2.5 text-body text-muted">
+            <li className="flex gap-2.5">
+              <span aria-hidden="true" className="font-bold text-mint-ink">✦</span>
+              <span>100% local document &amp; audio processing on your device</span>
+            </li>
+            <li className="flex gap-2.5">
+              <span aria-hidden="true" className="font-bold text-blue-ink">✦</span>
+              <span>Three output modes: Full text, Summarize, and Explain</span>
+            </li>
+            <li className="flex gap-2.5">
+              <span aria-hidden="true" className="font-bold text-amber-ink">✦</span>
+              <span>Hardware-adaptive across Tier A, Tier B, and Tier C setups</span>
+            </li>
+          </ul>
+        </Card>
       </header>
 
       {/* The problem */}
       <section className="mt-14 grid gap-8 lg:grid-cols-2" aria-labelledby="problem-heading">
-        <div>
+        <Card className="p-6 sm:p-8">
           <h2 id="problem-heading" className="font-display text-h1 font-bold text-ink">
             The problem it addresses
           </h2>
@@ -45,8 +65,8 @@ export default function AboutPage() {
             only one piece — OCR, or summarizing, or text-to-speech — so you end
             up stitching several together.
           </p>
-        </div>
-        <div>
+        </Card>
+        <Card className="p-6 sm:p-8">
           <h2 className="font-display text-h1 font-bold text-ink">Why local-first</h2>
           <p className="mt-3 text-body text-muted">
             VoxMind runs the AI on your computer instead of sending your files to
@@ -55,7 +75,7 @@ export default function AboutPage() {
             exception is verifying your account email — the single feature that
             uses the network, and we say so plainly.
           </p>
-        </div>
+        </Card>
       </section>
 
       {/* How it was built */}
@@ -66,25 +86,32 @@ export default function AboutPage() {
         <p className="mt-2 text-body text-muted">
           Five modules, each handling one part of the journey from a file to audio.
         </p>
-        <div className="mt-6 space-y-3">
-          {MODULES.map(([title, desc]) => (
-            <Card key={title} className="flex flex-col gap-1 p-5 sm:flex-row sm:gap-6">
-              <p className="w-48 shrink-0 font-display text-h3 font-bold text-ink">
-                {title}
-              </p>
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {MODULES.map(([title, desc], idx) => (
+            <Card key={title} className="flex flex-col gap-2 p-6">
+              <div className="flex items-center gap-2.5">
+                <span className="flex size-7 items-center justify-center rounded-full bg-blue-wash text-caption font-bold text-blue-ink tabular">
+                  {idx + 1}
+                </span>
+                <p className="font-display text-h3 font-bold text-ink">
+                  {title}
+                </p>
+              </div>
               <p className="text-body text-muted">{desc}</p>
             </Card>
           ))}
         </div>
       </section>
 
-      <section className="mt-16 rounded-xl bg-paper-alt px-6 py-12 text-center">
-        <h2 className="font-display text-h1 font-bold text-ink">Try it for yourself</h2>
-        <p className="mx-auto mt-2 max-w-[44ch] text-body text-muted">
-          Create an account and process your first document — it stays on your
-          computer.
-        </p>
-        <div className="mt-6 flex justify-center">
+      <section className="mt-16 flex flex-col items-center justify-between gap-6 rounded-xl border-[1.5px] border-line bg-paper-alt px-6 py-10 text-center sm:px-10 lg:flex-row lg:px-14 lg:text-left">
+        <div>
+          <h2 className="font-display text-h1 font-bold text-ink">Try it for yourself</h2>
+          <p className="mt-2 max-w-[52ch] text-body text-muted">
+            Create an account and process your first document — it stays on your
+            computer.
+          </p>
+        </div>
+        <div className="shrink-0">
           <CtaButton size="lg">Get started</CtaButton>
         </div>
       </section>

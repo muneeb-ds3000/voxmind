@@ -25,16 +25,32 @@ const TIER_TABLE: { label: string; a: boolean; b: boolean; c: boolean }[] = [
 
 export default function ServicesPage() {
   return (
-    <div className="mx-auto max-w-public px-5 py-14 sm:px-8">
-      <header className="max-w-2xl">
-        <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
-          What VoxMind does — and what it doesn&rsquo;t.
-        </h1>
-        <p className="mt-4 text-reading text-muted">
-          Everything here runs on your own computer. This page is deliberately
-          honest about the limits, because the right expectations matter more
-          than a longer feature list.
-        </p>
+    <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
+      <header className="grid items-start gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:gap-12">
+        <div>
+          <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
+            What VoxMind does — and what it doesn&rsquo;t.
+          </h1>
+          <p className="mt-4 max-w-[62ch] text-reading text-muted">
+            Everything here runs on your own computer. This page is deliberately
+            honest about the limits, because the right expectations matter more
+            than a longer feature list.
+          </p>
+        </div>
+
+        <Card className="bg-paper-alt p-6 sm:p-7">
+          <p className="text-label font-semibold text-blue-ink">Supported pipeline</p>
+          <p className="mt-2 text-body text-muted">
+            Accepts documents and images up to 50 MB, extracts clean structured
+            Markdown, optionally summarizes or explains, and synthesizes natural
+            spoken audio.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Chip tone="blue">8 document formats</Chip>
+            <Chip tone="mint">5 image formats + OCR</Chip>
+            <Chip tone="amber">3 hardware tiers</Chip>
+          </div>
+        </Card>
       </header>
 
       {/* 1 — What you can put in */}
@@ -72,7 +88,7 @@ export default function ServicesPage() {
         <h2 id="output-heading" className="font-display text-h1 font-bold text-ink">
           What comes out
         </h2>
-        <p className="mt-2 max-w-2xl text-body text-muted">
+        <p className="mt-2 max-w-3xl text-body text-muted">
           Three output modes, each shown as text and playable as audio. Summarize
           and Explain are genuinely different features, not two names for one.
         </p>
@@ -98,7 +114,7 @@ export default function ServicesPage() {
         <h2 id="tier-heading" className="font-display text-h1 font-bold text-ink">
           How it adapts to your computer
         </h2>
-        <p className="mt-2 max-w-2xl text-body text-muted">
+        <p className="mt-2 max-w-3xl text-body text-muted">
           On first run, VoxMind detects your hardware and picks a tier. Reading
           text inside images works on every tier; plain-language explanations and
           descriptions of pictures need a bit more power.
@@ -145,25 +161,29 @@ export default function ServicesPage() {
 
       {/* 5 — Privacy */}
       <section className="mt-16" aria-labelledby="privacy-heading">
-        <Card className="bg-paper-alt p-6">
-          <h2 id="privacy-heading" className="font-display text-h1 font-bold text-ink">
-            What &ldquo;offline&rdquo; really means
-          </h2>
-          <p className="mt-3 max-w-2xl text-body text-muted">
-            VoxMind processes your documents entirely offline. OCR, summarizing,
-            explaining, image understanding, and speech all run on your computer,
-            and no document content ever leaves it.
-          </p>
-          <p className="mt-3 max-w-2xl text-body text-muted">
-            <span className="font-semibold text-ink">The one exception:</span>{' '}
-            verifying your account email sends a short code over the internet.
-            That&rsquo;s the only feature that uses the network — nothing else does.
-          </p>
-          <p className="mt-3 max-w-2xl text-caption text-muted">
-            Honest boundary: the login separates people who share one computer;
-            it is not encryption at rest. The real privacy guarantee comes from
-            processing staying on your device.
-          </p>
+        <Card className="grid gap-8 bg-paper-alt p-6 sm:p-8 lg:grid-cols-2">
+          <div>
+            <h2 id="privacy-heading" className="font-display text-h1 font-bold text-ink">
+              What &ldquo;offline&rdquo; really means
+            </h2>
+            <p className="mt-3 text-body text-muted">
+              VoxMind processes your documents entirely offline. OCR, summarizing,
+              explaining, image understanding, and speech all run on your computer,
+              and no document content ever leaves it.
+            </p>
+          </div>
+          <div className="space-y-4">
+            <p className="text-body text-muted">
+              <span className="font-semibold text-ink">The one exception:</span>{' '}
+              verifying your account email sends a short code over the internet.
+              That&rsquo;s the only feature that uses the network — nothing else does.
+            </p>
+            <p className="text-caption text-muted">
+              Honest boundary: the login separates people who share one computer;
+              it is not encryption at rest. The real privacy guarantee comes from
+              processing staying on your device.
+            </p>
+          </div>
         </Card>
       </section>
 

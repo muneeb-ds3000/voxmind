@@ -53,7 +53,7 @@ export function PublicHeader() {
         scrolled && 'border-b-[1.5px] border-line',
       )}
     >
-      <div className="mx-auto flex h-full max-w-public items-center justify-between px-5 sm:px-8">
+      <div className="mx-auto flex h-full max-w-public items-center justify-between px-6 sm:px-10 lg:px-14">
         <Link href="/" className="flex items-center gap-2 rounded-sm">
           <LogoMark className="h-7 w-auto shrink-0" />
           <span className="font-display text-h2 font-extrabold tracking-tight text-ink">

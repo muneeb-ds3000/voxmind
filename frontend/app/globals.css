@@ -67,11 +67,10 @@
   /* --- Content widths --------------------------------------------------- */
   --w-app:     1100px;  /* app content column */
   --w-reading: 68ch;    /* the reading column — see §2.3 */
-  /* Public marketing sections. 1140 left ~390px of dead margin either side of a
-     1920 viewport, which read as a narrow column floating in space rather than
-     a designed page. Prose inside still opts back down to --w-reading, so the
-     wider shell buys layout room without hurting line length. */
-  --w-public:  1400px;
+  /* Public marketing & auth shell width. Sized so 1920px+ desktop viewports at
+     100% zoom have balanced page margins rather than wide empty side gutters,
+     while inner reading copy still caps line length for comfortable reading. */
+  --w-public:  1760px;
 
   /* --- Reading preferences (§9.6) --------------------------------------- */
   /* Overwritten at runtime from localStorage `voxmind.prefs.v1`. They apply to

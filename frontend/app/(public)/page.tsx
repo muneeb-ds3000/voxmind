@@ -19,13 +19,16 @@ export default function LandingPage() {
   return (
     <>
       {/* Section 1 — Hero */}
-      <section className="mx-auto max-w-public px-5 pb-8 pt-14 sm:px-8 sm:pt-20">
-        <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr]">
+      <section className="mx-auto max-w-public px-6 pb-8 pt-12 sm:px-10 sm:pt-16 lg:px-14">
+        <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-12">
           <div>
-            <h1 className="font-display text-[2.125rem] font-extrabold leading-[1.05] tracking-[-0.02em] text-ink sm:text-hero">
+            <span className="inline-flex items-center gap-2 rounded-full bg-blue-wash px-3.5 py-1.5 text-caption font-semibold text-blue-ink">
+              ✦ 100% Local-first · Private on your device
+            </span>
+            <h1 className="mt-4 font-display text-[2.125rem] font-extrabold leading-[1.05] tracking-[-0.02em] text-ink sm:text-hero">
               Meet VoxMind — your reading buddy.
             </h1>
-            <p className="mt-4 max-w-[52ch] text-reading text-muted">
+            <p className="mt-4 max-w-[60ch] text-reading text-muted">
               Drop in any document or image and VoxMind reads it, summarizes it,
               or explains it out loud — right here on your computer.
             </p>
@@ -39,14 +42,28 @@ export default function LandingPage() {
             </div>
           </div>
 
-          <div className="flex justify-center lg:justify-end">
+          <Card className="flex flex-col items-center justify-center gap-6 bg-paper-alt p-8 text-center sm:p-10">
             <Companion mood="happy" size="xl" />
-          </div>
+            <div className="space-y-1.5">
+              <p className="font-display text-h3 font-bold text-ink">
+                Read, summarize, explain, and listen
+              </p>
+              <p className="max-w-[42ch] text-caption text-muted">
+                Processes PDFs, Word docs, slides, and scanned pages locally with
+                hardware-adaptive AI.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Chip tone="blue">PDF · DOCX · PPTX · OCR</Chip>
+              <Chip tone="mint">Runs offline</Chip>
+              <Chip tone="amber">Natural spoken audio</Chip>
+            </div>
+          </Card>
         </div>
       </section>
 
       {/* Section 2 — Feature carousel */}
-      <section className="mx-auto max-w-public px-5 py-16 sm:px-8" aria-labelledby="features-heading">
+      <section className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14" aria-labelledby="features-heading">
         <h2 id="features-heading" className="sr-only">
           What VoxMind does
         </h2>
@@ -56,10 +73,10 @@ export default function LandingPage() {
       {/* Section 3 — How it works */}
       <section
         id="how-it-works"
-        className="mx-auto max-w-public scroll-mt-20 px-5 py-16 sm:px-8"
+        className="mx-auto max-w-public scroll-mt-20 px-6 py-16 sm:px-10 lg:px-14"
         aria-labelledby="how-heading"
       >
-        <div className="max-w-2xl">
+        <div className="max-w-3xl">
           <h2 id="how-heading" className="font-display text-h1 font-bold text-ink">
             How it works
           </h2>
@@ -74,8 +91,8 @@ export default function LandingPage() {
       </section>
 
       {/* Section 4 — Tier preview */}
-      <section className="mx-auto max-w-public px-5 py-16 sm:px-8" aria-labelledby="tiers-heading">
-        <div className="max-w-2xl">
+      <section className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14" aria-labelledby="tiers-heading">
+        <div className="max-w-3xl">
           <h2 id="tiers-heading" className="font-display text-h1 font-bold text-ink">
             Fits your computer
           </h2>
@@ -115,18 +132,24 @@ export default function LandingPage() {
       </section>
 
       {/* Section 5 — Closing CTA */}
-      <section className="mx-auto max-w-public px-5 py-16 sm:px-8">
-        <Card className="flex flex-col items-center gap-5 bg-paper-alt px-6 py-14 text-center">
-          <Companion mood="idle" size="lg" />
-          <h2 className="font-display text-h1 font-bold text-ink">Ready when you are</h2>
-          <p className="max-w-[46ch] text-body text-muted">
-            Create an account and turn your first document into audio. It all
-            happens on your own computer.
-          </p>
-          <CtaButton size="lg">Get started</CtaButton>
-          <p className="text-caption font-semibold text-mint-ink">
-            ✦ Your documents stay on this device
-          </p>
+      <section className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14">
+        <Card className="flex flex-col items-center justify-between gap-8 bg-paper-alt px-6 py-12 text-center sm:px-10 lg:flex-row lg:px-14 lg:text-left">
+          <div className="flex flex-col items-center gap-6 lg:flex-row">
+            <Companion mood="idle" size="lg" />
+            <div>
+              <h2 className="font-display text-h1 font-bold text-ink">Ready when you are</h2>
+              <p className="mt-2 max-w-[54ch] text-body text-muted">
+                Create an account and turn your first document into audio. It all
+                happens on your own computer.
+              </p>
+              <p className="mt-3 text-caption font-semibold text-mint-ink">
+                ✦ Your documents stay on this device
+              </p>
+            </div>
+          </div>
+          <div className="shrink-0">
+            <CtaButton size="lg">Get started</CtaButton>
+          </div>
         </Card>
       </section>
     </>

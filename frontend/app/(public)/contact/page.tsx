@@ -11,8 +11,8 @@ export const metadata: Metadata = {
 
 export default function ContactPage() {
   return (
-    <div className="mx-auto max-w-public px-5 py-14 sm:px-8">
-      <header className="max-w-2xl">
+    <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
+      <header className="max-w-3xl">
         <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
           Get in touch
         </h1>
@@ -21,7 +21,7 @@ export default function ContactPage() {
         </p>
       </header>
 
-      <div className="mt-12 grid gap-10 lg:grid-cols-[3fr_2fr]">
+      <div className="mt-12 grid gap-10 lg:grid-cols-[1.35fr_0.95fr]">
         {/* Form — 60% */}
         <div>
           <ContactForm />

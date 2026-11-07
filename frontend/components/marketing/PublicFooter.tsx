@@ -13,7 +13,7 @@ import { LogoMark } from '@/components/layout/Logo';
 export function PublicFooter() {
   return (
     <footer className="mt-24 border-t-[1.5px] border-line bg-paper">
-      <div className="mx-auto max-w-public px-5 py-12 sm:px-8">
+      <div className="mx-auto max-w-public px-6 py-12 sm:px-10 lg:px-14">
         <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <div className="flex items-center gap-2">
