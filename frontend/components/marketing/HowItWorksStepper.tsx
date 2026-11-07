@@ -9,51 +9,98 @@
 
 import { FileUp, Headphones, ScanText, Sparkles, Wand2 } from 'lucide-react';
 
+import { SpotlightCard, StaggerGroup, StaggerItem } from '@/components/ui/Motion';
 import { cn } from '@/lib/utils/cn';
 
 const STEPS = [
-  { icon: FileUp, title: 'Upload', line: 'Drop in a document or an image.' },
-  { icon: ScanText, title: 'Read text', line: 'VoxMind pulls out the words.' },
+  {
+    icon: FileUp,
+    tone: 'blue' as const,
+    title: 'Upload',
+    tag: '13 formats · 50 MB',
+    line: 'Drop in a PDF, Word doc, slide deck, EPUB, or scanned image.',
+  },
+  {
+    icon: ScanText,
+    tone: 'blue' as const,
+    title: 'Read text',
+    tag: 'Layout + RapidOCR',
+    line: 'VoxMind extracts clean headings, lists, emphasis, and tables.',
+  },
   {
     icon: Sparkles,
+    tone: 'amber' as const,
     title: 'Analyze images',
-    line: 'Describes pictures inside — when your setup supports it.',
+    tag: 'Optional · Tier A/B',
+    line: 'Describes diagrams and embedded pictures when your setup supports it.',
     optional: true,
   },
-  { icon: Wand2, title: 'Choose output', line: 'Full text, a summary, or a plain-language explanation.' },
-  { icon: Headphones, title: 'Listen', line: 'Play it back or download the audio.' },
+  {
+    icon: Wand2,
+    tone: 'mint' as const,
+    title: 'Choose output',
+    tag: '3 reading modes',
+    line: 'Full text, a condensed summary, or a plain-language explanation.',
+  },
+  {
+    icon: Headphones,
+    tone: 'mint' as const,
+    title: 'Listen',
+    tag: 'Neural TTS + DOCX',
+    line: 'Play back with per-line mute control or download audio & Word files.',
+  },
 ];
 
 export function HowItWorksStepper() {
   return (
-    <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+    <StaggerGroup className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
       {STEPS.map((step, i) => {
         const Icon = step.icon;
         return (
-          <li key={step.title} className="relative">
-            <div
+          <StaggerItem key={step.title} className="h-full">
+            <SpotlightCard
+              tone={step.tone}
               className={cn(
-                'flex size-12 items-center justify-center rounded-full border-[1.5px]',
-                step.optional
-                  ? 'border-dashed border-blue/40 bg-blue-wash text-blue-ink'
-                  : 'border-line bg-card text-blue-ink',
+                'h-full p-5',
+                step.optional && 'border-dashed border-blue/40 bg-paper-alt/70',
               )}
             >
-              <Icon className="size-5" aria-hidden="true" />
-            </div>
-            <p className="mt-3 flex items-center gap-2 font-display text-h3 font-bold text-ink">
-              <span className="text-caption text-muted tabular">{i + 1}</span>
-              {step.title}
-            </p>
-            {step.optional && (
-              <span className="mt-1 inline-block rounded-full bg-blue-wash px-2 py-0.5 text-caption font-semibold text-blue-ink">
-                Optional
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className={cn(
+                    'flex size-11 items-center justify-center rounded-full border-[1.5px]',
+                    step.optional
+                      ? 'border-dashed border-blue/40 bg-blue-wash text-blue-ink'
+                      : 'border-line bg-paper-alt text-blue-ink',
+                  )}
+                >
+                  <Icon className="size-5" aria-hidden="true" />
+                </div>
+                <span className="rounded-full bg-paper-alt px-2.5 py-0.5 font-display text-caption font-bold text-muted tabular">
+                  0{i + 1}
+                </span>
+              </div>
+
+              <p className="mt-4 font-display text-h3 font-bold text-ink">
+                {step.title}
+              </p>
+
+              <span
+                className={cn(
+                  'mt-1.5 inline-block rounded-full px-2.5 py-0.5 text-caption font-semibold',
+                  step.optional
+                    ? 'bg-blue-wash text-blue-ink'
+                    : 'bg-mint-wash text-mint-ink',
+                )}
+              >
+                {step.optional ? 'Optional' : step.tag}
               </span>
-            )}
-            <p className="mt-1 text-body text-muted">{step.line}</p>
-          </li>
+
+              <p className="mt-2 text-body text-muted">{step.line}</p>
+            </SpotlightCard>
+          </StaggerItem>
         );
       })}
-    </ol>
+    </StaggerGroup>
   );
 }

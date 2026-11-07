@@ -3,6 +3,7 @@ import Link from 'next/link';
 
 import { AuthBackLink } from '@/components/auth/AuthBackLink';
 import { LogoMark } from '@/components/layout/Logo';
+import { FadeInView, SpotlightCard } from '@/components/ui/Motion';
 
 const HIGHLIGHTS = [
   {
@@ -88,22 +89,25 @@ export default function AuthLayout({
               {HIGHLIGHTS.map((item) => {
                 const Icon = item.icon;
                 return (
-                  <div
+                  <SpotlightCard
                     key={item.title}
-                    className="flex items-start gap-4 rounded-lg border-[1.5px] border-line bg-card p-4"
+                    tone="blue"
+                    className="p-4"
                   >
-                    <span
-                      className={`flex size-10 shrink-0 items-center justify-center rounded-md ${item.tone}`}
-                    >
-                      <Icon className="size-5" aria-hidden="true" />
-                    </span>
-                    <div>
-                      <p className="font-display text-h3 font-bold text-ink">
-                        {item.title}
-                      </p>
-                      <p className="mt-0.5 text-body text-muted">{item.desc}</p>
+                    <div className="flex items-start gap-4">
+                      <span
+                        className={`flex size-10 shrink-0 items-center justify-center rounded-md ${item.tone}`}
+                      >
+                        <Icon className="size-5" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <p className="font-display text-h3 font-bold text-ink">
+                          {item.title}
+                        </p>
+                        <p className="mt-0.5 text-body text-muted">{item.desc}</p>
+                      </div>
                     </div>
-                  </div>
+                  </SpotlightCard>
                 );
               })}
             </div>
@@ -121,7 +125,9 @@ export default function AuthLayout({
         </aside>
 
         <main id="main" className="mx-auto w-full max-w-[560px] lg:max-w-none">
-          {children}
+          <FadeInView y={14}>
+            {children}
+          </FadeInView>
           <p className="mt-5 text-center text-caption text-muted lg:hidden">
             ✦ Your documents are processed on this computer
           </p>

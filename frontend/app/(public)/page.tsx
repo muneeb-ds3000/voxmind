@@ -6,7 +6,14 @@ import { CtaButton } from '@/components/marketing/CtaButton';
 import { FeatureCarousel } from '@/components/marketing/FeatureCarousel';
 import { HowItWorksStepper } from '@/components/marketing/HowItWorksStepper';
 import { Button } from '@/components/ui/Button';
-import { Card, Chip } from '@/components/ui/Card';
+import { Chip } from '@/components/ui/Card';
+import {
+  FadeInView,
+  LivePipelineShowcase,
+  SpotlightCard,
+  StaggerGroup,
+  StaggerItem,
+} from '@/components/ui/Motion';
 
 export const metadata: Metadata = {
   // Absolute so the root layout's "%s · VoxMind" template doesn't double-brand.
@@ -20,8 +27,8 @@ export default function LandingPage() {
     <>
       {/* Section 1 — Hero */}
       <section className="mx-auto max-w-public px-6 pb-8 pt-12 sm:px-10 sm:pt-16 lg:px-14">
-        <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-12">
-          <div>
+        <div className="grid items-center gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-12">
+          <FadeInView>
             <span className="inline-flex items-center gap-2 rounded-full bg-blue-wash px-3.5 py-1.5 text-caption font-semibold text-blue-ink">
               ✦ 100% Local-first · Private on your device
             </span>
@@ -40,35 +47,23 @@ export default function LandingPage() {
                 </Button>
               </Link>
             </div>
-          </div>
+          </FadeInView>
 
-          <Card className="flex flex-col items-center justify-center gap-6 bg-paper-alt p-8 text-center sm:p-10">
-            <Companion mood="happy" size="xl" />
-            <div className="space-y-1.5">
-              <p className="font-display text-h3 font-bold text-ink">
-                Read, summarize, explain, and listen
-              </p>
-              <p className="max-w-[42ch] text-caption text-muted">
-                Processes PDFs, Word docs, slides, and scanned pages locally with
-                hardware-adaptive AI.
-              </p>
-            </div>
-            <div className="flex flex-wrap justify-center gap-2">
-              <Chip tone="blue">PDF · DOCX · PPTX · OCR</Chip>
-              <Chip tone="mint">Runs offline</Chip>
-              <Chip tone="amber">Natural spoken audio</Chip>
-            </div>
-          </Card>
+          <FadeInView delay={0.1}>
+            <LivePipelineShowcase />
+          </FadeInView>
         </div>
       </section>
 
       {/* Section 2 — Feature carousel */}
-      <section className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14" aria-labelledby="features-heading">
-        <h2 id="features-heading" className="sr-only">
-          What VoxMind does
-        </h2>
-        <FeatureCarousel />
-      </section>
+      <FadeInView className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14">
+        <section aria-labelledby="features-heading">
+          <h2 id="features-heading" className="sr-only">
+            What VoxMind does
+          </h2>
+          <FeatureCarousel />
+        </section>
+      </FadeInView>
 
       {/* Section 3 — How it works */}
       <section
@@ -76,7 +71,7 @@ export default function LandingPage() {
         className="mx-auto max-w-public scroll-mt-20 px-6 py-16 sm:px-10 lg:px-14"
         aria-labelledby="how-heading"
       >
-        <div className="max-w-3xl">
+        <FadeInView className="max-w-3xl">
           <h2 id="how-heading" className="font-display text-h1 font-bold text-ink">
             How it works
           </h2>
@@ -84,7 +79,7 @@ export default function LandingPage() {
             Five steps from a file to spoken audio. Step three only runs when
             there are pictures to describe and your computer can do it.
           </p>
-        </div>
+        </FadeInView>
         <div className="mt-8">
           <HowItWorksStepper />
         </div>
@@ -92,7 +87,7 @@ export default function LandingPage() {
 
       {/* Section 4 — Tier preview */}
       <section className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14" aria-labelledby="tiers-heading">
-        <div className="max-w-3xl">
+        <FadeInView className="max-w-3xl">
           <h2 id="tiers-heading" className="font-display text-h1 font-bold text-ink">
             Fits your computer
           </h2>
@@ -100,28 +95,34 @@ export default function LandingPage() {
             VoxMind picks the right setup for your hardware on first run. Here&rsquo;s
             what each unlocks.
           </p>
-        </div>
-        <div className="mt-8 grid gap-4 md:grid-cols-3">
-          <TierPreviewCard
-            tier="A"
-            name="High-end"
-            tone="mint"
-            points={['Everything, at full quality', 'Rich image descriptions', 'A premium voice']}
-          />
-          <TierPreviewCard
-            tier="B"
-            name="Mid-range"
-            tone="blue"
-            points={['Summarize and explain', 'Image descriptions', 'A pleasant neural voice']}
-            highlight
-          />
-          <TierPreviewCard
-            tier="C"
-            name="Lightweight"
-            tone="amber"
-            points={['Reads text aloud and summarizes', 'Reads text inside images (OCR)', 'No explanations or image descriptions']}
-          />
-        </div>
+        </FadeInView>
+        <StaggerGroup className="mt-8 grid gap-4 md:grid-cols-3">
+          <StaggerItem>
+            <TierPreviewCard
+              tier="A"
+              name="High-end"
+              tone="mint"
+              points={['Everything, at full quality', 'Rich image descriptions', 'A premium voice']}
+            />
+          </StaggerItem>
+          <StaggerItem>
+            <TierPreviewCard
+              tier="B"
+              name="Mid-range"
+              tone="blue"
+              points={['Summarize and explain', 'Image descriptions', 'A pleasant neural voice']}
+              highlight
+            />
+          </StaggerItem>
+          <StaggerItem>
+            <TierPreviewCard
+              tier="C"
+              name="Lightweight"
+              tone="amber"
+              points={['Reads text aloud and summarizes', 'Reads text inside images (OCR)', 'No explanations or image descriptions']}
+            />
+          </StaggerItem>
+        </StaggerGroup>
         <p className="mt-4 text-caption text-muted">
           Curious about the details?{' '}
           <Link href="/services" className="font-semibold text-blue-ink underline underline-offset-2">
@@ -132,8 +133,11 @@ export default function LandingPage() {
       </section>
 
       {/* Section 5 — Closing CTA */}
-      <section className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14">
-        <Card className="flex flex-col items-center justify-between gap-8 bg-paper-alt px-6 py-12 text-center sm:px-10 lg:flex-row lg:px-14 lg:text-left">
+      <FadeInView className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14">
+        <SpotlightCard
+          tone="mint"
+          className="flex flex-col items-center justify-between gap-8 bg-paper-alt px-6 py-12 text-center sm:px-10 lg:flex-row lg:px-14 lg:text-left"
+        >
           <div className="flex flex-col items-center gap-6 lg:flex-row">
             <Companion mood="idle" size="lg" />
             <div>
@@ -150,8 +154,8 @@ export default function LandingPage() {
           <div className="shrink-0">
             <CtaButton size="lg">Get started</CtaButton>
           </div>
-        </Card>
-      </section>
+        </SpotlightCard>
+      </FadeInView>
     </>
   );
 }
@@ -175,7 +179,7 @@ function TierPreviewCard({
     amber: 'bg-sunny text-ink',
   };
   return (
-    <Card className={highlight ? 'border-blue p-6' : 'p-6'}>
+    <SpotlightCard tone={tone} className={highlight ? 'h-full border-blue p-6' : 'h-full p-6'}>
       <div className="flex items-center gap-3">
         <span
           className={`flex size-11 items-center justify-center rounded-full font-display text-h2 font-extrabold ${badge[tone]}`}
@@ -198,6 +202,6 @@ function TierPreviewCard({
           </li>
         ))}
       </ul>
-    </Card>
+    </SpotlightCard>
   );
 }

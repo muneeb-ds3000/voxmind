@@ -14,36 +14,43 @@ import { useReducedMotion } from 'motion/react';
 import { BookOpen, Lock, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { Chip } from '@/components/ui/Card';
+import { SpotlightCard } from '@/components/ui/Motion';
 import { cn } from '@/lib/utils/cn';
 
 const SLIDES = [
   {
     icon: BookOpen,
     tone: 'blue' as const,
+    badge: '13 supported formats',
     title: 'Reads what you give it',
     lines: ['PDFs, Word, PowerPoint, EPUB, Markdown — or a photo of a page.', 'Even scanned documents, read with OCR.'],
   },
   {
     icon: Wand2,
     tone: 'mint' as const,
+    badge: 'Summarize · Explain · Refine',
     title: 'Understands it',
     lines: ['Summarize down to the key points, or explain it in plain language.', 'It describes the pictures inside your documents, too.'],
   },
   {
     icon: Volume2,
     tone: 'amber' as const,
+    badge: 'Neural TTS + Per-line mute',
     title: 'Says it out loud',
     lines: ['Natural spoken audio you can play back or download.', 'Full text, a summary, or an explanation — your choice.'],
   },
   {
     icon: Sparkles,
     tone: 'blue' as const,
+    badge: 'Tier A · Tier B · Tier C',
     title: 'Adapts to your computer',
     lines: ['Runs the right models for your hardware, from high-end to budget.', 'It figures this out for you on first run.'],
   },
   {
     icon: Lock,
     tone: 'mint' as const,
+    badge: '100% local document pipeline',
     title: 'Keeps it private',
     lines: ['Your documents are processed on your own computer.', 'Nothing you upload leaves the device.'],
   },
@@ -123,15 +130,18 @@ export function FeatureCarousel() {
                 aria-roledescription="slide"
                 aria-label={`${i + 1} of ${SLIDES.length}`}
               >
-                <div className="h-full rounded-xl border-[1.5px] border-line bg-card p-6">
-                  <span
-                    className={cn(
-                      'flex size-12 items-center justify-center rounded-lg',
-                      TONE_BG[slide.tone],
-                    )}
-                  >
-                    <Icon className="size-6" aria-hidden="true" />
-                  </span>
+                <SpotlightCard tone={slide.tone} className="h-full rounded-xl p-6">
+                  <div className="flex items-center justify-between gap-3">
+                    <span
+                      className={cn(
+                        'flex size-12 items-center justify-center rounded-lg',
+                        TONE_BG[slide.tone],
+                      )}
+                    >
+                      <Icon className="size-6" aria-hidden="true" />
+                    </span>
+                    <Chip tone={slide.tone}>{slide.badge}</Chip>
+                  </div>
                   <h3 className="mt-4 font-display text-h2 font-bold text-ink">
                     {slide.title}
                   </h3>
@@ -140,7 +150,7 @@ export function FeatureCarousel() {
                       {line}
                     </p>
                   ))}
-                </div>
+                </SpotlightCard>
               </div>
             );
           })}

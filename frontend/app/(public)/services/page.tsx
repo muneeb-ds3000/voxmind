@@ -4,6 +4,12 @@ import { Check, Minus } from 'lucide-react';
 import { CtaButton } from '@/components/marketing/CtaButton';
 import { HowItWorksStepper } from '@/components/marketing/HowItWorksStepper';
 import { Card, Chip } from '@/components/ui/Card';
+import {
+  FadeInView,
+  SpotlightCard,
+  StaggerGroup,
+  StaggerItem,
+} from '@/components/ui/Motion';
 
 export const metadata: Metadata = {
   title: 'Services',
@@ -27,7 +33,7 @@ export default function ServicesPage() {
   return (
     <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
       <header className="grid items-start gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:gap-12">
-        <div>
+        <FadeInView>
           <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
             What VoxMind does — and what it doesn&rsquo;t.
           </h1>
@@ -36,77 +42,93 @@ export default function ServicesPage() {
             honest about the limits, because the right expectations matter more
             than a longer feature list.
           </p>
-        </div>
+        </FadeInView>
 
-        <Card className="bg-paper-alt p-6 sm:p-7">
-          <p className="text-label font-semibold text-blue-ink">Supported pipeline</p>
-          <p className="mt-2 text-body text-muted">
-            Accepts documents and images up to 50 MB, extracts clean structured
-            Markdown, optionally summarizes or explains, and synthesizes natural
-            spoken audio.
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Chip tone="blue">8 document formats</Chip>
-            <Chip tone="mint">5 image formats + OCR</Chip>
-            <Chip tone="amber">3 hardware tiers</Chip>
-          </div>
-        </Card>
+        <FadeInView delay={0.1}>
+          <SpotlightCard tone="blue" className="bg-paper-alt p-6 sm:p-7">
+            <p className="text-label font-semibold text-blue-ink">Supported pipeline</p>
+            <p className="mt-2 text-body text-muted">
+              Accepts documents and images up to 50 MB, extracts clean structured
+              Markdown, optionally summarizes or explains, and synthesizes natural
+              spoken audio.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Chip tone="blue">8 document formats</Chip>
+              <Chip tone="mint">5 image formats + OCR</Chip>
+              <Chip tone="amber">3 hardware tiers</Chip>
+            </div>
+          </SpotlightCard>
+        </FadeInView>
       </header>
 
       {/* 1 — What you can put in */}
       <section className="mt-14" aria-labelledby="input-heading">
-        <h2 id="input-heading" className="font-display text-h1 font-bold text-ink">
-          What you can put in
-        </h2>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          <Card className="p-6">
-            <h3 className="font-display text-h3 font-bold text-ink">Documents</h3>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {DOC_FORMATS.map((f) => (
-                <Chip key={f} tone="blue">
-                  {f}
-                </Chip>
-              ))}
-            </div>
-          </Card>
-          <Card className="p-6">
-            <h3 className="font-display text-h3 font-bold text-ink">Images</h3>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {IMAGE_FORMATS.map((f) => (
-                <Chip key={f} tone="mint">
-                  {f}
-                </Chip>
-              ))}
-            </div>
-          </Card>
-        </div>
+        <FadeInView>
+          <h2 id="input-heading" className="font-display text-h1 font-bold text-ink">
+            What you can put in
+          </h2>
+        </FadeInView>
+        <StaggerGroup className="mt-6 grid gap-4 sm:grid-cols-2">
+          <StaggerItem>
+            <SpotlightCard tone="blue" className="h-full p-6">
+              <h3 className="font-display text-h3 font-bold text-ink">Documents</h3>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {DOC_FORMATS.map((f) => (
+                  <Chip key={f} tone="blue">
+                    {f}
+                  </Chip>
+                ))}
+              </div>
+            </SpotlightCard>
+          </StaggerItem>
+          <StaggerItem>
+            <SpotlightCard tone="mint" className="h-full p-6">
+              <h3 className="font-display text-h3 font-bold text-ink">Images</h3>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {IMAGE_FORMATS.map((f) => (
+                  <Chip key={f} tone="mint">
+                    {f}
+                  </Chip>
+                ))}
+              </div>
+            </SpotlightCard>
+          </StaggerItem>
+        </StaggerGroup>
         <p className="mt-3 text-caption text-muted">Up to 50 MB per file.</p>
       </section>
 
       {/* 2 — What comes out */}
       <section className="mt-16" aria-labelledby="output-heading">
-        <h2 id="output-heading" className="font-display text-h1 font-bold text-ink">
-          What comes out
-        </h2>
-        <p className="mt-2 max-w-3xl text-body text-muted">
-          Three output modes, each shown as text and playable as audio. Summarize
-          and Explain are genuinely different features, not two names for one.
-        </p>
-        <div className="mt-6 grid gap-4 md:grid-cols-3">
-          <OutputCard
-            title="Full text"
-            desc="Every word, read aloud exactly as written."
-          />
-          <OutputCard
-            title="Summarize"
-            desc="The key points, condensed. Available on every tier."
-          />
-          <OutputCard
-            title="Explain"
-            desc="The content rewritten in simple, plain language."
-            note="Needs Tier A or B."
-          />
-        </div>
+        <FadeInView>
+          <h2 id="output-heading" className="font-display text-h1 font-bold text-ink">
+            What comes out
+          </h2>
+          <p className="mt-2 max-w-3xl text-body text-muted">
+            Three output modes, each shown as text and playable as audio. Summarize
+            and Explain are genuinely different features, not two names for one.
+          </p>
+        </FadeInView>
+        <StaggerGroup className="mt-6 grid gap-4 md:grid-cols-3">
+          <StaggerItem>
+            <OutputCard
+              title="Full text"
+              desc="Every word, read aloud exactly as written."
+            />
+          </StaggerItem>
+          <StaggerItem>
+            <OutputCard
+              title="Summarize"
+              desc="The key points, condensed. Available on every tier."
+            />
+          </StaggerItem>
+          <StaggerItem>
+            <OutputCard
+              title="Explain"
+              desc="The content rewritten in simple, plain language."
+              note="Needs Tier A or B."
+            />
+          </StaggerItem>
+        </StaggerGroup>
       </section>
 
       {/* 3 — Tier table */}
@@ -198,7 +220,7 @@ export default function ServicesPage() {
 
 function OutputCard({ title, desc, note }: { title: string; desc: string; note?: string }) {
   return (
-    <Card className="p-6">
+    <SpotlightCard tone={note ? 'amber' : 'blue'} className="h-full p-6">
       <h3 className="font-display text-h3 font-bold text-ink">{title}</h3>
       <p className="mt-2 text-body text-muted">{desc}</p>
       {note && (
@@ -206,7 +228,7 @@ function OutputCard({ title, desc, note }: { title: string; desc: string; note?:
           {note}
         </Chip>
       )}
-    </Card>
+    </SpotlightCard>
   );
 }
 

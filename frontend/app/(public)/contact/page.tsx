@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Clock, Shield } from 'lucide-react';
 
 import { ContactForm } from '@/components/marketing/ContactForm';
-import { Card } from '@/components/ui/Card';
+import { FadeInView, SpotlightCard } from '@/components/ui/Motion';
 
 export const metadata: Metadata = {
   title: 'Contact',
@@ -12,48 +12,48 @@ export const metadata: Metadata = {
 export default function ContactPage() {
   return (
     <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
-      <header className="max-w-3xl">
+      <FadeInView className="max-w-3xl">
         <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
           Get in touch
         </h1>
         <p className="mt-4 text-reading text-muted">
           Questions about VoxMind, the project, or how it works? Send us a note.
         </p>
-      </header>
+      </FadeInView>
 
       <div className="mt-12 grid gap-10 lg:grid-cols-[1.35fr_0.95fr]">
         {/* Form — 60% */}
-        <div>
+        <FadeInView delay={0.05}>
           <ContactForm />
-        </div>
+        </FadeInView>
 
         {/* Context — 40% */}
-        <aside className="space-y-4">
-          <Card className="p-6">
+        <FadeInView delay={0.12} className="space-y-4">
+          <SpotlightCard tone="blue" className="p-6">
             <h2 className="font-display text-h3 font-bold text-ink">About VoxMind</h2>
             <p className="mt-2 text-body text-muted">
               VoxMind turns documents and images into audio — a full read-aloud, a
               short summary, or a plain-language explanation — with all of the
               processing happening on your own computer.
             </p>
-          </Card>
+          </SpotlightCard>
 
-          <Card className="space-y-4 p-6">
+          <SpotlightCard tone="mint" className="space-y-4 p-6">
             <ContactRow icon={<Shield className="size-4" />} label="Privacy">
               Your message is stored locally. Documents never leave your device.
             </ContactRow>
             <ContactRow icon={<Clock className="size-4" />} label="Response">
               We usually reply within a few days.
             </ContactRow>
-          </Card>
+          </SpotlightCard>
 
-          <Card className="bg-paper-alt p-6">
+          <SpotlightCard tone="neutral" className="bg-paper-alt p-6">
             <p className="text-caption text-muted">
               Your message is stored on the project&rsquo;s own server. Like the
               rest of VoxMind, it isn&rsquo;t sent to a third-party service.
             </p>
-          </Card>
-        </aside>
+          </SpotlightCard>
+        </FadeInView>
       </div>
     </div>
   );

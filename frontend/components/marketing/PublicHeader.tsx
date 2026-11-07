@@ -10,6 +10,7 @@
 
 import { LogoMark } from '@/components/layout/Logo';
 import { Menu, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -61,20 +62,30 @@ export function PublicHeader() {
           </span>
         </Link>
 
-        <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
-          {NAV.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={pathname === item.href ? 'page' : undefined}
-              className={cn(
-                'rounded-md px-3 py-2 text-body font-medium transition-colors',
-                pathname === item.href ? 'text-blue-ink' : 'text-muted hover:text-ink',
-              )}
-            >
-              {item.label}
-            </Link>
-          ))}
+        <nav aria-label="Primary" className="hidden items-center gap-1 rounded-full border border-line bg-paper-alt/80 p-1 md:flex">
+          {NAV.map((item) => {
+            const active = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'relative rounded-full px-4 py-1.5 text-body font-medium transition-colors',
+                  active ? 'text-blue-ink font-semibold' : 'text-muted hover:text-ink',
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="public-nav-pill"
+                    className="absolute inset-0 rounded-full border border-blue/25 bg-blue-wash"
+                    transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                  />
+                )}
+                <span className="relative z-10">{item.label}</span>
+              </Link>
+            );
+          })}
         </nav>
 
         <div className="hidden items-center gap-2 md:flex">
