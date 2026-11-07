@@ -119,6 +119,7 @@ def test_login_unknown_email_401(client: TestClient):
 def test_protected_route_without_token_401(client: TestClient):
     assert client.get("/api/auth/me").status_code == 401
     assert client.get("/api/users/me").status_code == 401
+    assert client.get("/api/users/me/voices").status_code == 401
 
 
 def test_protected_route_invalid_token_401(client: TestClient):

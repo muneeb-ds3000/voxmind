@@ -64,7 +64,7 @@ def get_my_profile(current_user: CurrentUser) -> UserRead:
     response_model=list[VoiceOption],
     summary="Narration voices available for audio",
 )
-def list_voices() -> list[VoiceOption]:
+def list_voices(_current_user: CurrentUser) -> list[VoiceOption]:
     """The selectable voices.
 
     Served from the backend rather than hardcoded in the UI because the voice

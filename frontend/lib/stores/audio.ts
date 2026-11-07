@@ -71,7 +71,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
 
     set({ isLoading: true, error: null });
     try {
-      const objectUrl = await audioApi.streamUrl(fileId);
+      const objectUrl = await audioApi.streamUrl(fileId, mode);
       if (previous) URL.revokeObjectURL(previous.objectUrl);
       set({
         track: { fileId, filename, mode, objectUrl, durationSeconds },

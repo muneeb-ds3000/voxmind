@@ -49,8 +49,19 @@ def _base_query() -> Select:
     """``UploadedFile`` LEFT JOIN ``ProcessedContent`` LEFT JOIN ``GeneratedAudio``.
 
     Selects the three entities as columns so each result row is the aggregate
-    triple. Filtering / ordering / pagination are layered on by the callers.
+    triple. Since a document can hold up to three ``GeneratedAudio`` rows (one
+    per ``OutputMode``), the join targets the single most recently updated audio
+    row per ``ProcessedContent`` via a correlated scalar subquery so a file with
+    multiple readings never fans out into duplicate history rows.
     """
+    latest_audio_id = (
+        select(GeneratedAudio.id)
+        .where(GeneratedAudio.processed_content_id == ProcessedContent.id)
+        .order_by(GeneratedAudio.updated_at.desc(), GeneratedAudio.id.desc())
+        .limit(1)
+        .correlate(ProcessedContent)
+        .scalar_subquery()
+    )
     return (
         select(UploadedFile, ProcessedContent, GeneratedAudio)
         .outerjoin(
@@ -59,7 +70,7 @@ def _base_query() -> Select:
         )
         .outerjoin(
             GeneratedAudio,
-            GeneratedAudio.processed_content_id == ProcessedContent.id,
+            GeneratedAudio.id == latest_audio_id,
         )
     )
 

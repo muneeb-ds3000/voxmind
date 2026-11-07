@@ -502,3 +502,43 @@ def test_filename_search_narrows_list(env: Env):
 def test_invalid_status_filter_rejected_422(env: Env):
     auth, _ = _user(env, EMAIL_A)
     assert env.client.get("/api/history?status=NONSENSE", headers=auth).status_code == 422
+
+
+def test_multi_mode_audio_does_not_fan_out_history_and_deletes_all(env: Env):
+    """A document with audio in multiple modes appears once in history and deletes cleanly."""
+    auth, uid = _user(env, EMAIL_A)
+    fid, pc_id = _seed_file(
+        env, uid, filename="multi_audio.txt",
+        extracted_text="Body.", summary="Sum.", explanation="Exp.",
+        audio_mode=OutputMode.FULL_TEXT, audio_duration=5.0,
+    )
+    with env.Session() as db:
+        db.add(
+            GeneratedAudio(
+                processed_content_id=pc_id,
+                output_mode=OutputMode.SUMMARIZE,
+                file_path=f"audio/{uid}/{pc_id}/summarize.wav",
+                duration_seconds=9.5,
+                engine="faketts",
+                updated_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+            )
+        )
+        db.commit()
+
+    body = env.client.get("/api/history", headers=auth).json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    assert body["items"][0]["file_id"] == fid
+    assert body["items"][0]["audio"]["output_mode"] == "summarize"
+    assert body["items"][0]["audio"]["duration_seconds"] == 9.5
+
+    assert env.client.delete(f"/api/files/{fid}", headers=auth).status_code == 204
+    with env.Session() as db:
+        assert (
+            db.scalars(
+                select(GeneratedAudio).where(
+                    GeneratedAudio.processed_content_id == pc_id
+                )
+            ).all()
+            == []
+        )

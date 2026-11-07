@@ -295,8 +295,7 @@ def delete_file(db: Session, uf: UploadedFile) -> None:
     """
     pc = uf.processed_content
     if pc is not None:
-        audio = audio_crud.get_by_processed_content(db, pc.id)
-        if audio is not None:
+        for audio in audio_crud.list_for_processed_content(db, pc.id):
             db.delete(audio)
     db.delete(uf)
     db.commit()

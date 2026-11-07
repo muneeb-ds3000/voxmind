@@ -86,7 +86,7 @@ export function AudioDock() {
   const handleDownload = async () => {
     if (!track) return;
     try {
-      const url = await audioApi.downloadUrl(track.fileId);
+      const url = await audioApi.downloadUrl(track.fileId, track.mode);
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = `${track.filename.replace(/\.[^.]+$/, '')} — ${MODE_LABEL[track.mode]}.wav`;
