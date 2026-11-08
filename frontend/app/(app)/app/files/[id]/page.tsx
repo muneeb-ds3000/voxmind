@@ -1,8 +1,9 @@
+'use client';
+
 import {
   UnderstandingConfigPanel,
 } from '@/components/files/UnderstandingConfigPanel';
 import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
-'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
