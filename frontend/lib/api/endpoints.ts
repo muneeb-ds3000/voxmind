@@ -1,3 +1,14 @@
+export interface SummarizeOptions {
+  profile?: 'structured_clean' | 'executive_tldr' | 'comprehensive_notes' | 'action_takeaways' | 'qa_concepts';
+  detail_level?: 'concise' | 'balanced' | 'detailed';
+  format_style?: 'hybrid' | 'bullets' | 'paragraphs';
+}
+
+export interface ExplainOptions {
+  profile?: 'intuitive_analogies' | 'step_by_step' | 'technical_deep_dive' | 'business_impact';
+  complexity?: 'beginner' | 'intermediate' | 'advanced';
+}
+
 /**
  * Every backend endpoint, typed, in one place.
  *
@@ -173,10 +184,12 @@ export const filesApi = {
   process: (id: number) => api.post<FileDetail>(`/api/files/${id}/process`),
 
   /** All tiers. 409 if a job is running or the file isn't ready. */
-  summarize: (id: number) => api.post<FileDetail>(`/api/files/${id}/summarize`),
+  summarize: (id: number, options?: SummarizeOptions) =>
+    api.post<FileDetail>(`/api/files/${id}/summarize`, options),
 
   /** Tiers A/B only — 400 on Tier C. Gate with `canExplain(tier)` first. */
-  explain: (id: number) => api.post<FileDetail>(`/api/files/${id}/explain`),
+  explain: (id: number, options?: ExplainOptions) =>
+    api.post<FileDetail>(`/api/files/${id}/explain`, options),
 
   /**
    * Save the user's own edit to one mode's text.

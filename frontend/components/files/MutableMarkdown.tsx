@@ -32,6 +32,7 @@ import remarkGfm from 'remark-gfm';
 import { escapeRawHtmlTags } from '@/components/files/MarkdownView';
 import { cn } from '@/lib/utils/cn';
 import {
+  computeInlineImagePlacements,
   splitImageText,
   type ParsedImage,
 } from '@/lib/utils/parseExtractedText';
@@ -133,157 +134,6 @@ function renderWithMutedPhrases(
  * paragraphs in the document body so diagrams appear inline where they belong
  * in the reading flow (as well as in the bottom reference gallery).
  */
-export function computeInlineImagePlacements(
-  source: string,
-  images?: ParsedImage[],
-): Map<number, ParsedImage[]> {
-  const placements = new Map<number, ParsedImage[]>();
-  if (!source || !images || images.length === 0) return placements;
-
-  const rawLines = source.split('\n');
-  interface CandidateBlock {
-    startLine: number;
-    endLine: number;
-    text: string;
-    isHeading: boolean;
-  }
-
-  const blocks: CandidateBlock[] = [];
-  let inFence = false;
-  let i = 0;
-
-  while (i < rawLines.length) {
-    const line = rawLines[i] ?? '';
-    const trimmed = line.trim();
-
-    if (/^```/.test(trimmed)) {
-      inFence = !inFence;
-      i += 1;
-      continue;
-    }
-    if (inFence || !trimmed) {
-      i += 1;
-      continue;
-    }
-    // Skip list items and markdown table rows — diagrams sit between prose blocks
-    if (/^(?:[-*+]\s|\d+\.\s|\|)/.test(trimmed)) {
-      i += 1;
-      continue;
-    }
-
-    if (/^#{1,4}\s+/.test(trimmed)) {
-      blocks.push({
-        startLine: i + 1,
-        endLine: i + 1,
-        text: trimmed,
-        isHeading: true,
-      });
-      i += 1;
-      continue;
-    }
-
-    const startLine = i + 1;
-    const textParts: string[] = [trimmed];
-    while (i + 1 < rawLines.length) {
-      const nextTrimmed = (rawLines[i + 1] ?? '').trim();
-      if (
-        !nextTrimmed ||
-        /^```/.test(nextTrimmed) ||
-        /^#{1,4}\s+/.test(nextTrimmed) ||
-        /^(?:[-*+]\s|\d+\.\s|\|)/.test(nextTrimmed)
-      ) {
-        break;
-      }
-      textParts.push(nextTrimmed);
-      i += 1;
-    }
-    const endLine = i + 1;
-    blocks.push({
-      startLine,
-      endLine,
-      text: textParts.join(' '),
-      isHeading: false,
-    });
-    i += 1;
-  }
-
-  if (blocks.length === 0) return placements;
-
-  const scored: { endLine: number; score: number }[] = [];
-  for (let idx = 0; idx < blocks.length; idx++) {
-    const b = blocks[idx]!;
-    if (b.isHeading) continue;
-
-    const prev = idx > 0 ? blocks[idx - 1] : undefined;
-    const prevIsStructureHeading =
-      prev?.isHeading &&
-      /\b(?:structure|architecture|diagram|figure|overview|workflow|visual)\b/i.test(
-        prev.text,
-      );
-
-    let score = 1;
-    if (
-      /\b(?:diagram|figure|illustration|flowchart|shown\s+below|image\s+below|pictured\s+below)\b/i.test(
-        b.text,
-      )
-    ) {
-      score = 3;
-    } else if (
-      prevIsStructureHeading ||
-      (/\b(?:structure|components|architecture|consists\s+of|illustrated|following\s+example)\b/i.test(
-        b.text,
-      ) &&
-        b.text.endsWith(':'))
-    ) {
-      score = 2;
-    }
-    scored.push({ endLine: b.endLine, score });
-  }
-
-  if (scored.length === 0) return placements;
-
-  const chosenLines: number[] = [];
-  const tryPick = (endLine: number) => {
-    if (chosenLines.length >= images.length) return;
-    if (chosenLines.some((l) => Math.abs(l - endLine) < 3)) return;
-    chosenLines.push(endLine);
-  };
-
-  for (const item of scored.filter((s) => s.score === 3)) {
-    tryPick(item.endLine);
-  }
-  for (const item of scored.filter((s) => s.score === 2)) {
-    tryPick(item.endLine);
-  }
-
-  // For documents with up to 6 images, distribute any remaining images across prose blocks
-  if (chosenLines.length < images.length && images.length <= 6) {
-    const remaining = scored.filter((s) => !chosenLines.includes(s.endLine));
-    const needed = images.length - chosenLines.length;
-    for (let k = 0; k < needed && remaining.length > 0; k++) {
-      const pickIdx = Math.min(
-        remaining.length - 1,
-        Math.floor(((k + 1) * remaining.length) / (needed + 1)),
-      );
-      const candidate = remaining[pickIdx];
-      if (candidate && !chosenLines.includes(candidate.endLine)) {
-        chosenLines.push(candidate.endLine);
-      }
-    }
-  }
-
-  chosenLines.sort((a, b) => a - b);
-
-  chosenLines.forEach((endLine, idx) => {
-    const img = images[idx];
-    if (!img) return;
-    const existing = placements.get(endLine) ?? [];
-    existing.push(img);
-    placements.set(endLine, existing);
-  });
-
-  return placements;
-}
 
 /** Extract the block range and source lines a rendered AST node came from. */
 function getBlockRange(node: unknown, source: string): BlockRange | null {
@@ -406,7 +256,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
               <aside
                 key={`inline-image-${img.index}`}
                 aria-label={`Embedded image ${img.index} description`}
-                className="my-4 rounded-xl border-[1.5px] border-blue/30 bg-blue-wash/25 p-4 shadow-2xs"
+                className="my-4 list-none rounded-xl border-[1.5px] border-blue/30 bg-blue-wash/25 p-4 shadow-2xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex items-center gap-1.5 text-caption font-semibold text-blue-ink">
@@ -439,18 +289,30 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
 
 // Built once at module scope.
 const COMPONENTS = {
-  h1: mutable((k) => (
-    <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">{k}</h2>
-  )),
-  h2: mutable((k) => (
-    <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">{k}</h2>
-  )),
-  h3: mutable((k) => (
-    <h3 className="mt-5 mb-2 text-base font-semibold text-ink first:mt-0">{k}</h3>
-  )),
-  h4: mutable((k) => (
-    <h4 className="mt-4 mb-1 text-base font-medium text-ink first:mt-0">{k}</h4>
-  )),
+  h1: mutable(
+    (k) => (
+      <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">{k}</h2>
+    ),
+    true,
+  ),
+  h2: mutable(
+    (k) => (
+      <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">{k}</h2>
+    ),
+    true,
+  ),
+  h3: mutable(
+    (k) => (
+      <h3 className="mt-5 mb-2 text-base font-semibold text-ink first:mt-0">{k}</h3>
+    ),
+    true,
+  ),
+  h4: mutable(
+    (k) => (
+      <h4 className="mt-4 mb-1 text-base font-medium text-ink first:mt-0">{k}</h4>
+    ),
+    true,
+  ),
   p: mutable((k) => <p className="mt-3 first:mt-0">{k}</p>, true),
   ul: ({ children }: { children?: ReactNode }) => (
     <ul className="mt-3 list-disc space-y-1.5 pl-5 first:mt-0">{children}</ul>
@@ -458,7 +320,7 @@ const COMPONENTS = {
   ol: ({ children }: { children?: ReactNode }) => (
     <ol className="mt-3 list-decimal space-y-1.5 pl-5 first:mt-0">{children}</ol>
   ),
-  li: mutable((k) => <li className="pl-1">{k}</li>),
+  li: mutable((k) => <li className="pl-1">{k}</li>, true),
   blockquote: mutable((k) => (
     <blockquote className="mt-3 border-l-2 border-line pl-4 text-muted">{k}</blockquote>
   )),

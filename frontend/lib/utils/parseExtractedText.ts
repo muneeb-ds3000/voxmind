@@ -159,8 +159,9 @@ export function escapeRawHtmlTags(markdown: string): string {
 
 /**
  * Deterministically match analyzed embedded images to their natural lead-in
- * paragraphs in the document body so diagrams appear inline where they belong
- * in the reading flow (as well as in the bottom reference gallery).
+ * paragraphs, bullet lists, or section headings in the document body so diagrams
+ * appear inline where they belong in the reading flow (as well as in the bottom
+ * reference gallery).
  */
 export function computeInlineImagePlacements(
   source: string,
@@ -175,6 +176,7 @@ export function computeInlineImagePlacements(
     endLine: number;
     text: string;
     isHeading: boolean;
+    isList: boolean;
   }
 
   const blocks: CandidateBlock[] = [];
@@ -185,7 +187,7 @@ export function computeInlineImagePlacements(
     const line = rawLines[i] ?? '';
     const trimmed = line.trim();
 
-    if (/^```/.test(trimmed)) {
+    if (/^`/.test(trimmed)) {
       inFence = !inFence;
       i += 1;
       continue;
@@ -194,7 +196,8 @@ export function computeInlineImagePlacements(
       i += 1;
       continue;
     }
-    if (/^(?:[-*+]\s|\d+\.\s|\|)/.test(trimmed)) {
+    // Skip markdown table rows
+    if (/^\|/.test(trimmed)) {
       i += 1;
       continue;
     }
@@ -205,32 +208,41 @@ export function computeInlineImagePlacements(
         endLine: i + 1,
         text: trimmed,
         isHeading: true,
+        isList: false,
       });
       i += 1;
       continue;
     }
 
+    const isListItem = /^(?:[-*+]\s|\d+\.\s)/.test(trimmed);
     const startLine = i + 1;
     const textParts: string[] = [trimmed];
+
     while (i + 1 < rawLines.length) {
       const nextTrimmed = (rawLines[i + 1] ?? '').trim();
       if (
         !nextTrimmed ||
-        /^```/.test(nextTrimmed) ||
+        /^`/.test(nextTrimmed) ||
         /^#{1,4}\s+/.test(nextTrimmed) ||
-        /^(?:[-*+]\s|\d+\.\s|\|)/.test(nextTrimmed)
+        /^\|/.test(nextTrimmed)
       ) {
+        break;
+      }
+      const nextIsListItem = /^(?:[-*+]\s|\d+\.\s)/.test(nextTrimmed);
+      if (isListItem !== nextIsListItem) {
         break;
       }
       textParts.push(nextTrimmed);
       i += 1;
     }
+
     const endLine = i + 1;
     blocks.push({
       startLine,
       endLine,
       text: textParts.join(' '),
       isHeading: false,
+      isList: isListItem,
     });
     i += 1;
   }
@@ -245,27 +257,35 @@ export function computeInlineImagePlacements(
     const prev = idx > 0 ? blocks[idx - 1] : undefined;
     const prevIsStructureHeading =
       prev?.isHeading &&
-      /\b(?:structure|architecture|diagram|figure|overview|workflow|visual)\b/i.test(
+      /\b(?:structure|architecture|diagram|figure|overview|workflow|visual|report|attack|breach|malware|policy|outline)\b/i.test(
         prev.text,
       );
 
     let score = 1;
+    const lower = b.text.toLowerCase();
     if (
       /\b(?:diagram|figure|illustration|flowchart|shown\s+below|image\s+below|pictured\s+below)\b/i.test(
-        b.text,
+        lower,
       )
     ) {
       score = 3;
     } else if (
       prevIsStructureHeading ||
-      (/\b(?:structure|components|architecture|consists\s+of|illustrated|following\s+example)\b/i.test(
-        b.text,
+      (/\b(?:structure|components|architecture|consists\s+of|illustrated|following\s+example|report|attacks?|malware|statistics)\b/i.test(
+        lower,
       ) &&
-        b.text.endsWith(':'))
+        (b.text.endsWith(':') || b.text.startsWith('**') || b.text.startsWith('http')))
     ) {
       score = 2;
     }
     scored.push({ endLine: b.endLine, score });
+  }
+
+  // If there are no non-heading blocks, allow headings to be candidates
+  if (scored.length === 0) {
+    for (const b of blocks) {
+      scored.push({ endLine: b.endLine, score: 1 });
+    }
   }
 
   if (scored.length === 0) return placements;
@@ -273,7 +293,7 @@ export function computeInlineImagePlacements(
   const chosenLines: number[] = [];
   const tryPick = (endLine: number) => {
     if (chosenLines.length >= images.length) return;
-    if (chosenLines.some((l) => Math.abs(l - endLine) < 3)) return;
+    if (chosenLines.some((l) => Math.abs(l - endLine) < 2)) return;
     chosenLines.push(endLine);
   };
 
@@ -284,7 +304,8 @@ export function computeInlineImagePlacements(
     tryPick(item.endLine);
   }
 
-  if (chosenLines.length < images.length && images.length <= 6) {
+  // Distribute any remaining images across candidate blocks (works for ANY number of images)
+  if (chosenLines.length < images.length) {
     const remaining = scored.filter((s) => !chosenLines.includes(s.endLine));
     const needed = images.length - chosenLines.length;
     for (let k = 0; k < needed && remaining.length > 0; k++) {
@@ -297,6 +318,14 @@ export function computeInlineImagePlacements(
         chosenLines.push(candidate.endLine);
       }
     }
+  }
+
+  // If we still need lines (e.g. more images than candidate blocks), allow cycling
+  let cycle = 0;
+  while (chosenLines.length < images.length && scored.length > 0) {
+    const cand = scored[cycle % scored.length];
+    if (cand) chosenLines.push(cand.endLine);
+    cycle++;
   }
 
   chosenLines.sort((a, b) => a - b);

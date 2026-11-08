@@ -192,4 +192,48 @@ describe('computeInlineImagePlacements', () => {
     expect(placements.get(3)?.[0]?.index).toBe(1);
     expect(placements.get(9)?.[0]?.index).toBe(2);
   });
+
+  it('places images across bulleted slides and outlines without prose paragraphs', () => {
+    const slideDoc = [
+      '## Slide 1: Course Introduction',
+      '- Department of Software Engineering',
+      '- Course Instructor',
+      '',
+      '## Slide 2: Security Overview',
+      '- Network security',
+      '- Cloud security',
+      '',
+      '## Slide 3: Statistics and Reports',
+      '- IBM Report 2024',
+      '- Top 10 Mobile Malware Programs',
+    ].join('\n');
+
+    const placements = computeInlineImagePlacements(slideDoc, [
+      { index: 1, description: 'Campus photo' },
+      { index: 2, description: 'Network diagram' },
+      { index: 3, description: 'Malware chart' },
+    ]);
+
+    // All 3 images should be placed inline across candidate lines
+    const totalPlaced = Array.from(placements.values()).reduce((acc, arr) => acc + arr.length, 0);
+    expect(totalPlaced).toBe(3);
+  });
+
+  it('distributes 10+ images across a large presentation without dropping them', () => {
+    const sections = Array.from({ length: 15 }, (_, i) => [
+      '## Topic ' + (i + 1),
+      '- Detail point A for section ' + (i + 1),
+      '- Detail point B for section ' + (i + 1),
+      '',
+    ].join('\n')).join('\n');
+
+    const tenImages = Array.from({ length: 10 }, (_, i) => ({
+      index: i + 1,
+      description: 'Analysis description for diagram ' + (i + 1),
+    }));
+
+    const placements = computeInlineImagePlacements(sections, tenImages);
+    const totalPlaced = Array.from(placements.values()).reduce((acc, arr) => acc + arr.length, 0);
+    expect(totalPlaced).toBe(10);
+  });
 });

@@ -24,7 +24,7 @@ from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
 from app.services import job_progress, token_stream
 from app.services.text_understanding import chunker, preprocess
-from app.services.text_understanding.prompts import EXPLAIN_PROMPT
+from app.services.text_understanding.prompts import EXPLAIN_PROMPT, build_explain_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,13 @@ class ExplainNotAvailableError(RuntimeError):
     """
 
 
-def explain_text(text: str, tier: Tier, progress_id: int | None = None) -> str:
+def explain_text(
+    text: str,
+    tier: Tier,
+    progress_id: int | None = None,
+    profile: str = "intuitive_analogies",
+    complexity: str = "beginner",
+) -> str:
     """Explain ``text`` for ``tier`` in plain language (Tiers A/B only).
 
     Raises ``ExplainNotAvailableError`` on Tier C / BELOW_MIN. Result is written
@@ -52,10 +58,16 @@ def explain_text(text: str, tier: Tier, progress_id: int | None = None) -> str:
         raise ExplainNotAvailableError(EXPLAIN_UNAVAILABLE_MESSAGE)
 
     cleaned = preprocess.clean_text(text)
-    return _explain_llm(cleaned, spec.model, progress_id)
+    return _explain_llm(cleaned, spec.model, progress_id, profile, complexity)
 
 
-def _explain_llm(text: str, model: str, progress_id: int | None = None) -> str:
+def _explain_llm(
+    text: str,
+    model: str,
+    progress_id: int | None = None,
+    profile: str = "intuitive_analogies",
+    complexity: str = "beginner",
+) -> str:
     chunks = chunker.chunk_text(text)
     ollama_client.require_ready(model)
 
@@ -68,7 +80,7 @@ def _explain_llm(text: str, model: str, progress_id: int | None = None) -> str:
     parts = []
     for chunk in chunks:
         # Every chunk's output ends up in the result, so all of it streams.
-        parts.append(_generate(model, EXPLAIN_PROMPT.format(text=chunk), progress_id))
+        parts.append(_generate(model, build_explain_prompt(chunk, profile=profile, complexity=complexity), progress_id))
         if track:
             job_progress.advance(progress_id)
 

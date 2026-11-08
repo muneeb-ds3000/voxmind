@@ -50,7 +50,11 @@ _GENERIC_FAILURE = (
 )
 
 
-def run_summarize(engine: Engine, processed_content_id: int) -> None:
+def run_summarize(
+    engine: Engine,
+    processed_content_id: int,
+    options: dict | None = None,
+) -> None:
     """BackgroundTask: summarize one file's extracted text (all tiers)."""
     with Session(bind=engine, expire_on_commit=False) as db:
         pc = file_crud.get_processed_content(db, processed_content_id)
@@ -61,8 +65,16 @@ def run_summarize(engine: Engine, processed_content_id: int) -> None:
             tier = get_active_tier().tier
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
             token_stream.start(pc.id)
+            profile = options.get("profile", "structured_clean") if options else "structured_clean"
+            detail_level = options.get("detail_level", "balanced") if options else "balanced"
+            format_style = options.get("format_style", "hybrid") if options else "hybrid"
             summary = summarize_service.summarize_text(
-                pc.extracted_text or "", tier, progress_id=pc.id
+                pc.extracted_text or "",
+                tier,
+                progress_id=pc.id,
+                profile=profile,
+                detail_level=detail_level,
+                format_style=format_style,
             )
             file_crud.set_summary(db, pc, summary)
             job_progress.finish(pc.id)
@@ -82,7 +94,11 @@ def run_summarize(engine: Engine, processed_content_id: int) -> None:
             token_stream.finish(pc.id)
 
 
-def run_explain(engine: Engine, processed_content_id: int) -> None:
+def run_explain(
+    engine: Engine,
+    processed_content_id: int,
+    options: dict | None = None,
+) -> None:
     """BackgroundTask: explain one file's extracted text (Tiers A/B only)."""
     with Session(bind=engine, expire_on_commit=False) as db:
         pc = file_crud.get_processed_content(db, processed_content_id)
@@ -99,8 +115,14 @@ def run_explain(engine: Engine, processed_content_id: int) -> None:
 
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
             token_stream.start(pc.id)
+            profile = options.get("profile", "intuitive_analogies") if options else "intuitive_analogies"
+            complexity = options.get("complexity", "beginner") if options else "beginner"
             explanation = explain_service.explain_text(
-                pc.extracted_text or "", tier, progress_id=pc.id
+                pc.extracted_text or "",
+                tier,
+                progress_id=pc.id,
+                profile=profile,
+                complexity=complexity,
             )
             file_crud.set_explanation(db, pc, explanation)
             job_progress.finish(pc.id)

@@ -237,6 +237,7 @@ def test_prompts_are_distinct_and_formattable():
 # --------------------------------------------------------------------------- #
 def test_summarize_llm_single_chunk_one_call(monkeypatch):
     monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     calls: list[str] = []
 
     def fake_gen(model, prompt, host=None):
@@ -255,6 +256,7 @@ def test_summarize_llm_maps_and_reduces_for_long_text(monkeypatch):
     monkeypatch.setattr(settings, "TEXT_MAX_CHUNK_CHARS", 100)
     monkeypatch.setattr(settings, "TEXT_CHUNK_OVERLAP_CHARS", 0)
     monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     calls: list[str] = []
 
     def fake_gen(model, prompt, host=None):
@@ -335,6 +337,7 @@ def test_summarize_tier_c_real_sumy_is_a_shorter_subset():
 # --------------------------------------------------------------------------- #
 def test_explain_tier_b_uses_gemma_with_explain_prompt(monkeypatch):
     monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     seen: dict[str, str] = {}
 
     def fake_gen(model, prompt, host=None):

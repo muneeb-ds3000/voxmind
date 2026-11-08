@@ -1,3 +1,7 @@
+import {
+  UnderstandingConfigPanel,
+} from '@/components/files/UnderstandingConfigPanel';
+import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -268,12 +272,18 @@ export default function FileDetailPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file, tier, autoAnalyzeImages]);
 
-  const handleGenerate = async (target: OutputMode) => {
+  const handleGenerate = async (
+    target: OutputMode,
+    options?: SummarizeOptions | ExplainOptions,
+  ) => {
     if (target === 'full_text') return;
     setBusyMode(target);
     try {
-      if (target === 'summarize') await filesApi.summarize(fileId);
-      else await filesApi.explain(fileId);
+      if (target === 'summarize') {
+        await filesApi.summarize(fileId, options as SummarizeOptions);
+      } else {
+        await filesApi.explain(fileId, options as ExplainOptions);
+      }
       await refresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -684,6 +694,15 @@ export default function FileDetailPage({
               />
             )}
           </div>
+
+          {(mode === 'summarize' || mode === 'explain') && (
+            <UnderstandingConfigPanel
+              mode={mode}
+              hasContent={content !== null}
+              isLoading={busyMode === mode}
+              onGenerate={(opts) => handleGenerate(mode, opts)}
+            />
+          )}
 
           {/* `key` on the mode so switching tabs replays the entrance — the text
               genuinely changed, and a silent swap reads as if nothing happened.

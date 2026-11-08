@@ -173,3 +173,123 @@ REFINE_HISTORY_HEADER = (
     "\n=== EARLIER INSTRUCTIONS IN THIS CONVERSATION (oldest first; their "
     "outputs have already been superseded by the current version) ===\n"
 )
+
+
+# --------------------------------------------------------------------------- #
+# Parameterized Prompt Builders (Universal Profiles & Adjustable Depth)
+# --------------------------------------------------------------------------- #
+def build_summarize_prompt(
+    text: str,
+    profile: str = "structured_clean",
+    detail_level: str = "balanced",
+    format_style: str = "hybrid",
+) -> str:
+    """Construct a tailored summarization prompt based on user-chosen profile and parameters."""
+    profile_instructions = {
+        "structured_clean": (
+            "Goal: Clean, reorganize, and structure the text into a well-written, coherent document.\n"
+            "- Resolve fragmented bullets, choppy OCR lines, scattered tables, and diagram references into smooth, logical paragraphs and clearly grouped topics.\n"
+            "- Synthesize the content into clear, accessible prose while preserving all core facts, findings, and context.\n"
+            "- Fix awkward formatting into a polished, professional document outline."
+        ),
+        "executive_tldr": (
+            "Goal: Produce a concise, high-impact Executive Brief for decision-makers.\n"
+            "- Focus exclusively on bottom-line findings, core conclusions, key metrics, and strategic implications.\n"
+            "- Omit procedural background and tangential explanations; deliver maximum insight in minimum reading time."
+        ),
+        "comprehensive_notes": (
+            "Goal: Generate exhaustive, in-depth study and research notes.\n"
+            "- Preserve all factual specifics: formulas, metrics, dates, names, definitions, technical distinctions, and citations.\n"
+            "- Never compress away technical substance or nuance. Organize into deep hierarchical sections."
+        ),
+        "action_takeaways": (
+            "Goal: Extract actionable takeaways, key decisions, and recommendations.\n"
+            "- Highlight concrete actions, next steps, policy implications, or practical rules of thumb.\n"
+            "- Group by priority with action-oriented phrasing."
+        ),
+        "qa_concepts": (
+            "Goal: Transform the document into a high-yield Question-and-Answer review format.\n"
+            "- For each major concept, frame a clear conceptual question (`### Q: ...`) followed by a precise, comprehensive answer (`**A:** ...`).\n"
+            "- Cover fundamental principles, definitions, problem-solving, and applications."
+        ),
+    }
+
+    detail_instructions = {
+        "concise": "- Length: High compression (~20% of original text). Focus only on top-tier essentials.",
+        "balanced": "- Length: Balanced coverage (~35-45% of original text). Thorough yet concise.",
+        "detailed": "- Length: Thorough coverage (~60-70% of original text). Retain comprehensive detail and nuance.",
+    }
+
+    format_instructions = {
+        "hybrid": "- Format: Use `##` headings for main topics, brief introductory sentences, and `-` bullets for specifics, lists, and metrics.",
+        "bullets": "- Format: Structure predominantly with `##` headings and concise `-` bullet points for rapid visual scanning.",
+        "paragraphs": "- Format: Structure with `##` headings and flowing, cohesive narrative paragraphs with smooth transitions.",
+    }
+
+    p_inst = profile_instructions.get(profile, profile_instructions["structured_clean"])
+    d_inst = detail_instructions.get(detail_level, detail_instructions["balanced"])
+    f_inst = format_instructions.get(format_style, format_instructions["hybrid"])
+
+    return (
+        f"You are an expert document analyst and writer.\n\n"
+        f"{p_inst}\n\n"
+        f"Requirements:\n"
+        f"{_KEEP_SPECIFICS}\n"
+        f"{d_inst}\n"
+        f"{f_inst}\n"
+        f"- The text below is the only factual authority. Add no outside claims or fabricated facts.\n"
+        f"- {_NO_PREAMBLE}\n\n"
+        f"Text:\n{text}"
+    )
+
+
+def build_explain_prompt(
+    text: str,
+    profile: str = "intuitive_analogies",
+    complexity: str = "beginner",
+) -> str:
+    """Construct a tailored explanation prompt based on user-chosen style and complexity."""
+    profile_instructions = {
+        "intuitive_analogies": (
+            "Goal: Demystify complex concepts using plain language, real-world examples, and everyday analogies.\n"
+            "- When encountering dense terminology or abstract ideas, illustrate them with an intuitive metaphor.\n"
+            "- Break down intimidating concepts into relatable, visual mental models without sounding patronizing."
+        ),
+        "step_by_step": (
+            "Goal: Provide a sequential, procedural explanation of the mechanisms, workflows, or processes.\n"
+            "- Explain how things work step by step: input to output, cause to effect, or problem to solution.\n"
+            "- Number the stages clearly (`1. ...`, `2. ...`) and describe the mechanics of each phase."
+        ),
+        "technical_deep_dive": (
+            "Goal: Provide a rigorous technical deep dive for engineers, researchers, or specialists.\n"
+            "- Analyze underlying architecture, system design, algorithmic logic, trade-offs, and failure modes.\n"
+            "- Discuss edge cases, prerequisites, performance characteristics, and practical implementation concerns."
+        ),
+        "business_impact": (
+            "Goal: Explain the real-world significance, business impact, and practical value of the material.\n"
+            "- Focus on why this matters, who is impacted, potential risks or opportunities, and cost/benefit considerations.\n"
+            "- Translate technical statements into tangible outcomes and strategic relevance."
+        ),
+    }
+
+    complexity_instructions = {
+        "beginner": "- Audience: A reader with no prior background in this domain. Define all essential terms simply.",
+        "intermediate": "- Audience: A practitioner or learner with basic background knowledge. Focus on mechanisms and application.",
+        "advanced": "- Audience: A domain specialist. Maintain technical precision, formal terminology, and conceptual rigor.",
+    }
+
+    p_inst = profile_instructions.get(profile, profile_instructions["intuitive_analogies"])
+    c_inst = complexity_instructions.get(complexity, complexity_instructions["beginner"])
+
+    return (
+        f"You are an expert educator and technical communicator.\n\n"
+        f"{p_inst}\n\n"
+        f"Requirements:\n"
+        f"- Make explicit what the text leaves implicit: unpack dense sentences and explain the logic and connections between ideas.\n"
+        f"{_KEEP_SPECIFICS}\n"
+        f"{c_inst}\n"
+        f"- Grounding: Draw exclusively from the substance of the text. Do not invent facts, figures, or external claims.\n"
+        f"- Format in Markdown using `##` headings and `-` bullet points so the explanation is clean and structured.\n"
+        f"- {_NO_PREAMBLE}\n\n"
+        f"Text:\n{text}"
+    )

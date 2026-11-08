@@ -46,18 +46,24 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     slide_count = len(presentation.slides)
 
     blocks: list[str] = []
-    for slide in presentation.slides:
+    for slide_idx, slide in enumerate(presentation.slides, start=1):
+        slide_blocks: list[str] = []
         for shape in slide.shapes:
             if shape.has_text_frame:
                 lines = _text_frame(shape)
                 if lines:
-                    blocks.append("\n".join(lines))
+                    slide_blocks.append("\n".join(lines))
             if getattr(shape, "has_table", False):
                 markdown = tables.rows_to_markdown(
                     [[cell.text for cell in row.cells] for row in shape.table.rows]
                 )
                 if markdown:
-                    blocks.append(markdown)
+                    slide_blocks.append(markdown)
+        if not slide_blocks:
+            has_pics = any("image" in rel.reltype for rel in slide.part.rels.values())
+            if has_pics:
+                slide_blocks.append(f"## Slide {slide_idx}")
+        blocks.extend(slide_blocks)
 
     # Merge any shape block that is just a standalone punctuation character (e.g.
     # a stray ":" in a separate text frame) onto the preceding block.
@@ -68,14 +74,9 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
         else:
             merged_blocks.append(blk)
 
-    # One blank line between shapes. A shape IS a block — a title, a bullet
-    # list, a caption — and without the separation Markdown runs consecutive
-    # lines together: a deck built entirely from loose text boxes came out as a
-    # single paragraph forty slides long, and an indented bullet landing under a
-    # plain line was read as a code block.
     text = "\n\n".join(merged_blocks).strip()
     embedded_count = (
-        _extract_media(file_path, embedded_dir) if embedded_dir is not None else 0
+        _extract_media(file_path, embedded_dir, presentation) if embedded_dir is not None else 0
     )
     return ExtractionResult(
         text=text,
@@ -172,16 +173,32 @@ def _with_emphasis(paragraph) -> str:
     )
 
 
-def _extract_media(file_path: Path, embedded_dir: Path) -> int:
-    """Copy ``ppt/media/*`` entries out of the pptx zip; return how many."""
+def _extract_media(file_path: Path, embedded_dir: Path, presentation=None) -> int:
+    """Copy ``ppt/media/*`` entries out of the pptx zip in slide order; return how many."""
     saved = 0
+    embedded_dir.mkdir(parents=True, exist_ok=True)
+
+    ordered_names: list[str] = []
+    if presentation is not None:
+        for slide in presentation.slides:
+            for rel in slide.part.rels.values():
+                if "image" in rel.reltype and rel.target_ref:
+                    target_filename = Path(rel.target_ref).name
+                    zip_media_name = f"ppt/media/{target_filename}"
+                    if zip_media_name not in ordered_names:
+                        ordered_names.append(zip_media_name)
+
     with zipfile.ZipFile(file_path) as zf:
-        for name in zf.namelist():
-            if name.startswith("ppt/media/") and not name.endswith("/"):
+        namelist = zf.namelist()
+        for name in namelist:
+            if name.startswith("ppt/media/") and not name.endswith("/") and name not in ordered_names:
+                ordered_names.append(name)
+
+        for name in ordered_names:
+            if name in namelist:
                 data = zf.read(name)
                 if not data:
                     continue
-                embedded_dir.mkdir(parents=True, exist_ok=True)
                 ext = Path(name).suffix or ".bin"
                 saved += 1
                 (embedded_dir / f"img_{saved}{ext}").write_bytes(data)

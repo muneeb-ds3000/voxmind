@@ -423,6 +423,7 @@ def summarize_file_endpoint(
     current_user: CurrentUser,
     db: DbSession,
     background_tasks: BackgroundTasks,
+    request_body: SummarizeRequest | None = None,
 ) -> FileDetail:
     """Schedule Summarize for the caller's file. 404 if not owned; 409 if a job
     is already running or the file is not ready. Returns the record (SUMMARIZING).
@@ -434,10 +435,9 @@ def summarize_file_endpoint(
     pc = uf.processed_content
     _ensure_text_job_allowed(pc)
 
-    # Flip to SUMMARIZING synchronously so a concurrent request 409s race-free
-    # and the response reflects the in-progress state; the task reverts it.
+    options = request_body.model_dump() if request_body is not None else None
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
-    background_tasks.add_task(run_summarize, db.get_bind(), pc.id)
+    background_tasks.add_task(run_summarize, db.get_bind(), pc.id, options)
     return FileDetail.from_orm_file(uf)
 
 
@@ -451,6 +451,7 @@ def explain_file_endpoint(
     current_user: CurrentUser,
     db: DbSession,
     background_tasks: BackgroundTasks,
+    request_body: ExplainRequest | None = None,
 ) -> FileDetail:
     """Schedule Explain for the caller's file. 404 if not owned; **400 on Tier C**
     (Explain is unavailable there); 409 if a job is already running or not ready.
@@ -472,8 +473,9 @@ def explain_file_endpoint(
     pc = uf.processed_content
     _ensure_text_job_allowed(pc)
 
+    options = request_body.model_dump() if request_body is not None else None
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
-    background_tasks.add_task(run_explain, db.get_bind(), pc.id)
+    background_tasks.add_task(run_explain, db.get_bind(), pc.id, options)
     return FileDetail.from_orm_file(uf)
 
 
