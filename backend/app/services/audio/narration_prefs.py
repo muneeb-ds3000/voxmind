@@ -73,6 +73,13 @@ def prune_muted_lines(pc: ProcessedContent, text: str) -> int:
 
     data = _load(pc)
     data["muted"] = sorted(surviving)
+
+    curr_phrases = muted_phrases(pc)
+    if curr_phrases:
+        norm_text = normalise(text or "")
+        surviving_phrases = {p for p in curr_phrases if p in norm_text}
+        data["muted_phrases"] = sorted(surviving_phrases)
+
     _save(pc, data)
     return len(current) - len(surviving)
 
@@ -90,6 +97,36 @@ def set_muted_lines(pc: ProcessedContent, lines: list[str]) -> set[str]:
     data["muted"] = normalised
     _save(pc, data)
     return set(normalised)
+
+
+def muted_phrases(pc: ProcessedContent) -> set[str]:
+    """Sub-sentence phrases the reader asked not to hear, normalised."""
+    return {str(phrase) for phrase in _load(pc).get("muted_phrases", [])}
+
+
+def set_muted_phrases(pc: ProcessedContent, phrases: list[str]) -> set[str]:
+    """Replace the muted phrases set."""
+    data = _load(pc)
+    normalised = sorted({normalise(p) for p in phrases if p and p.strip()})
+    data["muted_phrases"] = normalised
+    _save(pc, data)
+    return set(normalised)
+
+
+def set_narration_mutes(
+    pc: ProcessedContent, lines: list[str], phrases: list[str] | None = None
+) -> tuple[set[str], set[str]]:
+    """Replace both lines and phrases in a single transaction."""
+    data = _load(pc)
+    normalised_lines = sorted({normalise(l) for l in lines if l and l.strip()})
+    data["muted"] = normalised_lines
+    if phrases is not None:
+        normalised_phrases = sorted({normalise(p) for p in phrases if p and p.strip()})
+        data["muted_phrases"] = normalised_phrases
+    else:
+        normalised_phrases = sorted(data.get("muted_phrases", []))
+    _save(pc, data)
+    return set(normalised_lines), set(normalised_phrases)
 
 
 # --------------------------------------------------------------------------- #

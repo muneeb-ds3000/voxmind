@@ -79,9 +79,11 @@ class MutedLinesRequest(BaseModel):
     """
 
     lines: list[str] = []
+    phrases: list[str] = []
 
 
 class MutedLinesResponse(BaseModel):
     """What is muted for this document after the change."""
 
     lines: list[str] = []
+    phrases: list[str] = []

@@ -331,3 +331,19 @@ def test_an_escaped_block_of_markup_is_still_announced():
 
 def test_a_comment_to_the_reader_is_not_spoken():
     assert "Normal text" not in strip("<div> = Box  <!-- Normal text -->")
+
+
+def test_sub_sentence_phrase_muting():
+    text = "Python is a high-level, general-purpose (created in 1991) programming language."
+    res = strip(text, skip_phrases={"created in 1991"})
+    assert "created in 1991" not in res
+    assert "()" not in res
+    assert res == "Python is a high-level, general-purpose programming language."
+
+
+def test_sub_sentence_phrase_muting_cleans_commas_and_spacing():
+    text = "The system supports multiple formats, including docx, pdf, and pptx, for study."
+    res = strip(text, skip_phrases={"including docx, pdf, and pptx"})
+    assert "docx" not in res
+    assert ",," not in res
+    assert res == "The system supports multiple formats, for study."

@@ -1020,6 +1020,32 @@ def test_muting_endpoint_round_trips(client: TestClient):
 
     got = client.get(f"/api/files/{fid}/narration/muted", headers=headers)
     assert got.json()["lines"] == ["a program must be loaded into main memory."]
+    assert got.json()["phrases"] == []
+
+
+def test_muting_endpoint_round_trips_phrases(client: TestClient):
+    headers = _register(client, "mute_phrase@x.com")
+    fid = client.post(
+        "/api/files/upload",
+        headers=headers,
+        files={"file": ("notes.txt", MUTABLE.encode(), "text/plain")},
+    ).json()["id"]
+
+    r = client.put(
+        f"/api/files/{fid}/narration/muted",
+        headers=headers,
+        json={
+            "lines": ["A program must be loaded into main memory."],
+            "phrases": ["must be loaded"],
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["lines"] == ["a program must be loaded into main memory."]
+    assert r.json()["phrases"] == ["must be loaded"]
+
+    got = client.get(f"/api/files/{fid}/narration/muted", headers=headers)
+    assert got.json()["lines"] == ["a program must be loaded into main memory."]
+    assert got.json()["phrases"] == ["must be loaded"]
 
 
 def test_muting_another_users_file_is_404(client: TestClient):

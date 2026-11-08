@@ -85,6 +85,7 @@ class OutputModeController:
                 skip_redundant_headings=skip_redundant_headings,
                 skip_labels=labels,
                 skip_lines=lines | narration_prefs.muted_lines(pc),
+                skip_phrases=narration_prefs.muted_phrases(pc),
             )
 
         if mode is OutputMode.FULL_TEXT:

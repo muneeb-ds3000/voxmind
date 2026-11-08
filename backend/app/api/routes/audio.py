@@ -221,8 +221,11 @@ def get_muted_lines(
         raise _file_not_found()
     pc = uf.processed_content
     if pc is None:
-        return MutedLinesResponse(lines=[])
-    return MutedLinesResponse(lines=sorted(narration_prefs.muted_lines(pc)))
+        return MutedLinesResponse(lines=[], phrases=[])
+    return MutedLinesResponse(
+        lines=sorted(narration_prefs.muted_lines(pc)),
+        phrases=sorted(narration_prefs.muted_phrases(pc)),
+    )
 
 
 @router.put(
@@ -250,10 +253,15 @@ def set_muted_lines(
     if pc is None:
         raise _file_not_found()
 
-    stored = narration_prefs.set_muted_lines(pc, body.lines)
+    stored_lines, stored_phrases = narration_prefs.set_narration_mutes(
+        pc, body.lines, body.phrases
+    )
     db.add(pc)
     db.commit()
-    return MutedLinesResponse(lines=sorted(stored))
+    return MutedLinesResponse(
+        lines=sorted(stored_lines),
+        phrases=sorted(stored_phrases),
+    )
 
 
 # --------------------------------------------------------------------------- #

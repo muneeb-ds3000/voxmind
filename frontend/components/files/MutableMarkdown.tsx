@@ -50,8 +50,10 @@ interface BlockRange {
 
 interface MuteState {
   muted: Set<string>;
+  mutedPhrases: Set<string>;
   selectedIds: Set<string>;
   onToggle: (lines: string[], mute: boolean) => void;
+  onTogglePhrase?: (phrase: string, mute: boolean) => void;
   onBlockClick: (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => void;
   source: string;
   inlineImagesByEndLine: Map<number, ParsedImage[]>;
@@ -59,12 +61,72 @@ interface MuteState {
 
 const MuteContext = createContext<MuteState>({
   muted: new Set(),
+  mutedPhrases: new Set(),
   selectedIds: new Set(),
   onToggle: () => {},
+  onTogglePhrase: () => {},
   onBlockClick: () => {},
   source: '',
   inlineImagesByEndLine: new Map(),
 });
+
+/**
+ * Recursively walk React children and wrap any muted phrase occurrences in an
+ * inline interactive muted span with strikethrough and unmute button.
+ */
+function renderWithMutedPhrases(
+  children: ReactNode,
+  mutedPhrases: Set<string>,
+  onTogglePhrase?: (phrase: string, mute: boolean) => void,
+): ReactNode {
+  if (!children || mutedPhrases.size === 0) return children;
+
+  if (typeof children === 'string') {
+    const text = children;
+    const phrases = Array.from(mutedPhrases).filter((p) => p && p.trim().length > 0);
+    if (!phrases.length) return children;
+
+    phrases.sort((a, b) => b.length - a.length);
+    const escaped = phrases.map((p) => {
+      const words = p.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      return words.join('\\s+');
+    });
+    const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+
+    const parts = text.split(regex);
+    if (parts.length <= 1) return children;
+
+    return parts.map((part, idx) => {
+      if (idx % 2 === 1) {
+        return (
+          <span
+            key={idx}
+            title="Muted phrase — click to include in audio"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePhrase?.(part, false);
+            }}
+            className="group/phrase inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium text-amber-ink/80 opacity-55 line-through decoration-amber-ink/70 bg-amber-wash/40 cursor-pointer transition-all hover:opacity-100 hover:bg-amber-wash"
+          >
+            <span>{part}</span>
+            <VolumeX className="size-3 text-amber-ink inline-block" aria-hidden="true" />
+          </span>
+        );
+      }
+      return part;
+    });
+  }
+
+  if (Array.isArray(children)) {
+    return children.map((child, i) => (
+      <span key={i}>
+        {renderWithMutedPhrases(child, mutedPhrases, onTogglePhrase)}
+      </span>
+    ));
+  }
+
+  return children;
+}
 
 /**
  * Deterministically match analyzed embedded images to their natural lead-in
@@ -266,15 +328,19 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
   return function Block({ children, node }: { children?: ReactNode; node?: unknown }) {
     const {
       muted,
+      mutedPhrases,
       selectedIds,
       onToggle,
+      onTogglePhrase,
       onBlockClick,
       source,
       inlineImagesByEndLine,
     } = useContext(MuteContext);
     const range = getBlockRange(node, source);
 
-    if (!range) return <>{render(children)}</>;
+    const renderedContent = renderWithMutedPhrases(children, mutedPhrases, onTogglePhrase);
+
+    if (!range) return <>{render(renderedContent)}</>;
 
     const { id, startLine, endLine, lines } = range;
     const isMuted = lines.every((l) => muted.has(narrationKey(l)));
@@ -301,7 +367,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
               isMuted && 'opacity-45 line-through decoration-muted/60',
             )}
           >
-            {render(children)}
+            {render(renderedContent)}
           </div>
           <button
             type="button"
@@ -436,13 +502,18 @@ const COMPONENTS = {
 export function MutableMarkdown({
   children,
   muted,
+  mutedPhrases = new Set(),
   onToggle,
+  onTogglePhrase,
   images,
 }: {
   children: string;
   muted: Set<string>;
+  mutedPhrases?: Set<string>;
   /** Given the block's source lines and whether they should now be muted. */
   onToggle: (lines: string[], mute: boolean) => void;
+  /** Given a specific sub-sentence phrase and whether it should now be muted. */
+  onTogglePhrase?: (phrase: string, mute: boolean) => void;
   /** Optional parsed embedded images to display inline where diagrams appear. */
   images?: ParsedImage[];
 }) {
@@ -509,23 +580,33 @@ export function MutableMarkdown({
     [],
   );
 
-  // Also allow native mouse drag / text selection across multiple lines to select
-  // the intersected blocks for 1-click batch muting.
+  const [selectedPhrase, setSelectedPhrase] = useState<string | null>(null);
+  const [floatingPos, setFloatingPos] = useState<{ top: number; left: number } | null>(null);
+
+  // Mouse text selection: supports selecting phrases within a line or multiple blocks
   const handleMouseUp = useCallback(() => {
     if (typeof window === 'undefined' || !containerRef.current) return;
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+      setSelectedPhrase(null);
+      setFloatingPos(null);
+      return;
+    }
     if (sel.rangeCount === 0) return;
 
     const domRange = sel.getRangeAt(0);
-    if (!containerRef.current.contains(domRange.commonAncestorContainer)) return;
+    if (!containerRef.current.contains(domRange.commonAncestorContainer)) {
+      setSelectedPhrase(null);
+      setFloatingPos(null);
+      return;
+    }
 
+    const phrase = sel.toString().trim();
     const nodes = containerRef.current.querySelectorAll<HTMLElement>(
       '[data-mutable-block]',
     );
     const matched: string[] = [];
     nodes.forEach((el) => {
-      // Avoid double-counting a parent <li> if a nested block inside it is already matched
       if (el.querySelector('[data-mutable-block]')) return;
       const id = el.dataset.mutableBlock;
       if (id && domRange.intersectsNode(el)) {
@@ -533,7 +614,18 @@ export function MutableMarkdown({
       }
     });
 
-    if (matched.length >= 1) {
+    if (matched.length <= 1 && phrase.length > 0 && phrase.length < 300) {
+      // Sub-sentence selection within a single block
+      setSelectedPhrase(phrase);
+      const rect = domRange.getBoundingClientRect();
+      const containerRect = containerRef.current.getBoundingClientRect();
+      setFloatingPos({
+        top: Math.max(0, rect.top - containerRect.top - 40),
+        left: Math.max(20, rect.left - containerRect.left + rect.width / 2),
+      });
+    } else if (matched.length > 1) {
+      setSelectedPhrase(null);
+      setFloatingPos(null);
       setSelectedIds((prev) => {
         const next = new Set(prev);
         for (const id of matched) next.add(id);
@@ -577,13 +669,15 @@ export function MutableMarkdown({
   const value = useMemo(
     () => ({
       muted,
+      mutedPhrases,
       selectedIds,
       onToggle,
+      onTogglePhrase,
       onBlockClick,
       source: children,
       inlineImagesByEndLine,
     }),
-    [muted, selectedIds, onToggle, onBlockClick, children, inlineImagesByEndLine],
+    [muted, mutedPhrases, selectedIds, onToggle, onTogglePhrase, onBlockClick, children, inlineImagesByEndLine],
   );
 
   return (
@@ -592,22 +686,31 @@ export function MutableMarkdown({
         <span className="flex items-center gap-2">
           <CheckSquare className="size-3.5 text-blue-ink" aria-hidden="true" />
           <span>
-            <strong className="font-semibold text-ink">Audio muting:</strong> Hover any line for its speaker icon, or{' '}
-            <kbd className="rounded border border-line bg-paper px-1.5 py-0.5 text-[11px] font-medium text-ink">
-              Ctrl + Click
-            </kbd>{' '}
-            / highlight multiple lines to mute them together.
+            <strong className="font-semibold text-ink">Audio muting:</strong> Hover right icon to mute line, highlight any words to <span className="font-semibold text-amber-ink">mute a specific phrase</span>, or <kbd className="rounded border border-line bg-paper px-1.5 py-0.5 text-[11px] font-medium text-ink">Ctrl + Click</kbd> for multi-line.
           </span>
         </span>
-        {muted.size > 0 && (
+        {(muted.size > 0 || mutedPhrases.size > 0) && (
           <span className="inline-flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-blue-wash px-2.5 py-0.5 font-semibold text-blue-ink">
-              <VolumeX className="size-3" aria-hidden="true" />
-              {muted.size} {muted.size === 1 ? 'line' : 'lines'} muted
-            </span>
+            {muted.size > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-wash px-2.5 py-0.5 font-semibold text-blue-ink">
+                <VolumeX className="size-3" aria-hidden="true" />
+                {muted.size} {muted.size === 1 ? 'line' : 'lines'}
+              </span>
+            )}
+            {mutedPhrases.size > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2.5 py-0.5 font-semibold text-amber-ink">
+                <VolumeX className="size-3" aria-hidden="true" />
+                {mutedPhrases.size} {mutedPhrases.size === 1 ? 'phrase' : 'phrases'}
+              </span>
+            )}
             <button
               type="button"
-              onClick={() => onToggle(Array.from(muted), false)}
+              onClick={() => {
+                if (muted.size > 0) onToggle(Array.from(muted), false);
+                if (mutedPhrases.size > 0 && onTogglePhrase) {
+                  for (const p of mutedPhrases) onTogglePhrase(p, false);
+                }
+              }}
               className="font-semibold text-blue-ink underline-offset-2 hover:underline"
             >
               Unmute all
@@ -619,8 +722,59 @@ export function MutableMarkdown({
       <div
         ref={containerRef}
         onMouseUp={handleMouseUp}
-        className="reading-column pl-2"
+        className="relative reading-column pl-2"
       >
+        {selectedPhrase && floatingPos && (
+          <div
+            style={{ top: `${floatingPos.top}px`, left: `${floatingPos.left}px` }}
+            className="absolute -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full border border-line bg-paper/95 px-3 py-1 shadow-md backdrop-blur-xs animate-rise"
+          >
+            <span className="text-caption font-semibold text-muted max-w-[140px] truncate">
+              “{selectedPhrase}”
+            </span>
+            {mutedPhrases.has(narrationKey(selectedPhrase)) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onTogglePhrase?.(selectedPhrase, false);
+                  setSelectedPhrase(null);
+                  setFloatingPos(null);
+                  window.getSelection()?.removeAllRanges();
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-paper-alt px-2.5 py-0.5 text-caption font-semibold text-ink hover:text-blue-ink cursor-pointer"
+              >
+                <Volume2 className="size-3 text-blue" />
+                Unmute phrase
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onTogglePhrase?.(selectedPhrase, true);
+                  setSelectedPhrase(null);
+                  setFloatingPos(null);
+                  window.getSelection()?.removeAllRanges();
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2.5 py-0.5 text-caption font-semibold text-amber-ink hover:bg-amber-wash/80 cursor-pointer"
+              >
+                <VolumeX className="size-3 text-amber-ink" />
+                Mute phrase
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPhrase(null);
+                setFloatingPos(null);
+              }}
+              className="text-muted hover:text-ink text-caption p-0.5 cursor-pointer"
+              title="Dismiss"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+
         <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
           {safeMarkdown}
         </Markdown>

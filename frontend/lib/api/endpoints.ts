@@ -213,7 +213,7 @@ export const audioApi = {
 
   /** Passages this document will not read aloud. */
   mutedLines: (id: number) =>
-    api.get<{ lines: string[] }>(`/api/files/${id}/narration/muted`),
+    api.get<{ lines: string[]; phrases?: string[] }>(`/api/files/${id}/narration/muted`),
 
   /**
    * Replace the muted set.
@@ -222,8 +222,11 @@ export const audioApi = {
    * knows everything it is showing as muted, and replacing makes a retry after
    * a dropped connection harmless.
    */
-  setMutedLines: (id: number, lines: string[]) =>
-    api.put<{ lines: string[] }>(`/api/files/${id}/narration/muted`, { lines }),
+  setMutedLines: (id: number, lines: string[], phrases?: string[]) =>
+    api.put<{ lines: string[]; phrases?: string[] }>(`/api/files/${id}/narration/muted`, {
+      lines,
+      phrases: phrases ?? [],
+    }),
 
   /**
    * Availability for one mode, plus `by_mode` covering all three.

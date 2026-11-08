@@ -85,6 +85,7 @@ def strip_markdown_for_speech(
     skip_redundant_headings: bool = True,
     skip_labels: set[str] | None = None,
     skip_lines: set[str] | None = None,
+    skip_phrases: set[str] | None = None,
 ) -> str:
     """Return ``text`` with Markdown formatting removed, shaped for a TTS engine.
 
@@ -127,6 +128,7 @@ def strip_markdown_for_speech(
     # muted by hand as well as the automatic judgements, and switching off the
     # tidying is not a request to be read the paragraphs you asked to skip.
     out = _drop_reader_only_lines(out, skip_lines)
+    out = _drop_muted_phrases(out, skip_phrases)
 
     # Block structure first, so inline rules see clean line starts.
     out = _FENCE.sub("", out)
@@ -241,6 +243,37 @@ def _drop_redundant_headings(text: str, skip_labels: set[str] | None = None) -> 
         out.append(line)
 
     return "\n".join(out)
+
+
+def _drop_muted_phrases(text: str, skip_phrases: set[str] | None) -> str:
+    """Remove sub-sentence phrases the reader asked not to hear."""
+    if not skip_phrases:
+        return text
+
+    sorted_phrases = sorted(skip_phrases, key=len, reverse=True)
+    out = text
+
+    for phrase in sorted_phrases:
+        cleaned = phrase.strip()
+        if not cleaned:
+            continue
+        words = cleaned.split()
+        if not words:
+            continue
+        leading_b = r"\b" if re.match(r"^\w", words[0]) else ""
+        trailing_b = r"\b" if re.match(r"\w$", words[-1]) else ""
+        pattern = leading_b + r"\s+".join(re.escape(w) for w in words) + trailing_b
+        out = re.sub(pattern, "", out, flags=re.IGNORECASE)
+
+    # Clean up empty parentheticals, brackets, and orphaned punctuation left by redactions
+    out = re.sub(r"\(\s*\)", "", out)
+    out = re.sub(r"\[\s*\]", "", out)
+    out = re.sub(r"\{\s*\}", "", out)
+    out = re.sub(r"[ \t]+([,.;:!?])", r"\1", out)
+    out = re.sub(r",\s*,+", ",", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+
+    return out
 
 
 def _drop_reader_only_lines(text: str, skip_lines: set[str] | None) -> str:

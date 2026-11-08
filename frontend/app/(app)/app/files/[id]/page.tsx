@@ -453,10 +453,13 @@ export default function FileDetailPage({
               <Clock className="size-3.5" aria-hidden="true" />
               ~{docStats.listenMins} min audio listen
             </Chip>
-            {mode === 'full_text' && mutedLines.muted.size > 0 && (
+            {mode === 'full_text' && (mutedLines.muted.size > 0 || mutedLines.mutedPhrases.size > 0) && (
               <Chip tone="amber">
                 <VolumeX className="size-3.5" aria-hidden="true" />
-                <span className="tabular">{mutedLines.muted.size}</span> muted {mutedLines.muted.size === 1 ? 'line' : 'lines'}
+                <span className="tabular">
+                  {mutedLines.muted.size + mutedLines.mutedPhrases.size}
+                </span>{' '}
+                muted {(mutedLines.muted.size + mutedLines.mutedPhrases.size) === 1 ? 'passage' : 'passages'}
               </Chip>
             )}
           </div>
@@ -735,7 +738,9 @@ export default function FileDetailPage({
                 renderBody={(body, images) => (
                   <MutableMarkdown
                     muted={mutedLines.muted}
+                    mutedPhrases={mutedLines.mutedPhrases}
                     onToggle={mutedLines.toggle}
+                    onTogglePhrase={mutedLines.togglePhrase}
                     images={images}
                   >
                     {body}
@@ -747,7 +752,9 @@ export default function FileDetailPage({
               // headings and bullets; render that structure with narration muting.
               <MutableMarkdown
                 muted={mutedLines.muted}
+                mutedPhrases={mutedLines.mutedPhrases}
                 onToggle={mutedLines.toggle}
+                onTogglePhrase={mutedLines.togglePhrase}
               >
                 {content}
               </MutableMarkdown>

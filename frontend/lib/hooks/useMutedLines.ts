@@ -3,14 +3,11 @@
 /**
  * The passages a reader has muted for narration, and how to change them.
  *
+ * Supports both whole-line muting and sub-sentence phrase muting.
+ *
  * Optimistic on purpose: muting is a reading gesture, and a paragraph that
  * takes a round trip to fade out feels broken. The set is applied immediately
- * and rolled back if the server refuses, which is the same pattern the voice
- * picker and the cleaner-listening switch use.
- *
- * The server owns the canonical set and returns it on every write, so its reply
- * replaces the local guess rather than being merged with it — that keeps two
- * tabs, or a retry after a dropped connection, from drifting apart.
+ * and rolled back if the server refuses.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,17 +18,22 @@ import { narrationKey } from '@/components/files/MutableMarkdown';
 
 export function useMutedLines(fileId: number) {
   const [muted, setMuted] = useState<Set<string>>(new Set());
+  const [mutedPhrases, setMutedPhrases] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
-  // Written by every mutation so a failed save can restore exactly what was
-  // showing, rather than whatever a later render happened to hold.
-  const previous = useRef<Set<string>>(new Set());
+  const previous = useRef<{ lines: Set<string>; phrases: Set<string> }>({
+    lines: new Set(),
+    phrases: new Set(),
+  });
 
   useEffect(() => {
     let cancelled = false;
     void audioApi
       .mutedLines(fileId)
       .then((res) => {
-        if (!cancelled) setMuted(new Set(res.lines));
+        if (!cancelled) {
+          setMuted(new Set(res.lines));
+          setMutedPhrases(new Set(res.phrases ?? []));
+        }
       })
       .catch(() => {
         // Nothing muted is the safe reading: the document is narrated whole.
@@ -49,46 +51,67 @@ export function useMutedLines(fileId: number) {
       const keys = lines.map(narrationKey).filter(Boolean);
       if (!keys.length) return;
 
-      // The request is issued HERE, not inside a state updater. React invokes
-      // updaters twice under StrictMode, which fired two saves that raced each
-      // other — the later one carrying a stale set, so the click appeared to do
-      // nothing. An updater must be a pure function of its argument.
       const next = new Set(muted);
       for (const key of keys) {
         if (mute) next.add(key);
         else next.delete(key);
       }
 
-      previous.current = muted;
+      previous.current = { lines: muted, phrases: mutedPhrases };
       setMuted(next);
 
       void audioApi
-        .setMutedLines(fileId, [...next])
-        .then((res) => setMuted(new Set(res.lines)))
+        .setMutedLines(fileId, [...next], [...mutedPhrases])
+        .then((res) => {
+          setMuted(new Set(res.lines));
+          setMutedPhrases(new Set(res.phrases ?? []));
+        })
         .catch(() => {
-          setMuted(previous.current);
+          setMuted(previous.current.lines);
+          setMutedPhrases(previous.current.phrases);
           toast.error('Couldn’t save that. Try again.');
         });
     },
-    [fileId, muted],
+    [fileId, muted, mutedPhrases],
   );
 
-  /**
-   * Re-read the muted set from the server, returning how many remain.
-   *
-   * Needed after an edit: the backend drops mutes whose line no longer exists,
-   * and the page compares the count to tell the reader that a passage they
-   * silenced will be spoken again.
-   */
+  const togglePhrase = useCallback(
+    (phrase: string, mute: boolean) => {
+      const key = narrationKey(phrase);
+      if (!key) return;
+
+      const nextPhrases = new Set(mutedPhrases);
+      if (mute) nextPhrases.add(key);
+      else nextPhrases.delete(key);
+
+      previous.current = { lines: muted, phrases: mutedPhrases };
+      setMutedPhrases(nextPhrases);
+
+      void audioApi
+        .setMutedLines(fileId, [...muted], [...nextPhrases])
+        .then((res) => {
+          setMuted(new Set(res.lines));
+          setMutedPhrases(new Set(res.phrases ?? []));
+        })
+        .catch(() => {
+          setMuted(previous.current.lines);
+          setMutedPhrases(previous.current.phrases);
+          toast.error('Couldn’t save that phrase mute. Try again.');
+        });
+    },
+    [fileId, muted, mutedPhrases],
+  );
+
   const reload = useCallback(async () => {
     try {
       const res = await audioApi.mutedLines(fileId);
       setMuted(new Set(res.lines));
+      setMutedPhrases(new Set(res.phrases ?? []));
       return res.lines.length;
     } catch {
-      return muted.size;   // unchanged as far as anyone can tell
+      return muted.size;
     }
   }, [fileId, muted]);
 
-  return { muted, toggle, reload, ready };
+  return { muted, mutedPhrases, toggle, togglePhrase, reload, ready };
 }
