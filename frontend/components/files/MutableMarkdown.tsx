@@ -297,7 +297,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
         >
           <div
             className={cn(
-              'transition-opacity duration-150',
+              'transition-opacity duration-150 pr-8',
               isMuted && 'opacity-45 line-through decoration-muted/60',
             )}
           >
@@ -319,16 +319,16 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
                 : 'Click to skip when reading aloud (or Ctrl+Click to multi-select)'
             }
             className={cn(
-              'absolute -left-7 top-1.5 rounded-md p-1 text-muted transition',
+              'absolute right-1.5 top-1.5 z-10 flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
+              'border-line/70 bg-paper shadow-2xs hover:border-line hover:bg-paper-alt hover:text-ink hover:scale-105',
               'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
-              'hover:bg-paper-alt hover:text-ink',
-              (isMuted || isSelected) && 'opacity-100 text-blue-ink',
+              (isMuted || isSelected) && 'opacity-100 border-blue/40 bg-blue-wash text-blue-ink font-semibold',
             )}
           >
             {isMuted ? (
-              <VolumeX className="size-4" aria-hidden="true" />
+              <VolumeX className="size-3.5" aria-hidden="true" />
             ) : (
-              <Volume2 className="size-4" aria-hidden="true" />
+              <Volume2 className="size-3.5" aria-hidden="true" />
             )}
           </button>
         </div>
