@@ -93,11 +93,22 @@ export function MarkdownView({ children }: { children: string }) {
               {children}
             </blockquote>
           ),
-          code: ({ children }) => (
-            <code className="rounded bg-paper-alt px-1.5 py-0.5 text-[0.9em]">
+          pre: ({ children }: { children?: React.ReactNode }) => (
+            <pre className="mt-3 overflow-x-auto rounded-lg border border-line bg-paper-alt/80 p-3.5 font-mono text-xs leading-relaxed text-ink shadow-sm">
               {children}
-            </code>
+            </pre>
           ),
+          code: ({ className, children }: { className?: string; children?: React.ReactNode }) => {
+            const isBlock = Boolean(className) || (typeof children === 'string' && children.includes('\n'));
+            if (isBlock) {
+              return <code className="block font-mono text-xs">{children}</code>;
+            }
+            return (
+              <code className="rounded bg-paper-alt px-1.5 py-0.5 font-mono text-[0.88em] text-ink">
+                {children}
+              </code>
+            );
+          },
           hr: () => <hr className="my-6 border-line" />,
           a: ({ children }) => <span>{children}</span>, // links are never actionable here
           // Tables are rare but Gemma does emit them; keep them scrollable so a

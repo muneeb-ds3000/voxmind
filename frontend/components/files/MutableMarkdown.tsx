@@ -400,9 +400,22 @@ const COMPONENTS = {
     <strong className="font-semibold text-ink">{children}</strong>
   ),
   em: ({ children }: { children?: ReactNode }) => <em className="italic">{children}</em>,
-  code: ({ children }: { children?: ReactNode }) => (
-    <code className="rounded bg-paper-alt px-1.5 py-0.5 text-[0.9em]">{children}</code>
-  ),
+  pre: mutable((k) => (
+    <pre className="mt-3 overflow-x-auto rounded-lg border border-line bg-paper-alt/80 p-3.5 font-mono text-xs leading-relaxed text-ink shadow-sm">
+      {k}
+    </pre>
+  )),
+  code: ({ className, children }: { className?: string; children?: ReactNode }) => {
+    const isBlock = Boolean(className) || (typeof children === 'string' && children.includes('\n'));
+    if (isBlock) {
+      return <code className="block font-mono text-xs">{children}</code>;
+    }
+    return (
+      <code className="rounded bg-paper-alt px-1.5 py-0.5 font-mono text-[0.88em] text-ink">
+        {children}
+      </code>
+    );
+  },
   hr: () => <hr className="my-6 border-line" />,
   a: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   table: ({ children }: { children?: ReactNode }) => (

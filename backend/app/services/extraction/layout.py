@@ -367,6 +367,111 @@ def _level_of(row: _Row, levels: dict[float, int]) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# Code block detection & language classification
+# --------------------------------------------------------------------------- #
+_MONO_FONTS = (
+    "mono",
+    "courier",
+    "consolas",
+    "menlo",
+    "source code",
+    "fira",
+    "inconsolata",
+    "monaco",
+    "dejavu sans mono",
+    "lucida console",
+)
+
+_STRONG_CODE_START = re.compile(
+    r"^\s*(?:"
+    r"from\s+[A-Za-z0-9_.]+\s+import\s+[A-Za-z0-9_.*,\s]+|"
+    r"import\s+[A-Za-z0-9_.]+|"
+    r"#include\s+[<\"].+[>\"]|"
+    r"(?:async\s+)?def\s+[A-Za-z0-9_]+\s*\(|"
+    r"(?:public|private|protected)?\s*(?:static\s+)?(?:class|interface|enum|struct)\s+[A-Za-z0-9_]+|"
+    r"public\s+static\s+void\s+main|"
+    r"if\s+__name__\s*==\s*['\"]__main__['\"]|"
+    r"@(?:abstractmethod|override|staticmethod|classmethod|property|[A-Za-z0-9_]+)(?:\(.*\))?$"
+    r")",
+    re.I,
+)
+
+_CODE_LINE = re.compile(
+    r"^\s*(?:"
+    r"(?:return|yield|raise|throw|pass|break|continue)\b|"
+    r"self\.[A-Za-z0-9_]+\s*=|"
+    r"[A-Za-z0-9_]+\s*=\s*.+|"
+    r"(?:print|console\.log|printf|cout|System\.out\.println)\s*\(|"
+    r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+\s*\(|"
+    r"(?:if|elif|else|for|while|try|except|finally)\b.*[:{]$|"
+    r"[{}\[\]();]\s*$|"
+    r"raise\s+NotImplementedError|"
+    r"#\s+.*|"
+    r"//\s+.*|"
+    r"main\(\)\s*$"
+    r")"
+)
+
+_PROSE_LINE = re.compile(
+    r"^(?:[A-Z][a-z]+(?:\s+[a-z]+){3,}[.!?:]?|"
+    r"(?:Complete\s+Code|Below\s+is|Let['’]?s\s+Breakdown|Example\s+of|The\s+following|In\s+this\s+example).*)$",
+    re.I,
+)
+
+
+def _is_monospace_row(row: _Row) -> bool:
+    for s in row.spans:
+        font = s.get("font", "").lower()
+        flags = s.get("flags", 0)
+        if (flags & 8) or any(mf in font for mf in _MONO_FONTS):
+            return True
+    return False
+
+
+def _row_raw_text(row: _Row) -> str:
+    return "".join(s["text"] for s in row.spans).rstrip()
+
+
+def _classify_code_row(row: _Row, page_headings: dict[str, int]) -> str:
+    text = row.plain
+    if not text:
+        return "empty"
+    if page_headings.get(normalise(text)):
+        return "heading"
+    if row.bullet_at is not None:
+        return "bullet"
+    if _is_monospace_row(row):
+        return "code"
+
+    raw = _row_raw_text(row).strip()
+    if _PROSE_LINE.match(raw) and not any(kw in raw for kw in ["def ", "class ", "return ", "print("]):
+        return "text"
+    if _STRONG_CODE_START.search(raw):
+        return "code"
+    if _CODE_LINE.search(raw):
+        return "code"
+    if raw.startswith("    ") or raw.startswith("\t"):
+        if re.search(r"[=+\-*/<>()\[\]{}:;]", raw):
+            return "code_continuation"
+    return "text"
+
+
+def _detect_code_language(lines: list[str]) -> str:
+    combined = "\n".join(lines)
+    if re.search(r"\b(?:def|self|abstractmethod|elif|from\s+\w+\s+import|__name__)\b", combined):
+        return "python"
+    if re.search(r"\b(?:public\s+class|System\.out\.println|public\s+static\s+void)\b", combined):
+        return "java"
+    if re.search(r"\b(?:#include|std::|cout\s*<<)\b", combined):
+        return "cpp"
+    if re.search(r"\b(?:console\.log|const\s+\w+\s*=|let\s+\w+\s*=)\b", combined):
+        return "javascript"
+    if re.search(r"<(?:div|span|html|body|table|script)[ >]", combined):
+        return "html"
+    return ""
+
+
+# --------------------------------------------------------------------------- #
 # Writing it out
 # --------------------------------------------------------------------------- #
 def _write(
@@ -376,14 +481,17 @@ def _write(
     bold_means_emphasis: bool = True,
 ) -> str:
     out: list[str] = []
-    previous = ""   # "heading" | "bullet" | "text"
+    previous = ""   # "heading" | "bullet" | "text" | "code"
     bullet_x: float | None = None   # where the open bullet's marker sits
     last_y: float | None = None
     leading = _leading_of(rows)
 
-    for row in rows:
+    i = 0
+    while i < len(rows):
+        row = rows[i]
         text = row.plain
         if not text:
+            i += 1
             continue
 
         level = page_headings.get(normalise(text))
@@ -395,7 +503,49 @@ def _write(
             previous = "heading"
             bullet_x = None
             last_y = row.y
+            i += 1
             continue
+
+        # Check for start of a code block (monospace, strong keyword, or >= 2 code lines)
+        c_type = _classify_code_row(row, page_headings)
+        if c_type in ("code", "code_continuation") and row.bullet_at is None:
+            j = i
+            cluster: list[_Row] = []
+            while j < len(rows):
+                curr = rows[j]
+                if _classify_code_row(curr, page_headings) in ("code", "code_continuation") and curr.bullet_at is None:
+                    cluster.append(curr)
+                    j += 1
+                else:
+                    break
+
+            raw_first = _row_raw_text(row).strip()
+            is_valid_block = (
+                len(cluster) >= 2
+                or _STRONG_CODE_START.search(raw_first)
+                or _is_monospace_row(row)
+            )
+
+            if is_valid_block:
+                _separate(out)
+                code_lines: list[str] = []
+                prev_cy: float | None = None
+                for c_row in cluster:
+                    # If there was an actual empty line gap between blocks
+                    if prev_cy is not None and leading > 0 and (c_row.y - prev_cy) > leading * 2.2:
+                        code_lines.append("")
+                    code_lines.append(_row_raw_text(c_row))
+                    prev_cy = c_row.y
+
+                lang = _detect_code_language(code_lines)
+                out.append(f"```{lang}")
+                out.extend(code_lines)
+                out.append("```")
+                previous = "code"
+                bullet_x = None
+                last_y = cluster[-1].y
+                i = j
+                continue
 
         marked = _with_emphasis(row.spans, bold_means_emphasis)
         # A non-heading line that starts with `#` (such as a Python comment `# Plain Coffee`
@@ -404,12 +554,13 @@ def _write(
             marked = "\\" + marked
 
         if row.bullet_at is not None:
-            if previous == "text":
+            if previous in ("text", "code"):
                 _separate(out)
             out.append(f"{'  ' * _level_of(row, levels)}- {marked}")
             previous = "bullet"
             bullet_x = row.bullet_at
             last_y = row.y
+            i += 1
             continue
 
         # Plain text. After a heading it starts a paragraph. After a bullet it
@@ -432,7 +583,7 @@ def _write(
         leaves_list = (
             previous == "bullet" and bullet_x is not None and row.x0 < bullet_x - _WRAP_SLACK
         )
-        if (starts_block or leaves_list) and previous in ("bullet", "text"):
+        if (starts_block or leaves_list) and previous in ("bullet", "text", "code"):
             _separate(out)
             previous = "heading"   # so the branch below leaves it alone
             bullet_x = None
@@ -445,6 +596,7 @@ def _write(
             out.append(marked)
             previous = "text"
         last_y = row.y
+        i += 1
 
     return "\n".join(out).strip()
 

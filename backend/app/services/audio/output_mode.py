@@ -31,6 +31,7 @@ from app.crud import audio as audio_crud
 from app.models.enums import OutputMode
 from app.models.processed_content import ProcessedContent
 from app.services.audio import heading_labels, narration_prefs, reader_only
+from app.services.audio.code_narration import prepare_code_for_speech
 from app.services.audio.speech_text import strip_markdown_for_speech
 from app.services.text_understanding import explain as explain_service
 from app.services.text_understanding import summarize as summarize_service
@@ -64,8 +65,15 @@ class OutputModeController:
         extracted = (pc.extracted_text or "").strip()
 
         def speak(text: str | None) -> str:
+            spoken_text = prepare_code_for_speech(text, tier, pc)
+            if pc is not None and db is not None:
+                db.add(pc)
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
             labels, lines = (
-                _narration_decisions(db, pc, text or "", tier)
+                _narration_decisions(db, pc, spoken_text or "", tier)
                 if skip_redundant_headings
                 else (None, set())
             )
@@ -73,7 +81,7 @@ class OutputModeController:
             # Turning off the automatic tidying is not a request to be read the
             # paragraphs you explicitly asked to skip.
             return strip_markdown_for_speech(
-                text,
+                spoken_text,
                 skip_redundant_headings=skip_redundant_headings,
                 skip_labels=labels,
                 skip_lines=lines | narration_prefs.muted_lines(pc),
