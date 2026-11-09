@@ -20,6 +20,7 @@ import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
 import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
+import { ListenChoiceModal } from '@/components/files/ListenChoiceModal';
 import { OriginalDocumentViewer } from '@/components/files/OriginalDocumentViewer';
 import { setPref } from '@/lib/stores/prefs';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
@@ -119,6 +120,7 @@ export default function FileDetailPage({
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isStudyPackOpen, setIsStudyPackOpen] = useState(false);
   const [isPodcastOpen, setIsPodcastOpen] = useState(false);
+  const [isListenChoiceOpen, setIsListenChoiceOpen] = useState(false);
   const [isSplitView, setIsSplitView] = useState(false);
 
   // Open on the user's preferred mode — but never on a mode this tier can't do.
@@ -376,16 +378,9 @@ export default function FileDetailPage({
     });
   };
 
-  const handleListen = async () => {
+  const handleListen = () => {
     if (!file) return;
-    // Existing audio plays; it is not rebuilt. This used to regenerate
-    // unconditionally, so the only way to hear a finished recording was to
-    // spend minutes making it again.
-    if (existingAudio) {
-      await handlePlay();
-      return;
-    }
-    await handleRegenerate();
+    setIsListenChoiceOpen(true);
   };
 
   /** Rebuild this mode's audio, e.g. after changing voice. */
@@ -919,6 +914,21 @@ export default function FileDetailPage({
           filename={file.original_filename}
           isOpen={isPodcastOpen}
           onClose={() => setIsPodcastOpen(false)}
+        />
+
+        <ListenChoiceModal
+          isOpen={isListenChoiceOpen}
+          onClose={() => setIsListenChoiceOpen(false)}
+          filename={file.original_filename}
+          hasExistingAudio={Boolean(existingAudio)}
+          onSelectNarration={() => {
+            if (existingAudio) {
+              void handlePlay();
+            } else {
+              void handleRegenerate();
+            }
+          }}
+          onSelectPodcast={() => setIsPodcastOpen(true)}
         />
     </div>
   );

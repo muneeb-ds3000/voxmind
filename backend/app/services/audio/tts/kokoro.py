@@ -27,6 +27,7 @@ MODEL_REPO = "hexgrad/Kokoro-82M"
 VOICE = voices.DEFAULT_VOICE
 
 _SAMPLE_RATE = 24000
+_PIPELINE_CACHE: dict[str, Any] = {}
 
 
 class KokoroEngine:
@@ -80,6 +81,9 @@ class KokoroEngine:
     def _load(self) -> Any:
         if self._pipeline is not None:
             return self._pipeline
+        if self._lang_code in _PIPELINE_CACHE:
+            self._pipeline = _PIPELINE_CACHE[self._lang_code]
+            return self._pipeline
         try:
             from kokoro import KPipeline
         except ImportError as exc:
@@ -89,6 +93,7 @@ class KokoroEngine:
             ) from exc
         try:
             self._pipeline = KPipeline(lang_code=self._lang_code)
+            _PIPELINE_CACHE[self._lang_code] = self._pipeline
         except Exception as exc:  # noqa: BLE001 - missing/corrupt model weights
             raise ModelUnavailableError(
                 f"The Kokoro model ({MODEL_REPO}) could not be loaded. Download it "

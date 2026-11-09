@@ -480,12 +480,25 @@ export interface StudyPackResponse {
 export interface PodcastDialogueItem {
   speaker: string;
   line: string;
+  start_time?: number;
+  end_time?: number;
+}
+
+export interface PodcastRequest {
+  depth?: 'quick' | 'comprehensive' | 'custom';
+  selected_topics?: string[];
+  duo?: 'bella_michael' | 'heart_adam' | 'nicole_sky' | 'adam_michael';
 }
 
 export interface PodcastResponse {
   title: string;
   dialogue: PodcastDialogueItem[];
   full_transcript: string;
+  has_audio?: boolean;
+  audio_url?: string | null;
+  duration_seconds?: number;
+  duo?: string;
+  depth?: string;
 }
 
 export interface ConceptMapResponse {
@@ -522,8 +535,16 @@ export const studyApi = {
   generateStudyPack: (fileId: number, options?: StudyPackRequest) =>
     api.post<StudyPackResponse>(`/api/files/${fileId}/study-pack`, options ?? { num_cards: 5, num_quiz: 5 }),
 
-  generatePodcast: (fileId: number) =>
-    api.post<PodcastResponse>(`/api/files/${fileId}/podcast`),
+  generatePodcast: (fileId: number, options?: PodcastRequest) =>
+    api.post<PodcastResponse>(`/api/files/${fileId}/podcast`, options ?? { depth: 'quick', duo: 'bella_michael' }),
+
+  getHeadings: (fileId: number) =>
+    api.get<{ headings: string[] }>(`/api/files/${fileId}/headings`),
+
+  podcastAudioUrl: (fileId: number, token?: string | null) =>
+    token
+      ? `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/files/${fileId}/podcast/audio?token=${encodeURIComponent(token)}`
+      : `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/files/${fileId}/podcast/audio`,
 
   generateConceptMap: (fileId: number) =>
     api.post<ConceptMapResponse>(`/api/files/${fileId}/concept-map`),

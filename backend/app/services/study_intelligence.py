@@ -212,8 +212,88 @@ JSON:"""
     }
 
 
-def generate_podcast_dialogue(doc_text: str, tier: Tier = Tier.A) -> dict[str, Any]:
-    """Generate a lively two-speaker study discussion script (Alex & Jordan)."""
+VOICE_DUOS = {
+    "bella_michael": {
+        "Alex": "af_bella",
+        "Jordan": "am_michael",
+        "name": "Alex & Jordan",
+        "desc": "Bella & Michael (Dynamic Co-ed Duo)",
+    },
+    "heart_adam": {
+        "Alex": "af_heart",
+        "Jordan": "am_adam",
+        "name": "Emma & David",
+        "desc": "Heart & Adam (Warm & Articulate)",
+    },
+    "nicole_sky": {
+        "Alex": "af_nicole",
+        "Jordan": "af_sky",
+        "name": "Nicole & Sky",
+        "desc": "Two Female Co-hosts",
+    },
+    "adam_michael": {
+        "Alex": "am_adam",
+        "Jordan": "am_michael",
+        "name": "Adam & Michael",
+        "desc": "Two Male Co-hosts",
+    },
+}
+
+
+def extract_document_headings(doc_text: str) -> list[str]:
+    """Extract distinct section headings and main topics from the document text."""
+    if not doc_text:
+        return []
+    headings: list[str] = []
+    seen: set[str] = set()
+
+    for line in doc_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        # Markdown headings (# Heading, ## Heading, ### Heading)
+        m = re.match(r"^#{1,4}\s+(.+)$", line)
+        if m:
+            title = m.group(1).strip()
+            title = re.sub(r"[*_`]", "", title).strip()
+            if len(title) >= 3 and title.lower() not in seen:
+                seen.add(title.lower())
+                headings.append(title)
+            continue
+
+        # Numbered headings (e.g. Chapter 9, 9.1 Software Evolution)
+        m_num = re.match(r"^(?:Chapter\s+\d+|[0-9]+(?:\.[0-9]+)*)\s*[:.-]\s*(.+)$", line, re.IGNORECASE)
+        if m_num:
+            title = line.strip()
+            title = re.sub(r"[*_`]", "", title).strip()
+            if len(title) >= 3 and title.lower() not in seen:
+                seen.add(title.lower())
+                headings.append(title)
+
+    if not headings:
+        # Fallback: find lines that look like short titles (< 60 chars)
+        for line in doc_text.splitlines():
+            line = line.strip()
+            if 3 <= len(line) <= 60 and not line.endswith((".", ",", ":", ";")):
+                if line.isupper() or line.istitle():
+                    clean = re.sub(r"[*_`]", "", line).strip()
+                    if clean.lower() not in seen:
+                        seen.add(clean.lower())
+                        headings.append(clean)
+            if len(headings) >= 15:
+                break
+
+    return headings[:25]
+
+
+def generate_podcast_dialogue(
+    doc_text: str,
+    depth: str = "quick",
+    selected_topics: list[str] | None = None,
+    duo: str = "bella_michael",
+    tier: Tier = Tier.A,
+) -> dict[str, Any]:
+    """Generate an engaging multi-speaker study discussion script."""
     if not doc_text or not doc_text.strip():
         return {
             "title": "Document Overview",
@@ -222,59 +302,137 @@ def generate_podcast_dialogue(doc_text: str, tier: Tier = Tier.A) -> dict[str, A
                 {"speaker": "Jordan", "line": "That's right, Alex. Let's break down the core takeaways."},
             ],
             "full_transcript": "Alex: Welcome to VoxMind Audio.\n\nJordan: That's right, Alex.",
+            "duo": duo,
+            "depth": depth,
         }
 
-    truncated_text = doc_text[:10000]
+    # Depth-specific prompt tuning
+    if depth == "comprehensive":
+        truncated_text = doc_text[:28000]
+        turn_directive = "- Aim for 20 to 28 spoken turns.\n- Systematically and deeply cover the ENTIRE document from start to finish: break down every major topic, laws, principles, specific technical terms, practical examples, and core exam takeaways."
+        depth_title = "Comprehensive Deep Dive"
+    elif depth == "custom" and selected_topics:
+        truncated_text = doc_text[:28000]
+        topics_str = ", ".join(f'"{t}"' for t in selected_topics)
+        turn_directive = f"- Aim for 14 to 20 spoken turns.\n- The student specifically requested to focus exclusively on these topics/sections: {topics_str}. Thoroughly explain each of these topics, how they connect, and what students must understand for exams."
+        depth_title = "Focused Topic Study"
+    else:
+        truncated_text = doc_text[:12000]
+        turn_directive = "- Aim for 8 to 12 spoken turns.\n- Cover 3 to 4 core high-yield insights, trade-offs, and critical exam takeaways in an engaging, brisk review."
+        depth_title = "Quick Catchup"
 
-    prompt = f"""You are a master educational podcast producer like NotebookLM.
+    prompt = f'''You are a master educational podcast producer like NotebookLM.
 Convert the document text below into an engaging, natural two-host study podcast.
 
 Hosts:
-- Alex: An energetic, curious host who asks insightful questions and keeps listeners engaged.
-- Jordan: A knowledgeable, articulate subject-matter expert who explains concepts with simple analogies.
+- Alex: An energetic, curious host who asks insightful questions, reacts authentically, and keeps listeners engaged.
+- Jordan: A knowledgeable, articulate subject-matter expert who explains concepts with simple real-world analogies and clear exam intuition.
 
 Guidelines:
-- Start with a warm 1-sentence intro welcoming listeners to the VoxMind Study Podcast.
-- Cover 3-4 key insights, trade-offs, or big takeaways from the document.
-- Use natural conversational back-and-forth dialogue.
+- Start with a warm 1-sentence intro welcoming listeners to the VoxMind Study Podcast ({depth_title}).
+{turn_directive}
+- Use natural conversational back-and-forth dialogue with lively chemistry, follow-up questions, and illustrative analogies.
 - Format every dialogue turn strictly as:
 Alex: [Alex's line]
 Jordan: [Jordan's line]
-- Aim for 8 to 12 total spoken turns.
 
 DOCUMENT TEXT:
-\"\"\"
+"""
 {truncated_text}
-\"\"\"
+"""
 
-PODCAST SCRIPT:"""
+PODCAST SCRIPT:'''
 
-    raw_script = _call_llm(prompt, tier=tier)
+    raw_script = _call_llm(prompt, tier=tier, temperature=0.45)
     lines = (raw_script or "").strip().split("\n")
 
-    dialogue: list[dict[str, str]] = []
+    dialogue: list[dict[str, Any]] = []
     for line in lines:
         line = line.strip()
         if not line:
             continue
         match = re.match(r"^(Alex|Jordan):\s*(.*)$", line, re.IGNORECASE)
         if match:
-            speaker = "Alex" if match.group(1).lower() == "alex" else "Jordan"
-            dialogue.append({"speaker": speaker, "line": match.group(2).strip()})
+            spk = "Alex" if match.group(1).lower() == "alex" else "Jordan"
+            text_line = match.group(2).strip()
+            if text_line:
+                dialogue.append({"speaker": spk, "line": text_line})
 
     if not dialogue:
         dialogue = [
-            {"speaker": "Alex", "line": "Welcome to VoxMind Study Podcast. Let's dive into today's document insights."},
-            {"speaker": "Jordan", "line": "The document explores foundational concepts and practical implementations."},
+            {"speaker": "Alex", "line": "Welcome to VoxMind Study Podcast. Today we are diving into today's document insights."},
+            {"speaker": "Jordan", "line": "The document explores foundational concepts, core architectural principles, and practical implementations."},
+            {"speaker": "Alex", "line": "What is the biggest takeaway students and practitioners should remember from this material?"},
+            {"speaker": "Jordan", "line": "The primary insight is understanding how the components interact and how changes propagate across the system."},
         ]
 
     full_transcript = "\n\n".join(f"{d['speaker']}: {d['line']}" for d in dialogue)
 
     return {
-        "title": "Study Podcast: Key Insights",
+        "title": f"Study Podcast: {depth_title}",
         "dialogue": dialogue,
         "full_transcript": full_transcript,
+        "duo": duo,
+        "depth": depth,
     }
+
+
+def synthesize_podcast_audio(
+    dialogue: list[dict[str, Any]],
+    duo: str = "bella_michael",
+) -> tuple[Any, list[dict[str, Any]], float]:
+    """Synthesize Kokoro audio for each dialogue turn and concatenate into a single audio block.
+    
+    Returns (AudioData, enriched_dialogue_with_timestamps, duration_seconds).
+    """
+    from app.services.audio.tts.base import AudioData
+    from app.services.audio.tts.kokoro import KokoroEngine
+    from app.services.audio.audio_file import concatenate
+
+    duo_cfg = VOICE_DUOS.get(duo, VOICE_DUOS["bella_michael"])
+    engine = KokoroEngine(voice=duo_cfg.get("Alex", "af_bella"))
+
+    sample_rate = engine.sample_rate
+    silence_frames = int(sample_rate * 0.35)  # 350ms natural conversational pause
+    silence_bytes = b"\x00\x00" * silence_frames
+    silence_audio = AudioData(pcm=silence_bytes, sample_rate=sample_rate)
+
+    parts: list[AudioData] = []
+    enriched: list[dict[str, Any]] = []
+    current_time = 0.0
+
+    for turn in dialogue:
+        speaker = turn.get("speaker", "Alex")
+        line = turn.get("line", "").strip()
+        if not line:
+            continue
+
+        voice = duo_cfg.get(speaker, "af_bella")
+        engine.set_voice(voice)
+        turn_audio = engine.synthesize(line)
+
+        duration = len(turn_audio.pcm) / (sample_rate * 2)  # 16-bit mono = 2 bytes/sample
+        start_time = round(current_time, 2)
+        end_time = round(current_time + duration, 2)
+
+        parts.append(turn_audio)
+        parts.append(silence_audio)
+
+        enriched.append({
+            "speaker": speaker,
+            "line": line,
+            "start_time": start_time,
+            "end_time": end_time,
+        })
+
+        current_time = end_time + 0.35
+
+    if not parts:
+        raise ValueError("No audio segments synthesized.")
+
+    combined = concatenate(parts)
+    total_duration = round(current_time, 2)
+    return combined, enriched, total_duration
 
 
 def generate_mermaid_concept_map(doc_text: str, tier: Tier = Tier.A) -> str:

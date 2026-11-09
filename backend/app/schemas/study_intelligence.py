@@ -43,12 +43,29 @@ class StudyPackResponse(BaseModel):
 class PodcastDialogueItem(BaseModel):
     speaker: str
     line: str
+    start_time: float | None = None
+    end_time: float | None = None
+
+
+class PodcastRequest(BaseModel):
+    depth: str = Field(default="quick", description="Podcast depth: 'quick' | 'comprehensive' | 'custom'")
+    selected_topics: list[str] = Field(default_factory=list, description="Specific topics or section headings to cover")
+    duo: str = Field(default="bella_michael", description="Voice duo identifier: 'bella_michael' | 'heart_adam' | 'nicole_sky' | 'adam_michael'")
 
 
 class PodcastResponse(BaseModel):
     title: str
     dialogue: list[PodcastDialogueItem]
     full_transcript: str
+    has_audio: bool = False
+    audio_url: str | None = None
+    duration_seconds: float = 0.0
+    duo: str = "bella_michael"
+    depth: str = "quick"
+
+
+class DocumentHeadingsResponse(BaseModel):
+    headings: list[str]
 
 
 class ConceptMapResponse(BaseModel):

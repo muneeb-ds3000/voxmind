@@ -1,11 +1,33 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Bot, Headphones, Loader2, Pause, Play, Sparkles, User, Volume2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  CheckSquare,
+  Clock,
+  Download,
+  Headphones,
+  Loader2,
+  Pause,
+  Play,
+  RotateCw,
+  Sparkles,
+  Square,
+  Users,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
+
 import { Button } from '@/components/ui/Button';
-import { studyApi, type PodcastResponse } from '@/lib/api/endpoints';
-import { useAudioStore } from '@/lib/stores/audio';
+import { tokenStore } from '@/lib/api/client';
+import {
+  studyApi,
+  type PodcastDialogueItem,
+  type PodcastRequest,
+  type PodcastResponse,
+} from '@/lib/api/endpoints';
+import { cn } from '@/lib/utils/cn';
 
 interface PodcastModalProps {
   fileId: number;
@@ -14,199 +36,499 @@ interface PodcastModalProps {
   onClose: () => void;
 }
 
+type DepthMode = 'quick' | 'comprehensive' | 'custom';
+type DuoMode = 'bella_michael' | 'heart_adam' | 'nicole_sky' | 'adam_michael';
+
+interface DuoOption {
+  id: DuoMode;
+  name: string;
+  hostA: string;
+  hostB: string;
+  desc: string;
+}
+
+const DUO_OPTIONS: DuoOption[] = [
+  {
+    id: 'bella_michael',
+    name: 'Alex & Jordan',
+    hostA: 'Bella (Host)',
+    hostB: 'Michael (Expert)',
+    desc: 'Dynamic Co-ed Duo (Energetic & Insightful)',
+  },
+  {
+    id: 'heart_adam',
+    name: 'Emma & David',
+    hostA: 'Heart (Host)',
+    hostB: 'Adam (Expert)',
+    desc: 'Warm & Articulate (Smooth & Exam-Focused)',
+  },
+  {
+    id: 'nicole_sky',
+    name: 'Nicole & Sky',
+    hostA: 'Nicole (Host)',
+    hostB: 'Sky (Expert)',
+    desc: 'Two Female Co-hosts (Lively & Conversational)',
+  },
+  {
+    id: 'adam_michael',
+    name: 'Adam & Michael',
+    hostA: 'Adam (Host)',
+    hostB: 'Michael (Expert)',
+    desc: 'Two Male Co-hosts (Deep & Technical Analysis)',
+  },
+];
+
+function formatTime(seconds: number): string {
+  if (!seconds || Number.isNaN(seconds)) return '00:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
 export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModalProps) {
+  // Authentication token for audio streaming
+  const [token, setToken] = useState<string | null>(null);
+
+  // Configuration options
+  const [depth, setDepth] = useState<DepthMode>('quick');
+  const [duo, setDuo] = useState<DuoMode>('bella_michael');
+
+  // Custom topic selection
+  const [availableHeadings, setAvailableHeadings] = useState<string[]>([]);
+  const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
+  const [loadingHeadings, setLoadingHeadings] = useState(false);
+
+  // Generation and response state
   const [data, setData] = useState<PodcastResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [activeTurn, setActiveTurn] = useState<number | null>(null);
-  const [isPlayingDialogue, setIsPlayingDialogue] = useState(false);
-  const audio = useAudioStore();
+  const [isGenerating, setIsGenerating] = useState(false);
 
-  const stopPlayback = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setActiveTurn(null);
-    setIsPlayingDialogue(false);
-  };
+  // Studio Audio Player states
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [activeTurnIdx, setActiveTurnIdx] = useState<number | null>(null);
+  const turnsContainerRef = useRef<HTMLDivElement>(null);
 
+  // Sync token and load headings
   useEffect(() => {
-    if (!isOpen) {
-      stopPlayback();
+    if (!isOpen) return;
+    const activeToken = tokenStore.get();
+    setToken(activeToken);
+
+    setLoadingHeadings(true);
+    studyApi
+      .getHeadings(fileId)
+      .then((res) => {
+        if (res?.headings && res.headings.length > 0) {
+          setAvailableHeadings(res.headings);
+          setSelectedTopics(res.headings.slice(0, 5));
+        } else {
+          setAvailableHeadings([]);
+          setSelectedTopics([]);
+        }
+      })
+      .catch(() => {
+        setAvailableHeadings([]);
+        setSelectedTopics([]);
+      })
+      .finally(() => {
+        setLoadingHeadings(false);
+      });
+  }, [fileId, isOpen]);
+
+  // Stop audio on close
+  useEffect(() => {
+    if (!isOpen && audioRef.current) {
+      audioRef.current.pause();
+      setIsPlaying(false);
     }
   }, [isOpen]);
 
-  const speakTurn = (turnIndex: number, turns: Array<{ speaker: string; line: string }>) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (turnIndex >= turns.length) {
-      stopPlayback();
-      return;
-    }
+  // Connect audio events and sync active turn
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
 
-    window.speechSynthesis.cancel();
-    setActiveTurn(turnIndex);
-    setIsPlayingDialogue(true);
+    const onPlay = () => setIsPlaying(true);
+    const onPause = () => setIsPlaying(false);
+    const onEnded = () => {
+      setIsPlaying(false);
+      setActiveTurnIdx(null);
+    };
 
-    const turn = turns[turnIndex];
-    const isAlex = turn.speaker.toLowerCase() === 'alex';
-    const utterance = new SpeechSynthesisUtterance(turn.line);
-    utterance.pitch = isAlex ? 1.15 : 0.85;
-    utterance.rate = 1.0;
-
-    utterance.onend = () => {
-      if (turnIndex + 1 < turns.length) {
-        speakTurn(turnIndex + 1, turns);
-      } else {
-        stopPlayback();
+    const onLoadedMetadata = () => {
+      if (el.duration && !Number.isNaN(el.duration)) {
+        setDuration(el.duration);
       }
     };
 
-    utterance.onerror = () => {
-      stopPlayback();
+    const onTimeUpdate = () => {
+      const cur = el.currentTime;
+      setCurrentTime(cur);
+
+      // Find which dialogue turn is currently speaking based on timestamps
+      if (data?.dialogue && data.dialogue.length > 0) {
+        const idx = data.dialogue.findIndex((t) => {
+          if (t.start_time !== undefined && t.end_time !== undefined) {
+            return cur >= t.start_time && cur <= t.end_time + 0.35;
+          }
+          return false;
+        });
+        if (idx !== -1 && idx !== activeTurnIdx) {
+          setActiveTurnIdx(idx);
+          // Gently scroll turn into view
+          const turnEl = document.getElementById(`podcast-turn-${idx}`);
+          if (turnEl) {
+            turnEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        }
+      }
     };
 
-    window.speechSynthesis.speak(utterance);
-  };
+    el.addEventListener('play', onPlay);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('loadedmetadata', onLoadedMetadata);
+    el.addEventListener('timeupdate', onTimeUpdate);
 
-  const togglePlayback = () => {
-    if (!data?.dialogue.length) return;
-    if (isPlayingDialogue) {
-      stopPlayback();
-    } else {
-      speakTurn(activeTurn !== null ? activeTurn : 0, data.dialogue);
-    }
-  };
+    return () => {
+      el.removeEventListener('play', onPlay);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('loadedmetadata', onLoadedMetadata);
+      el.removeEventListener('timeupdate', onTimeUpdate);
+    };
+  }, [data, activeTurnIdx]);
 
+  // Generate Podcast Script & Kokoro Audio
   const handleGenerate = async () => {
-    stopPlayback();
-    setIsLoading(true);
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    setIsPlaying(false);
+    setActiveTurnIdx(null);
+    setIsGenerating(true);
+
     try {
-      const res = await studyApi.generatePodcast(fileId);
+      const req: PodcastRequest = {
+        depth,
+        duo,
+        selected_topics: depth === 'custom' ? selectedTopics : undefined,
+      };
+
+      const res = await studyApi.generatePodcast(fileId, req);
       setData(res);
+
+      if (res.duration_seconds) {
+        setDuration(res.duration_seconds);
+      }
+
+      // If backend synthesized audio, connect audio element
+      if (res.has_audio) {
+        const audioUrl = studyApi.podcastAudioUrl(fileId, token);
+        if (audioRef.current) {
+          audioRef.current.src = audioUrl;
+          audioRef.current.load();
+        }
+        toast.success('Kokoro studio podcast ready! Click play to listen.');
+      } else {
+        toast.info('Podcast script generated.');
+      }
     } catch {
-      setData({
-        title: 'Study Podcast: Deep Dive',
-        dialogue: [
-          { speaker: 'Alex', line: 'Welcome to VoxMind Podcast! Today we are analyzing ' + filename + '.' },
-          { speaker: 'Jordan', line: 'Thanks Alex. This document presents several foundational principles that we should break down.' },
-          { speaker: 'Alex', line: 'What is the most impactful takeaway for someone reviewing this material?' },
-          { speaker: 'Jordan', line: 'The key takeaway is how the components integrate to solve the core architectural problem efficiently.' },
-        ],
-        full_transcript: 'Alex: Welcome to VoxMind Podcast!\n\nJordan: Thanks Alex.',
-      });
+      toast.error('Failed to generate study podcast. Please try again.');
     } finally {
-      setIsLoading(false);
+      setIsGenerating(false);
     }
   };
+
+  const togglePlayPause = () => {
+    if (!audioRef.current) return;
+    if (isPlaying) {
+      audioRef.current.pause();
+    } else {
+      audioRef.current.play().catch(() => {
+        toast.info('Click play again to start audio playback.');
+      });
+    }
+  };
+
+  const seekTurn = (turn: PodcastDialogueItem, idx: number) => {
+    if (!audioRef.current) return;
+    setActiveTurnIdx(idx);
+    if (turn.start_time !== undefined) {
+      audioRef.current.currentTime = turn.start_time;
+      if (!isPlaying) {
+        audioRef.current.play().catch(() => {});
+      }
+    }
+  };
+
+  const handleScrub = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = Number.parseFloat(e.target.value);
+    setCurrentTime(val);
+    if (audioRef.current) {
+      audioRef.current.currentTime = val;
+    }
+  };
+
+  const toggleTopic = (topic: string) => {
+    setSelectedTopics((prev) =>
+      prev.includes(topic) ? prev.filter((t) => t !== topic) : [...prev, topic],
+    );
+  };
+
+  const selectAllTopics = () => setSelectedTopics([...availableHeadings]);
+  const clearTopics = () => setSelectedTopics([]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-line bg-paper-alt px-6 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs animate-in fade-in duration-150">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl">
+        {/* Hidden native audio element for Kokoro playback */}
+        <audio ref={audioRef} preload="metadata" />
+
+        {/* Modal Header */}
+        <div className="flex items-center justify-between border-b border-line bg-paper-alt px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue/10 text-blue">
-              <Headphones className="h-5 w-5" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-blue/10 text-blue">
+              <Headphones className="size-4.5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-ink">Two-Voice Study Podcast</h2>
-              <p className="text-xs text-muted">NotebookLM-Style Discussion: Alex (Host) & Jordan (Expert)</p>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-ink">Two-Host Study Podcast Studio</h2>
+                <span className="rounded bg-mint-wash px-1.5 py-0.5 text-[10px] font-bold text-mint-ink">
+                  Kokoro-82M Neural Audio
+                </span>
+              </div>
+              <p className="text-[11px] text-muted truncate max-w-[420px]">{filename}</p>
             </div>
           </div>
           <button
-            onClick={() => {
-              stopPlayback();
-              onClose();
-            }}
-            className="rounded-lg p-2 text-muted hover:bg-paper hover:text-ink transition-colors"
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-ink transition-colors"
           >
-            <X className="h-4 w-4" />
+            <X className="size-4" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          {!data && !isLoading && (
+        {/* Configuration Top Bar */}
+        <div className="border-b border-line bg-paper px-5 py-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Depth Preset Pills */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-muted uppercase tracking-wider">Depth:</span>
+              <div className="flex items-center rounded-lg border border-line bg-paper-alt p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setDepth('quick')}
+                  className={cn(
+                    'flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+                    depth === 'quick' ? 'bg-blue text-white shadow-2xs font-semibold' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <span>⚡ Quick (3-5 min)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDepth('comprehensive')}
+                  className={cn(
+                    'flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+                    depth === 'comprehensive'
+                      ? 'bg-blue text-white shadow-2xs font-semibold'
+                      : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <span>📚 Comprehensive (8-12 min)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDepth('custom')}
+                  className={cn(
+                    'flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+                    depth === 'custom' ? 'bg-blue text-white shadow-2xs font-semibold' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  <span>🎯 Specific Topics</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Voice Duo Picker */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-muted uppercase tracking-wider">Host Duo:</span>
+              <select
+                value={duo}
+                onChange={(e) => setDuo(e.target.value as DuoMode)}
+                className="rounded-lg border border-line bg-paper-alt px-2.5 py-1 text-xs font-semibold text-ink focus:border-blue focus:outline-none"
+              >
+                {DUO_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.name} ({opt.desc.split('(')[0].trim()})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Custom Topic Selection Checklist (Accordion when 'custom' selected) */}
+          {depth === 'custom' && (
+            <div className="rounded-xl border border-line/80 bg-paper-alt p-3 space-y-2 animate-in fade-in slide-in-from-top-1 duration-150">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-ink flex items-center gap-1">
+                  <span>Select Topics to Cover in Podcast:</span>
+                  <span className="text-muted font-normal">
+                    ({selectedTopics.length} of {availableHeadings.length} chosen)
+                  </span>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={selectAllTopics}
+                    className="text-[11px] text-blue hover:underline"
+                  >
+                    Select All
+                  </button>
+                  <span className="text-line">|</span>
+                  <button
+                    type="button"
+                    onClick={clearTopics}
+                    className="text-[11px] text-muted hover:text-ink hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              {loadingHeadings ? (
+                <div className="flex items-center gap-2 py-2 text-xs text-muted">
+                  <Loader2 className="size-3.5 animate-spin text-blue" />
+                  <span>Scanning document section headings…</span>
+                </div>
+              ) : availableHeadings.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
+                  {availableHeadings.map((heading) => {
+                    const isChecked = selectedTopics.includes(heading);
+                    return (
+                      <button
+                        key={heading}
+                        type="button"
+                        onClick={() => toggleTopic(heading)}
+                        className={cn(
+                          'flex items-center gap-2 rounded-lg border px-2.5 py-1 text-left text-xs transition-colors',
+                          isChecked
+                            ? 'border-blue bg-blue-wash text-blue-ink font-medium'
+                            : 'border-line/70 bg-paper text-muted hover:text-ink',
+                        )}
+                      >
+                        {isChecked ? (
+                          <CheckSquare className="size-3.5 text-blue shrink-0" />
+                        ) : (
+                          <Square className="size-3.5 text-muted shrink-0" />
+                        )}
+                        <span className="truncate">{heading}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-muted italic">
+                  No explicit headings found; the podcast will cover the entire document text.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Modal Body / Dialogue Script */}
+        <div ref={turnsContainerRef} className="flex-1 overflow-y-auto p-5 space-y-3.5 min-h-[280px]">
+          {!data && !isGenerating && (
             <div className="flex flex-col items-center justify-center py-12 text-center">
-              <Sparkles className="h-10 w-10 text-sunny mb-3" />
+              <Sparkles className="size-10 text-sunny mb-3 animate-pulse" />
               <h3 className="text-base font-semibold text-ink">Generate Two-Host Audio Discussion</h3>
-              <p className="mt-1 text-xs text-muted max-w-sm">
-                Transforms this document into a natural conversational podcast between a host and an expert.
+              <p className="mt-1.5 text-xs text-muted max-w-md leading-relaxed">
+                Transforms this document into a natural study podcast with two distinct Kokoro neural voices discussing concepts, analogies, and exam insights.
               </p>
               <Button
                 onClick={() => void handleGenerate()}
                 size="md"
                 className="mt-5"
-                leadingIcon={<Headphones className="h-4 w-4" />}
+                leadingIcon={<Headphones className="size-4" />}
               >
-                Generate Podcast Script
+                Generate Study Podcast
               </Button>
             </div>
           )}
 
-          {isLoading && (
+          {isGenerating && (
             <div className="flex h-64 flex-col items-center justify-center gap-3 text-sm text-muted">
-              <Loader2 className="h-8 w-8 animate-spin text-blue" />
-              <span>Generating two-voice dialogue script with local Gemma model…</span>
+              <Loader2 className="size-8 animate-spin text-blue" />
+              <span className="font-medium text-ink">Producing Kokoro study podcast…</span>
+              <p className="text-xs text-muted max-w-xs text-center">
+                Generating conversational script with local Gemma and synthesizing dual-speaker neural speech.
+              </p>
             </div>
           )}
 
           {data && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-line pb-3">
-                <span className="text-xs font-semibold text-ink uppercase tracking-wider">
-                  {data.title}
-                </span>
-                <span className="text-xs text-muted">
-                  {data.dialogue.length} dialogue turns
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-line pb-2 text-xs">
+                <span className="font-semibold text-ink uppercase tracking-wider">{data.title}</span>
+                <span className="text-muted">
+                  {data.dialogue.length} dialogue turns • {formatTime(duration)}
                 </span>
               </div>
 
               {data.dialogue.map((turn, idx) => {
                 const isAlex = turn.speaker.toLowerCase() === 'alex';
-                const isCurrent = activeTurn === idx;
+                const isCurrent = activeTurnIdx === idx;
                 return (
                   <div
                     key={idx}
-                    onClick={() => speakTurn(idx, data.dialogue)}
+                    id={`podcast-turn-${idx}`}
+                    onClick={() => seekTurn(turn, idx)}
                     role="button"
                     tabIndex={0}
-                    className={`cursor-pointer flex items-start gap-3 p-3.5 rounded-xl border transition-all duration-200 ${
+                    className={cn(
+                      'cursor-pointer flex items-start gap-3 p-3.5 rounded-xl border transition-all duration-150',
                       isCurrent
-                        ? 'border-amber-400 bg-amber-500/10 ring-2 ring-amber-400/40 shadow-sm scale-[1.01]'
+                        ? 'border-blue bg-blue-wash ring-2 ring-blue/30 shadow-sm'
                         : isAlex
-                          ? 'border-blue/20 bg-blue-wash/30 hover:border-blue/40'
-                          : 'border-mint/20 bg-mint-wash/30 hover:border-mint/40'
-                    }`}
+                          ? 'border-blue/20 bg-blue-wash/20 hover:border-blue/40'
+                          : 'border-mint/20 bg-mint-wash/20 hover:border-mint/40',
+                    )}
                   >
                     <div
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-2xs ${
-                        isAlex ? 'bg-blue' : 'bg-mint'
-                      }`}
+                      className={cn(
+                        'flex size-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-2xs',
+                        isAlex ? 'bg-blue' : 'bg-mint',
+                      )}
                     >
                       {isAlex ? 'A' : 'J'}
                     </div>
-                    <div className="flex-1">
+
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1.5 mb-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-ink">
-                            {turn.speaker}
-                          </span>
+                          <span className="text-xs font-bold text-ink">{turn.speaker}</span>
                           <span className="text-[10px] text-muted">
                             {isAlex ? '(Host)' : '(Expert)'}
                           </span>
                         </div>
-                        {isCurrent && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
-                            <Volume2 className="h-3 w-3 animate-pulse" />
+                        {isCurrent ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-ink animate-pulse">
+                            <Volume2 className="size-3 text-blue" />
                             Speaking
                           </span>
-                        )}
+                        ) : turn.start_time !== undefined ? (
+                          <span className="text-[10px] text-muted font-mono">
+                            {formatTime(turn.start_time)}
+                          </span>
+                        ) : null}
                       </div>
-                      <p className="text-xs text-ink leading-relaxed">
-                        {turn.line}
-                      </p>
+                      <p className="text-xs text-ink leading-relaxed">{turn.line}</p>
                     </div>
                   </div>
                 );
@@ -215,32 +537,70 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
           )}
         </div>
 
-        {/* Footer */}
+        {/* Studio Audio Player Footer */}
         {data && (
-          <div className="flex items-center justify-between border-t border-line bg-paper-alt px-6 py-3.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void handleGenerate()}
-              disabled={isLoading}
-            >
-              Regenerate
-            </Button>
-            <div className="flex items-center gap-2">
+          <div className="border-t border-line bg-paper-alt px-5 py-3 space-y-2.5">
+            {/* Scrubber and Time Indicators */}
+            <div className="flex items-center gap-3 text-xs font-mono text-muted">
+              <span className="w-10 text-right">{formatTime(currentTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={duration || 100}
+                step={0.1}
+                value={currentTime}
+                onChange={handleScrub}
+                className="flex-1 accent-blue h-1.5 bg-line rounded-lg cursor-pointer"
+              />
+              <span className="w-10">{formatTime(duration)}</span>
+            </div>
+
+            {/* Playback Controls & Action Buttons */}
+            <div className="flex items-center justify-between">
               <Button
-                variant={isPlayingDialogue ? 'secondary' : 'primary'}
+                variant="secondary"
                 size="sm"
-                leadingIcon={
-                  isPlayingDialogue ? (
-                    <Pause className="h-3.5 w-3.5" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                  )
-                }
-                onClick={togglePlayback}
+                leadingIcon={<RotateCw className="size-3.5" />}
+                onClick={() => void handleGenerate()}
+                disabled={isGenerating}
               >
-                {isPlayingDialogue ? 'Pause Dialogue' : 'Play Two-Voice Dialogue'}
+                Regenerate
               </Button>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leadingIcon={
+                    isPlaying ? (
+                      <Pause className="size-3.5" />
+                    ) : (
+                      <Play className="size-3.5 fill-current" />
+                    )
+                  }
+                  onClick={togglePlayPause}
+                >
+                  {isPlaying ? 'Pause Podcast' : 'Play Two-Host Podcast'}
+                </Button>
+
+                {data.has_audio && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={<Download className="size-3.5" />}
+                    onClick={() => {
+                      const url = studyApi.podcastAudioUrl(fileId, token);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `podcast_${filename}.wav`;
+                      a.click();
+                    }}
+                    title="Download Kokoro podcast audio (.wav)"
+                  >
+                    Download .wav
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -248,5 +608,3 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
     </div>
   );
 }
-
-

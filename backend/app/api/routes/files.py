@@ -48,7 +48,9 @@ from app.schemas.study_intelligence import (
     ConceptMapResponse,
     DocumentChatRequest,
     DocumentChatResponse,
+    DocumentHeadingsResponse,
     FileSearchResult,
+    PodcastRequest,
     PodcastResponse,
     StudyPackRequest,
     StudyPackResponse,
@@ -1311,24 +1313,82 @@ def get_study_pack_endpoint(
     return generate_study_pack_endpoint(file_id, current_user, db)
 
 
+@router.get(
+    "/{file_id}/headings",
+    response_model=DocumentHeadingsResponse,
+    summary="Get extracted section headings and main topics for selective podcast study",
+)
+def get_document_headings_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> DocumentHeadingsResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+    pc = uf.processed_content
+    doc_text = pc.summary or pc.extracted_text or ""
+    headings = study_intelligence.extract_document_headings(doc_text)
+    return DocumentHeadingsResponse(headings=headings)
+
+
 @router.post(
     "/{file_id}/podcast",
     response_model=PodcastResponse,
-    summary="Generate two-host study podcast dialogue script",
+    summary="Generate two-host study podcast dialogue script and Kokoro neural audio",
 )
 def generate_podcast_script_endpoint(
     file_id: int,
     current_user: CurrentUser,
     db: DbSession,
+    payload: PodcastRequest | None = None,
 ) -> PodcastResponse:
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
         raise _not_found()
 
+    req = payload or PodcastRequest()
     pc = uf.processed_content
     doc_text = pc.summary or pc.extracted_text or ""
     tier = get_active_tier().tier
-    res = study_intelligence.generate_podcast_dialogue(doc_text, tier=tier)
+
+    # 1. Generate multi-speaker dialogue script with requested depth & topics
+    res = study_intelligence.generate_podcast_dialogue(
+        doc_text,
+        depth=req.depth,
+        selected_topics=req.selected_topics,
+        duo=req.duo,
+        tier=tier,
+    )
+
+    # 2. Synthesize studio-grade Kokoro neural audio for the podcast dialogue
+    has_audio = False
+    audio_url = None
+    duration_seconds = 0.0
+
+    try:
+        combined_audio, enriched_dialogue, dur = study_intelligence.synthesize_podcast_audio(
+            res["dialogue"], duo=req.duo
+        )
+        res["dialogue"] = enriched_dialogue
+        duration_seconds = dur
+
+        # Save to user's audio directory
+        p_dir = audio_file.audio_dir(current_user.id, pc.id)
+        p_dir.mkdir(parents=True, exist_ok=True)
+        podcast_file = p_dir / "podcast.wav"
+        audio_file.write_wav(combined_audio, podcast_file)
+
+        has_audio = True
+        audio_url = f"/api/files/{file_id}/podcast/audio"
+    except Exception as exc:
+        logger.warning("Could not synthesize Kokoro podcast audio: %s", exc)
+
+    res["has_audio"] = has_audio
+    res["audio_url"] = audio_url
+    res["duration_seconds"] = duration_seconds
+    res["duo"] = req.duo
+    res["depth"] = req.depth
 
     labels_raw = pc.narration_labels or "{}"
     try:
@@ -1344,6 +1404,35 @@ def generate_podcast_script_endpoint(
         db.rollback()
 
     return PodcastResponse(**res)
+
+
+@router.get(
+    "/{file_id}/podcast/audio",
+    summary="Stream generated Kokoro study podcast audio WAV file",
+)
+def get_podcast_audio_endpoint(
+    file_id: int,
+    current_user: FlexibleUser,
+    db: DbSession,
+) -> FileResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    p_dir = audio_file.audio_dir(current_user.id, pc.id)
+    podcast_file = p_dir / "podcast.wav"
+    if not podcast_file.is_file():
+        raise _not_found()
+
+    return FileResponse(
+        str(podcast_file),
+        media_type="audio/wav",
+        headers={
+            "Content-Disposition": f'inline; filename="podcast_{file_id}.wav"',
+            "Accept-Ranges": "bytes",
+        },
+    )
 
 
 @router.post(
