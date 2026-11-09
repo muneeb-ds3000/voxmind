@@ -51,7 +51,7 @@ export function escapeRawHtmlTags(markdown: string): string {
 export function MarkdownView({ children }: { children: string }) {
   const safeMarkdown = escapeRawHtmlTags(children);
   return (
-    <div className="reading-column">
+    <div className="reading-column w-full max-w-none">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{

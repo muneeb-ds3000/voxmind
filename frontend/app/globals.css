@@ -66,7 +66,7 @@
 
   /* --- Content widths --------------------------------------------------- */
   --w-app:     1520px;  /* app content column (240px sidebar + 1520px = 1760px) */
-  --w-reading: 72ch;    /* comfortable reading measure inside cards */
+  --w-reading: 100%;    /* reading column fills available card container width */
   /* Public marketing & auth shell width. Sized so 1920px+ desktop viewports at
      100% zoom have balanced page margins rather than wide empty side gutters,
      while inner reading copy still caps line length for comfortable reading. */
@@ -271,7 +271,8 @@
    ========================================================================== */
 @layer components {
   .reading-column {
-    max-width: var(--w-reading);
+    max-width: 100%;
+    width: 100%;
     font-size: var(--reading-size);
     line-height: var(--reading-leading);
   }

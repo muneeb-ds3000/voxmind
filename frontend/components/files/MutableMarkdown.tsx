@@ -14,7 +14,7 @@
  * level, and read what they need from context so React updates them in-place.
  */
 
-import { CheckSquare, ImageIcon, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { ImageIcon, Play, Volume2, VolumeX, X } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -47,6 +47,170 @@ export function narrationKey(line: string): string {
   return line.trim().split(/\s+/).join(' ').toLowerCase();
 }
 
+/** Split a text block into sentences ending with punctuation [.!?] while keeping punctuation. */
+export function splitIntoSentences(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(/[^.!?]+(?:[.!?]+["')\]]?(?=\s+|$)|$)/g);
+  if (!matches) return [text];
+  return matches.map((s) => s.trim()).filter(Boolean);
+}
+
+export interface SpokenSentence {
+  id: string;
+  type: 'heading' | 'sentence' | 'list_item' | 'code';
+  startLine: number;
+  endLine: number;
+  text: string;
+  cleanText: string;
+  weight: number;
+  startTime: number;
+  endTime: number;
+}
+
+export function buildSpokenSentenceIndex(
+  markdownText: string,
+  muted: Set<string>,
+  duration: number,
+): SpokenSentence[] {
+  if (!markdownText) return [];
+  const lines = markdownText.split('\n');
+  const items: Omit<SpokenSentence, 'startTime' | 'endTime'>[] = [];
+
+  let inCode = false;
+  let codeBuffer: string[] = [];
+  let codeStart = 1;
+
+  let proseBuffer: string[] = [];
+  let proseStart = 1;
+
+  const flushProse = () => {
+    if (!proseBuffer.length) return;
+    const combined = proseBuffer.join(' ').trim();
+    const startL = proseStart;
+    const endL = proseStart + proseBuffer.length - 1;
+    const bufferLines = proseBuffer.slice();
+    proseBuffer = [];
+
+    if (!combined) return;
+    const isMuted = bufferLines.some((l) => muted.has(narrationKey(l)));
+    const sents = splitIntoSentences(combined);
+    sents.forEach((s, idx) => {
+      items.push({
+        id: `prose-${startL}-${endL}-${idx}`,
+        type: 'sentence',
+        startLine: startL,
+        endLine: endL,
+        text: s,
+        cleanText: narrationKey(s),
+        weight: isMuted ? 0 : Math.max(15, s.length + 10),
+      });
+    });
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNum = i + 1;
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (trimmed.startsWith('```')) {
+      flushProse();
+      if (!inCode) {
+        inCode = true;
+        codeStart = lineNum;
+        codeBuffer = [rawLine];
+      } else {
+        inCode = false;
+        codeBuffer.push(rawLine);
+        const codeLines = codeBuffer.slice();
+        codeBuffer = [];
+        const isMuted = codeLines.some((l) => muted.has(narrationKey(l)));
+        items.push({
+          id: `code-${codeStart}-${lineNum}`,
+          type: 'code',
+          startLine: codeStart,
+          endLine: lineNum,
+          text: codeLines.join('\n'),
+          cleanText: '',
+          // Scaled to realistic 1-2 sentence spoken summary length (~140 chars)
+          weight: isMuted ? 0 : 140,
+        });
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeBuffer.push(rawLine);
+      continue;
+    }
+
+    if (!trimmed) {
+      flushProse();
+      continue;
+    }
+
+    if (trimmed.startsWith('#')) {
+      flushProse();
+      const hText = trimmed.replace(/^#+\s*/, '').trim();
+      if (hText) {
+        const isMuted = muted.has(narrationKey(trimmed)) || muted.has(narrationKey(hText));
+        items.push({
+          id: `heading-${lineNum}`,
+          type: 'heading',
+          startLine: lineNum,
+          endLine: lineNum,
+          text: hText,
+          cleanText: narrationKey(hText),
+          weight: isMuted ? 0 : Math.max(20, hText.length + 16),
+        });
+      }
+      continue;
+    }
+
+    if (/^[-*+]\s+|\d+\.\s+/.test(trimmed)) {
+      flushProse();
+      const liText = trimmed.replace(/^[-*+]\s+|\d+\.\s+/, '').trim();
+      const isMuted = muted.has(narrationKey(trimmed)) || muted.has(narrationKey(liText));
+      const sents = splitIntoSentences(liText);
+      sents.forEach((s, idx) => {
+        items.push({
+          id: `li-${lineNum}-${idx}`,
+          type: 'list_item',
+          startLine: lineNum,
+          endLine: lineNum,
+          text: s,
+          cleanText: narrationKey(s),
+          weight: isMuted ? 0 : Math.max(15, s.length + 12),
+        });
+      });
+      continue;
+    }
+
+    if (proseBuffer.length === 0) {
+      proseStart = lineNum;
+    }
+    proseBuffer.push(trimmed);
+  }
+
+  flushProse();
+
+  const totalWeight = items.reduce((sum, it) => sum + it.weight, 0);
+  let accum = 0;
+  return items.map((it) => {
+    let start = 0;
+    let end = 0;
+    if (totalWeight > 0 && duration > 0 && it.weight > 0) {
+      start = (accum / totalWeight) * duration;
+      accum += it.weight;
+      end = (accum / totalWeight) * duration;
+    }
+    return {
+      ...it,
+      startTime: start,
+      endTime: end,
+    };
+  });
+}
+
 interface BlockRange {
   id: string;
   startLine: number;
@@ -63,10 +227,10 @@ interface MuteState {
   onBlockClick: (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => void;
   source: string;
   inlineImagesByEndLine: Map<number, ParsedImage[]>;
-  activeBlockId?: string | null;
+  activeSentenceClean?: string | null;
+  activeSentenceStartLine?: number | null;
+  activeSentenceEndLine?: number | null;
   onSeekToBlock?: (range: BlockRange) => void;
-  registerBlock?: (range: BlockRange) => void;
-  unregisterBlock?: (id: string) => void;
   hasAudio?: boolean;
 }
 
@@ -79,7 +243,9 @@ const MuteContext = createContext<MuteState>({
   onBlockClick: () => {},
   source: '',
   inlineImagesByEndLine: new Map(),
-  activeBlockId: null,
+  activeSentenceClean: null,
+  activeSentenceStartLine: null,
+  activeSentenceEndLine: null,
   hasAudio: false,
 });
 
@@ -142,10 +308,90 @@ function renderWithMutedPhrases(
 }
 
 /**
- * Deterministically match analyzed embedded images to their natural lead-in
- * paragraphs in the document body so diagrams appear inline where they belong
- * in the reading flow (as well as in the bottom reference gallery).
+ * Render block contents with soft inline sentence read-along highlighting and
+ * phrase muting. Only the currently spoken sentence receives an inline text highlight
+ * (no outer border box around the paragraph).
  */
+function renderWithMutedPhrasesAndHighlight(
+  children: ReactNode,
+  mutedPhrases: Set<string>,
+  onTogglePhrase: ((phrase: string, mute: boolean) => void) | undefined,
+  activeSentenceClean: string | null | undefined,
+  isBlockActive: boolean,
+): ReactNode {
+  if (!children) return children;
+
+  if (typeof children === 'string') {
+    const text = children;
+    if (isBlockActive && activeSentenceClean) {
+      const regex = /([^.!?]+(?:[.!?]+["')\]]?(?=\s+|$)|$))(\s*)/g;
+      const chunks: { sentence: string; space: string }[] = [];
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(text)) !== null) {
+        if (!m[1] && !m[2]) break;
+        if (m[1]) {
+          chunks.push({ sentence: m[1], space: m[2] || '' });
+        }
+      }
+
+      if (chunks.length > 0) {
+        let hasActiveMatch = false;
+        const renderedChunks = chunks.map((chunk, idx) => {
+          const chunkClean = narrationKey(chunk.sentence);
+          const isMatch =
+            chunkClean.length > 3 &&
+            (chunkClean === activeSentenceClean ||
+              activeSentenceClean.includes(chunkClean) ||
+              chunkClean.includes(activeSentenceClean));
+
+          if (isMatch) {
+            hasActiveMatch = true;
+            return (
+              <span key={idx}>
+                <mark
+                  data-active-sentence="true"
+                  className="rounded-xs bg-amber-200/90 px-1 py-0.5 font-normal text-ink decoration-clone transition-all duration-150 dark:bg-amber-400/35"
+                >
+                  {renderWithMutedPhrases(chunk.sentence, mutedPhrases, onTogglePhrase)}
+                </mark>
+                {chunk.space}
+              </span>
+            );
+          }
+
+          return (
+            <span key={idx}>
+              {renderWithMutedPhrases(chunk.sentence, mutedPhrases, onTogglePhrase)}
+              {chunk.space}
+            </span>
+          );
+        });
+
+        if (hasActiveMatch) {
+          return renderedChunks;
+        }
+      }
+    }
+
+    return renderWithMutedPhrases(text, mutedPhrases, onTogglePhrase);
+  }
+
+  if (Array.isArray(children)) {
+    return children.map((child, i) => (
+      <span key={i}>
+        {renderWithMutedPhrasesAndHighlight(
+          child,
+          mutedPhrases,
+          onTogglePhrase,
+          activeSentenceClean,
+          isBlockActive,
+        )}
+      </span>
+    ));
+  }
+
+  return children;
+}
 
 /** Extract the block range and source lines a rendered AST node came from. */
 function getBlockRange(node: unknown, source: string): BlockRange | null {
@@ -183,8 +429,8 @@ function linesFromBlockId(blockId: string, source: string): string[] {
  * Wrap a block so it can be muted (via hover speaker icon or multi-select),
  * keeping its own element and styling.
  *
- * Called at module scope, so each returned component has one identity for the
- * lifetime of the page.
+ * Notice: We deliberately do NOT put border boxes around blocks during audio playback.
+ * Audio read-along highlighting is performed at the sentence level inline.
  */
 function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = false) {
   return function Block({ children, node }: { children?: ReactNode; node?: unknown }) {
@@ -197,32 +443,36 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       onBlockClick,
       source,
       inlineImagesByEndLine,
-      activeBlockId,
+      activeSentenceClean,
+      activeSentenceStartLine,
+      activeSentenceEndLine,
       onSeekToBlock,
-      registerBlock,
-      unregisterBlock,
       hasAudio,
     } = useContext(MuteContext);
     const range = getBlockRange(node, source);
 
-    useEffect(() => {
-      if (range && registerBlock && unregisterBlock) {
-        registerBlock(range);
-        return () => unregisterBlock(range.id);
-      }
-    }, [range, registerBlock, unregisterBlock]);
-
-    const renderedContent = renderWithMutedPhrases(children, mutedPhrases, onTogglePhrase);
-
-    if (!range) return <>{render(renderedContent)}</>;
+    if (!range) return <>{render(children)}</>;
 
     const { id, startLine, endLine, lines } = range;
     const isMuted = lines.every((l) => muted.has(narrationKey(l)));
     const isSelected = selectedIds.has(id);
-    const isActiveReading = activeBlockId === id;
+    const isBlockActive = Boolean(
+      activeSentenceStartLine !== null &&
+        activeSentenceStartLine !== undefined &&
+        startLine <= (activeSentenceEndLine ?? activeSentenceStartLine) &&
+        endLine >= activeSentenceStartLine,
+    );
     const attachedImages = allowInlineImages
       ? inlineImagesByEndLine.get(endLine)
       : undefined;
+
+    const renderedContent = renderWithMutedPhrasesAndHighlight(
+      children,
+      mutedPhrases,
+      onTogglePhrase,
+      activeSentenceClean,
+      isBlockActive,
+    );
 
     return (
       <>
@@ -233,9 +483,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
           className={cn(
             'group relative -mx-2 rounded-md px-2 py-0.5 transition-all duration-200',
             isSelected && 'bg-blue-wash/55 ring-2 ring-blue/45',
-            isActiveReading &&
-              'border-l-4 border-amber-500 bg-amber-500/10 ring-1 ring-amber-400/40 shadow-2xs',
-            !isSelected && !isActiveReading && 'hover:bg-paper-alt/60',
+            !isSelected && 'hover:bg-paper-alt/40',
           )}
         >
           <div
@@ -259,7 +507,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
                 className={cn(
                   'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
                   'border-line/70 bg-paper shadow-2xs hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 hover:scale-105',
-                  isActiveReading
+                  isBlockActive
                     ? 'opacity-100 border-amber-500/50 bg-amber-100/70 text-amber-700 font-bold'
                     : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
                 )}
@@ -298,43 +546,54 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
             </button>
           </div>
         </div>
-
-        {attachedImages &&
-          attachedImages.map((img) => {
-            const { prose, imageText } = splitImageText(img.description);
-            return (
-              <aside
-                key={`inline-image-${img.index}`}
-                aria-label={`Embedded image ${img.index} description`}
-                className="my-4 list-none rounded-xl border-[1.5px] border-blue/30 bg-blue-wash/25 p-4 shadow-2xs"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="flex items-center gap-1.5 text-caption font-semibold text-blue-ink">
-                    <ImageIcon className="size-3.5" aria-hidden="true" />
-                    Diagram / Image {img.index} (Inline visual analysis)
-                  </p>
-                  <a
-                    href="#images-in-document"
-                    className="text-caption font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
-                  >
-                    All images
-                  </a>
-                </div>
-                <p className="mt-2 text-body text-ink">
-                  {prose || <span className="text-muted">No description.</span>}
-                </p>
-                {imageText && (
-                  <p className="mt-2 border-t border-line/80 pt-2 text-caption text-muted">
-                    <span className="font-semibold text-ink">Text in this image: </span>
-                    “{imageText}”
-                  </p>
-                )}
-              </aside>
-            );
-          })}
+        {attachedImages && (
+          <div className="my-4 space-y-3">
+            {attachedImages.map((img) => (
+              <InlineDiagramCard key={img.index} image={img} />
+            ))}
+          </div>
+        )}
       </>
     );
   };
+}
+
+/**
+ * Clean inline diagram component placed directly beneath the paragraph that
+ * introduces it.
+ */
+function InlineDiagramCard({ image }: { image: ParsedImage }) {
+  const { prose, imageText } = splitImageText(image.description);
+  const [collapsed, setCollapsed] = useState(false);
+
+  return (
+    <div className="rounded-lg border border-blue/20 bg-blue-wash/25 p-3.5 text-xs text-ink shadow-2xs transition-colors hover:border-blue/35">
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-1.5 font-semibold text-blue-ink">
+          <ImageIcon className="size-3.5" aria-hidden="true" />
+          <span>Diagram / Image {image.index} (Inline visual analysis)</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          className="text-caption font-semibold text-muted underline-offset-2 hover:underline"
+        >
+          {collapsed ? 'Show details' : 'Hide'}
+        </button>
+      </div>
+
+      {!collapsed && (
+        <div className="mt-2 space-y-1.5">
+          {prose && <p className="leading-relaxed text-ink/90">{prose}</p>}
+          {imageText && (
+            <p className="border-t border-blue/15 pt-1.5 text-muted">
+              <strong className="font-semibold text-ink">Text in diagram: </strong>“{imageText}”
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // Built once at module scope.
@@ -385,6 +644,16 @@ const COMPONENTS = {
   )),
   code: ({ className, children }: { className?: string; children?: ReactNode }) => {
     const isBlock = Boolean(className) || (typeof children === 'string' && children.includes('\n'));
+    const isMermaid = className === 'language-mermaid' || (typeof children === 'string' && children.trim().startsWith('graph ') || children?.toString().trim().startsWith('flowchart '));
+    
+    if (isMermaid && typeof children === 'string') {
+      return (
+        <div className="my-5">
+          <MermaidDiagram code={children.trim()} />
+        </div>
+      );
+    }
+
     if (isBlock) {
       return <code className="block font-mono text-xs">{children}</code>;
     }
@@ -437,80 +706,57 @@ export function MutableMarkdown({
   const { readingMode } = usePrefs();
   const { track, isPlaying, currentTime, duration, seekTo, setPlaying } = useAudioStore();
 
-  const registeredBlocks = useRef<Map<string, BlockRange>>(new Map());
-  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const isCurrentTrack = Boolean(track && (fileId === undefined || track.fileId === fileId));
+  const activeDuration = duration > 0 ? duration : (track?.durationSeconds ?? 0);
 
-  const registerBlock = useCallback((range: BlockRange) => {
-    registeredBlocks.current.set(range.id, range);
-  }, []);
+  // High-precision proportional sentence index across the document
+  const spokenSentences = useMemo(() => {
+    return buildSpokenSentenceIndex(children, muted, activeDuration);
+  }, [children, muted, activeDuration]);
 
-  const unregisterBlock = useCallback((id: string) => {
-    registeredBlocks.current.delete(id);
-  }, []);
-
-  const isCurrentTrack = track && (fileId === undefined || track.fileId === fileId);
-
-  const blockTimings = useMemo(() => {
-    const blocks = Array.from(registeredBlocks.current.values());
-    blocks.sort((a, b) => a.startLine - b.startLine);
-
-    const blockLengths = blocks.map((b) => {
-      const activeText = b.lines.filter((l) => !muted.has(narrationKey(l))).join(' ');
-      return Math.max(1, activeText.length);
-    });
-
-    const totalChars = blockLengths.reduce((acc, len) => acc + len, 0);
-    const audioDur = duration > 0 ? duration : (track?.durationSeconds ?? 0);
-
-    let accum = 0;
-    const timings = new Map<string, { start: number; end: number }>();
-    for (let i = 0; i < blocks.length; i++) {
-      const b = blocks[i];
-      const len = blockLengths[i];
-      if (totalChars > 0 && audioDur > 0) {
-        const start = (accum / totalChars) * audioDur;
-        accum += len;
-        const end = (accum / totalChars) * audioDur;
-        timings.set(b.id, { start, end });
-      } else {
-        timings.set(b.id, { start: 0, end: 0 });
-      }
-    }
-    return timings;
-  }, [muted, duration, track?.durationSeconds]);
+  const [activeSentence, setActiveSentence] = useState<SpokenSentence | null>(null);
 
   useEffect(() => {
-    if (!isCurrentTrack || !isPlaying || duration <= 0) {
-      if (activeBlockId !== null) setActiveBlockId(null);
+    if (!isCurrentTrack || !isPlaying || activeDuration <= 0 || spokenSentences.length === 0) {
+      if (activeSentence !== null) setActiveSentence(null);
       return;
     }
 
-    let foundId: string | null = null;
-    for (const [id, timing] of blockTimings.entries()) {
-      if (currentTime >= timing.start && currentTime < timing.end) {
-        foundId = id;
-        break;
-      }
-    }
+    const current =
+      spokenSentences.find(
+        (s) => currentTime >= s.startTime && currentTime < s.endTime,
+      ) ?? (currentTime >= activeDuration ? spokenSentences[spokenSentences.length - 1] : null);
 
-    if (foundId !== activeBlockId) {
-      setActiveBlockId(foundId);
-      if (foundId && containerRef.current) {
-        const el = containerRef.current.querySelector<HTMLElement>(`[data-mutable-block="${foundId}"]`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
+    if (current?.id !== activeSentence?.id) {
+      setActiveSentence(current ?? null);
+      if (current && containerRef.current) {
+        requestAnimationFrame(() => {
+          const mark = containerRef.current?.querySelector<HTMLElement>(
+            '[data-active-sentence="true"]',
+          );
+          if (mark) {
+            mark.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          } else {
+            const blockEl = containerRef.current?.querySelector<HTMLElement>(
+              `[data-start-line="${current.startLine}"]`,
+            );
+            if (blockEl) {
+              blockEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+          }
+        });
       }
     }
-  }, [currentTime, duration, isPlaying, isCurrentTrack, blockTimings, activeBlockId]);
+  }, [currentTime, activeDuration, isPlaying, isCurrentTrack, spokenSentences, activeSentence]);
 
   const onSeekToBlock = useCallback(
     (range: BlockRange) => {
-      // If full neural audio track is already loaded for this file:
       if (track && (fileId === undefined || track.fileId === fileId)) {
-        const timing = blockTimings.get(range.id);
-        if (timing) {
-          seekTo(timing.start);
+        const target = spokenSentences.find(
+          (s) => s.startLine >= range.startLine || s.endLine >= range.startLine,
+        );
+        if (target) {
+          seekTo(target.startTime);
           if (!isPlaying) setPlaying(true);
         }
         return;
@@ -525,9 +771,6 @@ export function MutableMarkdown({
           utterance.rate = 1.0;
           utterance.pitch = 1.0;
           window.speechSynthesis.speak(utterance);
-          setActiveBlockId(range.id);
-          utterance.onend = () => setActiveBlockId(null);
-          utterance.onerror = () => setActiveBlockId(null);
           toast.info(
             'Playing section preview. Click "Listen" in the top bar to generate full neural audio for the entire document.',
             { duration: 4000 },
@@ -538,7 +781,7 @@ export function MutableMarkdown({
 
       toast.info('Click "Listen" in the top bar to generate full audio narration for this document.');
     },
-    [track, fileId, blockTimings, seekTo, isPlaying, setPlaying, muted],
+    [track, fileId, spokenSentences, seekTo, isPlaying, setPlaying, muted],
   );
 
   const lastClickedLineRef = useRef<number | null>(null);
@@ -641,7 +884,6 @@ export function MutableMarkdown({
     });
 
     if (matched.length <= 1 && phrase.length > 0 && phrase.length < 300) {
-      // Sub-sentence selection within a single block
       setSelectedPhrase(phrase);
       const rect = domRange.getBoundingClientRect();
       const containerRect = containerRef.current.getBoundingClientRect();
@@ -702,10 +944,10 @@ export function MutableMarkdown({
       onBlockClick,
       source: children,
       inlineImagesByEndLine,
-      activeBlockId,
+      activeSentenceClean: activeSentence?.cleanText ?? null,
+      activeSentenceStartLine: activeSentence?.startLine ?? null,
+      activeSentenceEndLine: activeSentence?.endLine ?? null,
       onSeekToBlock,
-      registerBlock,
-      unregisterBlock,
       hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
     }),
     [
@@ -717,10 +959,8 @@ export function MutableMarkdown({
       onBlockClick,
       children,
       inlineImagesByEndLine,
-      activeBlockId,
+      activeSentence,
       onSeekToBlock,
-      registerBlock,
-      unregisterBlock,
       hasAudio,
       track,
       fileId,
@@ -729,47 +969,39 @@ export function MutableMarkdown({
 
   return (
     <MuteContext.Provider value={value}>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-paper-alt/70 px-3.5 py-2 text-caption text-muted">
-        <span className="flex items-center gap-2">
-          <CheckSquare className="size-3.5 text-blue-ink" aria-hidden="true" />
-          <span>
-            <strong className="font-semibold text-ink">Audio muting:</strong> Hover right icon to mute line, highlight any words to <span className="font-semibold text-amber-ink">mute a specific phrase</span>, or <kbd className="rounded border border-line bg-paper px-1.5 py-0.5 text-[11px] font-medium text-ink">Ctrl + Click</kbd> for multi-line.
-          </span>
-        </span>
-        {(muted.size > 0 || mutedPhrases.size > 0) && (
-          <span className="inline-flex items-center gap-2">
-            {muted.size > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-blue-wash px-2.5 py-0.5 font-semibold text-blue-ink">
-                <VolumeX className="size-3" aria-hidden="true" />
-                {muted.size} {muted.size === 1 ? 'line' : 'lines'}
-              </span>
-            )}
-            {mutedPhrases.size > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2.5 py-0.5 font-semibold text-amber-ink">
-                <VolumeX className="size-3" aria-hidden="true" />
-                {mutedPhrases.size} {mutedPhrases.size === 1 ? 'phrase' : 'phrases'}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (muted.size > 0) onToggle(Array.from(muted), false);
-                if (mutedPhrases.size > 0 && onTogglePhrase) {
-                  for (const p of mutedPhrases) onTogglePhrase(p, false);
-                }
-              }}
-              className="font-semibold text-blue-ink underline-offset-2 hover:underline"
-            >
-              Unmute all
-            </button>
-          </span>
-        )}
-      </div>
+      {(muted.size > 0 || mutedPhrases.size > 0) && (
+        <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-line bg-paper-alt px-3 py-1 text-caption text-muted animate-rise">
+          {muted.size > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-wash px-2.5 py-0.5 font-semibold text-blue-ink">
+              <VolumeX className="size-3" aria-hidden="true" />
+              {muted.size} {muted.size === 1 ? 'line' : 'lines'}
+            </span>
+          )}
+          {mutedPhrases.size > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2.5 py-0.5 font-semibold text-amber-ink">
+              <VolumeX className="size-3" aria-hidden="true" />
+              {mutedPhrases.size} {mutedPhrases.size === 1 ? 'phrase' : 'phrases'}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (muted.size > 0) onToggle(Array.from(muted), false);
+              if (mutedPhrases.size > 0 && onTogglePhrase) {
+                for (const p of mutedPhrases) onTogglePhrase(p, false);
+              }
+            }}
+            className="ml-1 font-semibold text-blue-ink underline-offset-2 hover:underline"
+          >
+            Unmute all
+          </button>
+        </div>
+      )}
 
       <div
         ref={containerRef}
         onMouseUp={handleMouseUp}
-        className="relative reading-column pl-2"
+        className="relative reading-column w-full max-w-none pl-2"
       >
         {selectedPhrase && floatingPos && (
           <div
@@ -779,107 +1011,79 @@ export function MutableMarkdown({
             <span className="text-caption font-semibold text-muted max-w-[140px] truncate">
               “{selectedPhrase}”
             </span>
-            {mutedPhrases.has(narrationKey(selectedPhrase)) ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onTogglePhrase?.(selectedPhrase, false);
-                  setSelectedPhrase(null);
-                  setFloatingPos(null);
+            <button
+              type="button"
+              onClick={() => {
+                if (onTogglePhrase) onTogglePhrase(selectedPhrase, true);
+                setSelectedPhrase(null);
+                setFloatingPos(null);
+                if (typeof window !== 'undefined') {
                   window.getSelection()?.removeAllRanges();
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-paper-alt px-2.5 py-0.5 text-caption font-semibold text-ink hover:text-blue-ink cursor-pointer"
-              >
-                <Volume2 className="size-3 text-blue" />
-                Unmute phrase
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  onTogglePhrase?.(selectedPhrase, true);
-                  setSelectedPhrase(null);
-                  setFloatingPos(null);
-                  window.getSelection()?.removeAllRanges();
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2.5 py-0.5 text-caption font-semibold text-amber-ink hover:bg-amber-wash/80 cursor-pointer"
-              >
-                <VolumeX className="size-3 text-amber-ink" />
-                Mute phrase
-              </button>
-            )}
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2 py-0.5 text-[11px] font-semibold text-amber-ink hover:brightness-95 transition-all"
+            >
+              <VolumeX className="size-3" aria-hidden="true" />
+              Mute phrase
+            </button>
             <button
               type="button"
               onClick={() => {
                 setSelectedPhrase(null);
                 setFloatingPos(null);
               }}
-              className="text-muted hover:text-ink text-caption p-0.5 cursor-pointer"
-              title="Dismiss"
+              className="text-muted hover:text-ink p-0.5"
+              aria-label="Dismiss"
             >
-              <X className="size-3.5" />
+              <X className="size-3" aria-hidden="true" />
             </button>
           </div>
         )}
 
-        <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+        <Markdown
+          remarkPlugins={[remarkGfm]}
+          components={COMPONENTS}
+        >
           {safeMarkdown}
         </Markdown>
-      </div>
 
-      {selectedStats.count > 0 && (
-        <div
-          role="region"
-          aria-label="Selected passages narration actions"
-          className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border-[1.5px] border-blue/35 bg-paper/95 px-4 py-2.5 shadow-lg backdrop-blur"
-        >
-          <div className="flex items-center gap-2 text-label font-semibold text-ink">
-            <span className="inline-flex size-6 items-center justify-center rounded-full bg-blue text-caption font-bold text-white">
-              {selectedStats.count}
+        {selectedIds.size > 0 && (
+          <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full border border-line bg-paper/95 px-4 py-2 shadow-lg backdrop-blur-sm animate-rise">
+            <span className="text-caption font-semibold text-ink">
+              {selectedIds.size} {selectedIds.size === 1 ? 'block' : 'blocks'} selected
             </span>
-            <span>
-              {selectedStats.count === 1 ? 'passage selected' : 'passages selected'} for audio control
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+            <div className="h-4 w-px bg-line" aria-hidden="true" />
             {selectedStats.hasUnmuted && (
               <button
                 type="button"
                 onClick={() => handleBatchMute(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-blue px-3.5 py-1.5 text-caption font-semibold text-white transition hover:bg-blue-ink"
+                className="inline-flex items-center gap-1.5 rounded-full bg-blue-wash px-3 py-1 text-caption font-semibold text-blue-ink hover:brightness-95 transition-all"
               >
                 <VolumeX className="size-3.5" aria-hidden="true" />
-                Mute selected ({selectedStats.count})
+                Mute selected
               </button>
             )}
             {selectedStats.hasMuted && (
               <button
                 type="button"
                 onClick={() => handleBatchMute(false)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper-alt px-3.5 py-1.5 text-caption font-semibold text-ink transition hover:border-blue/40 hover:text-blue-ink"
+                className="inline-flex items-center gap-1.5 rounded-full bg-paper-alt px-3 py-1 text-caption font-semibold text-ink hover:bg-paper transition-all border border-line"
               >
                 <Volume2 className="size-3.5" aria-hidden="true" />
-                Include in audio
+                Unmute selected
               </button>
             )}
             <button
               type="button"
-              onClick={() => {
-                setSelectedIds(new Set());
-                if (typeof window !== 'undefined') {
-                  window.getSelection()?.removeAllRanges();
-                }
-              }}
-              title="Clear selection (Esc)"
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-caption font-medium text-muted transition hover:bg-paper-alt hover:text-ink"
+              onClick={() => setSelectedIds(new Set())}
+              className="text-caption text-muted hover:text-ink"
+              aria-label="Clear selection"
             >
-              <X className="size-3.5" aria-hidden="true" />
-              Clear
+              Cancel
             </button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </MuteContext.Provider>
   );
 }
