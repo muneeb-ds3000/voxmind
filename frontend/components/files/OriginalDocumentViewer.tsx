@@ -715,7 +715,7 @@ export function OriginalDocumentViewer({
                       transformOrigin: 'center center',
                       transition: 'transform 0.15s ease-out',
                     }}
-                    className="shadow-md rounded-none border border-line bg-paper my-auto"
+                    className="relative shadow-md rounded-none border border-line bg-paper my-auto inline-block"
                   >
                     <img
                       key={`page-${currentPage}`}
@@ -727,13 +727,40 @@ export function OriginalDocumentViewer({
                       className="max-h-[660px] w-auto object-contain block rounded-none select-none"
                       loading="eager"
                     />
+
+                    {/* Exact highlighted text overlays for current page in Flip mode */}
+                    {searchResults
+                      .filter((m) => m.page_index === currentPage)
+                      .map((match) => {
+                        const isActive =
+                          searchResults[currentMatchIdx]?.match_index === match.match_index;
+                        return (
+                          <div
+                            key={`flip-match-${match.match_index}`}
+                            className={cn(
+                              'absolute pointer-events-none rounded-[2px] transition-all duration-200',
+                              isActive
+                                ? 'bg-amber-400/60 ring-2 ring-amber-600 shadow-md animate-pulse z-20'
+                                : 'bg-yellow-300/45 border border-yellow-500/80 z-10',
+                            )}
+                            style={{
+                              left: `${match.rect.x}%`,
+                              top: `${match.rect.y}%`,
+                              width: `${match.rect.w}%`,
+                              height: `${match.rect.h}%`,
+                            }}
+                          />
+                        );
+                      })}
                   </div>
 
                   {/* Search Snippet banner if matching this page */}
                   {searchResults.length > 0 &&
                     searchResults[currentMatchIdx]?.page_index === currentPage && (
                       <div className="mt-3 rounded border border-blue/30 bg-blue-wash px-3 py-1.5 text-center text-xs text-blue-ink max-w-lg shadow-2xs">
-                        <span className="font-semibold">Match on Page {currentPage + 1}: </span>
+                        <span className="font-semibold">
+                          Match {currentMatchIdx + 1} of {searchResults.length} (Page {currentPage + 1}):{' '}
+                        </span>
                         <span>{searchResults[currentMatchIdx].snippet}</span>
                       </div>
                     )}
@@ -751,7 +778,7 @@ export function OriginalDocumentViewer({
                         <span>Page {idx + 1} of {pageCount}</span>
                         {searchResults.some((m) => m.page_index === idx) && (
                           <span className="rounded bg-blue-wash px-1.5 py-0.2 text-blue-ink font-sans font-semibold">
-                            Search Match
+                            Search Match ({searchResults.filter((m) => m.page_index === idx).length})
                           </span>
                         )}
                       </div>
@@ -762,7 +789,7 @@ export function OriginalDocumentViewer({
                           transformOrigin: 'top center',
                           transition: 'transform 0.15s ease-out',
                         }}
-                        className="shadow-md rounded-none border border-line bg-paper"
+                        className="relative shadow-md rounded-none border border-line bg-paper inline-block"
                       >
                         <img
                           src={getPageImageSrc(idx)}
@@ -773,6 +800,31 @@ export function OriginalDocumentViewer({
                           className="max-h-[750px] w-auto object-contain block rounded-none select-none"
                           loading="lazy"
                         />
+
+                        {/* Exact highlighted text overlays for this page in Scroll mode */}
+                        {searchResults
+                          .filter((m) => m.page_index === idx)
+                          .map((match) => {
+                            const isActive =
+                              searchResults[currentMatchIdx]?.match_index === match.match_index;
+                            return (
+                              <div
+                                key={`scroll-match-${match.match_index}`}
+                                className={cn(
+                                  'absolute pointer-events-none rounded-[2px] transition-all duration-200',
+                                  isActive
+                                    ? 'bg-amber-400/60 ring-2 ring-amber-600 shadow-md animate-pulse z-20'
+                                    : 'bg-yellow-300/45 border border-yellow-500/80 z-10',
+                                )}
+                                style={{
+                                  left: `${match.rect.x}%`,
+                                  top: `${match.rect.y}%`,
+                                  width: `${match.rect.w}%`,
+                                  height: `${match.rect.h}%`,
+                                }}
+                              />
+                            );
+                          })}
                       </div>
                     </div>
                   ))}

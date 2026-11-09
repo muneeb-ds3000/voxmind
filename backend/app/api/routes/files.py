@@ -489,16 +489,26 @@ def get_pages_info(
         return {"page_count": 0, "has_preview": False, "filename": uf.original_filename}
 
 
+class SearchRect(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+
+
 class PageSearchResult(BaseModel):
+    match_index: int
     page_index: int
     page_number: int
     snippet: str
     match_count: int
+    rect: SearchRect
+    page_rects: list[SearchRect] = []
 
 
 @router.get(
     "/{file_id}/pages/search",
-    summary="Search within document pages and return matching pages with snippets",
+    summary="Search within document pages and return matching pages with snippets and coordinates",
     response_model=list[PageSearchResult],
 )
 def search_document_pages(
@@ -507,8 +517,8 @@ def search_document_pages(
     current_user: FlexibleUser,
     q: str = Query(""),
 ) -> list[PageSearchResult]:
-    """Search for a keyword across the pages of the document."""
-    query = (q or "").strip().lower()
+    """Search for a keyword across the pages of the document with highlighted bounding boxes."""
+    query = (q or "").strip()
     if not query:
         return []
 
@@ -528,24 +538,51 @@ def search_document_pages(
     try:
         import fitz
         doc = fitz.open(pdf_path)
+        raw_matches = []
         for i, page in enumerate(doc):
-            text = page.get_text()
-            text_lower = text.lower()
-            if query in text_lower:
-                idx = text_lower.find(query)
-                start = max(0, idx - 40)
-                end = min(len(text), idx + len(query) + 40)
-                snippet = text[start:end].replace("\n", " ").strip()
-                count = text_lower.count(query)
-                results.append(
-                    PageSearchResult(
-                        page_index=i,
-                        page_number=i + 1,
-                        snippet=f"…{snippet}…",
-                        match_count=count,
-                    )
+            rects = page.search_for(query)
+            if not rects:
+                continue
+
+            p_rects = [
+                SearchRect(
+                    x=round((r.x0 / page.rect.width) * 100, 3),
+                    y=round((r.y0 / page.rect.height) * 100, 3),
+                    w=round(((r.x1 - r.x0) / page.rect.width) * 100, 3),
+                    h=round(((r.y1 - r.y0) / page.rect.height) * 100, 3),
                 )
+                for r in rects
+            ]
+
+            for r, s_rect in zip(rects, p_rects):
+                clip_rect = fitz.Rect(0, max(0, r.y0 - 20), page.rect.width, min(page.rect.height, r.y1 + 20))
+                try:
+                    clip_text = page.get_text("text", clip=clip_rect).replace("\n", " ").strip()
+                    snippet = " ".join(clip_text.split())
+                except Exception:
+                    snippet = query
+                raw_matches.append({
+                    "page_index": i,
+                    "page_number": i + 1,
+                    "snippet": f"…{snippet}…",
+                    "rect": s_rect,
+                    "page_rects": p_rects,
+                })
         doc.close()
+
+        total = len(raw_matches)
+        for idx, m in enumerate(raw_matches):
+            results.append(
+                PageSearchResult(
+                    match_index=idx,
+                    page_index=m["page_index"],
+                    page_number=m["page_number"],
+                    snippet=m["snippet"],
+                    match_count=total,
+                    rect=m["rect"],
+                    page_rects=m["page_rects"],
+                )
+            )
     except Exception as exc:
         logger.warning("Error searching pages for file %s: %s", file_id, exc)
 
@@ -1180,7 +1217,7 @@ def chat_with_document(
         raise _not_found()
 
     doc_text = uf.processed_content.extracted_text or uf.processed_content.summary or ""
-    tier = get_active_tier()
+    tier = get_active_tier().tier
     res = study_intelligence.answer_document_question(
         doc_text,
         payload.message,
@@ -1206,7 +1243,7 @@ def generate_study_pack_endpoint(
 
     pc = uf.processed_content
     doc_text = pc.summary or pc.extracted_text or ""
-    tier = get_active_tier()
+    tier = get_active_tier().tier
     pack = study_intelligence.generate_study_pack(doc_text, tier=tier)
 
     labels_raw = pc.narration_labels or "{}"
@@ -1267,7 +1304,7 @@ def generate_podcast_script_endpoint(
 
     pc = uf.processed_content
     doc_text = pc.summary or pc.extracted_text or ""
-    tier = get_active_tier()
+    tier = get_active_tier().tier
     res = study_intelligence.generate_podcast_dialogue(doc_text, tier=tier)
 
     labels_raw = pc.narration_labels or "{}"
@@ -1302,6 +1339,6 @@ def generate_concept_map_endpoint(
 
     pc = uf.processed_content
     doc_text = pc.summary or pc.extracted_text or ""
-    tier = get_active_tier()
+    tier = get_active_tier().tier
     mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
     return ConceptMapResponse(mermaid=mermaid_code)

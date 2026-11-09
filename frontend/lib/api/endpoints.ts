@@ -160,11 +160,21 @@ export const userApi = {
    Files
    ========================================================================== */
 
+export interface SearchRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface PageSearchResult {
+  match_index: number;
   page_index: number;
   page_number: number;
   snippet: string;
   match_count: number;
+  rect: SearchRect;
+  page_rects: SearchRect[];
 }
 
 export const filesApi = {

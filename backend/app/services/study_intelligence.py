@@ -16,7 +16,7 @@ from typing import Any
 
 from app.core.tiers import Tier
 from app.services.models import ollama_client, registry
-from app.services.models.registry import Task
+from app.services.models.registry import Engine, Task
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +49,30 @@ DEFAULT_FALLBACK_QUIZ = [
 ]
 
 
-def _call_llm(prompt: str, tier: Tier) -> str:
+def _call_llm(prompt: str, tier: Tier | Any = Tier.A) -> str:
     """Internal helper to call the local Ollama understanding model safely."""
     try:
-        model = registry.get_model_name(Task.UNDERSTANDING, tier)
-        return ollama_client.generate_text(model, prompt).strip()
+        tier_enum = getattr(tier, "tier", tier) or Tier.A
+        spec = registry.resolve(tier_enum, Task.EXPLAIN)
+        model = spec.model
+        if not model or spec.engine is not Engine.OLLAMA:
+            spec = registry.resolve(tier_enum, Task.SUMMARIZE)
+            model = spec.model
+
+        if not model:
+            # Fallback to locally installed Gemma variants in Ollama
+            installed = ollama_client.list_models()
+            for cand in ["gemma3:12b", "gemma3:4b", "gemma3:2b"]:
+                if cand in installed:
+                    model = cand
+                    break
+
+        if not model:
+            logger.warning("No suitable Ollama model found for tier %s", tier_enum)
+            return ""
+
+        ollama_client.require_ready(model)
+        return ollama_client.generate_text(model, prompt, temperature=0.3).strip()
     except Exception as exc:
         logger.warning("Local LLM call failed in study_intelligence: %s", exc)
         return ""
