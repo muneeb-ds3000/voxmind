@@ -80,7 +80,12 @@ export function OriginalDocumentViewer({
   // In-memory page blob cache and safe ref (only revoked on UNMOUNT)
   const [pageBlobUrls, setPageBlobUrls] = useState<Record<number, string>>({});
   const blobUrlsRef = useRef<Record<number, string>>({});
+  const viewerRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Transient HUD indicator for Ctrl + wheel zooming
+  const [showZoomIndicator, setShowZoomIndicator] = useState<boolean>(false);
+  const zoomTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Raw blob fallback URL
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
@@ -238,7 +243,7 @@ export function OriginalDocumentViewer({
     }
   };
 
-  const handleZoomIn = () => setZoomLevel((z) => Math.min(250, z + 25));
+  const handleZoomIn = () => setZoomLevel((z) => Math.min(300, z + 25));
   const handleZoomOut = () => setZoomLevel((z) => Math.max(50, z - 25));
   const handleResetZoom = () => setZoomLevel(100);
   const handleRotate = () => setRotation((r) => (r + 90) % 360);
@@ -248,6 +253,47 @@ export function OriginalDocumentViewer({
     if (pageBlobUrls[pageIdx]) return pageBlobUrls[pageIdx];
     return filesApi.pageImageUrl(fileId, pageIdx, token);
   };
+
+  // Ctrl + Mouse Wheel zoom when hovering over the document viewer pane
+  useEffect(() => {
+    const el = viewerRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      // Intercept only when Ctrl (or Cmd) is pressed
+      if (e.ctrlKey || e.metaKey) {
+        if (displayMode !== 'pages' || pageCount === 0) return;
+        e.preventDefault();
+
+        const rawDelta = -e.deltaY;
+        if (rawDelta === 0) return;
+
+        let change = 0;
+        if (Math.abs(rawDelta) >= 50) {
+          // Discrete mouse wheel notch
+          change = rawDelta > 0 ? 15 : -15;
+        } else {
+          // Smooth continuous trackpad pinch gesture or high-res wheel
+          change = Math.round(rawDelta * 0.5);
+          if (change === 0) change = rawDelta > 0 ? 2 : -2;
+        }
+
+        setZoomLevel((prev) => Math.min(300, Math.max(50, prev + change)));
+
+        setShowZoomIndicator(true);
+        if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
+        zoomTimerRef.current = setTimeout(() => {
+          setShowZoomIndicator(false);
+        }, 800);
+      }
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+      if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
+    };
+  }, [displayMode, pageCount]);
 
   // Keyboard navigation for page flip (ArrowLeft / ArrowRight)
   useEffect(() => {
@@ -320,7 +366,7 @@ export function OriginalDocumentViewer({
   }, [extractedText, filename]);
 
   return (
-    <div className="flex h-full flex-col">
+    <div ref={viewerRef} className="flex h-full flex-col">
       {/* Top Header bar with clean rectangular spacing */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex items-center gap-2">
@@ -586,13 +632,13 @@ export function OriginalDocumentViewer({
 
                 <div className="h-4 w-px bg-line mx-0.5" />
 
-                {/* Zoom Controls */}
+                {/* Zoom Controls (Supports click and Ctrl + Mouse Wheel) */}
                 <button
                   type="button"
                   onClick={handleZoomOut}
                   disabled={zoomLevel <= 50}
                   className="flex size-6 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
-                  title="Zoom Out"
+                  title="Zoom Out (or Ctrl + Scroll Down)"
                 >
                   <ZoomOut className="size-3" />
                 </button>
@@ -601,7 +647,7 @@ export function OriginalDocumentViewer({
                   type="button"
                   onClick={handleResetZoom}
                   className="h-6 px-1.5 rounded border border-line bg-paper-alt text-[10px] font-mono text-muted hover:text-ink hover:bg-paper transition-colors"
-                  title="Click to reset zoom to 100%"
+                  title="Click to reset zoom to 100% (or Ctrl + Scroll to adjust)"
                 >
                   {zoomLevel}%
                 </button>
@@ -609,9 +655,9 @@ export function OriginalDocumentViewer({
                 <button
                   type="button"
                   onClick={handleZoomIn}
-                  disabled={zoomLevel >= 250}
+                  disabled={zoomLevel >= 300}
                   className="flex size-6 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
-                  title="Zoom In"
+                  title="Zoom In (or Ctrl + Scroll Up)"
                 >
                   <ZoomIn className="size-3" />
                 </button>
@@ -704,18 +750,28 @@ export function OriginalDocumentViewer({
             {/* Document Canvas Display with Straight Borders */}
             <div
               ref={scrollContainerRef}
-              className="flex-1 overflow-auto p-4 bg-muted/10 min-h-[300px]"
+              className="relative flex-1 overflow-auto p-4 bg-muted/10 min-h-[300px]"
             >
+              {/* Floating Zoom Indicator HUD when zooming via Ctrl + Wheel */}
+              {showZoomIndicator && (
+                <div className="pointer-events-none sticky top-2 float-right z-30 mr-2 rounded border border-line bg-paper/95 backdrop-blur-xs px-2.5 py-1 text-xs font-mono font-semibold text-blue-ink shadow-md transition-all animate-in fade-in zoom-in-95 duration-100">
+                  Zoom: {zoomLevel}%
+                </div>
+              )}
+
               {readingLayout === 'flip' ? (
                 /* Single Page Flip View */
                 <div className="flex flex-col items-center justify-center min-h-full">
                   <div
                     style={{
                       transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
-                      transformOrigin: 'center center',
-                      transition: 'transform 0.15s ease-out',
+                      transformOrigin: zoomLevel > 100 ? 'top center' : 'center center',
+                      transition: 'transform 0.1s ease-out',
                     }}
-                    className="relative shadow-md rounded-none border border-line bg-paper my-auto inline-block"
+                    className={cn(
+                      'relative shadow-md rounded-none border border-line bg-paper inline-block',
+                      zoomLevel > 100 ? 'mt-3 mb-8' : 'my-auto',
+                    )}
                   >
                     <img
                       key={`page-${currentPage}`}
@@ -787,7 +843,7 @@ export function OriginalDocumentViewer({
                         style={{
                           transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
                           transformOrigin: 'top center',
-                          transition: 'transform 0.15s ease-out',
+                          transition: 'transform 0.1s ease-out',
                         }}
                         className="relative shadow-md rounded-none border border-line bg-paper inline-block"
                       >
