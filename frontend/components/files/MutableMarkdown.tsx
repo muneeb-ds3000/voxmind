@@ -434,6 +434,7 @@ export function MutableMarkdown({
   hasAudio?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const { readingMode } = usePrefs();
   const { track, isPlaying, currentTime, duration, seekTo, setPlaying } = useAudioStore();
 
   const registeredBlocks = useRef<Map<string, BlockRange>>(new Map());
@@ -544,7 +545,10 @@ export function MutableMarkdown({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Escape raw HTML tag examples while preserving exact 1-to-1 line numbering.
-  const safeMarkdown = useMemo(() => escapeRawHtmlTags(children), [children]);
+  const safeMarkdown = useMemo(() => {
+    const text = escapeRawHtmlTags(children);
+    return readingMode === 'bionic' ? applyBionicReading(text) : text;
+  }, [children, readingMode]);
 
   const inlineImagesByEndLine = useMemo(
     () => computeInlineImagePlacements(children, images),
