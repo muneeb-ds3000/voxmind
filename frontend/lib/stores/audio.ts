@@ -36,6 +36,7 @@ interface AudioState {
   currentTime: number;
   duration: number;
   playbackRate: number;
+  seekTarget: number | null;
 
   load: (args: {
     fileId: number;
@@ -48,6 +49,8 @@ interface AudioState {
   setPlaying: (playing: boolean) => void;
   setProgress: (currentTime: number, duration: number) => void;
   setPlaybackRate: (rate: number) => void;
+  seekTo: (time: number) => void;
+  clearSeekTarget: () => void;
   setError: (message: string | null) => void;
 }
 
@@ -59,6 +62,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
   currentTime: 0,
   duration: 0,
   playbackRate: 1,
+  seekTarget: null,
 
   async load({ fileId, filename, mode, durationSeconds = null, autoPlay = true }) {
     const previous = get().track;
@@ -103,5 +107,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
   setPlaying: (isPlaying) => set({ isPlaying }),
   setProgress: (currentTime, duration) => set({ currentTime, duration }),
   setPlaybackRate: (playbackRate) => set({ playbackRate }),
+  seekTo: (time) => set({ seekTarget: time, isPlaying: true }),
+  clearSeekTarget: () => set({ seekTarget: null }),
   setError: (error) => set({ error }),
 }));

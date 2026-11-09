@@ -314,6 +314,12 @@ export const systemApi = {
 
   /** Removes other tiers' weights after a switch. */
   cleanup: () => api.post<{ detail: string }>('/api/system/setup/cleanup'),
+
+  /** Real-time telemetry & offline audit stats */
+  telemetry: () => api.get<TelemetryInfo>('/api/system/telemetry'),
+
+  /** Benchmark CSV export URL */
+  downloadBenchmarkUrl: () => api.blobUrl('/api/system/benchmark-export'),
 };
 
 /* ==========================================================================
@@ -391,4 +397,89 @@ export const exportApi = {
    */
   docxUrl: (id: number, mode: OutputMode) =>
     api.blobUrl(`/api/files/${id}/export/${mode}`),
+};
+
+
+/* ==========================================================================
+   Study Intelligence & Interactive Q&A (Impl. Ref. §12.26)
+   ========================================================================== */
+
+export interface DocumentChatResponse {
+  answer: string;
+  citations: string[];
+}
+
+export interface FlashcardItem {
+  front: string;
+  back: string;
+  tag: string;
+}
+
+export interface QuizItem {
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+}
+
+export interface StudyPackResponse {
+  flashcards: FlashcardItem[];
+  quiz: QuizItem[];
+}
+
+export interface PodcastDialogueItem {
+  speaker: string;
+  line: string;
+}
+
+export interface PodcastResponse {
+  title: string;
+  dialogue: PodcastDialogueItem[];
+  full_transcript: string;
+}
+
+export interface ConceptMapResponse {
+  mermaid: string;
+}
+
+export interface FileSearchResult {
+  file_id: number;
+  filename: string;
+  matched_field: string;
+  snippet: string;
+  created_at: string;
+}
+
+export interface TelemetryInfo {
+  gpu_device: string;
+  vram_total_gb: number;
+  vram_used_gb: number;
+  tier: string;
+  offline_status: string;
+  tts_engine: string;
+  tts_realtime_factor: string;
+  active_models: string[];
+  total_documents: number;
+}
+
+export const studyApi = {
+  chat: (fileId: number, message: string, history: Array<{ role: string; content: string }> = []) =>
+    api.post<DocumentChatResponse>(`/api/files/${fileId}/chat`, { message, history }),
+
+  getStudyPack: (fileId: number) =>
+    api.get<StudyPackResponse>(`/api/files/${fileId}/study-pack`),
+
+  generateStudyPack: (fileId: number) =>
+    api.post<StudyPackResponse>(`/api/files/${fileId}/study-pack`),
+
+  generatePodcast: (fileId: number) =>
+    api.post<PodcastResponse>(`/api/files/${fileId}/podcast`),
+
+  generateConceptMap: (fileId: number) =>
+    api.post<ConceptMapResponse>(`/api/files/${fileId}/concept-map`),
+};
+
+export const searchApi = {
+  search: (query: string) =>
+    api.get<FileSearchResult[]>(`/api/files/search?q=${encodeURIComponent(query)}`),
 };

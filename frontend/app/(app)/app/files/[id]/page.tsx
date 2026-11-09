@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { BookOpen, Clock, Copy, Download, Headphones, ListTree, Pencil, Play, RefreshCw, VolumeX } from 'lucide-react';
+import { BookOpen, Bot, Clock, Columns2, Copy, Download, Headphones, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX, Zap } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -17,6 +17,10 @@ import { Companion } from '@/components/companion/Companion';
 import { Chip } from '@/components/ui/Card';
 
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
+import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
+import { StudyPackModal } from '@/components/files/StudyPackModal';
+import { PodcastModal } from '@/components/files/PodcastModal';
+import { setPref, type ReadingMode } from '@/lib/stores/prefs';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
 import { MutableMarkdown } from '@/components/files/MutableMarkdown';
@@ -110,7 +114,12 @@ export default function FileDetailPage({
   const [imagesSkipped, skipImages] = useImageAnalysisSkipped(fileId);
   const mutedLines = useMutedLines(fileId);
   const { data: audioInfo } = useAudioInfo(fileId);
-  const { defaultMode, autoAnalyzeImages } = usePrefs();
+  const { defaultMode, autoAnalyzeImages, readingMode } = usePrefs();
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isStudyPackOpen, setIsStudyPackOpen] = useState(false);
+  const [isPodcastOpen, setIsPodcastOpen] = useState(false);
+  const [isSplitView, setIsSplitView] = useState(false);
+
   // Open on the user's preferred mode — but never on a mode this tier can't do.
   const [mode, setMode] = useState<OutputMode>(
     defaultMode === 'explain' && !canExplain(tier) ? 'full_text' : defaultMode,
@@ -661,8 +670,89 @@ export default function FileDetailPage({
                   Listen produces, so it belongs with Listen — but it is a
                   setting, not a verb, and reads wrong in a row of buttons. */}
               {content !== null && (
-                <div className="mt-3 border-t border-line pt-3">
+                <div className="mt-3 border-t border-line pt-3 flex flex-wrap items-center justify-between gap-3">
                   <NarrationOptions />
+
+                  {/* Assistive Reading Mode & Intelligence Actions */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Reading Mode Switcher */}
+                    <div className="flex items-center gap-1 rounded-full border border-line bg-paper p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setPref('readingMode', 'standard')}
+                        className={cn(
+                          'rounded-full px-2.5 py-1 font-medium transition-colors',
+                          readingMode === 'standard' ? 'bg-card text-blue shadow-xs font-semibold' : 'text-muted hover:text-ink'
+                        )}
+                      >
+                        Standard
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPref('readingMode', 'bionic')}
+                        title="Bionic reading fixation for faster comprehension"
+                        className={cn(
+                          'flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors',
+                          readingMode === 'bionic' ? 'bg-card text-blue shadow-xs font-semibold' : 'text-muted hover:text-ink'
+                        )}
+                      >
+                        <Zap className="size-3 text-sunny" />
+                        Bionic
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPref('readingMode', 'dyslexic')}
+                        title="Dyslexic-friendly weighted typography"
+                        className={cn(
+                          'rounded-full px-2.5 py-1 font-medium transition-colors',
+                          readingMode === 'dyslexic' ? 'bg-card text-blue shadow-xs font-semibold' : 'text-muted hover:text-ink'
+                        )}
+                      >
+                        Dyslexic
+                      </button>
+                    </div>
+
+                    {/* Split View Toggle */}
+                    <Button
+                      variant={isSplitView ? 'primary' : 'secondary'}
+                      size="sm"
+                      leadingIcon={<Columns2 className="size-3.5" />}
+                      onClick={() => setIsSplitView(!isSplitView)}
+                      title="Side-by-side view: original document vs extracted text"
+                    >
+                      {isSplitView ? 'Split View Active' : 'Split View'}
+                    </Button>
+
+                    {/* Ask Document Q&A */}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leadingIcon={<Bot className="size-3.5 text-blue" />}
+                      onClick={() => setIsChatOpen(!isChatOpen)}
+                    >
+                      Ask Document
+                    </Button>
+
+                    {/* Study Pack (Flashcards & Quiz) */}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leadingIcon={<Layers className="size-3.5 text-sunny-ink" />}
+                      onClick={() => setIsStudyPackOpen(true)}
+                    >
+                      Study Pack
+                    </Button>
+
+                    {/* 2-Speaker Podcast Mode */}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leadingIcon={<Headphones className="size-3.5 text-mint-ink" />}
+                      onClick={() => setIsPodcastOpen(true)}
+                    >
+                      Podcast
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>
@@ -709,7 +799,41 @@ export default function FileDetailPage({
               genuinely changed, and a silent swap reads as if nothing happened.
               A CSS animation rather than a motion wrapper, so no residual
               transform is left to break the sticky bar above. */}
-          <Card id="document-reading-card" key={mode} className="animate-rise mt-5 p-5 sm:p-8">
+          <div className={cn('grid gap-6', isSplitView ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
+            {isSplitView && (
+              <Card className="sticky top-32 flex h-[780px] flex-col overflow-hidden p-4 shadow-sm border-[1.5px] border-blue/20">
+                <div className="mb-2 flex items-center justify-between border-b border-line pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="size-4 text-blue" />
+                    <span className="text-xs font-semibold text-ink">Original Document Source</span>
+                  </div>
+                  <span className="rounded-full bg-paper px-2 py-0.5 text-[10px] text-muted border border-line">
+                    {file.original_filename}
+                  </span>
+                </div>
+                {file.original_filename.toLowerCase().endsWith('.pdf') ? (
+                  <iframe
+                    src={`http://127.0.0.1:8000/api/files/${fileId}/content`}
+                    className="w-full flex-1 rounded-xl border border-line bg-paper"
+                    title="Original Document PDF View"
+                  />
+                ) : (
+                  <div className="flex-1 overflow-y-auto p-2 space-y-3">
+                    <div className="p-3 rounded-lg bg-paper-alt border border-line text-xs text-muted">
+                      Source slides and extracted visual structures for this document.
+                    </div>
+                    {parseExtractedText(file.extracted_text || '').images.map((img) => (
+                      <div key={img.index} className="rounded-xl border border-line bg-paper-alt p-3 shadow-2xs">
+                        <span className="text-xs font-semibold text-blue-ink">Diagram {img.index}</span>
+                        <p className="mt-1 text-xs text-ink">{img.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            )}
+
+            <Card id="document-reading-card" key={mode} className="animate-rise mt-5 p-5 sm:p-8">
             {/* Live text wins over the empty state while a job runs: there is
                 something real to read, so showing "No summary yet" beside it
                 would be both wrong and disheartening. */}
@@ -757,6 +881,7 @@ export default function FileDetailPage({
                 imagesSectionId={IMAGES_SECTION_ID}
                 renderBody={(body, images) => (
                   <MutableMarkdown
+                    fileId={file.id}
                     muted={mutedLines.muted}
                     mutedPhrases={mutedLines.mutedPhrases}
                     onToggle={mutedLines.toggle}
@@ -771,6 +896,7 @@ export default function FileDetailPage({
               // Summarize/Explain are generated as Markdown so they can carry
               // headings and bullets; render that structure with narration muting.
               <MutableMarkdown
+                fileId={file.id}
                 muted={mutedLines.muted}
                 mutedPhrases={mutedLines.mutedPhrases}
                 onToggle={mutedLines.toggle}
@@ -780,6 +906,7 @@ export default function FileDetailPage({
               </MutableMarkdown>
             )}
           </Card>
+          </div>
 
           {/* The Listen / Copy / Download actions used to live here, at the far
               end of the page. They are in the sticky bar above now, so they stay
@@ -823,6 +950,30 @@ export default function FileDetailPage({
           </>
         }
       />
+
+        {/* Interactive Drawers and Study Modals (VoxMind §12.26) */}
+        <DocumentChatDrawer
+          fileId={fileId}
+          isOpen={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          onCitationClick={() => {
+            const el = document.getElementById(IMAGES_SECTION_ID);
+            if (el) el.scrollIntoView({ behavior: 'smooth' });
+          }}
+        />
+
+        <StudyPackModal
+          fileId={fileId}
+          isOpen={isStudyPackOpen}
+          onClose={() => setIsStudyPackOpen(false)}
+        />
+
+        <PodcastModal
+          fileId={fileId}
+          filename={file.original_filename}
+          isOpen={isPodcastOpen}
+          onClose={() => setIsPodcastOpen(false)}
+        />
     </div>
   );
 }

@@ -37,9 +37,11 @@ export function AudioDock() {
     currentTime,
     duration,
     playbackRate,
+    seekTarget,
     setPlaying,
     setProgress,
     setPlaybackRate,
+    clearSeekTarget,
     clear,
   } = useAudioStore();
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -71,6 +73,14 @@ export function AudioDock() {
     const el = audioRef.current;
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, track]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || seekTarget === null) return;
+    el.currentTime = seekTarget;
+    setProgress(seekTarget, duration || el.duration || 0);
+    clearSeekTarget();
+  }, [seekTarget, duration, setProgress, clearSeekTarget]);
 
   if (!track && !isLoading) return null;
 

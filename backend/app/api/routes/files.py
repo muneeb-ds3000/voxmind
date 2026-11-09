@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
+    Query,
     BackgroundTasks,
     File,
     HTTPException,
@@ -42,6 +43,15 @@ from app.schemas.file import (
     FileStatus,
     JobProgressRead,
 )
+from app.schemas.study_intelligence import (
+    ConceptMapResponse,
+    DocumentChatRequest,
+    DocumentChatResponse,
+    FileSearchResult,
+    PodcastResponse,
+    StudyPackResponse,
+)
+from app.services import study_intelligence
 from app.schemas.refinement import (
     RefinementThread,
     RefinementTurnRead,
@@ -216,6 +226,64 @@ def list_files(current_user: CurrentUser, db: DbSession) -> list[FileRead]:
     """The current user's files, newest first."""
     files = file_crud.get_user_files(db, current_user.id)
     return [FileRead.from_orm_file(uf) for uf in files]
+
+
+@router.get(
+    "/search",
+    response_model=list[FileSearchResult],
+    summary="Offline cross-document full-text search across all user files",
+)
+def search_user_files(
+    current_user: CurrentUser,
+    db: DbSession,
+    q: str = Query(..., min_length=1),
+) -> list[FileSearchResult]:
+    query_str = q.strip().lower()
+    if not query_str:
+        return []
+
+    files = file_crud.get_user_files(db, current_user.id)
+    results: list[FileSearchResult] = []
+
+    for f in files:
+        pc = f.processed_content
+        match_field = ""
+        snippet = ""
+
+        if query_str in f.original_filename.lower():
+            match_field = "Filename"
+            snippet = f"File name contains '{q}'"
+        elif pc and pc.summary and query_str in pc.summary.lower():
+            match_field = "Summary"
+            idx = pc.summary.lower().find(query_str)
+            start = max(0, idx - 40)
+            end = min(len(pc.summary), idx + len(query_str) + 40)
+            snippet = f"…{pc.summary[start:end]}…"
+        elif pc and pc.explanation and query_str in pc.explanation.lower():
+            match_field = "Explanation"
+            idx = pc.explanation.lower().find(query_str)
+            start = max(0, idx - 40)
+            end = min(len(pc.explanation), idx + len(query_str) + 40)
+            snippet = f"…{pc.explanation[start:end]}…"
+        elif pc and pc.extracted_text and query_str in pc.extracted_text.lower():
+            match_field = "Full Text"
+            idx = pc.extracted_text.lower().find(query_str)
+            start = max(0, idx - 40)
+            end = min(len(pc.extracted_text), idx + len(query_str) + 40)
+            snippet = f"…{pc.extracted_text[start:end]}…"
+
+        if match_field:
+            results.append(
+                FileSearchResult(
+                    file_id=f.id,
+                    filename=f.original_filename,
+                    matched_field=match_field,
+                    snippet=snippet,
+                    created_at=f.created_at.isoformat() if hasattr(f, "created_at") and f.created_at else "",
+                )
+            )
+
+    return results
 
 
 @router.get("/{file_id}", response_model=FileDetail, summary="File detail")
@@ -798,3 +866,153 @@ def _ascii_filename(stem: str, label: str) -> str:
     safe = "".join(ch for ch in f"{stem} - {label}" if ch.isascii() and ch.isprintable())
     safe = safe.replace('"', "").replace("\\", "").strip() or "document"
     return f"{safe}.docx"
+
+
+# --------------------------------------------------------------------------- #
+# Cross-Document Search & Study Intelligence Endpoints (Impl. Ref. §12.26)
+# --------------------------------------------------------------------------- #
+
+
+
+
+@router.post(
+    "/{file_id}/chat",
+    response_model=DocumentChatResponse,
+    summary="Interactive in-document grounded QA with citations",
+)
+def chat_with_document(
+    file_id: int,
+    payload: DocumentChatRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> DocumentChatResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    doc_text = uf.processed_content.extracted_text or uf.processed_content.summary or ""
+    tier = get_active_tier()
+    res = study_intelligence.answer_document_question(
+        doc_text,
+        payload.message,
+        history=payload.history,
+        tier=tier,
+    )
+    return DocumentChatResponse(**res)
+
+
+@router.post(
+    "/{file_id}/study-pack",
+    response_model=StudyPackResponse,
+    summary="Generate interactive study flashcards and retention quiz",
+)
+def generate_study_pack_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> StudyPackResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    doc_text = pc.summary or pc.extracted_text or ""
+    tier = get_active_tier()
+    pack = study_intelligence.generate_study_pack(doc_text, tier=tier)
+
+    labels_raw = pc.narration_labels or "{}"
+    try:
+        labels_dict = json.loads(labels_raw)
+    except Exception:
+        labels_dict = {}
+    labels_dict["study_pack"] = pack
+    pc.narration_labels = json.dumps(labels_dict)
+    db.add(pc)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    return StudyPackResponse(**pack)
+
+
+@router.get(
+    "/{file_id}/study-pack",
+    response_model=StudyPackResponse,
+    summary="Retrieve cached or generate study pack for document",
+)
+def get_study_pack_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> StudyPackResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    labels_raw = pc.narration_labels or "{}"
+    try:
+        labels_dict = json.loads(labels_raw)
+        if "study_pack" in labels_dict:
+            return StudyPackResponse(**labels_dict["study_pack"])
+    except Exception:
+        pass
+
+    return generate_study_pack_endpoint(file_id, current_user, db)
+
+
+@router.post(
+    "/{file_id}/podcast",
+    response_model=PodcastResponse,
+    summary="Generate two-host study podcast dialogue script",
+)
+def generate_podcast_script_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> PodcastResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    doc_text = pc.summary or pc.extracted_text or ""
+    tier = get_active_tier()
+    res = study_intelligence.generate_podcast_dialogue(doc_text, tier=tier)
+
+    labels_raw = pc.narration_labels or "{}"
+    try:
+        labels_dict = json.loads(labels_raw)
+    except Exception:
+        labels_dict = {}
+    labels_dict["podcast_script"] = res
+    pc.narration_labels = json.dumps(labels_dict)
+    db.add(pc)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    return PodcastResponse(**res)
+
+
+@router.post(
+    "/{file_id}/concept-map",
+    response_model=ConceptMapResponse,
+    summary="Generate dynamic Mermaid.js concept diagram from document",
+)
+def generate_concept_map_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> ConceptMapResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    doc_text = pc.summary or pc.extracted_text or ""
+    tier = get_active_tier()
+    mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
+    return ConceptMapResponse(mermaid=mermaid_code)

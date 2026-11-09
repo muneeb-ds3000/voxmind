@@ -38,7 +38,8 @@
     "sonner": "^2.0.7",
     "unified": "^11.0.5",
     "zod": "^4.4.3",
-    "zustand": "^5.0.14"
+    "zustand": "^5.0.14",
+    "mermaid": "^11.4.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

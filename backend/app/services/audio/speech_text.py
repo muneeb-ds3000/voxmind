@@ -86,6 +86,8 @@ def strip_markdown_for_speech(
     skip_labels: set[str] | None = None,
     skip_lines: set[str] | None = None,
     skip_phrases: set[str] | None = None,
+    custom_lexicon: dict[str, str] | None = None,
+    apply_lexicon: bool = False,
 ) -> str:
     """Return ``text`` with Markdown formatting removed, shaped for a TTS engine.
 
@@ -160,6 +162,10 @@ def strip_markdown_for_speech(
     # Tidy whitespace: keep paragraph breaks (the voice pauses on them), drop the rest.
     out = _TRAILING_WS.sub("", out)
     out = _MULTI_BLANK.sub("\n\n", out)
+
+    if apply_lexicon:
+        out = apply_phonetic_lexicon(out, custom_lexicon=custom_lexicon)
+
     return out.strip()
 
 
@@ -462,3 +468,139 @@ def _as_sentence(heading: str) -> str:
     """End a heading with punctuation so the voice pauses after it."""
     text = heading.strip()
     return text if not text or text[-1] in ".!?:," else f"{text}."
+
+
+# --------------------------------------------------------------------------- #
+# Phonetic Lexicon & Pronunciation Normalization (Impl. Ref. §12.25)
+# --------------------------------------------------------------------------- #
+
+DEFAULT_PHONETIC_LEXICON: dict[str, str] = {
+    # Technical acronyms and terms
+    "SQL": "sequel",
+    "MySQL": "my-sequel",
+    "PostgreSQL": "postgres Q L",
+    "Postgres": "postgres",
+    "NoSQL": "no-sequel",
+    "LaTeX": "lay-tech",
+    "Latex": "lay-tech",
+    "GUI": "gooey",
+    "GUIs": "gooeys",
+    "CLI": "C L I",
+    "CLIs": "C L Is",
+    "API": "A P I",
+    "APIs": "A P Is",
+    "UUID": "U U I D",
+    "UUIDs": "U U I Ds",
+    "GUID": "goo-id",
+    "GUIDs": "goo-ids",
+    "OAuth": "O-Auth",
+    "OAuth2": "O-Auth 2",
+    "JSON": "jay-son",
+    "JWT": "jot",
+    "JWTs": "jots",
+    "URL": "U R L",
+    "URLs": "U R Ls",
+    "URI": "U R I",
+    "URIs": "U R Is",
+    "HTTP": "H T T P",
+    "HTTPS": "H T T P S",
+    "SDK": "S D K",
+    "SDKs": "S D Ks",
+    "HTML": "H T M L",
+    "CSS": "C S S",
+    "regex": "reg-ex",
+    "regexes": "reg-exes",
+    "regexp": "reg-ex",
+    "stdout": "standard out",
+    "stderr": "standard error",
+    "stdin": "standard in",
+    "repo": "repository",
+    "repos": "repositories",
+    "UI": "U I",
+    "UX": "U X",
+    "VM": "virtual machine",
+    "VMs": "virtual machines",
+    "OS": "operating system",
+    "OSs": "operating systems",
+    "CPU": "C P U",
+    "CPUs": "C P Us",
+    "GPU": "G P U",
+    "GPUs": "G P Us",
+    "RAM": "ram",
+    "VRAM": "V-ram",
+    "SSD": "S S D",
+    "HDD": "hard drive",
+    "LAN": "lan",
+    "WAN": "wan",
+    "IP": "I P",
+    "TCP": "T C P",
+    "UDP": "U D P",
+    "DNS": "D N S",
+    "DHCP": "D H C P",
+    "SSH": "S S H",
+    "FTP": "F T P",
+    "LLM": "L L M",
+    "LLMs": "L L Ms",
+    "AI": "A I",
+    "ML": "M L",
+    "NLP": "N L P",
+    "TTS": "T T S",
+    "ASR": "A S R",
+    "OCR": "O C R",
+    "FYP": "F Y P",
+    # Reading abbreviations
+    "e.g.": "for example",
+    "i.e.": "that is",
+    "etc.": "etcetera",
+    "vs.": "versus",
+    "approx.": "approximately",
+    "w/": "with",
+    "w/o": "without",
+    "dept.": "department",
+    "avg.": "average",
+}
+
+DEFAULT_MATH_PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"\bO\(\s*1\s*\)", re.IGNORECASE), "big O of 1"),
+    (re.compile(r"\bO\(\s*N\s*\^\s*2\s*\)", re.IGNORECASE), "big O of N squared"),
+    (re.compile(r"\bO\(\s*N\s*(?:\*|x)?\s*log\s*N\s*\)", re.IGNORECASE), "big O of N log N"),
+    (re.compile(r"\bO\(\s*log\s*N\s*\)", re.IGNORECASE), "big O of log N"),
+    (re.compile(r"\bO\(\s*N\s*\)", re.IGNORECASE), "big O of N"),
+    (re.compile(r"(?<=\s)!=(?=\s)"), "is not equal to"),
+    (re.compile(r"(?<=\s)>=(?=\s)"), "is greater than or equal to"),
+    (re.compile(r"(?<=\s)<=(?=\s)"), "is less than or equal to"),
+    (re.compile(r"\be\.g\.,?", re.IGNORECASE), "for example,"),
+    (re.compile(r"\bi\.e\.,?", re.IGNORECASE), "that is,"),
+    (re.compile(r"\betc\.", re.IGNORECASE), "etcetera"),
+    (re.compile(r"\bvs\.", re.IGNORECASE), "versus"),
+]
+
+
+def apply_phonetic_lexicon(text: str, custom_lexicon: dict[str, str] | None = None) -> str:
+    """Substitute abbreviations, technical acronyms, and math notation with natural spoken phonetics."""
+    if not text:
+        return ""
+
+    out = text
+
+    # Apply mathematical and algorithmic notations first
+    for pat, rep in DEFAULT_MATH_PATTERNS:
+        out = pat.sub(rep, out)
+
+    # Combine default dictionary with custom overrides (custom takes priority)
+    combined: dict[str, str] = dict(DEFAULT_PHONETIC_LEXICON)
+    if custom_lexicon:
+        combined.update(custom_lexicon)
+
+    # Sort keys by descending length so multi-word or longer terms match first
+    sorted_terms = sorted(combined.keys(), key=lambda k: -len(k))
+    for term in sorted_terms:
+        rep = combined[term]
+        # Match as whole word if purely alphanumeric, else literal escaped
+        if re.match(r"^\w+$", term):
+            pattern = re.compile(r"\b" + re.escape(term) + r"\b")
+        else:
+            pattern = re.compile(re.escape(term))
+        out = pattern.sub(rep, out)
+
+    return out

@@ -13,6 +13,8 @@ import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States';
 import { useFiles, useUndoableFileDelete } from '@/lib/hooks/queries';
 import { useDebounce } from '@/lib/hooks/useDebounce';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
+import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
+import { useEffect } from 'react';
 import { cn } from '@/lib/utils/cn';
 import { STATUS_LABEL } from '@/lib/utils/format';
 import type { FileRead, ProcessingStatus } from '@/types/api';
@@ -40,6 +42,31 @@ export default function DocumentsPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const debouncedSearch = useDebounce(search, 300);
+  const [searchResults, setSearchResults] = useState<FileSearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+
+  useEffect(() => {
+    if (!debouncedSearch || debouncedSearch.trim().length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    let active = true;
+    setIsSearching(true);
+    searchApi
+      .search(debouncedSearch.trim())
+      .then((res) => {
+        if (active) setSearchResults(res);
+      })
+      .catch(() => {
+        if (active) setSearchResults([]);
+      })
+      .finally(() => {
+        if (active) setIsSearching(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch]);
 
   const visible = useMemo(() => {
     if (!files) return [];
@@ -197,6 +224,36 @@ export default function DocumentsPage() {
           >
             <X className="size-4" aria-hidden="true" />
           </button>
+        </div>
+      )}
+
+      {/* Cross-Document Full-Text Search Matches (§12.26) */}
+      {searchResults.length > 0 && debouncedSearch.trim() && (
+        <div className="mb-6 mt-4 rounded-xl border border-blue/30 bg-blue-wash/20 p-4 shadow-xs">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-xs font-semibold text-blue-ink uppercase tracking-wider flex items-center gap-1.5">
+              <Search className="size-3.5" />
+              Cross-Document Matches ({searchResults.length})
+            </h3>
+            <span className="text-[11px] text-muted">Found in Full Text, Summaries, and Explanations</span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {searchResults.map((res) => (
+              <a
+                key={`${res.file_id}-${res.matched_field}`}
+                href={`/app/files/${res.file_id}`}
+                className="rounded-lg border border-line bg-card p-3 transition hover:border-blue hover:shadow-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-ink truncate">{res.filename}</span>
+                  <span className="rounded-full bg-paper px-2 py-0.5 text-[10px] font-medium text-blue-ink border border-line">
+                    {res.matched_field}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-muted line-clamp-2">{res.snippet}</p>
+              </a>
+            ))}
+          </div>
         </div>
       )}
 

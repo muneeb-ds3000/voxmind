@@ -14,7 +14,7 @@
  * level, and read what they need from context so React updates them in-place.
  */
 
-import { CheckSquare, ImageIcon, Volume2, VolumeX, X } from 'lucide-react';
+import { CheckSquare, ImageIcon, Play, Volume2, VolumeX, X } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -30,6 +30,10 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { escapeRawHtmlTags } from '@/components/files/MarkdownView';
+import { MermaidDiagram } from '@/components/files/MermaidDiagram';
+import { applyBionicReading } from '@/lib/utils/bionicReading';
+import { usePrefs, type ReadingMode } from '@/lib/stores/prefs';
+import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
 import {
   computeInlineImagePlacements,
@@ -58,6 +62,10 @@ interface MuteState {
   onBlockClick: (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => void;
   source: string;
   inlineImagesByEndLine: Map<number, ParsedImage[]>;
+  activeBlockId?: string | null;
+  onSeekToBlock?: (range: BlockRange) => void;
+  registerBlock?: (range: BlockRange) => void;
+  unregisterBlock?: (id: string) => void;
 }
 
 const MuteContext = createContext<MuteState>({
@@ -69,6 +77,7 @@ const MuteContext = createContext<MuteState>({
   onBlockClick: () => {},
   source: '',
   inlineImagesByEndLine: new Map(),
+  activeBlockId: null,
 });
 
 /**
@@ -185,8 +194,19 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       onBlockClick,
       source,
       inlineImagesByEndLine,
+      activeBlockId,
+      onSeekToBlock,
+      registerBlock,
+      unregisterBlock,
     } = useContext(MuteContext);
     const range = getBlockRange(node, source);
+
+    useEffect(() => {
+      if (range && registerBlock && unregisterBlock) {
+        registerBlock(range);
+        return () => unregisterBlock(range.id);
+      }
+    }, [range, registerBlock, unregisterBlock]);
 
     const renderedContent = renderWithMutedPhrases(children, mutedPhrases, onTogglePhrase);
 
@@ -195,6 +215,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
     const { id, startLine, endLine, lines } = range;
     const isMuted = lines.every((l) => muted.has(narrationKey(l)));
     const isSelected = selectedIds.has(id);
+    const isActiveReading = activeBlockId === id;
     const attachedImages = allowInlineImages
       ? inlineImagesByEndLine.get(endLine)
       : undefined;
@@ -206,47 +227,72 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
           data-start-line={startLine}
           onClick={(e) => onBlockClick(e, range)}
           className={cn(
-            'group relative -mx-2 rounded-md px-2 py-0.5 transition-colors duration-150',
+            'group relative -mx-2 rounded-md px-2 py-0.5 transition-all duration-200',
             isSelected && 'bg-blue-wash/55 ring-2 ring-blue/45',
-            !isSelected && 'hover:bg-paper-alt/60',
+            isActiveReading &&
+              'border-l-4 border-amber-500 bg-amber-500/10 ring-1 ring-amber-400/40 shadow-2xs',
+            !isSelected && !isActiveReading && 'hover:bg-paper-alt/60',
           )}
         >
           <div
             className={cn(
-              'transition-opacity duration-150 pr-8',
+              'transition-opacity duration-150 pr-14',
               isMuted && 'opacity-45 line-through decoration-muted/60',
             )}
           >
             {render(renderedContent)}
           </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggle(lines, !isMuted);
-            }}
-            aria-pressed={isMuted}
-            aria-label={
-              isMuted ? 'Include this when reading aloud' : 'Skip this when reading aloud'
-            }
-            title={
-              isMuted
-                ? 'Muted for audio — click to include (or Ctrl+Click to multi-select)'
-                : 'Click to skip when reading aloud (or Ctrl+Click to multi-select)'
-            }
-            className={cn(
-              'absolute right-1.5 top-1.5 z-10 flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
-              'border-line/70 bg-paper shadow-2xs hover:border-line hover:bg-paper-alt hover:text-ink hover:scale-105',
-              'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
-              (isMuted || isSelected) && 'opacity-100 border-blue/40 bg-blue-wash text-blue-ink font-semibold',
+          <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
+            {onSeekToBlock && !isMuted && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSeekToBlock(range);
+                }}
+                aria-label="Listen from here"
+                title="Listen from here (Click to seek audio)"
+                className={cn(
+                  'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
+                  'border-line/70 bg-paper shadow-2xs hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 hover:scale-105',
+                  isActiveReading
+                    ? 'opacity-100 border-amber-500/50 bg-amber-100/70 text-amber-700 font-bold'
+                    : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                )}
+              >
+                <Play className="size-3 fill-current" aria-hidden="true" />
+              </button>
             )}
-          >
-            {isMuted ? (
-              <VolumeX className="size-3.5" aria-hidden="true" />
-            ) : (
-              <Volume2 className="size-3.5" aria-hidden="true" />
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggle(lines, !isMuted);
+              }}
+              aria-pressed={isMuted}
+              aria-label={
+                isMuted ? 'Include this when reading aloud' : 'Skip this when reading aloud'
+              }
+              title={
+                isMuted
+                  ? 'Muted for audio — click to include (or Ctrl+Click to multi-select)'
+                  : 'Click to skip when reading aloud (or Ctrl+Click to multi-select)'
+              }
+              className={cn(
+                'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
+                'border-line/70 bg-paper shadow-2xs hover:border-line hover:bg-paper-alt hover:text-ink hover:scale-105',
+                'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                (isMuted || isSelected) &&
+                  'opacity-100 border-blue/40 bg-blue-wash text-blue-ink font-semibold',
+              )}
+            >
+              {isMuted ? (
+                <VolumeX className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Volume2 className="size-3.5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </div>
 
         {attachedImages &&
@@ -368,6 +414,7 @@ export function MutableMarkdown({
   onToggle,
   onTogglePhrase,
   images,
+  fileId,
 }: {
   children: string;
   muted: Set<string>;
@@ -378,8 +425,89 @@ export function MutableMarkdown({
   onTogglePhrase?: (phrase: string, mute: boolean) => void;
   /** Optional parsed embedded images to display inline where diagrams appear. */
   images?: ParsedImage[];
+  fileId?: number;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const { track, isPlaying, currentTime, duration, seekTo, setPlaying } = useAudioStore();
+
+  const registeredBlocks = useRef<Map<string, BlockRange>>(new Map());
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+
+  const registerBlock = useCallback((range: BlockRange) => {
+    registeredBlocks.current.set(range.id, range);
+  }, []);
+
+  const unregisterBlock = useCallback((id: string) => {
+    registeredBlocks.current.delete(id);
+  }, []);
+
+  const isCurrentTrack = track && (fileId === undefined || track.fileId === fileId);
+
+  const blockTimings = useMemo(() => {
+    const blocks = Array.from(registeredBlocks.current.values());
+    blocks.sort((a, b) => a.startLine - b.startLine);
+
+    const blockLengths = blocks.map((b) => {
+      const activeText = b.lines.filter((l) => !muted.has(narrationKey(l))).join(' ');
+      return Math.max(1, activeText.length);
+    });
+
+    const totalChars = blockLengths.reduce((acc, len) => acc + len, 0);
+    const audioDur = duration > 0 ? duration : (track?.durationSeconds ?? 0);
+
+    let accum = 0;
+    const timings = new Map<string, { start: number; end: number }>();
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      const len = blockLengths[i];
+      if (totalChars > 0 && audioDur > 0) {
+        const start = (accum / totalChars) * audioDur;
+        accum += len;
+        const end = (accum / totalChars) * audioDur;
+        timings.set(b.id, { start, end });
+      } else {
+        timings.set(b.id, { start: 0, end: 0 });
+      }
+    }
+    return timings;
+  }, [muted, duration, track?.durationSeconds]);
+
+  useEffect(() => {
+    if (!isCurrentTrack || !isPlaying || duration <= 0) {
+      if (activeBlockId !== null) setActiveBlockId(null);
+      return;
+    }
+
+    let foundId: string | null = null;
+    for (const [id, timing] of blockTimings.entries()) {
+      if (currentTime >= timing.start && currentTime < timing.end) {
+        foundId = id;
+        break;
+      }
+    }
+
+    if (foundId !== activeBlockId) {
+      setActiveBlockId(foundId);
+      if (foundId && containerRef.current) {
+        const el = containerRef.current.querySelector<HTMLElement>(`[data-mutable-block="${foundId}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+    }
+  }, [currentTime, duration, isPlaying, isCurrentTrack, blockTimings, activeBlockId]);
+
+  const onSeekToBlock = useCallback(
+    (range: BlockRange) => {
+      const timing = blockTimings.get(range.id);
+      if (timing) {
+        seekTo(timing.start);
+        if (!isPlaying) setPlaying(true);
+      }
+    },
+    [blockTimings, seekTo, isPlaying, setPlaying],
+  );
+
   const lastClickedLineRef = useRef<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -538,8 +666,25 @@ export function MutableMarkdown({
       onBlockClick,
       source: children,
       inlineImagesByEndLine,
+      activeBlockId,
+      onSeekToBlock,
+      registerBlock,
+      unregisterBlock,
     }),
-    [muted, mutedPhrases, selectedIds, onToggle, onTogglePhrase, onBlockClick, children, inlineImagesByEndLine],
+    [
+      muted,
+      mutedPhrases,
+      selectedIds,
+      onToggle,
+      onTogglePhrase,
+      onBlockClick,
+      children,
+      inlineImagesByEndLine,
+      activeBlockId,
+      onSeekToBlock,
+      registerBlock,
+      unregisterBlock,
+    ],
   );
 
   return (

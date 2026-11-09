@@ -22,6 +22,7 @@ export type ReadingSize = 'S' | 'M' | 'L' | 'XL';
 export type LineSpacing = '1.0' | '1.5' | '2.0';
 export type ViewMode = 'grid' | 'list';
 export type MotionPref = 'system' | 'reduced';
+export type ReadingMode = 'standard' | 'bionic' | 'dyslexic';
 
 export interface Prefs {
   readingSize: ReadingSize;
@@ -34,6 +35,7 @@ export interface Prefs {
   autoAnalyzeImages: boolean;
   reduceMotion: MotionPref;
   libraryView: ViewMode;
+  readingMode: ReadingMode;
 }
 
 const DEFAULTS: Prefs = {
@@ -44,6 +46,7 @@ const DEFAULTS: Prefs = {
   autoAnalyzeImages: false,
   reduceMotion: 'system',
   libraryView: 'grid',
+  readingMode: 'standard',
 };
 
 const READING_SIZE_REM: Record<ReadingSize, string> = {
@@ -74,6 +77,11 @@ function applyToDom(prefs: Prefs): void {
   const root = document.documentElement;
   root.style.setProperty('--reading-size', READING_SIZE_REM[prefs.readingSize]);
   root.style.setProperty('--reading-leading', prefs.lineSpacing);
+  if (prefs.readingMode === 'dyslexic') {
+    root.classList.add('font-dyslexic-active');
+  } else {
+    root.classList.remove('font-dyslexic-active');
+  }
 }
 
 /** Call once on the client to hydrate the cache from storage and paint the DOM. */

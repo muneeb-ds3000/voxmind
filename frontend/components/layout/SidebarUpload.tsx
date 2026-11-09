@@ -50,19 +50,38 @@ export function SidebarUpload({
   // one job.
   if (pathname === '/app') return null;
 
-  const handleFile = async (file: File) => {
+  const handleFiles = async (files: File[]) => {
+    if (!files.length) return;
     setBusy(true);
-    try {
-      const uploaded = await filesApi.upload(file);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.files });
-      onNavigate?.();
-      router.push(`/app/files/${uploaded.id}`);
-    } catch (error) {
-      toast.error(
-        error instanceof ApiError ? error.message : 'Upload failed. Try again.',
+    let lastId: number | null = null;
+    let successCount = 0;
+
+    for (const file of files) {
+      try {
+        const uploaded = await filesApi.upload(file);
+        lastId = uploaded.id;
+        successCount++;
+      } catch (error) {
+        toast.error(
+          error instanceof ApiError ? error.message : `Failed to upload ${file.name}.`,
+        );
+      }
+    }
+    setBusy(false);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.files });
+
+    if (successCount > 0) {
+      toast.success(
+        successCount === 1
+          ? 'Document uploaded successfully.'
+          : `${successCount} documents uploaded successfully.`,
       );
-    } finally {
-      setBusy(false);
+      onNavigate?.();
+      if (files.length === 1 && lastId) {
+        router.push(`/app/files/${lastId}`);
+      } else {
+        router.push('/app/files');
+      }
     }
   };
 
@@ -71,13 +90,14 @@ export function SidebarUpload({
       <input
         ref={inputRef}
         type="file"
+        multiple
         className="hidden"
         accept=".pdf,.docx,.doc,.txt,.epub,.pptx,.ppt,.rtf,.md,.markdown,.jpg,.jpeg,.png,.tiff,.tif,.heic,.heif,.webp"
         onChange={(event) => {
-          const file = event.target.files?.[0];
+          const files = Array.from(event.target.files ?? []);
           // Reset first, so picking the same file twice still fires onChange.
           event.target.value = '';
-          if (file) void handleFile(file);
+          if (files.length > 0) void handleFiles(files);
         }}
       />
       <button
