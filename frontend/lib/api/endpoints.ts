@@ -220,19 +220,23 @@ export const filesApi = {
     api.blobUrl(`/api/files/${id}/raw${download ? '?download=true' : ''}`),
 
   /** Direct raw file URL (for download links or authenticated tokens) */
-  rawUrl: (id: number) => `/api/files/${id}/raw`,
+  rawUrl: (id: number) => api.url(`/api/files/${id}/raw`),
 
   /** Direct URL to serve extracted embedded diagram / slide images */
   embeddedImageUrl: (fileId: number, imageName: string) =>
-    `/api/files/${fileId}/embedded/${imageName}`,
+    api.url(`/api/files/${fileId}/embedded/${imageName}`),
 
   /** Document preview pages info */
   pagesInfo: (id: number) =>
     api.get<{ page_count: number; has_preview: boolean; filename: string }>(`/api/files/${id}/pages/info`),
 
+  /** Authenticated blob URL to stream rendered page image */
+  pageBlobUrl: (id: number, pageNum: number) =>
+    api.blobUrl(`/api/files/${id}/pages/${pageNum}`),
+
   /** Direct URL to serve rendered document preview page (supports ?token=) */
   pageImageUrl: (fileId: number, pageNum: number, token?: string | null) =>
-    `/api/files/${fileId}/pages/${pageNum}${token ? `?token=${encodeURIComponent(token)}` : ''}`,
+    api.url(`/api/files/${fileId}/pages/${pageNum}${token ? `?token=${encodeURIComponent(token)}` : ''}`),
 };
 
 /* ==========================================================================

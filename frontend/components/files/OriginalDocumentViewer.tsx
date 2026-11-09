@@ -59,6 +59,8 @@ export function OriginalDocumentViewer({
   const [pageCount, setPageCount] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(0);
   const [loadingPages, setLoadingPages] = useState<boolean>(true);
+  const [loadingPageImage, setLoadingPageImage] = useState<boolean>(false);
+  const [pageBlobUrls, setPageBlobUrls] = useState<Record<number, string>>({});
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [rotation, setRotation] = useState<number>(0);
 
@@ -102,6 +104,39 @@ export function OriginalDocumentViewer({
         setPreviewBlobUrl(null);
       });
   }, [fileId]);
+
+  // Fetch page image blob whenever currentPage changes
+  useEffect(() => {
+    if (pageCount === 0) return;
+    if (pageBlobUrls[currentPage]) return;
+
+    let cancelled = false;
+    setLoadingPageImage(true);
+    filesApi
+      .pageBlobUrl(fileId, currentPage)
+      .then((url) => {
+        if (!cancelled) {
+          setPageBlobUrls((prev) => ({ ...prev, [currentPage]: url }));
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load page image blob:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPageImage(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId, currentPage, pageCount, pageBlobUrls]);
+
+  // Clean up blob URLs when component unmounts
+  useEffect(() => {
+    return () => {
+      Object.values(pageBlobUrls).forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [pageBlobUrls]);
 
   useEffect(() => {
     return () => {
@@ -426,22 +461,46 @@ export function OriginalDocumentViewer({
             </div>
 
             {/* Document Canvas Display with Straight Borders */}
-            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-muted/10">
-              <div
-                style={{
-                  transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
-                  transformOrigin: 'center center',
-                  transition: 'transform 0.15s ease-out',
-                }}
-                className="shadow-md rounded-none border border-line bg-paper"
-              >
-                <img
-                  src={filesApi.pageImageUrl(fileId, currentPage, token)}
-                  alt={`Document Page ${currentPage + 1}`}
-                  className="max-h-[660px] w-auto object-contain block rounded-none"
-                  loading="eager"
-                />
-              </div>
+            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-muted/10 min-h-[300px]">
+              {loadingPageImage && !pageBlobUrls[currentPage] ? (
+                <div className="flex flex-col items-center justify-center gap-2 text-muted py-24">
+                  <Loader2 className="size-6 animate-spin text-blue" />
+                  <span className="text-xs">Loading page {currentPage + 1}…</span>
+                </div>
+              ) : pageBlobUrls[currentPage] ? (
+                <div
+                  style={{
+                    transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
+                    transformOrigin: 'center center',
+                    transition: 'transform 0.15s ease-out',
+                  }}
+                  className="shadow-md rounded-none border border-line bg-paper"
+                >
+                  <img
+                    src={pageBlobUrls[currentPage]}
+                    alt={`Document Page ${currentPage + 1}`}
+                    className="max-h-[660px] w-auto object-contain block rounded-none select-none"
+                    loading="eager"
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-2 text-muted py-24">
+                  <span className="text-xs">Page {currentPage + 1} could not be loaded.</span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setPageBlobUrls((prev) => {
+                        const copy = { ...prev };
+                        delete copy[currentPage];
+                        return copy;
+                      });
+                    }}
+                  >
+                    Retry Page
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ) : displayMode === 'browser' && previewBlobUrl ? (
