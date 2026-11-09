@@ -704,15 +704,7 @@ export default function FileDetailPage({
                       Study Pack
                     </Button>
 
-                    {/* 2-Speaker Podcast Mode */}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leadingIcon={<Headphones className="size-3.5 text-mint-ink" />}
-                      onClick={() => setIsPodcastOpen(true)}
-                    >
-                      Podcast
-                    </Button>
+
                   </div>
                 </div>
               )}
