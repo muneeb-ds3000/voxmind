@@ -446,6 +446,116 @@ def get_embedded_image(
     )
 
 
+def _resolve_pdf_path(abs_path: Path) -> Path | None:
+    if abs_path.suffix.lower() == ".pdf":
+        return abs_path if abs_path.is_file() else None
+    preview_pdf = preview_converter.ensure_pdf_preview(abs_path)
+    if preview_pdf is not None and preview_pdf.is_file():
+        return preview_pdf
+    return None
+
+
+@router.get(
+    "/{file_id}/pages/info",
+    summary="Get document page count and preview info for Split View",
+)
+def get_pages_info(
+    file_id: int,
+    db: DbSession,
+    current_user: FlexibleUser,
+) -> dict[str, Any]:
+    """Return total page count and preview readiness for high-fidelity native viewing."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or not uf.stored_path:
+        raise _not_found()
+
+    abs_path = storage.absolute_path(uf.stored_path)
+    if not abs_path.is_file():
+        raise _not_found()
+
+    pdf_path = _resolve_pdf_path(abs_path)
+    if pdf_path is None:
+        return {"page_count": 0, "has_preview": False, "filename": uf.original_filename}
+
+    try:
+        import fitz
+        doc = fitz.open(pdf_path)
+        count = len(doc)
+        doc.close()
+        return {"page_count": count, "has_preview": True, "filename": uf.original_filename}
+    except Exception as exc:
+        logger.warning("Could not read page count for file %s: %s", file_id, exc)
+        return {"page_count": 0, "has_preview": False, "filename": uf.original_filename}
+
+
+@router.get(
+    "/{file_id}/pages/{page_num}",
+    summary="Render a crisp document page preview image (100% offline, zero cloud AI)",
+    response_class=FileResponse,
+)
+def get_page_image(
+    file_id: int,
+    page_num: int,
+    db: DbSession,
+    current_user: FlexibleUser,
+) -> FileResponse:
+    """Render and serve a specific page as a crisp PNG image (with disk caching)."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or not uf.stored_path:
+        raise _not_found()
+
+    abs_path = storage.absolute_path(uf.stored_path)
+    if not abs_path.is_file():
+        raise _not_found()
+
+    pdf_path = _resolve_pdf_path(abs_path)
+    if pdf_path is None:
+        raise _not_found()
+
+    # Cache pages under uploads/{user_id}/{file_id}/rendered_pages/page_{page_num}.png
+    pages_cache_dir = pdf_path.parent / "rendered_pages"
+    pages_cache_dir.mkdir(parents=True, exist_ok=True)
+    cached_img = pages_cache_dir / f"page_{page_num}.png"
+
+    if cached_img.is_file() and cached_img.stat().st_size > 0:
+        return FileResponse(
+            str(cached_img),
+            media_type="image/png",
+            headers={
+                "Content-Disposition": "inline",
+                "Cache-Control": "private, max-age=86400",
+            },
+        )
+
+    try:
+        import fitz
+        doc = fitz.open(pdf_path)
+        if page_num < 0 or page_num >= len(doc):
+            doc.close()
+            raise HTTPException(status_code=404, detail="Page number out of bounds")
+
+        page = doc.load_page(page_num)
+        zoom = 150 / 72
+        mat = fitz.Matrix(zoom, zoom)
+        pix = page.get_pixmap(matrix=mat, alpha=False)
+        pix.save(str(cached_img))
+        doc.close()
+
+        return FileResponse(
+            str(cached_img),
+            media_type="image/png",
+            headers={
+                "Content-Disposition": "inline",
+                "Cache-Control": "private, max-age=86400",
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Failed to render page %s for file %s: %s", page_num, file_id, exc)
+        raise HTTPException(status_code=500, detail="Could not render document page")
+
+
 @router.get(
     "/{file_id}/stream",
     summary="Live text from a running Summarize/Explain job",

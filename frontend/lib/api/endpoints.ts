@@ -225,6 +225,14 @@ export const filesApi = {
   /** Direct URL to serve extracted embedded diagram / slide images */
   embeddedImageUrl: (fileId: number, imageName: string) =>
     `/api/files/${fileId}/embedded/${imageName}`,
+
+  /** Document preview pages info */
+  pagesInfo: (id: number) =>
+    api.get<{ page_count: number; has_preview: boolean; filename: string }>(`/api/files/${id}/pages/info`),
+
+  /** Direct URL to serve rendered document preview page (supports ?token=) */
+  pageImageUrl: (fileId: number, pageNum: number, token?: string | null) =>
+    `/api/files/${fileId}/pages/${pageNum}${token ? `?token=${encodeURIComponent(token)}` : ''}`,
 };
 
 /* ==========================================================================

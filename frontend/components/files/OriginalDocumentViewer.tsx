@@ -11,10 +11,14 @@ import {
   Loader2,
   Monitor,
   Presentation,
+  RotateCw,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
+import { tokenStore } from '@/lib/api/client';
 import { filesApi } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
 
@@ -48,28 +52,55 @@ export function OriginalDocumentViewer({
     filename.toLowerCase().endsWith('.doc') ||
     fileType?.toLowerCase().includes('word');
 
-  // Preview blob URL (PDF rendered view for PDF, PPTX, and DOCX)
-  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
-  const [loadingPreview, setLoadingPreview] = useState(false);
-  const [previewError, setPreviewError] = useState(false);
+  // Token for authenticated media streaming
+  const [token, setToken] = useState<string | null>(null);
 
-  // For presentations: toggle between native visual slides and structured slide notes
-  const [displayMode, setDisplayMode] = useState<'native' | 'notes'>('native');
-  const [activeSlide, setActiveSlide] = useState(0);
+  // High-fidelity page preview state
+  const [pageCount, setPageCount] = useState<number>(0);
+  const [currentPage, setCurrentPage] = useState<number>(0);
+  const [loadingPages, setLoadingPages] = useState<boolean>(true);
+  const [zoomLevel, setZoomLevel] = useState<number>(100);
+  const [rotation, setRotation] = useState<number>(0);
+
+  // Raw blob fallback URL
+  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
+  // View modes: 'pages' (clean native reader, zero external AI), 'notes' (slide notes), 'text' (extracted text), 'browser' (raw iframe)
+  const [displayMode, setDisplayMode] = useState<'pages' | 'notes' | 'text' | 'browser'>('pages');
+  const [activeSlide, setActiveSlide] = useState(0);
+
   useEffect(() => {
-    setLoadingPreview(true);
-    setPreviewError(false);
+    const activeToken = tokenStore.get();
+    setToken(activeToken);
+
+    setLoadingPages(true);
+    filesApi
+      .pagesInfo(fileId)
+      .then((info) => {
+        if (info.has_preview && info.page_count > 0) {
+          setPageCount(info.page_count);
+          setCurrentPage(0);
+        } else {
+          setPageCount(0);
+        }
+      })
+      .catch(() => {
+        setPageCount(0);
+      })
+      .finally(() => {
+        setLoadingPages(false);
+      });
+
+    // Also fetch raw blob in case raw browser PDF is needed
     filesApi
       .rawBlobUrl(fileId)
       .then((url) => {
         setPreviewBlobUrl(url);
       })
       .catch(() => {
-        setPreviewError(true);
-      })
-      .finally(() => setLoadingPreview(false));
+        setPreviewBlobUrl(null);
+      });
   }, [fileId]);
 
   useEffect(() => {
@@ -98,6 +129,11 @@ export function OriginalDocumentViewer({
       setDownloading(false);
     }
   };
+
+  const handleZoomIn = () => setZoomLevel((z) => Math.min(250, z + 25));
+  const handleZoomOut = () => setZoomLevel((z) => Math.max(50, z - 25));
+  const handleResetZoom = () => setZoomLevel(100);
+  const handleRotate = () => setRotation((r) => (r + 90) % 360);
 
   // Parse presentation slides from extracted text for notes breakdown
   const slides: SlideItem[] = useMemo(() => {
@@ -155,15 +191,15 @@ export function OriginalDocumentViewer({
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+      {/* Top Header bar with clean spacing */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex items-center gap-2">
           {isPresentation ? (
-            <Presentation className="size-4 text-blue" />
+            <Presentation className="size-4 text-blue shrink-0" />
           ) : isWord ? (
-            <FileText className="size-4 text-blue" />
+            <FileText className="size-4 text-blue shrink-0" />
           ) : (
-            <BookOpen className="size-4 text-blue" />
+            <BookOpen className="size-4 text-blue shrink-0" />
           )}
           <span className="text-xs font-semibold text-ink">
             {isPdf
@@ -174,24 +210,28 @@ export function OriginalDocumentViewer({
                   ? 'Original Word Document'
                   : 'Original Source Document'}
           </span>
-          <span className="rounded-full border border-line bg-paper px-2 py-0.5 text-[10px] text-muted truncate max-w-[200px]" title={filename}>
+          <span
+            className="rounded border border-line bg-paper px-2 py-0.5 text-[10px] text-muted truncate max-w-[190px]"
+            title={filename}
+          >
             {filename}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {isPresentation && previewBlobUrl && (
-            <div className="flex items-center rounded-lg border border-line bg-paper p-0.5 text-[11px]">
+          {/* Presentation Mode Switcher */}
+          {isPresentation && (
+            <div className="flex items-center rounded border border-line bg-paper p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => setDisplayMode('native')}
+                onClick={() => setDisplayMode('pages')}
                 className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
-                  displayMode === 'native'
+                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+                  displayMode === 'pages'
                     ? 'bg-blue text-white shadow-2xs'
                     : 'text-muted hover:text-ink',
                 )}
-                title="View original slides exactly as designed"
+                title="View original slides cleanly"
               >
                 <Monitor className="size-3" />
                 <span>Original Slides</span>
@@ -200,7 +240,7 @@ export function OriginalDocumentViewer({
                 type="button"
                 onClick={() => setDisplayMode('notes')}
                 className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
                   displayMode === 'notes'
                     ? 'bg-blue text-white shadow-2xs'
                     : 'text-muted hover:text-ink',
@@ -213,14 +253,15 @@ export function OriginalDocumentViewer({
             </div>
           )}
 
-          {isWord && previewBlobUrl && (
-            <div className="flex items-center rounded-lg border border-line bg-paper p-0.5 text-[11px]">
+          {/* Word Document Mode Switcher */}
+          {isWord && (
+            <div className="flex items-center rounded border border-line bg-paper p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => setDisplayMode('native')}
+                onClick={() => setDisplayMode('pages')}
                 className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
-                  displayMode === 'native'
+                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+                  displayMode === 'pages'
                     ? 'bg-blue text-white shadow-2xs'
                     : 'text-muted hover:text-ink',
                 )}
@@ -231,14 +272,48 @@ export function OriginalDocumentViewer({
               </button>
               <button
                 type="button"
-                onClick={() => setDisplayMode('notes')}
+                onClick={() => setDisplayMode('text')}
                 className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
-                  displayMode === 'notes'
+                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+                  displayMode === 'text'
                     ? 'bg-blue text-white shadow-2xs'
                     : 'text-muted hover:text-ink',
                 )}
-                title="View extracted text"
+                title="View extracted document text"
+              >
+                <Layers className="size-3" />
+                <span>Extracted Text</span>
+              </button>
+            </div>
+          )}
+
+          {/* PDF Mode Switcher */}
+          {isPdf && (
+            <div className="flex items-center rounded border border-line bg-paper p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setDisplayMode('pages')}
+                className={cn(
+                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+                  displayMode === 'pages'
+                    ? 'bg-blue text-white shadow-2xs'
+                    : 'text-muted hover:text-ink',
+                )}
+                title="Clean offline document reader (no external AI)"
+              >
+                <BookOpen className="size-3" />
+                <span>Original Pages</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplayMode('text')}
+                className={cn(
+                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+                  displayMode === 'text'
+                    ? 'bg-blue text-white shadow-2xs'
+                    : 'text-muted hover:text-ink',
+                )}
+                title="View extracted document text"
               >
                 <Layers className="size-3" />
                 <span>Extracted Text</span>
@@ -249,7 +324,7 @@ export function OriginalDocumentViewer({
           <Button
             variant="secondary"
             size="sm"
-            className="h-7 px-2 text-[11px]"
+            className="h-7 px-2 text-[11px] rounded"
             leadingIcon={<Download className="size-3 text-muted" />}
             onClick={() => void handleDownloadOriginal()}
             disabled={downloading}
@@ -259,9 +334,9 @@ export function OriginalDocumentViewer({
         </div>
       </div>
 
-      {/* Main viewer body */}
-      <div className="flex-1 overflow-hidden pt-3">
-        {loadingPreview ? (
+      {/* Main viewer body - square corners, zero clipping */}
+      <div className="flex-1 overflow-hidden pt-2 flex flex-col">
+        {loadingPages ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-muted">
             <Loader2 className="size-6 animate-spin text-blue" />
             <span className="text-xs">
@@ -272,17 +347,114 @@ export function OriginalDocumentViewer({
                   : 'Loading original document…'}
             </span>
           </div>
-        ) : previewBlobUrl && displayMode === 'native' ? (
-          /* Exact native visual document view (renders PDF, PPTX slides, and Word pages) */
+        ) : displayMode === 'pages' && pageCount > 0 ? (
+          /* High-Fidelity Native Document Reader (Straight Edges, No Gemini Buttons) */
+          <div className="flex h-full flex-col rounded-none border border-line bg-paper-alt shadow-2xs overflow-hidden">
+            {/* Controls Bar - Completely Square / Straight Edges so no icons are cut off */}
+            <div className="flex items-center justify-between border-b border-line bg-paper px-3 py-1.5 text-xs select-none">
+              {/* Page Flipping */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                  disabled={currentPage === 0}
+                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                  title="Previous Page"
+                >
+                  <ChevronLeft className="size-4" />
+                </button>
+
+                <div className="flex items-center gap-1 px-1.5 text-[11px] font-semibold text-ink">
+                  <span>Page</span>
+                  <span className="rounded bg-paper-alt px-1.5 py-0.5 border border-line font-mono text-blue-ink">
+                    {currentPage + 1}
+                  </span>
+                  <span className="text-muted">of {pageCount}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(pageCount - 1, p + 1))}
+                  disabled={currentPage >= pageCount - 1}
+                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                  title="Next Page"
+                >
+                  <ChevronRight className="size-4" />
+                </button>
+              </div>
+
+              {/* Zoom & Rotation Controls */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleZoomOut}
+                  disabled={zoomLevel <= 50}
+                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                  title="Zoom Out"
+                >
+                  <ZoomOut className="size-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetZoom}
+                  className="h-7 px-2 rounded border border-line bg-paper-alt text-[10px] font-mono text-muted hover:text-ink hover:bg-paper transition-colors"
+                  title="Click to reset zoom to 100%"
+                >
+                  {zoomLevel}%
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleZoomIn}
+                  disabled={zoomLevel >= 250}
+                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                  title="Zoom In"
+                >
+                  <ZoomIn className="size-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRotate}
+                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper transition-colors ml-1"
+                  title="Rotate 90 degrees"
+                >
+                  <RotateCw className="size-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Document Canvas Display with Straight Borders */}
+            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-muted/10">
+              <div
+                style={{
+                  transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
+                  transformOrigin: 'center center',
+                  transition: 'transform 0.15s ease-out',
+                }}
+                className="shadow-md rounded-none border border-line bg-paper"
+              >
+                <img
+                  src={filesApi.pageImageUrl(fileId, currentPage, token)}
+                  alt={`Document Page ${currentPage + 1}`}
+                  className="max-h-[660px] w-auto object-contain block rounded-none"
+                  loading="eager"
+                />
+              </div>
+            </div>
+          </div>
+        ) : displayMode === 'browser' && previewBlobUrl ? (
+          /* Browser Plugin fallback if requested - completely straight border so icons aren't cut off */
           <iframe
-            src={previewBlobUrl}
-            className="size-full rounded-xl border border-line bg-paper shadow-2xs"
+            src={`${previewBlobUrl}#toolbar=0&navpanes=0`}
+            className="size-full rounded-none border border-line bg-paper shadow-2xs"
             title={`Original view of ${filename}`}
           />
         ) : isPresentation && displayMode === 'notes' ? (
           /* Interactive Slide Notes & Diagrams View */
           <div className="flex h-full flex-col">
-            <div className="mb-3 flex items-center justify-between rounded-lg bg-paper-alt px-3 py-1.5 text-xs">
+            <div className="mb-2.5 flex items-center justify-between rounded border border-line bg-paper-alt px-3 py-1.5 text-xs">
               <button
                 type="button"
                 onClick={() => setActiveSlide((prev) => Math.max(0, prev - 1))}
@@ -309,7 +481,7 @@ export function OriginalDocumentViewer({
             </div>
 
             {slides[activeSlide] && (
-              <div className="flex-1 overflow-y-auto rounded-xl border-[1.5px] border-blue/20 bg-paper p-5 shadow-xs">
+              <div className="flex-1 overflow-y-auto rounded-none border border-blue/20 bg-paper p-5 shadow-xs">
                 <div className="mb-3 flex items-center justify-between border-b border-line pb-2">
                   <h4 className="font-display text-base font-bold text-ink">
                     {slides[activeSlide].title}
@@ -335,7 +507,7 @@ export function OriginalDocumentViewer({
                     {slides[activeSlide].images.map((img) => (
                       <div
                         key={img.index}
-                        className="flex flex-col items-center rounded-lg border border-line bg-paper-alt p-3 shadow-2xs"
+                        className="flex flex-col items-center rounded border border-line bg-paper-alt p-3 shadow-2xs"
                       >
                         <img
                           src={filesApi.embeddedImageUrl(fileId, `img_${img.index}.png`)}
@@ -346,7 +518,7 @@ export function OriginalDocumentViewer({
                               target.src = filesApi.embeddedImageUrl(fileId, `img_${img.index}.jpeg`);
                             }
                           }}
-                          className="max-h-52 w-auto object-contain rounded-md border border-line/70 bg-paper p-1"
+                          className="max-h-52 w-auto object-contain rounded border border-line/70 bg-paper p-1"
                         />
                         {img.description && (
                           <p className="mt-2 text-center text-[11px] text-muted">
@@ -361,9 +533,9 @@ export function OriginalDocumentViewer({
             )}
           </div>
         ) : (
-          /* Fallback when native preview couldn't be generated */
-          <div className="h-full overflow-y-auto p-4 space-y-3 rounded-xl border border-line bg-paper">
-            <div className="flex items-center justify-between rounded-lg bg-paper-alt p-3 text-xs text-muted">
+          /* Extracted Text View */
+          <div className="h-full overflow-y-auto p-4 space-y-3 rounded-none border border-line bg-paper">
+            <div className="flex items-center justify-between rounded border border-line bg-paper-alt p-3 text-xs text-muted">
               <span>Original document text and layout for {filename}.</span>
               <Button size="sm" onClick={() => void handleDownloadOriginal()}>
                 Download Original File

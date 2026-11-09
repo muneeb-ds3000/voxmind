@@ -802,7 +802,7 @@ export default function FileDetailPage({
               transform is left to break the sticky bar above. */}
           <div className={cn('grid gap-6', isSplitView ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
             {isSplitView && (
-              <Card className="sticky top-32 flex h-[780px] flex-col overflow-hidden p-4 shadow-sm border-[1.5px] border-blue/20">
+              <Card className="sticky top-32 flex h-[780px] flex-col p-3 shadow-sm border-[1.5px] border-blue/20 rounded-md overflow-hidden">
                 <OriginalDocumentViewer
                   fileId={fileId}
                   filename={file.original_filename}
