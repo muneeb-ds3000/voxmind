@@ -204,6 +204,22 @@ function ReadingTab() {
         />
       </Row>
 
+      <Row
+        label="Assistive reading mode"
+        hint="Standard for clean neutral typography, Bionic for bolded initial-letter fixation anchors (faster reading/ADHD), or Dyslexic for expanded letter and word spacing."
+      >
+        <Segmented
+          label="Assistive reading mode"
+          value={prefs.readingMode}
+          onChange={(v) => setPref('readingMode', v)}
+          options={[
+            { value: 'standard', label: 'Standard' },
+            { value: 'bionic', label: '⚡ Bionic' },
+            { value: 'dyslexic', label: '👓 Dyslexic' },
+          ]}
+        />
+      </Row>
+
       <Row label="Line spacing">
         <Segmented
           label="Line spacing"

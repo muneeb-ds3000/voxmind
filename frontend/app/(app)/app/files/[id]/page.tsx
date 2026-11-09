@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { BookOpen, Bot, Clock, Columns2, Copy, Download, Headphones, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX, Zap } from 'lucide-react';
+import { BookOpen, Bot, Clock, Columns2, Copy, Download, Headphones, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -21,7 +21,7 @@ import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
 import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
 import { OriginalDocumentViewer } from '@/components/files/OriginalDocumentViewer';
-import { setPref, type ReadingMode } from '@/lib/stores/prefs';
+import { setPref } from '@/lib/stores/prefs';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
 import { MutableMarkdown } from '@/components/files/MutableMarkdown';
@@ -115,7 +115,7 @@ export default function FileDetailPage({
   const [imagesSkipped, skipImages] = useImageAnalysisSkipped(fileId);
   const mutedLines = useMutedLines(fileId);
   const { data: audioInfo } = useAudioInfo(fileId);
-  const { defaultMode, autoAnalyzeImages, readingMode } = usePrefs();
+  const { defaultMode, autoAnalyzeImages } = usePrefs();
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isStudyPackOpen, setIsStudyPackOpen] = useState(false);
   const [isPodcastOpen, setIsPodcastOpen] = useState(false);
@@ -676,42 +676,7 @@ export default function FileDetailPage({
 
                   {/* Assistive Reading Mode & Intelligence Actions */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {/* Reading Mode Switcher */}
-                    <div className="flex items-center gap-1 rounded-full border border-line bg-paper p-0.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setPref('readingMode', 'standard')}
-                        className={cn(
-                          'rounded-full px-2.5 py-1 font-medium transition-colors',
-                          readingMode === 'standard' ? 'bg-card text-blue shadow-xs font-semibold' : 'text-muted hover:text-ink'
-                        )}
-                      >
-                        Standard
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPref('readingMode', 'bionic')}
-                        title="Bionic reading fixation for faster comprehension"
-                        className={cn(
-                          'flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors',
-                          readingMode === 'bionic' ? 'bg-card text-blue shadow-xs font-semibold' : 'text-muted hover:text-ink'
-                        )}
-                      >
-                        <Zap className="size-3 text-sunny" />
-                        Bionic
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPref('readingMode', 'dyslexic')}
-                        title="Dyslexic-friendly weighted typography"
-                        className={cn(
-                          'rounded-full px-2.5 py-1 font-medium transition-colors',
-                          readingMode === 'dyslexic' ? 'bg-card text-blue shadow-xs font-semibold' : 'text-muted hover:text-ink'
-                        )}
-                      >
-                        Dyslexic
-                      </button>
-                    </div>
+
 
                     {/* Split View Toggle */}
                     <Button
