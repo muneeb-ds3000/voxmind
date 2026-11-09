@@ -104,10 +104,16 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     });
   },
 
-  setPlaying: (isPlaying) => set({ isPlaying }),
+  setPlaying: (isPlaying) => {
+    const { track } = get();
+    set({ isPlaying: track !== null ? isPlaying : false });
+  },
   setProgress: (currentTime, duration) => set({ currentTime, duration }),
   setPlaybackRate: (playbackRate) => set({ playbackRate }),
-  seekTo: (time) => set({ seekTarget: time, isPlaying: true }),
+  seekTo: (time) => {
+    const { track } = get();
+    set({ seekTarget: time, isPlaying: track !== null });
+  },
   clearSeekTarget: () => set({ seekTarget: null }),
   setError: (error) => set({ error }),
 }));

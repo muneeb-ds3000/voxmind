@@ -20,6 +20,7 @@ import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
 import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
+import { OriginalDocumentViewer } from '@/components/files/OriginalDocumentViewer';
 import { setPref, type ReadingMode } from '@/lib/stores/prefs';
 import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
@@ -802,34 +803,12 @@ export default function FileDetailPage({
           <div className={cn('grid gap-6', isSplitView ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
             {isSplitView && (
               <Card className="sticky top-32 flex h-[780px] flex-col overflow-hidden p-4 shadow-sm border-[1.5px] border-blue/20">
-                <div className="mb-2 flex items-center justify-between border-b border-line pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <BookOpen className="size-4 text-blue" />
-                    <span className="text-xs font-semibold text-ink">Original Document Source</span>
-                  </div>
-                  <span className="rounded-full bg-paper px-2 py-0.5 text-[10px] text-muted border border-line">
-                    {file.original_filename}
-                  </span>
-                </div>
-                {file.original_filename.toLowerCase().endsWith('.pdf') ? (
-                  <iframe
-                    src={`http://127.0.0.1:8000/api/files/${fileId}/content`}
-                    className="w-full flex-1 rounded-xl border border-line bg-paper"
-                    title="Original Document PDF View"
-                  />
-                ) : (
-                  <div className="flex-1 overflow-y-auto p-2 space-y-3">
-                    <div className="p-3 rounded-lg bg-paper-alt border border-line text-xs text-muted">
-                      Source slides and extracted visual structures for this document.
-                    </div>
-                    {parseExtractedText(file.extracted_text || '').images.map((img) => (
-                      <div key={img.index} className="rounded-xl border border-line bg-paper-alt p-3 shadow-2xs">
-                        <span className="text-xs font-semibold text-blue-ink">Diagram {img.index}</span>
-                        <p className="mt-1 text-xs text-ink">{img.description}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <OriginalDocumentViewer
+                  fileId={fileId}
+                  filename={file.original_filename}
+                  extractedText={file.extracted_text || ''}
+                  fileType={file.file_type}
+                />
               </Card>
             )}
 

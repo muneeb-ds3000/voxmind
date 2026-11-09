@@ -103,3 +103,14 @@ def test_study_endpoints_and_search(client: TestClient):
         map_res = client.post(f"/api/files/{file_id}/concept-map", headers=headers)
         assert map_res.status_code == 200
         assert "flowchart TD" in map_res.json()["mermaid"]
+
+    # 7. Test Raw File Retrieval (Split View) with Header Auth
+    raw_res = client.get(f"/api/files/{file_id}/raw", headers=headers)
+    assert raw_res.status_code == 200
+    assert b"Operating System Deadlocks" in raw_res.content
+
+    # 8. Test Raw File Retrieval with Query Param Auth (Iframe compatible)
+    token = headers["Authorization"].split()[1]
+    raw_query_res = client.get(f"/api/files/{file_id}/raw?token={token}")
+    assert raw_query_res.status_code == 200
+    assert b"Operating System Deadlocks" in raw_query_res.content

@@ -26,9 +26,9 @@ from fastapi import (
     status,
 )
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, FlexibleUser
 from app.core.config import settings
 from app.core.tiers import Tier, get_active_tier
 from app.crud import file as file_crud
@@ -329,6 +329,85 @@ def edit_file_content(
 
     db.refresh(uf)
     return FileDetail.from_orm_file(uf)
+
+
+@router.get(
+    "/{file_id}/raw",
+    summary="Serve the original uploaded document for Split View or download",
+    response_class=FileResponse,
+)
+def get_raw_file(
+    file_id: int,
+    db: DbSession,
+    current_user: FlexibleUser,
+) -> FileResponse:
+    """Stream the raw uploaded file (PDF, PPTX, etc.) inline."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or not uf.stored_path:
+        raise _not_found()
+
+    abs_path = storage.absolute_path(uf.stored_path)
+    if not abs_path.is_file():
+        raise _not_found()
+
+    media_type = uf.mime_type or "application/octet-stream"
+    return FileResponse(
+        str(abs_path),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{uf.original_filename}"',
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+@router.get(
+    "/{file_id}/embedded/{image_name}",
+    summary="Serve an extracted embedded diagram or slide image",
+    response_class=FileResponse,
+)
+def get_embedded_image(
+    file_id: int,
+    image_name: str,
+    db: DbSession,
+    current_user: FlexibleUser,
+) -> FileResponse:
+    """Stream an embedded image by filename (e.g. img_1.png or img_1)."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    clean_name = os.path.basename(image_name)
+    embed_dir = storage.embedded_dir(current_user.id, file_id)
+
+    direct_path = embed_dir / clean_name
+    if direct_path.is_file():
+        img_path = direct_path
+    else:
+        stem = os.path.splitext(clean_name)[0]
+        matches = list(embed_dir.glob(f"{stem}.*"))
+        if matches and matches[0].is_file():
+            img_path = matches[0]
+        else:
+            raise _not_found()
+
+    ext = img_path.suffix.lower()
+    media_types = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".svg": "image/svg+xml",
+    }
+    media_type = media_types.get(ext, "image/png")
+    return FileResponse(
+        str(img_path),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": "inline",
+            "Cache-Control": "private, max-age=86400",
+        },
+    )
 
 
 @router.get(

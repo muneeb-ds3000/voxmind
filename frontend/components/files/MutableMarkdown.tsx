@@ -33,6 +33,7 @@ import { escapeRawHtmlTags } from '@/components/files/MarkdownView';
 import { MermaidDiagram } from '@/components/files/MermaidDiagram';
 import { applyBionicReading } from '@/lib/utils/bionicReading';
 import { usePrefs, type ReadingMode } from '@/lib/stores/prefs';
+import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
 import {
@@ -499,13 +500,39 @@ export function MutableMarkdown({
 
   const onSeekToBlock = useCallback(
     (range: BlockRange) => {
-      const timing = blockTimings.get(range.id);
-      if (timing) {
-        seekTo(timing.start);
-        if (!isPlaying) setPlaying(true);
+      // If full neural audio track is already loaded for this file:
+      if (track && (fileId === undefined || track.fileId === fileId)) {
+        const timing = blockTimings.get(range.id);
+        if (timing) {
+          seekTo(timing.start);
+          if (!isPlaying) setPlaying(true);
+        }
+        return;
       }
+
+      // If full neural audio is not loaded, provide instant spoken audio preview of this passage:
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const activeLines = range.lines.filter((l) => !muted.has(narrationKey(l))).join(' ');
+        if (activeLines.trim()) {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(activeLines);
+          utterance.rate = 1.0;
+          utterance.pitch = 1.0;
+          window.speechSynthesis.speak(utterance);
+          setActiveBlockId(range.id);
+          utterance.onend = () => setActiveBlockId(null);
+          utterance.onerror = () => setActiveBlockId(null);
+          toast.info(
+            'Playing section preview. Click "Listen" in the top bar to generate full neural audio for the entire document.',
+            { duration: 4000 },
+          );
+          return;
+        }
+      }
+
+      toast.info('Click "Listen" in the top bar to generate full audio narration for this document.');
     },
-    [blockTimings, seekTo, isPlaying, setPlaying],
+    [track, fileId, blockTimings, seekTo, isPlaying, setPlaying, muted],
   );
 
   const lastClickedLineRef = useRef<number | null>(null);

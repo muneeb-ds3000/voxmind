@@ -214,6 +214,16 @@ export const filesApi = {
 
   /** Cascades: deletes the record, the upload, and any generated audio. */
   remove: (id: number) => api.delete<void>(`/api/files/${id}`),
+
+  /** Authenticated blob URL to stream the original uploaded file (PDF, PPTX, etc.) for Split View */
+  rawBlobUrl: (id: number) => api.blobUrl(`/api/files/${id}/raw`),
+
+  /** Direct raw file URL (for download links or authenticated tokens) */
+  rawUrl: (id: number) => `/api/files/${id}/raw`,
+
+  /** Direct URL to serve extracted embedded diagram / slide images */
+  embeddedImageUrl: (fileId: number, imageName: string) =>
+    `/api/files/${fileId}/embedded/${imageName}`,
 };
 
 /* ==========================================================================
