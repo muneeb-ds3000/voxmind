@@ -160,6 +160,13 @@ export const userApi = {
    Files
    ========================================================================== */
 
+export interface PageSearchResult {
+  page_index: number;
+  page_number: number;
+  snippet: string;
+  match_count: number;
+}
+
 export const filesApi = {
   list: () => api.get<FileRead[]>('/api/files'),
 
@@ -237,6 +244,10 @@ export const filesApi = {
   /** Direct URL to serve rendered document preview page (supports ?token=) */
   pageImageUrl: (fileId: number, pageNum: number, token?: string | null) =>
     api.url(`/api/files/${fileId}/pages/${pageNum}${token ? `?token=${encodeURIComponent(token)}` : ''}`),
+
+  /** Search within document pages and get matching pages with snippets */
+  searchPages: (id: number, q: string) =>
+    api.get<PageSearchResult[]>(`/api/files/${id}/pages/search?q=${encodeURIComponent(q)}`),
 };
 
 /* ==========================================================================

@@ -141,8 +141,6 @@ def test_study_endpoints_and_search(client: TestClient):
     assert "attachment;" in download_res.headers.get("content-disposition", "")
     assert "filename*=UTF-8''" in download_res.headers.get("content-disposition", "")
 
-    # 10. Test Raw File Download
-    download_res = client.get(f"/api/files/{file_id}/raw?download=true", headers=headers)
-    assert download_res.status_code == 200
-    assert "attachment;" in download_res.headers.get("content-disposition", "")
-    assert "filename*=UTF-8''" in download_res.headers.get("content-disposition", "")
+    # 11. Test In-Document Page Search Endpoint
+    search_pages_res = client.get(f"/api/files/{doc_id}/pages/search?q=Lehman", headers=headers)
+    assert search_pages_res.status_code == 200

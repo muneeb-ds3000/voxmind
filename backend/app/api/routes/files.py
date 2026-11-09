@@ -15,6 +15,7 @@ import json
 import os
 from urllib.parse import quote
 
+from pydantic import BaseModel
 from fastapi import (
     APIRouter,
     Query,
@@ -486,6 +487,69 @@ def get_pages_info(
     except Exception as exc:
         logger.warning("Could not read page count for file %s: %s", file_id, exc)
         return {"page_count": 0, "has_preview": False, "filename": uf.original_filename}
+
+
+class PageSearchResult(BaseModel):
+    page_index: int
+    page_number: int
+    snippet: str
+    match_count: int
+
+
+@router.get(
+    "/{file_id}/pages/search",
+    summary="Search within document pages and return matching pages with snippets",
+    response_model=list[PageSearchResult],
+)
+def search_document_pages(
+    file_id: int,
+    db: DbSession,
+    current_user: FlexibleUser,
+    q: str = Query(""),
+) -> list[PageSearchResult]:
+    """Search for a keyword across the pages of the document."""
+    query = (q or "").strip().lower()
+    if not query:
+        return []
+
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or not uf.stored_path:
+        raise _not_found()
+
+    abs_path = storage.absolute_path(uf.stored_path)
+    if not abs_path.is_file():
+        raise _not_found()
+
+    pdf_path = _resolve_pdf_path(abs_path)
+    if pdf_path is None or not pdf_path.is_file():
+        return []
+
+    results: list[PageSearchResult] = []
+    try:
+        import fitz
+        doc = fitz.open(pdf_path)
+        for i, page in enumerate(doc):
+            text = page.get_text()
+            text_lower = text.lower()
+            if query in text_lower:
+                idx = text_lower.find(query)
+                start = max(0, idx - 40)
+                end = min(len(text), idx + len(query) + 40)
+                snippet = text[start:end].replace("\n", " ").strip()
+                count = text_lower.count(query)
+                results.append(
+                    PageSearchResult(
+                        page_index=i,
+                        page_number=i + 1,
+                        snippet=f"…{snippet}…",
+                        match_count=count,
+                    )
+                )
+        doc.close()
+    except Exception as exc:
+        logger.warning("Error searching pages for file %s: %s", file_id, exc)
+
+    return results
 
 
 @router.get(

@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   FileText,
   Layers,
@@ -12,6 +14,9 @@ import {
   Monitor,
   Presentation,
   RotateCw,
+  ScrollText,
+  Search,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -19,7 +24,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
 import { tokenStore } from '@/lib/api/client';
-import { filesApi } from '@/lib/api/endpoints';
+import { filesApi, type PageSearchResult } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
 
 interface OriginalDocumentViewerProps {
@@ -59,18 +64,49 @@ export function OriginalDocumentViewer({
   const [pageCount, setPageCount] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(0);
   const [loadingPages, setLoadingPages] = useState<boolean>(true);
-  const [loadingPageImage, setLoadingPageImage] = useState<boolean>(false);
-  const [pageBlobUrls, setPageBlobUrls] = useState<Record<number, string>>({});
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [rotation, setRotation] = useState<number>(0);
+
+  // Layout mode: 'flip' (page by page from left to right) vs 'scroll' (continuous vertical scroll)
+  const [readingLayout, setReadingLayout] = useState<'flip' | 'scroll'>('flip');
+
+  // Search in document pages state
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<PageSearchResult[]>([]);
+  const [currentMatchIdx, setCurrentMatchIdx] = useState(0);
+
+  // In-memory page blob cache and safe ref (only revoked on UNMOUNT)
+  const [pageBlobUrls, setPageBlobUrls] = useState<Record<number, string>>({});
+  const blobUrlsRef = useRef<Record<number, string>>({});
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Raw blob fallback URL
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
-  // View modes: 'pages' (clean native reader, zero external AI), 'notes' (slide notes), 'text' (extracted text), 'browser' (raw iframe)
-  const [displayMode, setDisplayMode] = useState<'pages' | 'notes' | 'text' | 'browser'>('pages');
+  // View modes: 'pages' (clean native reader, zero external AI), 'notes' (slide notes), 'text' (extracted text)
+  const [displayMode, setDisplayMode] = useState<'pages' | 'notes' | 'text'>('pages');
   const [activeSlide, setActiveSlide] = useState(0);
+
+  // Sync ref with state
+  useEffect(() => {
+    blobUrlsRef.current = pageBlobUrls;
+  }, [pageBlobUrls]);
+
+  // Cleanup blob URLs ONLY on unmount (prevents broken image bug when flipping back and forth)
+  useEffect(() => {
+    return () => {
+      Object.values(blobUrlsRef.current).forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          /* ignore */
+        }
+      });
+    };
+  }, []);
 
   useEffect(() => {
     const activeToken = tokenStore.get();
@@ -94,7 +130,7 @@ export function OriginalDocumentViewer({
         setLoadingPages(false);
       });
 
-    // Also fetch raw blob in case raw browser PDF is needed
+    // Also fetch raw blob in case needed
     filesApi
       .rawBlobUrl(fileId)
       .then((url) => {
@@ -105,39 +141,6 @@ export function OriginalDocumentViewer({
       });
   }, [fileId]);
 
-  // Fetch page image blob whenever currentPage changes
-  useEffect(() => {
-    if (pageCount === 0) return;
-    if (pageBlobUrls[currentPage]) return;
-
-    let cancelled = false;
-    setLoadingPageImage(true);
-    filesApi
-      .pageBlobUrl(fileId, currentPage)
-      .then((url) => {
-        if (!cancelled) {
-          setPageBlobUrls((prev) => ({ ...prev, [currentPage]: url }));
-        }
-      })
-      .catch((err) => {
-        console.error('Failed to load page image blob:', err);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPageImage(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [fileId, currentPage, pageCount, pageBlobUrls]);
-
-  // Clean up blob URLs when component unmounts
-  useEffect(() => {
-    return () => {
-      Object.values(pageBlobUrls).forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, [pageBlobUrls]);
-
   useEffect(() => {
     return () => {
       if (previewBlobUrl) {
@@ -145,6 +148,76 @@ export function OriginalDocumentViewer({
       }
     };
   }, [previewBlobUrl]);
+
+  // Helper to load blob on demand if direct URL fails
+  const loadBlobForPage = async (pageIdx: number) => {
+    if (pageBlobUrls[pageIdx]) return;
+    try {
+      const url = await filesApi.pageBlobUrl(fileId, pageIdx);
+      setPageBlobUrls((prev) => ({ ...prev, [pageIdx]: url }));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  // Preload current page blob
+  useEffect(() => {
+    if (pageCount > 0 && !pageBlobUrls[currentPage]) {
+      void loadBlobForPage(currentPage);
+    }
+  }, [fileId, currentPage, pageCount]);
+
+  // Handle in-document keyword search
+  const handleSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const query = searchQuery.trim();
+    if (!query) {
+      setSearchResults([]);
+      return;
+    }
+
+    setSearching(true);
+    try {
+      const results = await filesApi.searchPages(fileId, query);
+      setSearchResults(results);
+      setCurrentMatchIdx(0);
+      if (results.length > 0) {
+        jumpToPage(results[0].page_index);
+      } else {
+        toast.info(`No matches found for "${query}"`);
+      }
+    } catch {
+      toast.error('Search in document failed.');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const jumpToPage = (pageIdx: number) => {
+    const validIdx = Math.max(0, Math.min(pageCount - 1, pageIdx));
+    setCurrentPage(validIdx);
+
+    if (readingLayout === 'scroll') {
+      const el = document.getElementById(`doc-page-${validIdx}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  };
+
+  const nextMatch = () => {
+    if (searchResults.length === 0) return;
+    const nextIdx = (currentMatchIdx + 1) % searchResults.length;
+    setCurrentMatchIdx(nextIdx);
+    jumpToPage(searchResults[nextIdx].page_index);
+  };
+
+  const prevMatch = () => {
+    if (searchResults.length === 0) return;
+    const nextIdx = (currentMatchIdx - 1 + searchResults.length) % searchResults.length;
+    setCurrentMatchIdx(nextIdx);
+    jumpToPage(searchResults[nextIdx].page_index);
+  };
 
   const handleDownloadOriginal = async () => {
     setDownloading(true);
@@ -169,6 +242,28 @@ export function OriginalDocumentViewer({
   const handleZoomOut = () => setZoomLevel((z) => Math.max(50, z - 25));
   const handleResetZoom = () => setZoomLevel(100);
   const handleRotate = () => setRotation((r) => (r + 90) % 360);
+
+  // Return best image source (blob cache if available, or direct query URL)
+  const getPageImageSrc = (pageIdx: number) => {
+    if (pageBlobUrls[pageIdx]) return pageBlobUrls[pageIdx];
+    return filesApi.pageImageUrl(fileId, pageIdx, token);
+  };
+
+  // Keyboard navigation for page flip (ArrowLeft / ArrowRight)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (displayMode !== 'pages' || readingLayout !== 'flip') return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+
+      if (e.key === 'ArrowLeft') {
+        setCurrentPage((p) => Math.max(0, p - 1));
+      } else if (e.key === 'ArrowRight') {
+        setCurrentPage((p) => Math.min(pageCount - 1, p + 1));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [displayMode, readingLayout, pageCount]);
 
   // Parse presentation slides from extracted text for notes breakdown
   const slides: SlideItem[] = useMemo(() => {
@@ -226,7 +321,7 @@ export function OriginalDocumentViewer({
 
   return (
     <div className="flex h-full flex-col">
-      {/* Top Header bar with clean spacing */}
+      {/* Top Header bar with clean rectangular spacing */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex items-center gap-2">
           {isPresentation ? (
@@ -246,7 +341,7 @@ export function OriginalDocumentViewer({
                   : 'Original Source Document'}
           </span>
           <span
-            className="rounded border border-line bg-paper px-2 py-0.5 text-[10px] text-muted truncate max-w-[190px]"
+            className="rounded border border-line bg-paper px-2 py-0.5 text-[10px] text-muted truncate max-w-[180px]"
             title={filename}
           >
             {filename}
@@ -385,55 +480,127 @@ export function OriginalDocumentViewer({
         ) : displayMode === 'pages' && pageCount > 0 ? (
           /* High-Fidelity Native Document Reader (Straight Edges, No Gemini Buttons) */
           <div className="flex h-full flex-col rounded-none border border-line bg-paper-alt shadow-2xs overflow-hidden">
-            {/* Controls Bar - Completely Square / Straight Edges so no icons are cut off */}
-            <div className="flex items-center justify-between border-b border-line bg-paper px-3 py-1.5 text-xs select-none">
-              {/* Page Flipping */}
+            {/* Top Toolbar: Search, Layout Toggle (Flip vs Scroll), Page Nav, Zoom, Rotate */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-line bg-paper px-2.5 py-1.5 text-xs select-none">
+              {/* Left Group: Page Navigation & Layout Switcher */}
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
-                  disabled={currentPage === 0}
-                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
-                  title="Previous Page"
-                >
-                  <ChevronLeft className="size-4" />
-                </button>
+                {/* Flip Mode Prev/Next (Page by Page) */}
+                {readingLayout === 'flip' ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                      disabled={currentPage === 0}
+                      className="flex size-6 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                      title="Previous Page (Left Arrow)"
+                    >
+                      <ChevronLeft className="size-3.5" />
+                    </button>
 
-                <div className="flex items-center gap-1 px-1.5 text-[11px] font-semibold text-ink">
-                  <span>Page</span>
-                  <span className="rounded bg-paper-alt px-1.5 py-0.5 border border-line font-mono text-blue-ink">
-                    {currentPage + 1}
-                  </span>
-                  <span className="text-muted">of {pageCount}</span>
+                    <div className="flex items-center gap-1 px-1 text-[11px] font-semibold text-ink">
+                      <span>Page</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={pageCount}
+                        value={currentPage + 1}
+                        onChange={(e) => {
+                          const val = Number.parseInt(e.target.value, 10);
+                          if (!Number.isNaN(val)) jumpToPage(val - 1);
+                        }}
+                        className="w-10 rounded border border-line bg-paper-alt py-0.5 text-center font-mono text-[11px] text-blue-ink focus:outline-none focus:border-blue"
+                      />
+                      <span className="text-muted">/ {pageCount}</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.min(pageCount - 1, p + 1))}
+                      disabled={currentPage >= pageCount - 1}
+                      className="flex size-6 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                      title="Next Page (Right Arrow)"
+                    >
+                      <ChevronRight className="size-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  /* Scroll Mode Page Counter Indicator */
+                  <div className="flex items-center gap-1 text-[11px] font-semibold text-ink px-1">
+                    <span className="text-muted">Total:</span>
+                    <span className="font-mono text-blue-ink">{pageCount}</span>
+                    <span>Pages</span>
+                  </div>
+                )}
+
+                <div className="h-4 w-px bg-line mx-1" />
+
+                {/* Layout Mode Toggle: Flip (Page-by-page) vs Scroll (Continuous vertical) */}
+                <div className="flex items-center rounded border border-line bg-paper-alt p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setReadingLayout('flip')}
+                    className={cn(
+                      'flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors',
+                      readingLayout === 'flip'
+                        ? 'bg-blue text-white shadow-2xs'
+                        : 'text-muted hover:text-ink',
+                    )}
+                    title="Single page flip mode (Left to Right)"
+                  >
+                    <FileText className="size-3" />
+                    <span>Flip</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReadingLayout('scroll')}
+                    className={cn(
+                      'flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors',
+                      readingLayout === 'scroll'
+                        ? 'bg-blue text-white shadow-2xs'
+                        : 'text-muted hover:text-ink',
+                    )}
+                    title="Continuous vertical scroll mode"
+                  >
+                    <ScrollText className="size-3" />
+                    <span>Scroll</span>
+                  </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.min(pageCount - 1, p + 1))}
-                  disabled={currentPage >= pageCount - 1}
-                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
-                  title="Next Page"
-                >
-                  <ChevronRight className="size-4" />
-                </button>
               </div>
 
-              {/* Zoom & Rotation Controls */}
+              {/* Right Group: Search Toggle, Zoom, Rotate */}
               <div className="flex items-center gap-1">
+                {/* Search Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsSearchOpen((o) => !o)}
+                  className={cn(
+                    'flex size-6 items-center justify-center rounded border transition-colors',
+                    isSearchOpen
+                      ? 'border-blue bg-blue-wash text-blue-ink'
+                      : 'border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper',
+                  )}
+                  title="Search within document pages (Ctrl+F)"
+                >
+                  <Search className="size-3" />
+                </button>
+
+                <div className="h-4 w-px bg-line mx-0.5" />
+
+                {/* Zoom Controls */}
                 <button
                   type="button"
                   onClick={handleZoomOut}
                   disabled={zoomLevel <= 50}
-                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                  className="flex size-6 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
                   title="Zoom Out"
                 >
-                  <ZoomOut className="size-3.5" />
+                  <ZoomOut className="size-3" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleResetZoom}
-                  className="h-7 px-2 rounded border border-line bg-paper-alt text-[10px] font-mono text-muted hover:text-ink hover:bg-paper transition-colors"
+                  className="h-6 px-1.5 rounded border border-line bg-paper-alt text-[10px] font-mono text-muted hover:text-ink hover:bg-paper transition-colors"
                   title="Click to reset zoom to 100%"
                 >
                   {zoomLevel}%
@@ -443,73 +610,176 @@ export function OriginalDocumentViewer({
                   type="button"
                   onClick={handleZoomIn}
                   disabled={zoomLevel >= 250}
-                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
+                  className="flex size-6 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper disabled:opacity-40 transition-colors"
                   title="Zoom In"
                 >
-                  <ZoomIn className="size-3.5" />
+                  <ZoomIn className="size-3" />
                 </button>
 
+                {/* Rotate 90 deg */}
                 <button
                   type="button"
                   onClick={handleRotate}
-                  className="flex size-7 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper transition-colors ml-1"
-                  title="Rotate 90 degrees"
+                  className="flex size-6 items-center justify-center rounded border border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper transition-colors ml-0.5"
+                  title="Rotate 90 degrees clockwise"
                 >
-                  <RotateCw className="size-3.5" />
+                  <RotateCw className="size-3" />
                 </button>
               </div>
             </div>
 
-            {/* Document Canvas Display with Straight Borders */}
-            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-muted/10 min-h-[300px]">
-              {loadingPageImage && !pageBlobUrls[currentPage] ? (
-                <div className="flex flex-col items-center justify-center gap-2 text-muted py-24">
-                  <Loader2 className="size-6 animate-spin text-blue" />
-                  <span className="text-xs">Loading page {currentPage + 1}…</span>
-                </div>
-              ) : pageBlobUrls[currentPage] ? (
-                <div
-                  style={{
-                    transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
-                    transformOrigin: 'center center',
-                    transition: 'transform 0.15s ease-out',
-                  }}
-                  className="shadow-md rounded-none border border-line bg-paper"
-                >
-                  <img
-                    src={pageBlobUrls[currentPage]}
-                    alt={`Document Page ${currentPage + 1}`}
-                    className="max-h-[660px] w-auto object-contain block rounded-none select-none"
-                    loading="eager"
+            {/* In-Document Search Toolbar Bar */}
+            {isSearchOpen && (
+              <form
+                onSubmit={handleSearch}
+                className="flex items-center gap-2 border-b border-line bg-paper-alt px-3 py-1.5 text-xs animate-in slide-in-from-top-1"
+              >
+                <div className="relative flex-1">
+                  <input
+                    type="text"
+                    placeholder="Search words in document…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    autoFocus
+                    className="w-full rounded border border-line bg-paper px-2.5 py-1 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSearchResults([]);
+                      }}
+                      className="absolute right-2 top-1.5 text-muted hover:text-ink"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-7 px-2.5 text-[11px] rounded"
+                  loading={searching}
+                >
+                  Find
+                </Button>
+
+                {searchResults.length > 0 && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                    <span>
+                      {currentMatchIdx + 1} of {searchResults.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={prevMatch}
+                      className="flex size-6 items-center justify-center rounded border border-line bg-paper text-muted hover:text-ink"
+                      title="Previous match"
+                    >
+                      <ChevronUp className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={nextMatch}
+                      className="flex size-6 items-center justify-center rounded border border-line bg-paper text-muted hover:text-ink"
+                      title="Next match"
+                    >
+                      <ChevronDown className="size-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setIsSearchOpen(false)}
+                  className="text-muted hover:text-ink p-1"
+                  title="Close search"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </form>
+            )}
+
+            {/* Document Canvas Display with Straight Borders */}
+            <div
+              ref={scrollContainerRef}
+              className="flex-1 overflow-auto p-4 bg-muted/10 min-h-[300px]"
+            >
+              {readingLayout === 'flip' ? (
+                /* Single Page Flip View */
+                <div className="flex flex-col items-center justify-center min-h-full">
+                  <div
+                    style={{
+                      transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
+                      transformOrigin: 'center center',
+                      transition: 'transform 0.15s ease-out',
+                    }}
+                    className="shadow-md rounded-none border border-line bg-paper my-auto"
+                  >
+                    <img
+                      key={`page-${currentPage}`}
+                      src={getPageImageSrc(currentPage)}
+                      alt={`Document Page ${currentPage + 1}`}
+                      onError={() => {
+                        void loadBlobForPage(currentPage);
+                      }}
+                      className="max-h-[660px] w-auto object-contain block rounded-none select-none"
+                      loading="eager"
+                    />
+                  </div>
+
+                  {/* Search Snippet banner if matching this page */}
+                  {searchResults.length > 0 &&
+                    searchResults[currentMatchIdx]?.page_index === currentPage && (
+                      <div className="mt-3 rounded border border-blue/30 bg-blue-wash px-3 py-1.5 text-center text-xs text-blue-ink max-w-lg shadow-2xs">
+                        <span className="font-semibold">Match on Page {currentPage + 1}: </span>
+                        <span>{searchResults[currentMatchIdx].snippet}</span>
+                      </div>
+                    )}
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center gap-2 text-muted py-24">
-                  <span className="text-xs">Page {currentPage + 1} could not be loaded.</span>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setPageBlobUrls((prev) => {
-                        const copy = { ...prev };
-                        delete copy[currentPage];
-                        return copy;
-                      });
-                    }}
-                  >
-                    Retry Page
-                  </Button>
+                /* Continuous Scroll Mode View (All Pages Stacked with Clean Page Anchors) */
+                <div className="space-y-6 flex flex-col items-center py-2">
+                  {Array.from({ length: pageCount }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      id={`doc-page-${idx}`}
+                      className="flex flex-col items-center w-full"
+                    >
+                      <div className="mb-1 flex items-center justify-between w-full max-w-[620px] px-1 text-[10px] text-muted font-mono">
+                        <span>Page {idx + 1} of {pageCount}</span>
+                        {searchResults.some((m) => m.page_index === idx) && (
+                          <span className="rounded bg-blue-wash px-1.5 py-0.2 text-blue-ink font-sans font-semibold">
+                            Search Match
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        style={{
+                          transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
+                          transformOrigin: 'top center',
+                          transition: 'transform 0.15s ease-out',
+                        }}
+                        className="shadow-md rounded-none border border-line bg-paper"
+                      >
+                        <img
+                          src={getPageImageSrc(idx)}
+                          alt={`Document Page ${idx + 1}`}
+                          onError={() => {
+                            void loadBlobForPage(idx);
+                          }}
+                          className="max-h-[750px] w-auto object-contain block rounded-none select-none"
+                          loading="lazy"
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
           </div>
-        ) : displayMode === 'browser' && previewBlobUrl ? (
-          /* Browser Plugin fallback if requested - completely straight border so icons aren't cut off */
-          <iframe
-            src={`${previewBlobUrl}#toolbar=0&navpanes=0`}
-            className="size-full rounded-none border border-line bg-paper shadow-2xs"
-            title={`Original view of ${filename}`}
-          />
         ) : isPresentation && displayMode === 'notes' ? (
           /* Interactive Slide Notes & Diagrams View */
           <div className="flex h-full flex-col">
