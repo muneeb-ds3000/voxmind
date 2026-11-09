@@ -49,7 +49,7 @@ DEFAULT_FALLBACK_QUIZ = [
 ]
 
 
-def _call_llm(prompt: str, tier: Tier | Any = Tier.A) -> str:
+def _call_llm(prompt: str, tier: Tier | Any = Tier.A, temperature: float = 0.3) -> str:
     """Internal helper to call the local Ollama understanding model safely."""
     try:
         tier_enum = getattr(tier, "tier", tier) or Tier.A
@@ -72,7 +72,7 @@ def _call_llm(prompt: str, tier: Tier | Any = Tier.A) -> str:
             return ""
 
         ollama_client.require_ready(model)
-        return ollama_client.generate_text(model, prompt, temperature=0.3).strip()
+        return ollama_client.generate_text(model, prompt, temperature=temperature).strip()
     except Exception as exc:
         logger.warning("Local LLM call failed in study_intelligence: %s", exc)
         return ""
@@ -134,23 +134,38 @@ RESPONSE:"""
     }
 
 
-def generate_study_pack(doc_text: str, tier: Tier = Tier.A) -> dict[str, Any]:
-    """Generate structured study flashcards and a self-test quiz from the document."""
+def generate_study_pack(
+    doc_text: str,
+    num_cards: int = 5,
+    num_quiz: int = 5,
+    avoid_items: list[str] | None = None,
+    tier: Tier = Tier.A,
+) -> dict[str, Any]:
+    """Generate structured study flashcards and a self-test quiz with novelty guarantees."""
     if not doc_text or not doc_text.strip():
         return {
-            "flashcards": DEFAULT_FALLBACK_CARDS,
-            "quiz": DEFAULT_FALLBACK_QUIZ,
+            "flashcards": DEFAULT_FALLBACK_CARDS[:num_cards],
+            "quiz": DEFAULT_FALLBACK_QUIZ[:num_quiz],
         }
 
-    truncated_text = doc_text[:10000]
+    truncated_text = doc_text[:11000]
 
-    prompt = f"""You are an educational AI assistant. Analyze the document below and generate a Study Pack in VALID JSON format.
+    avoid_instruction = ""
+    if avoid_items and len(avoid_items) > 0:
+        formatted = "\n".join(f"- {item}" for item in avoid_items[-15:])
+        avoid_instruction = f"""
+VARIETY / NON-REPETITION MANDATE:
+The learner has already reviewed the following concepts/questions. You MUST NOT repeat or rephrase them.
+Explore DIFFERENT aspects, components, diagrams, edge cases, implementation details, or pros/cons:
+{formatted}
+"""
+
+    prompt = f"""You are an educational AI assistant. Analyze the document below and generate a high-yield Study Pack in VALID JSON format.
 
 The JSON MUST have this EXACT structure:
 {{
   "flashcards": [
-    {{"front": "Question or Key Term", "back": "Clear, concise definition or answer", "tag": "Core Concept"}},
-    {{"front": "Question 2", "back": "Answer 2", "tag": "Analysis"}}
+    {{"front": "Specific Question or Key Term", "back": "Clear, concise definition or answer", "tag": "Core Concept"}}
   ],
   "quiz": [
     {{
@@ -162,18 +177,20 @@ The JSON MUST have this EXACT structure:
   ]
 }}
 
-Generate 4 to 6 flashcards and 3 to 4 quiz questions.
-Return ONLY the raw JSON object. Do not include markdown code fences or conversational text.
-
+REQUIREMENTS:
+1. Generate EXACTLY {num_cards} flashcards and EXACTLY {num_quiz} quiz questions.
+2. For the quiz, make options plausible and educational. Ensure correct_index matches the right option (0 to 3).
+3. Return ONLY the raw JSON object. Do not include markdown code fences or conversational text.
+{avoid_instruction}
 DOCUMENT CONTENT:
 \"\"\"
 {truncated_text}
 \"\"\"
 JSON:"""
 
-    raw_response = _call_llm(prompt, tier=tier)
+    temp = 0.65 if avoid_items else 0.35
+    raw_response = _call_llm(prompt, tier=tier, temperature=temp)
     cleaned = (raw_response or "").strip()
-    # Strip markdown code blocks if the model wrapped it
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
 
@@ -183,8 +200,8 @@ JSON:"""
         quiz = data.get("quiz", [])
         if flashcards and quiz:
             return {
-                "flashcards": flashcards,
-                "quiz": quiz,
+                "flashcards": flashcards[:num_cards] if len(flashcards) >= num_cards else flashcards,
+                "quiz": quiz[:num_quiz] if len(quiz) >= num_quiz else quiz,
             }
     except Exception as exc:
         logger.warning("Failed to parse JSON study pack from LLM: %s", exc)

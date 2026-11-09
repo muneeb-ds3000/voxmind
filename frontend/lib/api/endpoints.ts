@@ -466,6 +466,12 @@ export interface QuizItem {
   explanation: string;
 }
 
+export interface StudyPackRequest {
+  num_cards?: number;
+  num_quiz?: number;
+  avoid_items?: string[];
+}
+
 export interface StudyPackResponse {
   flashcards: FlashcardItem[];
   quiz: QuizItem[];
@@ -513,8 +519,8 @@ export const studyApi = {
   getStudyPack: (fileId: number) =>
     api.get<StudyPackResponse>(`/api/files/${fileId}/study-pack`),
 
-  generateStudyPack: (fileId: number) =>
-    api.post<StudyPackResponse>(`/api/files/${fileId}/study-pack`),
+  generateStudyPack: (fileId: number, options?: StudyPackRequest) =>
+    api.post<StudyPackResponse>(`/api/files/${fileId}/study-pack`, options ?? { num_cards: 5, num_quiz: 5 }),
 
   generatePodcast: (fileId: number) =>
     api.post<PodcastResponse>(`/api/files/${fileId}/podcast`),

@@ -29,6 +29,12 @@ class QuizItem(BaseModel):
     explanation: str
 
 
+class StudyPackRequest(BaseModel):
+    num_cards: int = Field(default=5, ge=1, le=15, description="Number of flashcards to generate")
+    num_quiz: int = Field(default=5, ge=1, le=15, description="Number of retention quiz questions to generate")
+    avoid_items: list[str] = Field(default_factory=list, description="Prior card fronts or questions to avoid repeating")
+
+
 class StudyPackResponse(BaseModel):
     flashcards: list[FlashcardItem]
     quiz: list[QuizItem]

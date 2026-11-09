@@ -50,6 +50,7 @@ from app.schemas.study_intelligence import (
     DocumentChatResponse,
     FileSearchResult,
     PodcastResponse,
+    StudyPackRequest,
     StudyPackResponse,
 )
 from app.services import study_intelligence
@@ -1236,6 +1237,7 @@ def generate_study_pack_endpoint(
     file_id: int,
     current_user: CurrentUser,
     db: DbSession,
+    payload: StudyPackRequest | None = None,
 ) -> StudyPackResponse:
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
@@ -1244,13 +1246,34 @@ def generate_study_pack_endpoint(
     pc = uf.processed_content
     doc_text = pc.summary or pc.extracted_text or ""
     tier = get_active_tier().tier
-    pack = study_intelligence.generate_study_pack(doc_text, tier=tier)
 
+    req = payload or StudyPackRequest()
+
+    # Extract previously generated cards and questions from pc.narration_labels
     labels_raw = pc.narration_labels or "{}"
     try:
         labels_dict = json.loads(labels_raw)
     except Exception:
         labels_dict = {}
+
+    prev_pack = labels_dict.get("study_pack", {})
+    prev_avoids = list(req.avoid_items or [])
+    if isinstance(prev_pack, dict):
+        for c in prev_pack.get("flashcards", []):
+            if isinstance(c, dict) and c.get("front"):
+                prev_avoids.append(c["front"])
+        for q in prev_pack.get("quiz", []):
+            if isinstance(q, dict) and q.get("question"):
+                prev_avoids.append(q["question"])
+
+    pack = study_intelligence.generate_study_pack(
+        doc_text,
+        num_cards=req.num_cards,
+        num_quiz=req.num_quiz,
+        avoid_items=prev_avoids,
+        tier=tier,
+    )
+
     labels_dict["study_pack"] = pack
     pc.narration_labels = json.dumps(labels_dict)
     db.add(pc)
