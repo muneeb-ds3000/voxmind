@@ -332,6 +332,18 @@ def edit_file_content(
     return FileDetail.from_orm_file(uf)
 
 
+def _format_content_disposition(disposition: str, filename: str) -> str:
+    """Format an RFC 6266 / RFC 5987 compliant Content-Disposition header.
+
+    Provides a clean ASCII fallback for the legacy `filename=` parameter while
+    encoding the full Unicode filename in `filename*=UTF-8''...` for modern clients.
+    """
+    safe_ascii = "".join(ch for ch in filename if ch.isascii() and ch.isprintable())
+    safe_ascii = safe_ascii.replace('"', "").replace("\\", "").strip() or "document"
+    encoded_name = quote(filename, encoding="utf-8")
+    return f'{disposition}; filename="{safe_ascii}"; filename*=UTF-8\'\'{encoded_name}'
+
+
 @router.get(
     "/{file_id}/raw",
     summary="Serve the original uploaded document for Split View or download",
@@ -358,18 +370,18 @@ def get_raw_file(
             str(abs_path),
             media_type=media_type,
             headers={
-                "Content-Disposition": f'attachment; filename="{uf.original_filename}"',
+                "Content-Disposition": _format_content_disposition("attachment", uf.original_filename),
             },
         )
 
     preview_pdf = preview_converter.ensure_pdf_preview(abs_path)
     if preview_pdf is not None and preview_pdf.is_file():
-        stem = os.path.splitext(uf.original_filename)[0]
+        stem = os.path.splitext(uf.original_filename)[0] or "document"
         return FileResponse(
             str(preview_pdf),
             media_type="application/pdf",
             headers={
-                "Content-Disposition": f'inline; filename="{stem}.pdf"',
+                "Content-Disposition": _format_content_disposition("inline", f"{stem}.pdf"),
                 "Cache-Control": "private, max-age=3600",
             },
         )
@@ -379,7 +391,7 @@ def get_raw_file(
         str(abs_path),
         media_type=media_type,
         headers={
-            "Content-Disposition": f'inline; filename="{uf.original_filename}"',
+            "Content-Disposition": _format_content_disposition("inline", uf.original_filename),
             "Cache-Control": "private, max-age=3600",
         },
     )

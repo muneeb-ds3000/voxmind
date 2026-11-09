@@ -213,6 +213,39 @@ export function OriginalDocumentViewer({
             </div>
           )}
 
+          {isWord && previewBlobUrl && (
+            <div className="flex items-center rounded-lg border border-line bg-paper p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setDisplayMode('native')}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                  displayMode === 'native'
+                    ? 'bg-blue text-white shadow-2xs'
+                    : 'text-muted hover:text-ink',
+                )}
+                title="View original Word pages exactly as formatted"
+              >
+                <FileText className="size-3" />
+                <span>Original Pages</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplayMode('notes')}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                  displayMode === 'notes'
+                    ? 'bg-blue text-white shadow-2xs'
+                    : 'text-muted hover:text-ink',
+                )}
+                title="View extracted text"
+              >
+                <Layers className="size-3" />
+                <span>Extracted Text</span>
+              </button>
+            </div>
+          )}
+
           <Button
             variant="secondary"
             size="sm"

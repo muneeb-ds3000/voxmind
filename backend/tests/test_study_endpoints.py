@@ -114,3 +114,35 @@ def test_study_endpoints_and_search(client: TestClient):
     raw_query_res = client.get(f"/api/files/{file_id}/raw?token={token}")
     assert raw_query_res.status_code == 200
     assert b"Operating System Deadlocks" in raw_query_res.content
+
+    # 9. Test Raw File Retrieval with Unicode En-Dash Filename (RFC 5987 / RFC 6266)
+    unicode_doc = b"Software Evolution: Lehman's laws of software evolution."
+    doc_res = client.post(
+        "/api/files/upload",
+        files={
+            "file": (
+                "Chapter 9 \u2013 Software Evolution.txt",
+                io.BytesIO(unicode_doc),
+                "text/plain",
+            )
+        },
+        headers=headers,
+    )
+    assert doc_res.status_code == 201
+    doc_id = doc_res.json()["id"]
+
+    unicode_res = client.get(f"/api/files/{doc_id}/raw", headers=headers)
+    assert unicode_res.status_code == 200
+    assert "filename*=UTF-8''" in unicode_res.headers.get("content-disposition", "")
+
+    # 10. Test Raw File Download
+    download_res = client.get(f"/api/files/{doc_id}/raw?download=true", headers=headers)
+    assert download_res.status_code == 200
+    assert "attachment;" in download_res.headers.get("content-disposition", "")
+    assert "filename*=UTF-8''" in download_res.headers.get("content-disposition", "")
+
+    # 10. Test Raw File Download
+    download_res = client.get(f"/api/files/{file_id}/raw?download=true", headers=headers)
+    assert download_res.status_code == 200
+    assert "attachment;" in download_res.headers.get("content-disposition", "")
+    assert "filename*=UTF-8''" in download_res.headers.get("content-disposition", "")
