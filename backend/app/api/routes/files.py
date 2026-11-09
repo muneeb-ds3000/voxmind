@@ -61,6 +61,7 @@ from app.services import (
     content_edit,
     document_export,
     job_progress,
+    preview_converter,
     storage,
     token_stream,
 )
@@ -340,8 +341,9 @@ def get_raw_file(
     file_id: int,
     db: DbSession,
     current_user: FlexibleUser,
+    download: bool = False,
 ) -> FileResponse:
-    """Stream the raw uploaded file (PDF, PPTX, etc.) inline."""
+    """Stream the raw uploaded file (PDF, PPTX, etc.) inline or as download."""
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or not uf.stored_path:
         raise _not_found()
@@ -349,6 +351,28 @@ def get_raw_file(
     abs_path = storage.absolute_path(uf.stored_path)
     if not abs_path.is_file():
         raise _not_found()
+
+    if download:
+        media_type = uf.mime_type or "application/octet-stream"
+        return FileResponse(
+            str(abs_path),
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{uf.original_filename}"',
+            },
+        )
+
+    preview_pdf = preview_converter.ensure_pdf_preview(abs_path)
+    if preview_pdf is not None and preview_pdf.is_file():
+        stem = os.path.splitext(uf.original_filename)[0]
+        return FileResponse(
+            str(preview_pdf),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{stem}.pdf"',
+                "Cache-Control": "private, max-age=3600",
+            },
+        )
 
     media_type = uf.mime_type or "application/octet-stream"
     return FileResponse(

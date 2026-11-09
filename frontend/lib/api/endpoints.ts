@@ -216,7 +216,8 @@ export const filesApi = {
   remove: (id: number) => api.delete<void>(`/api/files/${id}`),
 
   /** Authenticated blob URL to stream the original uploaded file (PDF, PPTX, etc.) for Split View */
-  rawBlobUrl: (id: number) => api.blobUrl(`/api/files/${id}/raw`),
+  rawBlobUrl: (id: number, download = false) =>
+    api.blobUrl(`/api/files/${id}/raw${download ? '?download=true' : ''}`),
 
   /** Direct raw file URL (for download links or authenticated tokens) */
   rawUrl: (id: number) => `/api/files/${id}/raw`,

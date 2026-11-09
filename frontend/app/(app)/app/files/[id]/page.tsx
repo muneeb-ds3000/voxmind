@@ -861,6 +861,7 @@ export default function FileDetailPage({
                 renderBody={(body, images) => (
                   <MutableMarkdown
                     fileId={file.id}
+                    hasAudio={Boolean(existingAudio || (audio.track && audio.track.fileId === file.id))}
                     muted={mutedLines.muted}
                     mutedPhrases={mutedLines.mutedPhrases}
                     onToggle={mutedLines.toggle}
@@ -876,6 +877,7 @@ export default function FileDetailPage({
               // headings and bullets; render that structure with narration muting.
               <MutableMarkdown
                 fileId={file.id}
+                hasAudio={Boolean(existingAudio || (audio.track && audio.track.fileId === file.id))}
                 muted={mutedLines.muted}
                 mutedPhrases={mutedLines.mutedPhrases}
                 onToggle={mutedLines.toggle}

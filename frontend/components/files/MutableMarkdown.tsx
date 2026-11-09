@@ -67,6 +67,7 @@ interface MuteState {
   onSeekToBlock?: (range: BlockRange) => void;
   registerBlock?: (range: BlockRange) => void;
   unregisterBlock?: (id: string) => void;
+  hasAudio?: boolean;
 }
 
 const MuteContext = createContext<MuteState>({
@@ -79,6 +80,7 @@ const MuteContext = createContext<MuteState>({
   source: '',
   inlineImagesByEndLine: new Map(),
   activeBlockId: null,
+  hasAudio: false,
 });
 
 /**
@@ -199,6 +201,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       onSeekToBlock,
       registerBlock,
       unregisterBlock,
+      hasAudio,
     } = useContext(MuteContext);
     const range = getBlockRange(node, source);
 
@@ -244,7 +247,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
             {render(renderedContent)}
           </div>
           <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
-            {onSeekToBlock && !isMuted && (
+            {hasAudio && onSeekToBlock && !isMuted && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -416,6 +419,7 @@ export function MutableMarkdown({
   onTogglePhrase,
   images,
   fileId,
+  hasAudio = false,
 }: {
   children: string;
   muted: Set<string>;
@@ -427,6 +431,7 @@ export function MutableMarkdown({
   /** Optional parsed embedded images to display inline where diagrams appear. */
   images?: ParsedImage[];
   fileId?: number;
+  hasAudio?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const { track, isPlaying, currentTime, duration, seekTo, setPlaying } = useAudioStore();
@@ -697,6 +702,7 @@ export function MutableMarkdown({
       onSeekToBlock,
       registerBlock,
       unregisterBlock,
+      hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
     }),
     [
       muted,
@@ -711,6 +717,9 @@ export function MutableMarkdown({
       onSeekToBlock,
       registerBlock,
       unregisterBlock,
+      hasAudio,
+      track,
+      fileId,
     ],
   );
 
