@@ -752,7 +752,7 @@ export default function FileDetailPage({
               genuinely changed, and a silent swap reads as if nothing happened.
               A CSS animation rather than a motion wrapper, so no residual
               transform is left to break the sticky bar above. */}
-          <div className={cn('grid gap-6', isSplitView ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
+          <div className={cn('grid gap-6 items-start', isSplitView ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
             {isSplitView && (
               <Card className="sticky top-32 flex h-[780px] flex-col p-3 shadow-sm border-[1.5px] border-blue/20 rounded-md overflow-hidden">
                 <OriginalDocumentViewer
@@ -764,7 +764,7 @@ export default function FileDetailPage({
               </Card>
             )}
 
-            <Card id="document-reading-card" key={mode} className="animate-rise mt-5 p-5 sm:p-8">
+            <Card id="document-reading-card" key={mode} className={cn('animate-rise p-5 sm:p-8', isSplitView ? 'mt-0' : 'mt-5')}>
             {/* Live text wins over the empty state while a job runs: there is
                 something real to read, so showing "No summary yet" beside it
                 would be both wrong and disheartening. */}

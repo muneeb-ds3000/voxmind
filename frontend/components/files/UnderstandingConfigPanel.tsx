@@ -101,7 +101,7 @@ export function UnderstandingConfigPanel({
   const [sumProfile, setSumProfile] = useState<
     'structured_clean' | 'executive_tldr' | 'comprehensive_notes' | 'action_takeaways' | 'qa_concepts'
   >('structured_clean');
-  const [detailLevel, setDetailLevel] = useState<'concise' | 'balanced' | 'detailed'>('balanced');
+  const [detailLevel, setDetailLevel] = useState<'concise' | 'balanced' | 'detailed' | 'complete'>('complete');
   const [formatStyle, setFormatStyle] = useState<'hybrid' | 'bullets' | 'paragraphs'>('hybrid');
 
   // Explain state
@@ -203,7 +203,12 @@ export function UnderstandingConfigPanel({
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => setSumProfile(p.id)}
+                        onClick={() => {
+                          setSumProfile(p.id);
+                          if (p.id === 'structured_clean' || p.id === 'comprehensive_notes') {
+                            setDetailLevel('complete');
+                          }
+                        }}
                         className={cn(
                           'flex flex-col text-left rounded-lg border p-3 transition-all cursor-pointer',
                           isSelected
@@ -264,6 +269,7 @@ export function UnderstandingConfigPanel({
                       { id: 'concise', label: 'Concise (~20%)' },
                       { id: 'balanced', label: 'Balanced (~40%)' },
                       { id: 'detailed', label: 'Detailed (~65%)' },
+                      { id: 'complete', label: 'Complete (100%)' },
                     ] as const
                   ).map((opt) => (
                     <button

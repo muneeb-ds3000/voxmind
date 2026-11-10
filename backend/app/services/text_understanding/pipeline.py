@@ -66,7 +66,8 @@ def run_summarize(
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
             token_stream.start(pc.id)
             profile = options.get("profile", "structured_clean") if options else "structured_clean"
-            detail_level = options.get("detail_level", "balanced") if options else "balanced"
+            default_detail = "complete" if profile == "structured_clean" else "balanced"
+            detail_level = options.get("detail_level", default_detail) if options else default_detail
             format_style = options.get("format_style", "hybrid") if options else "hybrid"
             summary = summarize_service.summarize_text(
                 pc.extracted_text or "",

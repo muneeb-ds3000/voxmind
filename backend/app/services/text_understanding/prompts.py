@@ -187,10 +187,10 @@ def build_summarize_prompt(
     """Construct a tailored summarization prompt based on user-chosen profile and parameters."""
     profile_instructions = {
         "structured_clean": (
-            "Goal: Clean, reorganize, and structure the text into a well-written, coherent document.\n"
+            "Goal: Clean, reorganize, and structure the text into an immaculate, fully comprehensive document.\n"
             "- Resolve fragmented bullets, choppy OCR lines, scattered tables, and diagram references into smooth, logical paragraphs and clearly grouped topics.\n"
-            "- Synthesize the content into clear, accessible prose while preserving all core facts, findings, and context.\n"
-            "- Fix awkward formatting into a polished, professional document outline."
+            "- Synthesize and explain the full content—including code concepts, architecture, formulas, and specifics—without omitting topics or sections.\n"
+            "- Fix awkward formatting into a polished, professional document outline with clear headings."
         ),
         "executive_tldr": (
             "Goal: Produce a concise, high-impact Executive Brief for decision-makers.\n"
@@ -218,6 +218,7 @@ def build_summarize_prompt(
         "concise": "- Length: High compression (~20% of original text). Focus only on top-tier essentials.",
         "balanced": "- Length: Balanced coverage (~35-45% of original text). Thorough yet concise.",
         "detailed": "- Length: Thorough coverage (~60-70% of original text). Retain comprehensive detail and nuance.",
+        "complete": "- Length: Complete coverage (100% full detail). Retain 100% of the concepts, sections, definitions, code logic/principles, and specific examples from the original text without dropping any topics—restructure, organize, and clean up choppy formatting into an immaculate, fully comprehensive document.",
     }
 
     format_instructions = {

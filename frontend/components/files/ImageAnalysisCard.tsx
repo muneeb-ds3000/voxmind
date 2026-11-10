@@ -204,29 +204,10 @@ export function ImageAnalysisCard({
     );
   }
 
-  // done
-  return (
-    <div className={shell('border-mint/30 bg-mint-wash')}>
-      <Row mood="happy">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="font-display text-h3 font-bold text-ink">
-            {file.embedded_image_count} image
-            {file.embedded_image_count === 1 ? '' : 's'} analyzed
-          </h3>
-          {onJumpToImages && (
-            <button
-              type="button"
-              onClick={onJumpToImages}
-              className="inline-flex items-center gap-1 rounded-sm text-caption font-semibold text-mint-ink underline-offset-2 hover:underline"
-            >
-              Jump to images
-              <ArrowDown className="size-3" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </Row>
-    </div>
-  );
+  // done: When analysis is completed, suppress the large redundant banner
+  // so the reading area remains clean and uncluttered. The provenance chip
+  // ("Includes image content") concisely surfaces image counts.
+  return null;
 }
 
 /** Shared orb + content row, so every state lines up identically. */

@@ -1,6 +1,6 @@
 export interface SummarizeOptions {
   profile?: 'structured_clean' | 'executive_tldr' | 'comprehensive_notes' | 'action_takeaways' | 'qa_concepts';
-  detail_level?: 'concise' | 'balanced' | 'detailed';
+  detail_level?: 'concise' | 'balanced' | 'detailed' | 'complete';
   format_style?: 'hybrid' | 'bullets' | 'paragraphs';
 }
 

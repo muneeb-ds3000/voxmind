@@ -18,6 +18,7 @@ class DetailLevel(str, Enum):
     CONCISE = "concise"
     BALANCED = "balanced"
     DETAILED = "detailed"
+    COMPLETE = "complete"
 
 
 class FormatStyle(str, Enum):
@@ -46,7 +47,7 @@ class SummarizeRequest(BaseModel):
     )
     detail_level: str = Field(
         default=DetailLevel.BALANCED.value,
-        description="Detail and depth level: concise (~20%), balanced (~40%), detailed (~65%)",
+        description="Detail and depth level: concise (~20%), balanced (~40%), detailed (~65%), complete (100% full coverage)",
     )
     format_style: str = Field(
         default=FormatStyle.HYBRID.value,

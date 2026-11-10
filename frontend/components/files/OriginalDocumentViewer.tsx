@@ -764,9 +764,10 @@ export function OriginalDocumentViewer({
                 <div className="flex flex-col items-center justify-center min-h-full">
                   <div
                     style={{
-                      transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
-                      transformOrigin: zoomLevel > 100 ? 'top center' : 'center center',
-                      transition: 'transform 0.1s ease-out',
+                      width: `${Math.round(620 * (zoomLevel / 100))}px`,
+                      maxWidth: 'none',
+                      transform: rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
+                      transition: 'width 0.12s ease-out',
                     }}
                     className={cn(
                       'relative shadow-md rounded-none border border-line bg-paper inline-block',
@@ -780,7 +781,7 @@ export function OriginalDocumentViewer({
                       onError={() => {
                         void loadBlobForPage(currentPage);
                       }}
-                      className="max-h-[660px] w-auto object-contain block rounded-none select-none"
+                      className="w-full h-auto object-contain block rounded-none select-none"
                       loading="eager"
                     />
 
@@ -830,7 +831,10 @@ export function OriginalDocumentViewer({
                       id={`doc-page-${idx}`}
                       className="flex flex-col items-center w-full"
                     >
-                      <div className="mb-1 flex items-center justify-between w-full max-w-[620px] px-1 text-[10px] text-muted font-mono">
+                      <div
+                        style={{ width: `${Math.round(620 * (zoomLevel / 100))}px` }}
+                        className="mb-1 flex items-center justify-between px-1 text-[10px] text-muted font-mono"
+                      >
                         <span>Page {idx + 1} of {pageCount}</span>
                         {searchResults.some((m) => m.page_index === idx) && (
                           <span className="rounded bg-blue-wash px-1.5 py-0.2 text-blue-ink font-sans font-semibold">
@@ -841,9 +845,10 @@ export function OriginalDocumentViewer({
 
                       <div
                         style={{
-                          transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
-                          transformOrigin: 'top center',
-                          transition: 'transform 0.1s ease-out',
+                          width: `${Math.round(620 * (zoomLevel / 100))}px`,
+                          maxWidth: 'none',
+                          transform: rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
+                          transition: 'width 0.12s ease-out',
                         }}
                         className="relative shadow-md rounded-none border border-line bg-paper inline-block"
                       >
@@ -853,7 +858,7 @@ export function OriginalDocumentViewer({
                           onError={() => {
                             void loadBlobForPage(idx);
                           }}
-                          className="max-h-[750px] w-auto object-contain block rounded-none select-none"
+                          className="w-full h-auto object-contain block rounded-none select-none"
                           loading="lazy"
                         />
 

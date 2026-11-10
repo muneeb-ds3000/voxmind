@@ -39,7 +39,12 @@ export function ProvenanceBadge({
   if (file.embedded_image_count === 0) return null;
 
   if (includesImageContent(file)) {
-    return <Chip tone="mint">🟢 Includes image content</Chip>;
+    const count = file.embedded_image_count;
+    return (
+      <Chip tone="mint">
+        🟢 Includes image content ({count} {count === 1 ? 'image' : 'images'} analyzed)
+      </Chip>
+    );
   }
 
   if (imagesUnavailableOnTier(file, tier)) {
