@@ -22,11 +22,8 @@ import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
 import { ListenChoiceModal } from '@/components/files/ListenChoiceModal';
 import { OriginalDocumentViewer } from '@/components/files/OriginalDocumentViewer';
-import { setPref } from '@/lib/stores/prefs';
-import { JobProgressBar } from '@/components/files/JobProgressBar';
 import { MarkdownView } from '@/components/files/MarkdownView';
 import { MutableMarkdown } from '@/components/files/MutableMarkdown';
-import { NarrationOptions } from '@/components/files/NarrationOptions';
 import { RefinementPanel } from '@/components/files/RefinementPanel';
 import { ImageAnalysisCard } from '@/components/files/ImageAnalysisCard';
 import { PipelineStepper } from '@/components/files/PipelineStepper';
@@ -542,6 +539,7 @@ export default function FileDetailPage({
             file={file}
             tier={tier}
             mode={mode}
+            completedFor={completedFor}
             onJumpToImages={() => {
               const el = document.getElementById(IMAGES_SECTION_ID);
               if (el) el.scrollIntoView({ behavior: 'smooth' });
@@ -651,35 +649,55 @@ export default function FileDetailPage({
                 <div className="flex flex-wrap items-center gap-1.5">
                   {/* Play vs make: the label has to tell the truth, because the
                       two cost wildly different amounts of time. */}
-                  <Button
-                    variant={existingAudio ? 'primary' : 'secondary'}
-                    size="sm"
-                    leadingIcon={
-                      existingAudio ? (
-                        <Play className="size-4" aria-hidden="true" />
-                      ) : (
-                        <Headphones className="size-4" aria-hidden="true" />
-                      )
-                    }
-                    loading={busyMode === mode}
-                    onClick={handleListen}
-                  >
-                    {existingAudio ? 'Play' : 'Listen'}
-                  </Button>
-                  {existingAudio && (
+                  {existingAudio ? (
+                    <>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        leadingIcon={<Play className="size-4" aria-hidden="true" />}
+                        onClick={handlePlay}
+                      >
+                        Play
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon={
+                          <RefreshCw className="size-4" aria-hidden="true" />
+                        }
+                        loading={busyMode === mode}
+                        onClick={() => void handleRegenerate()}
+                        title="Make this audio again with the current voice"
+                      >
+                        Regenerate
+                      </Button>
+                    </>
+                  ) : (
                     <Button
-                      variant="ghost"
+                      variant="secondary"
                       size="sm"
                       leadingIcon={
-                        <RefreshCw className="size-4" aria-hidden="true" />
+                        <Headphones className="size-4" aria-hidden="true" />
                       }
                       loading={busyMode === mode}
-                      onClick={() => void handleRegenerate()}
-                      title="Make this audio again with the current voice"
+                      onClick={handleListen}
                     >
-                      Regenerate
+                      Listen
                     </Button>
                   )}
+
+                  {/* Two-Host Study Podcast Button */}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={
+                      <Sparkles className="size-4 text-mint-ink" aria-hidden="true" />
+                    }
+                    onClick={() => setIsPodcastOpen(true)}
+                    title="Generate or listen to two-host study podcast"
+                  >
+                    Podcast
+                  </Button>
                   {/* Editing by hand sits beside asking the model to edit —
                       two routes to the same outcome, neither hidden. */}
                   <Button
@@ -723,73 +741,45 @@ export default function FileDetailPage({
                 </div>
               )}
 
-              {/* Beneath the actions rather than among them: it changes what
-                  Listen produces, so it belongs with Listen — but it is a
-                  setting, not a verb, and reads wrong in a row of buttons. */}
+              {/* Assistive Reading Mode & Intelligence Actions */}
               {content !== null && (
-                <div className="mt-3 border-t border-line pt-3 flex flex-wrap items-center justify-between gap-3">
-                  <NarrationOptions />
+                <div className="mt-3 border-t border-line pt-3 flex flex-wrap items-center gap-2">
+                  {/* Split View Toggle */}
+                  <Button
+                    variant={isSplitView ? 'primary' : 'secondary'}
+                    size="sm"
+                    leadingIcon={<Columns2 className="size-3.5" />}
+                    onClick={() => setIsSplitView(!isSplitView)}
+                    title="Side-by-side view: original document vs extracted text"
+                  >
+                    {isSplitView ? 'Split View Active' : 'Split View'}
+                  </Button>
 
-                  {/* Assistive Reading Mode & Intelligence Actions */}
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Ask Document Q&A */}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Bot className="size-3.5 text-blue" />}
+                    onClick={() => setIsChatOpen(!isChatOpen)}
+                  >
+                    Ask Document
+                  </Button>
 
-
-                    {/* Split View Toggle */}
-                    <Button
-                      variant={isSplitView ? 'primary' : 'secondary'}
-                      size="sm"
-                      leadingIcon={<Columns2 className="size-3.5" />}
-                      onClick={() => setIsSplitView(!isSplitView)}
-                      title="Side-by-side view: original document vs extracted text"
-                    >
-                      {isSplitView ? 'Split View Active' : 'Split View'}
-                    </Button>
-
-                    {/* Ask Document Q&A */}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leadingIcon={<Bot className="size-3.5 text-blue" />}
-                      onClick={() => setIsChatOpen(!isChatOpen)}
-                    >
-                      Ask Document
-                    </Button>
-
-                    {/* Study Pack (Flashcards & Quiz) */}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leadingIcon={<Layers className="size-3.5 text-sunny-ink" />}
-                      onClick={() => setIsStudyPackOpen(true)}
-                    >
-                      Study Pack
-                    </Button>
-
-
-                  </div>
+                  {/* Study Pack (Flashcards & Quiz) */}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Layers className="size-3.5 text-sunny-ink" />}
+                    onClick={() => setIsStudyPackOpen(true)}
+                  >
+                    Study Pack
+                  </Button>
                 </div>
               )}
             </div>
           </div>
 
           <div className="mt-4 space-y-3">
-            {/* A moving bar while work runs, instead of a static status word.
-                Determinate only when the backend reports real countable steps
-                (a chunked document, multi-segment audio); indeterminate
-                otherwise, because a single model call has nothing to count. */}
-            {/* Stays up after the job ends when it finished for THIS mode, so
-                the final duration is actually seen. It used to unmount the
-                instant the status went terminal, which meant the completion
-                time was rendered for zero frames — the backend reported it
-                correctly and nothing ever showed it. Scoped by mode so a
-                finished summary does not caption a different tab. */}
-            {(isTextJobRunning(file) ||
-              file.status === 'GENERATING_AUDIO' ||
-              file.status === 'EXTRACTING' ||
-              busyMode !== null ||
-              (jobProgress?.done && completedFor === mode)) && (
-              <JobProgressBar status={file.status} progress={jobProgress} />
-            )}
             <ProvenanceBadge file={file} tier={tier} onAnalyze={handleAnalyze} />
             {stale && (
               <StaleWarning

@@ -2,6 +2,7 @@
 
 import { BookOpen, Headphones, Sparkles, Volume2, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { NarrationOptions } from './NarrationOptions';
 
 interface ListenChoiceModalProps {
   isOpen: boolean;
@@ -112,6 +113,11 @@ export function ListenChoiceModal({
                 NotebookLM-style discussion between two AI co-hosts. Choose depth (Quick vs Comprehensive) and custom voice pairs.
               </p>
             </div>
+          </div>
+
+          {/* Narration Preferences / Cleaner Listening */}
+          <div className="mt-2 rounded-xl border border-line bg-paper-alt/50 p-3.5">
+            <NarrationOptions />
           </div>
         </div>
 

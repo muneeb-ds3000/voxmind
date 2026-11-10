@@ -37,6 +37,7 @@ interface PipelineStepperProps {
   file: FileDetail;
   tier: Tier | null;
   mode?: OutputMode;
+  completedFor?: OutputMode | null;
   onJumpToImages?: () => void;
   jobProgress?: JobProgress | null;
 }
@@ -56,10 +57,20 @@ function formatElapsed(seconds?: number): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
+function formatDuration(seconds?: number): string {
+  if (!seconds || seconds <= 0) return '0s';
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return s > 0 ? `${m}m ${s}s` : `${m}m`;
+}
+
 export function PipelineStepper({
   file,
   tier,
   mode,
+  completedFor,
   onJumpToImages,
   jobProgress,
 }: PipelineStepperProps) {
@@ -163,6 +174,15 @@ export function PipelineStepper({
         <Check className="size-3.5 stroke-[2.5]" />
         <span>Document Ready</span>
       </div>
+
+      {jobProgress?.done &&
+        jobProgress.elapsed_seconds > 0 &&
+        (!completedFor || completedFor === mode) && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-mono font-medium text-ink shadow-2xs animate-in fade-in duration-300">
+            <span className="size-1.5 rounded-full bg-mint" />
+            <span>Done in {formatDuration(jobProgress.elapsed_seconds)}</span>
+          </div>
+        )}
 
       {file.embedded_image_count > 0 ? (
         <button
