@@ -10,7 +10,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { BookOpen, Bot, Clock, Columns2, Copy, Download, Headphones, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
-import { use, useEffect, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
@@ -405,41 +405,14 @@ export default function FileDetailPage({
     }
   };
 
-  if (isPending) return <DetailSkeleton />;
-
-  if (error || !file) {
-    return (
-      <ErrorState
-        title="We couldn’t find that document"
-        description="It may have been deleted, or it belongs to another account."
-        action={
-          <Button variant="secondary" onClick={() => history.back()}>
-            Go back
-          </Button>
-        }
-      />
-    );
-  }
-
-  const meta = [
-    formatFileType(file.file_type),
-    formatPageCount(file.page_count),
-    formatImageCount(file.embedded_image_count),
-    tier && tier !== 'BELOW_MIN' ? `Tier ${tier}` : null,
-  ].filter(Boolean);
-
-  const content = contentFor(file, mode);
-  const stale =
-    (mode === 'summarize' && isSummaryStale(file)) ||
-    (mode === 'explain' && isExplanationStale(file));
-
-  const docStats = computeDocStats(content, file.page_count);
+  const content = file ? contentFor(file, mode) : null;
+  const docStats = computeDocStats(content, file?.page_count);
 
   const setDocumentOutline = useDocumentOutlineStore((s) => s.setDocumentOutline);
   const clearDocumentOutline = useDocumentOutlineStore((s) => s.clearDocumentOutline);
   const setActiveHeading = useDocumentOutlineStore((s) => s.setActiveHeading);
 
-  const scrollToHeading = (headingText: string) => {
+  const scrollToHeading = useCallback((headingText: string) => {
     setActiveHeading(headingText);
     const container = document.getElementById('document-reading-card') || document;
     const nodes = container.querySelectorAll('h1, h2, h3, h4, strong');
@@ -455,7 +428,7 @@ export default function FileDetailPage({
         return;
       }
     }
-  };
+  }, [setActiveHeading]);
 
   useEffect(() => {
     if (!docStats || !file) {
@@ -478,7 +451,7 @@ export default function FileDetailPage({
     return () => {
       clearDocumentOutline();
     };
-  }, [file?.id, file?.original_filename, file?.page_count, content, mode, clearDocumentOutline, setDocumentOutline]);
+  }, [file?.id, file?.original_filename, file?.page_count, content, mode, clearDocumentOutline, setDocumentOutline, scrollToHeading]);
 
   useEffect(() => {
     if (!docStats || docStats.items.length === 0) return;
@@ -515,6 +488,33 @@ export default function FileDetailPage({
     headingNodes.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
   }, [content, mode, docStats, setActiveHeading]);
+
+  if (isPending) return <DetailSkeleton />;
+
+  if (error || !file) {
+    return (
+      <ErrorState
+        title="We couldn’t find that document"
+        description="It may have been deleted, or it belongs to another account."
+        action={
+          <Button variant="secondary" onClick={() => history.back()}>
+            Go back
+          </Button>
+        }
+      />
+    );
+  }
+
+  const meta = [
+    formatFileType(file.file_type),
+    formatPageCount(file.page_count),
+    formatImageCount(file.embedded_image_count),
+    tier && tier !== 'BELOW_MIN' ? `Tier ${tier}` : null,
+  ].filter(Boolean);
+
+  const stale =
+    (mode === 'summarize' && isSummaryStale(file)) ||
+    (mode === 'explain' && isExplanationStale(file));
 
   return (
     <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
