@@ -540,6 +540,7 @@ export default function FileDetailPage({
             tier={tier}
             mode={mode}
             completedFor={completedFor}
+            hasAudio={Boolean(existingAudio)}
             onJumpToImages={() => {
               const el = document.getElementById(IMAGES_SECTION_ID);
               if (el) el.scrollIntoView({ behavior: 'smooth' });
@@ -647,6 +648,37 @@ export default function FileDetailPage({
 
               {content !== null && (
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Assistive Reading Mode & Intelligence Actions */}
+                  <Button
+                    variant={isSplitView ? 'primary' : 'secondary'}
+                    size="sm"
+                    leadingIcon={<Columns2 className="size-3.5" />}
+                    onClick={() => setIsSplitView(!isSplitView)}
+                    title="Side-by-side view: original document vs extracted text"
+                  >
+                    {isSplitView ? 'Split View Active' : 'Split View'}
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Bot className="size-3.5 text-blue" />}
+                    onClick={() => setIsChatOpen(!isChatOpen)}
+                  >
+                    Ask Document
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Layers className="size-3.5 text-sunny-ink" />}
+                    onClick={() => setIsStudyPackOpen(true)}
+                  >
+                    Study Pack
+                  </Button>
+
+                  <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+
                   {/* Play vs make: the label has to tell the truth, because the
                       two cost wildly different amounts of time. */}
                   {existingAudio ? (
@@ -698,6 +730,9 @@ export default function FileDetailPage({
                   >
                     Podcast
                   </Button>
+
+                  <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+
                   {/* Editing by hand sits beside asking the model to edit —
                       two routes to the same outcome, neither hidden. */}
                   <Button
@@ -737,42 +772,6 @@ export default function FileDetailPage({
                     }}
                   >
                     Download
-                  </Button>
-                </div>
-              )}
-
-              {/* Assistive Reading Mode & Intelligence Actions */}
-              {content !== null && (
-                <div className="mt-3 border-t border-line pt-3 flex flex-wrap items-center gap-2">
-                  {/* Split View Toggle */}
-                  <Button
-                    variant={isSplitView ? 'primary' : 'secondary'}
-                    size="sm"
-                    leadingIcon={<Columns2 className="size-3.5" />}
-                    onClick={() => setIsSplitView(!isSplitView)}
-                    title="Side-by-side view: original document vs extracted text"
-                  >
-                    {isSplitView ? 'Split View Active' : 'Split View'}
-                  </Button>
-
-                  {/* Ask Document Q&A */}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leadingIcon={<Bot className="size-3.5 text-blue" />}
-                    onClick={() => setIsChatOpen(!isChatOpen)}
-                  >
-                    Ask Document
-                  </Button>
-
-                  {/* Study Pack (Flashcards & Quiz) */}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leadingIcon={<Layers className="size-3.5 text-sunny-ink" />}
-                    onClick={() => setIsStudyPackOpen(true)}
-                  >
-                    Study Pack
                   </Button>
                 </div>
               )}

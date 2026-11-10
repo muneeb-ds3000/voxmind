@@ -40,6 +40,7 @@ interface PipelineStepperProps {
   completedFor?: OutputMode | null;
   onJumpToImages?: () => void;
   jobProgress?: JobProgress | null;
+  hasAudio?: boolean;
 }
 
 const STATUS_LABEL: Partial<Record<ProcessingStatus, string>> = {
@@ -66,6 +67,32 @@ function formatDuration(seconds?: number): string {
   return s > 0 ? `${m}m ${s}s` : `${m}m`;
 }
 
+function getCompletionLabel(stage?: string | null, elapsedSeconds?: number): string {
+  const duration = formatDuration(elapsedSeconds);
+  if (!stage) return `Done in ${duration}`;
+
+  const s = stage.toLowerCase();
+  if (s.includes('audio') || s.includes('tts') || s.includes('speech')) {
+    return `Audio generated in ${duration}`;
+  }
+  if (s.includes('summar')) {
+    return `Summary generated in ${duration}`;
+  }
+  if (s.includes('explain')) {
+    return `Explanation generated in ${duration}`;
+  }
+  if (s.includes('extract') || s.includes('read document') || s.includes('reading')) {
+    return `Text extracted in ${duration}`;
+  }
+  if (s.includes('ocr') || s.includes('pages')) {
+    return `OCR completed in ${duration}`;
+  }
+  if (s.includes('image') || s.includes('visual') || s.includes('describ')) {
+    return `Visuals analyzed in ${duration}`;
+  }
+  return `${stage} in ${duration}`;
+}
+
 export function PipelineStepper({
   file,
   tier,
@@ -73,6 +100,7 @@ export function PipelineStepper({
   completedFor,
   onJumpToImages,
   jobProgress,
+  hasAudio = false,
 }: PipelineStepperProps) {
   const isRunning =
     file.status === 'EXTRACTING' ||
@@ -169,44 +197,81 @@ export function PipelineStepper({
   // STATE 2: READY / STUDY MODE (ACTIVE INTELLIGENCE STRIP)
   // --------------------------------------------------------------------------
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line/70 bg-paper-alt/60 px-3 py-2 shadow-2xs backdrop-blur-xs">
-      <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
-        <Check className="size-3.5 stroke-[2.5]" />
-        <span>Document Ready</span>
-      </div>
+    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line/70 bg-paper-alt/60 px-3.5 py-2 shadow-2xs backdrop-blur-xs">
+      {/* Generated Capability Indicators */}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* 1. Document Extraction State */}
+        <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
+          <Check className="size-3.5 stroke-[2.5]" />
+          <span>Document Ready</span>
+        </div>
 
-      {jobProgress?.done &&
-        jobProgress.elapsed_seconds > 0 &&
-        (!completedFor || completedFor === mode) && (
-          <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-mono font-medium text-ink shadow-2xs animate-in fade-in duration-300">
-            <span className="size-1.5 rounded-full bg-mint" />
-            <span>Done in {formatDuration(jobProgress.elapsed_seconds)}</span>
+        {/* 2. Visuals / Diagrams Analysis State */}
+        {file.embedded_image_count > 0 ? (
+          <button
+            type="button"
+            onClick={onJumpToImages}
+            className={cn(
+              'group flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium shadow-2xs transition-all active:scale-98',
+              file.embedded_images_described || file.image_analysis_completed_at
+                ? 'border-blue/20 bg-card text-ink hover:border-blue/40 hover:bg-blue-wash hover:text-blue-ink'
+                : 'border-sunny/30 bg-sunny-wash/50 text-sunny-ink hover:bg-sunny-wash',
+            )}
+            title="Jump to diagram visual analysis in document"
+          >
+            <ImageIcon className="size-3.5 text-blue-ink" />
+            <span>
+              {file.embedded_images_described || file.image_analysis_completed_at
+                ? `${file.embedded_image_count} Visuals Mapped`
+                : `${file.embedded_image_count} Visuals Pending`}
+            </span>
+            <span className="text-[10px] text-muted transition-transform group-hover:translate-y-0.5">
+              ↓
+            </span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2.5 py-1 text-xs font-medium text-muted">
+            <FileText className="size-3.5" />
+            <span>Pure Text Flow</span>
           </div>
         )}
 
-      {file.embedded_image_count > 0 ? (
-        <button
-          type="button"
-          onClick={onJumpToImages}
-          className="group flex items-center gap-1.5 rounded-lg border border-blue/20 bg-card px-2.5 py-1 text-xs font-medium text-ink shadow-2xs transition-all hover:border-blue/40 hover:bg-blue-wash hover:text-blue-ink active:scale-98"
-          title="Jump to diagram visual analysis in document"
-        >
-          <ImageIcon className="size-3.5 text-blue-ink" />
-          <span>
-            {file.embedded_images_described || file.image_analysis_completed_at
-              ? `${file.embedded_image_count} Visuals Mapped`
-              : `${file.embedded_image_count} Diagrams`}
-          </span>
-          <span className="text-[10px] text-muted transition-transform group-hover:translate-y-0.5">
-            ↓
-          </span>
-        </button>
-      ) : (
-        <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2.5 py-1 text-xs font-medium text-muted">
-          <FileText className="size-3.5" />
-          <span>Pure Text Flow</span>
-        </div>
-      )}
+        {/* 3. Summary / Understanding State */}
+        {file.summary ? (
+          <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-medium text-ink shadow-2xs">
+            <Check className="size-3 text-mint stroke-[2.5]" />
+            <span>Summary Ready</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted">
+            <span className="size-1.5 rounded-full bg-muted/50" />
+            <span>No Summary</span>
+          </div>
+        )}
+
+        {/* 4. Audio Narration State for this mode */}
+        {hasAudio ? (
+          <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
+            <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
+            <span>Audio Ready</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted">
+            <Headphones className="size-3.5 text-muted/50" />
+            <span>Audio Not Generated</span>
+          </div>
+        )}
+      </div>
+
+      {/* Specific Completion Duration Badge pinned to far right */}
+      {jobProgress?.done &&
+        jobProgress.elapsed_seconds > 0 &&
+        (!completedFor || completedFor === mode) && (
+          <div className="ml-auto flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-mono font-medium text-ink shadow-2xs animate-in fade-in duration-300">
+            <span className="size-1.5 rounded-full bg-mint" />
+            <span>{getCompletionLabel(jobProgress.stage, jobProgress.elapsed_seconds)}</span>
+          </div>
+        )}
     </div>
   );
 }
