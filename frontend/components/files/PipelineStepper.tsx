@@ -98,8 +98,8 @@ export function PipelineStepper({
         return (
           <li key={label} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
             <div className="flex w-full items-center">
-              {/* Connector before the marker, except on the first step. */}
-              {index > 0 && (
+              {/* Connector before the marker, with invisible spacer on step 0 for centered alignment. */}
+              {index > 0 ? (
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -108,9 +108,12 @@ export function PipelineStepper({
                     index === 2 ? 'border-t border-dashed border-line' : 'bg-line',
                   )}
                 />
+              ) : (
+                <span aria-hidden="true" className="h-px flex-1 invisible" />
               )}
               <Marker state={state} />
-              {index < STEPS.length - 1 && (
+              {/* Connector after the marker, with invisible spacer on last step for centered alignment. */}
+              {index < STEPS.length - 1 ? (
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -118,6 +121,8 @@ export function PipelineStepper({
                     index === 2 ? 'border-t border-dashed border-line' : 'bg-line',
                   )}
                 />
+              ) : (
+                <span aria-hidden="true" className="h-px flex-1 invisible" />
               )}
             </div>
             <span

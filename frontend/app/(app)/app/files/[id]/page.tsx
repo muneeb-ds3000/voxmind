@@ -58,8 +58,6 @@ import { useMutedLines } from '@/lib/hooks/useMutedLines';
 import { cn } from '@/lib/utils/cn';
 import {
   formatFileType,
-  formatImageCount,
-  formatPageCount,
 } from '@/lib/utils/format';
 import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
@@ -507,8 +505,6 @@ export default function FileDetailPage({
 
   const meta = [
     formatFileType(file.file_type),
-    formatPageCount(file.page_count),
-    formatImageCount(file.embedded_image_count),
     tier && tier !== 'BELOW_MIN' ? `Tier ${tier}` : null,
   ].filter(Boolean);
 
