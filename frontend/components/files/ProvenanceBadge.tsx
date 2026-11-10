@@ -38,13 +38,9 @@ export function ProvenanceBadge({
   // pictures would invent a caveat that doesn't apply.
   if (file.embedded_image_count === 0) return null;
 
+  // Consolidated into the header intelligence strip beside Document Ready.
   if (includesImageContent(file)) {
-    const count = file.embedded_image_count;
-    return (
-      <Chip tone="mint">
-        🟢 Includes image content ({count} {count === 1 ? 'image' : 'images'} analyzed)
-      </Chip>
-    );
+    return null;
   }
 
   if (imagesUnavailableOnTier(file, tier)) {

@@ -36,11 +36,7 @@ import type {
 interface PipelineStepperProps {
   file: FileDetail;
   tier: Tier | null;
-  /** Whether the mode currently on screen already has audio. */
-  hasAudioForMode?: boolean;
   mode?: OutputMode;
-  onSelectMode?: (mode: OutputMode) => void;
-  onListenClick?: () => void;
   onJumpToImages?: () => void;
   jobProgress?: JobProgress | null;
 }
@@ -63,10 +59,7 @@ function formatElapsed(seconds?: number): string {
 export function PipelineStepper({
   file,
   tier,
-  hasAudioForMode = false,
   mode,
-  onSelectMode,
-  onListenClick,
   onJumpToImages,
   jobProgress,
 }: PipelineStepperProps) {
@@ -162,104 +155,37 @@ export function PipelineStepper({
   }
 
   // --------------------------------------------------------------------------
-  // STATE 2: READY / STUDY MODE (ACTIVE INTELLIGENCE HUB & QUICK ACTIONS)
+  // STATE 2: READY / STUDY MODE (ACTIVE INTELLIGENCE STRIP)
   // --------------------------------------------------------------------------
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line/80 bg-paper-alt/80 p-2 sm:p-2.5 backdrop-blur-xs shadow-2xs">
-      {/* Left: Document Readiness & Visual Provenance */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
-          <Check className="size-3.5 stroke-[2.5]" />
-          <span>Document Ready</span>
-        </div>
-
-        {file.embedded_image_count > 0 ? (
-          <button
-            type="button"
-            onClick={onJumpToImages}
-            className="group flex items-center gap-1.5 rounded-lg border border-blue/20 bg-card px-2.5 py-1 text-xs font-medium text-ink shadow-2xs transition-all hover:border-blue/40 hover:bg-blue-wash hover:text-blue-ink active:scale-98"
-            title="Jump to diagram visual analysis in document"
-          >
-            <ImageIcon className="size-3.5 text-blue-ink" />
-            <span>
-              {file.embedded_images_described || file.image_analysis_completed_at
-                ? `${file.embedded_image_count} Visuals Mapped`
-                : `${file.embedded_image_count} Diagrams`}
-            </span>
-            <span className="text-[10px] text-muted transition-transform group-hover:translate-y-0.5">
-              ↓
-            </span>
-          </button>
-        ) : (
-          <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2.5 py-1 text-xs font-medium text-muted">
-            <FileText className="size-3.5" />
-            <span>Pure Text Flow</span>
-          </div>
-        )}
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line/70 bg-paper-alt/60 px-3 py-2 shadow-2xs backdrop-blur-xs">
+      <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
+        <Check className="size-3.5 stroke-[2.5]" />
+        <span>Document Ready</span>
       </div>
 
-      {/* Center: Output Mode Switcher */}
-      {onSelectMode && mode && (
-        <div className="flex items-center rounded-lg border border-line bg-card p-0.5 shadow-2xs">
-          {(['full_text', 'summarize', 'explain'] as const).map((m) => {
-            const isActive = mode === m;
-            const label =
-              m === 'full_text'
-                ? 'Full text'
-                : m === 'summarize'
-                ? 'Summary'
-                : 'Explain';
-            return (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onSelectMode(m)}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-xs transition-all duration-150',
-                  isActive
-                    ? 'bg-blue text-white font-semibold shadow-xs'
-                    : 'text-muted font-medium hover:text-ink hover:bg-paper-alt',
-                )}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Right: Audio Narration & Duo Podcast Quick Trigger */}
-      {onListenClick && (
+      {file.embedded_image_count > 0 ? (
         <button
           type="button"
-          onClick={onListenClick}
-          className={cn(
-            'group flex items-center gap-2 rounded-lg px-3 py-1 text-xs font-semibold shadow-2xs transition-all duration-150 active:scale-98',
-            hasAudioForMode
-              ? 'border border-mint/30 bg-mint-wash text-mint-ink hover:border-mint/50 hover:bg-mint-wash/80'
-              : 'border border-blue/30 bg-blue-wash text-blue-ink hover:border-blue/50 hover:bg-blue-wash/80',
-          )}
-          title={
-            hasAudioForMode
-              ? 'Listen to narration or 2-host study podcast'
-              : 'Generate on-device Kokoro narration or duo study podcast'
-          }
+          onClick={onJumpToImages}
+          className="group flex items-center gap-1.5 rounded-lg border border-blue/20 bg-card px-2.5 py-1 text-xs font-medium text-ink shadow-2xs transition-all hover:border-blue/40 hover:bg-blue-wash hover:text-blue-ink active:scale-98"
+          title="Jump to diagram visual analysis in document"
         >
-          <Headphones
-            className={cn(
-              'size-3.5',
-              hasAudioForMode ? 'text-mint-ink' : 'text-blue-ink',
-            )}
-          />
-          <span>{hasAudioForMode ? 'Listen / Podcast' : 'Audio & Podcast'}</span>
-          {hasAudioForMode ? (
-            <span className="rounded-full bg-mint/20 px-1 py-0.2 text-[9px] font-bold text-mint-ink">
-              Ready
-            </span>
-          ) : (
-            <Sparkles className="size-3 text-sunny-ink" />
-          )}
+          <ImageIcon className="size-3.5 text-blue-ink" />
+          <span>
+            {file.embedded_images_described || file.image_analysis_completed_at
+              ? `${file.embedded_image_count} Visuals Mapped`
+              : `${file.embedded_image_count} Diagrams`}
+          </span>
+          <span className="text-[10px] text-muted transition-transform group-hover:translate-y-0.5">
+            ↓
+          </span>
         </button>
+      ) : (
+        <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2.5 py-1 text-xs font-medium text-muted">
+          <FileText className="size-3.5" />
+          <span>Pure Text Flow</span>
+        </div>
       )}
     </div>
   );
