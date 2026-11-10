@@ -21,7 +21,9 @@
     "@tiptap/react": "^3.30.0",
     "@tiptap/starter-kit": "^3.30.0",
     "embla-carousel-react": "^8.6.0",
+    "es-toolkit": "^1.45.1",
     "lucide-react": "^1.26.0",
+    "mermaid": "^11.4.1",
     "motion": "^12.42.2",
     "next": "16.2.11",
     "react": "19.2.4",
@@ -38,8 +40,7 @@
     "sonner": "^2.0.7",
     "unified": "^11.0.5",
     "zod": "^4.4.3",
-    "zustand": "^5.0.14",
-    "mermaid": "^11.4.1"
+    "zustand": "^5.0.14"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

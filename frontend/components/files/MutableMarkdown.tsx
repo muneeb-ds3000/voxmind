@@ -30,7 +30,12 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { escapeRawHtmlTags } from '@/components/files/MarkdownView';
-import { MermaidDiagram } from '@/components/files/MermaidDiagram';
+import dynamic from 'next/dynamic';
+
+const MermaidDiagram = dynamic(
+  () => import('@/components/files/MermaidDiagram').then((mod) => mod.MermaidDiagram),
+  { ssr: false }
+);
 import { applyBionicReading } from '@/lib/utils/bionicReading';
 import { usePrefs, type ReadingMode } from '@/lib/stores/prefs';
 import { toast } from 'sonner';
