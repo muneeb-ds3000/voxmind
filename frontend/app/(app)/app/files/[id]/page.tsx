@@ -537,11 +537,19 @@ export default function FileDetailPage({
           </div>
         )}
 
-        <div className="mt-6">
+        <div className="mt-4">
           <PipelineStepper
             file={file}
             tier={tier}
             hasAudioForMode={Boolean(existingAudio)}
+            mode={mode}
+            onSelectMode={(m) => guardEditing(() => setMode(m))}
+            onListenClick={handleListen}
+            onJumpToImages={() => {
+              const el = document.getElementById(IMAGES_SECTION_ID);
+              if (el) el.scrollIntoView({ behavior: 'smooth' });
+            }}
+            jobProgress={jobProgress}
           />
         </div>
 
