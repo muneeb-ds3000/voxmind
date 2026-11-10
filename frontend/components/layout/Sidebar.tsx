@@ -11,9 +11,22 @@
  *
  * Responsive: 240px expanded ≥1280, 72px icons-only 1024–1279, and a drawer
  * below 1024 (owned by the shell, which passes `onNavigate` to close it).
+ *
+ * When viewing an active document on `/app/files/[id]`, the sidebar dynamically
+ * hosts the Document Outline (Table of Contents) and Quick Study Telemetry
+ * widget in the remaining vertical space, enabling instant section jumps.
  */
 
-import { Clock, FileText, Home, Settings, Zap } from 'lucide-react';
+import {
+  BookOpen,
+  Clock,
+  FileText,
+  Home,
+  Layers,
+  ListTree,
+  Settings,
+  Zap,
+} from 'lucide-react';
 import { motion } from 'motion/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -23,6 +36,7 @@ import { LogoMark } from '@/components/layout/Logo';
 import { SidebarUpload } from '@/components/layout/SidebarUpload';
 import { SoundWave } from '@/components/ui/Motion';
 import { useAudioStore } from '@/lib/stores/audio';
+import { useDocumentOutlineStore } from '@/lib/stores/documentOutline';
 import { cn } from '@/lib/utils/cn';
 
 const DESTINATIONS = [
@@ -42,6 +56,17 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const isPlaying = useAudioStore((s) => s.isPlaying);
+  const {
+    items: outlineItems,
+    stats: docStats,
+    activeHeading,
+    scrollToHeading,
+    setActiveHeading,
+  } = useDocumentOutlineStore();
+
+  const isDocumentPage =
+    pathname.startsWith('/app/files/') && pathname !== '/app/files';
+  const hasOutline = isDocumentPage && outlineItems.length > 0;
 
   const isActive = (href: string, exact: boolean) =>
     exact ? pathname === href : pathname.startsWith(href);
@@ -77,7 +102,7 @@ export function Sidebar({
 
       <SidebarUpload collapsed={collapsed} onNavigate={onNavigate} />
 
-      <ul className="flex flex-1 flex-col gap-1">
+      <ul className="flex shrink-0 flex-col gap-1">
         {DESTINATIONS.map(({ href, label, icon: Icon, exact }) => {
           const active = isActive(href, exact);
           return (
@@ -111,10 +136,146 @@ export function Sidebar({
         })}
       </ul>
 
+      {/* When active on a document with sections, render the Outline & Telemetry widget */}
+      {hasOutline && !collapsed && (
+        <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-line/70 pt-3">
+          {/* Quick Study Telemetry */}
+          {docStats && (
+            <div className="mb-2.5 rounded-lg border border-line bg-paper-alt/80 p-2.5 text-caption">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted uppercase">
+                <span>Study Telemetry</span>
+                <span className="flex items-center gap-1 font-mono text-[10px] text-blue-ink">
+                  <Zap className="size-3 text-blue-ink" />
+                  Live
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[11px] font-medium text-ink">
+                <div
+                  className="flex items-center gap-1.5 text-muted"
+                  title="Estimated reading time"
+                >
+                  <BookOpen className="size-3.5 shrink-0 text-blue-ink" />
+                  <span className="truncate">~{docStats.readMins}m read</span>
+                </div>
+                <div
+                  className="flex items-center gap-1.5 text-muted"
+                  title="Spoken audio narration time"
+                >
+                  <Clock className="size-3.5 shrink-0 text-mint-ink" />
+                  <span className="truncate">~{docStats.listenMins}m listen</span>
+                </div>
+                <div
+                  className="flex items-center gap-1.5 text-muted"
+                  title="Word count"
+                >
+                  <FileText className="size-3.5 shrink-0 text-muted" />
+                  <span className="truncate">
+                    {docStats.words.toLocaleString()} words
+                  </span>
+                </div>
+                {docStats.pages ? (
+                  <div
+                    className="flex items-center gap-1.5 text-muted"
+                    title="Page count"
+                  >
+                    <Layers className="size-3.5 shrink-0 text-muted" />
+                    <span className="truncate">{docStats.pages} pages</span>
+                  </div>
+                ) : (
+                  <div
+                    className="flex items-center gap-1.5 text-muted"
+                    title="Outline sections detected"
+                  >
+                    <ListTree className="size-3.5 shrink-0 text-muted" />
+                    <span className="truncate">
+                      {docStats.headingsCount} sections
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Document Outline / Table of Contents */}
+          <div className="mb-1.5 flex items-center justify-between px-1">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+              <ListTree className="size-3.5 text-blue-ink" />
+              <span>Outline</span>
+            </div>
+            <span className="rounded-full bg-blue-wash px-1.5 py-0.5 text-[10px] font-semibold text-blue-ink">
+              {outlineItems.length}
+            </span>
+          </div>
+
+          {/* Scrollable list of document sections */}
+          <div className="flex-1 min-h-0 space-y-0.5 overflow-y-auto pr-1 py-1 [scrollbar-width:thin]">
+            {outlineItems.map((item) => {
+              const isActive =
+                activeHeading &&
+                (activeHeading.toLowerCase() === item.title.toLowerCase() ||
+                  item.title.toLowerCase().includes(activeHeading.toLowerCase()));
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveHeading(item.title);
+                    scrollToHeading?.(item.title);
+                    onNavigate?.();
+                  }}
+                  title={item.title}
+                  className={cn(
+                    'group flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-all duration-150',
+                    item.level === 1
+                      ? 'pl-2 text-[12px] font-medium'
+                      : item.level === 2
+                      ? 'pl-3.5 text-[11px] font-normal'
+                      : 'pl-5 text-[11px] font-normal text-muted',
+                    isActive
+                      ? 'border-l-2 border-blue-ink bg-blue-wash font-semibold text-blue-ink shadow-xs'
+                      : 'border-l-2 border-transparent text-muted hover:border-line hover:bg-paper-alt hover:text-ink',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full transition-colors',
+                      isActive ? 'bg-blue-ink' : 'bg-line group-hover:bg-muted',
+                    )}
+                  />
+                  <span className="truncate">{item.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsed rail outline indicator */}
+      {hasOutline && collapsed && (
+        <div className="mt-4 flex flex-col items-center border-t border-line/70 pt-3">
+          <button
+            type="button"
+            title={`Document Outline (${outlineItems.length} sections)`}
+            onClick={() => {
+              if (outlineItems[0]) scrollToHeading?.(outlineItems[0].title);
+            }}
+            className="relative flex size-10 items-center justify-center rounded-lg border border-line bg-paper-alt text-blue-ink shadow-xs transition-colors hover:border-blue/40 hover:bg-blue-wash"
+          >
+            <ListTree className="size-5" />
+            <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-blue-ink text-[10px] font-bold text-white shadow-xs">
+              {outlineItems.length}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Spacer when no outline is present */}
+      {!hasOutline && <div className="flex-1" />}
+
       {/* Brand presence that never steals content space (§4.2 point 3). */}
       <div
         className={cn(
-          'mt-4 flex flex-col items-center gap-2 border-t-[1.5px] border-line pt-4',
+          'mt-4 flex flex-col items-center gap-2 border-t-[1.5px] border-line pt-4 shrink-0',
         )}
       >
         <Companion mood={isPlaying ? 'listening' : 'idle'} size={collapsed ? 'xs' : 'sm'} />

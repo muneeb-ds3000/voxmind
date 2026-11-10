@@ -51,6 +51,7 @@ import {
 } from '@/lib/hooks/queries';
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
+import { useDocumentOutlineStore, type OutlineItem } from '@/lib/stores/documentOutline';
 import { usePrefs } from '@/lib/stores/prefs';
 import { useImageAnalysisSkipped } from '@/lib/stores/skippedImages';
 import { useMutedLines } from '@/lib/hooks/useMutedLines';
@@ -432,19 +433,88 @@ export default function FileDetailPage({
     (mode === 'summarize' && isSummaryStale(file)) ||
     (mode === 'explain' && isExplanationStale(file));
 
-  const docStats = computeDocStats(content);
+  const docStats = computeDocStats(content, file.page_count);
+
+  const setDocumentOutline = useDocumentOutlineStore((s) => s.setDocumentOutline);
+  const clearDocumentOutline = useDocumentOutlineStore((s) => s.clearDocumentOutline);
+  const setActiveHeading = useDocumentOutlineStore((s) => s.setActiveHeading);
 
   const scrollToHeading = (headingText: string) => {
-    const container = document.getElementById('document-reading-card');
-    if (!container) return;
+    setActiveHeading(headingText);
+    const container = document.getElementById('document-reading-card') || document;
     const nodes = container.querySelectorAll('h1, h2, h3, h4, strong');
+    const target = headingText.trim().toLowerCase();
     for (const node of Array.from(nodes)) {
-      if (node.textContent?.toLowerCase().includes(headingText.toLowerCase())) {
+      const text = (node.textContent || '').trim().toLowerCase();
+      if (text.includes(target) || target.includes(text)) {
         node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        node.classList.add('transition-colors', 'duration-500', 'bg-blue-wash/70', 'rounded');
+        setTimeout(() => {
+          node.classList.remove('bg-blue-wash/70');
+        }, 1500);
         return;
       }
     }
   };
+
+  useEffect(() => {
+    if (!docStats || !file) {
+      clearDocumentOutline();
+      return;
+    }
+    setDocumentOutline({
+      fileId: file.id,
+      filename: file.original_filename,
+      items: docStats.items,
+      stats: {
+        words: docStats.words,
+        readMins: docStats.readMins,
+        listenMins: docStats.listenMins,
+        pages: file.page_count ?? null,
+        headingsCount: docStats.items.length,
+      },
+      scrollToHeading,
+    });
+    return () => {
+      clearDocumentOutline();
+    };
+  }, [file?.id, file?.original_filename, file?.page_count, content, mode, clearDocumentOutline, setDocumentOutline]);
+
+  useEffect(() => {
+    if (!docStats || docStats.items.length === 0) return;
+    const container = document.getElementById('document-reading-card');
+    if (!container) return;
+
+    const headingNodes = container.querySelectorAll('h1, h2, h3, h4, strong');
+    if (headingNodes.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const text = (entry.target.textContent || '').trim();
+            if (text) {
+              const matched = docStats.items.find(
+                (item) =>
+                  item.title.toLowerCase().includes(text.toLowerCase()) ||
+                  text.toLowerCase().includes(item.title.toLowerCase()),
+              );
+              if (matched) {
+                setActiveHeading(matched.title);
+              }
+            }
+          }
+        }
+      },
+      {
+        rootMargin: '-10% 0px -70% 0px',
+        threshold: 0,
+      },
+    );
+
+    headingNodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [content, mode, docStats, setActiveHeading]);
 
   return (
     <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
@@ -490,7 +560,7 @@ export default function FileDetailPage({
         </div>
 
         {docStats && docStats.headings.length >= 2 && !editing && (
-          <div className="mt-5 flex flex-wrap items-center gap-1.5 border-t border-line pt-4">
+          <div className="mt-5 flex flex-wrap items-center gap-1.5 border-t border-line pt-4 lg:hidden">
             <span className="mr-1 inline-flex items-center gap-1 text-caption font-semibold text-muted">
               <ListTree className="size-3.5 text-blue-ink" aria-hidden="true" />
               Jump to:
@@ -932,20 +1002,58 @@ function contentFor(file: FileDetail, mode: OutputMode): string | null {
   return file.explanation;
 }
 
-function computeDocStats(content: string | null) {
+function computeDocStats(content: string | null, pageCount?: number | null) {
   if (!content) return null;
   const words = content.trim().split(/\s+/).filter(Boolean).length;
   const readMins = Math.max(1, Math.round(words / 220));
   const listenMins = Math.max(1, Math.round(words / 155));
-  const headings: string[] = [];
+  const items: OutlineItem[] = [];
+  const seen = new Set<string>();
+
   for (const line of content.split('\n')) {
-    const match = /^(#{1,3})\s+(.+)$/.exec(line.trim());
+    const trimmed = line.trim();
+    const match = /^(#{1,4})\s+(.+)$/.exec(trimmed);
     if (match && match[2]) {
       const clean = match[2].replace(/\*\*|\*|`/g, '').trim();
-      if (clean && !headings.includes(clean)) headings.push(clean);
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        items.push({
+          id: `h-${items.length}`,
+          title: clean,
+          level: match[1].length,
+        });
+      }
     }
   }
-  return { words, readMins, listenMins, headings: headings.slice(0, 8) };
+
+  // Fallback: If very few markdown headings were found, detect bold topic titles
+  if (items.length < 2) {
+    for (const line of content.split('\n')) {
+      const trimmed = line.trim();
+      const boldMatch = /^\*\*([^*]{3,60})\*\*:?$/.exec(trimmed);
+      if (boldMatch && boldMatch[1]) {
+        const clean = boldMatch[1].trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          items.push({
+            id: `h-${items.length}`,
+            title: clean,
+            level: 2,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    words,
+    readMins,
+    listenMins,
+    pages: pageCount ?? null,
+    headingsCount: items.length,
+    items,
+    headings: items.map((i) => i.title).slice(0, 8),
+  };
 }
 
 /**
