@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { BookOpen, Bot, Clock, Columns2, Copy, Download, Headphones, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX } from 'lucide-react';
+import { Bot, Columns2, Copy, Download, Headphones, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -529,25 +529,15 @@ export default function FileDetailPage({
           <StatusChip status={file.status} />
         </div>
 
-        {docStats && (
+        {mode === 'full_text' && (mutedLines.muted.size > 0 || mutedLines.mutedPhrases.size > 0) && (
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-            <Chip tone="blue">
-              <BookOpen className="size-3.5" aria-hidden="true" />
-              <span className="tabular">{docStats.words.toLocaleString()}</span> words · ~{docStats.readMins} min read
+            <Chip tone="amber">
+              <VolumeX className="size-3.5" aria-hidden="true" />
+              <span className="tabular">
+                {mutedLines.muted.size + mutedLines.mutedPhrases.size}
+              </span>{' '}
+              muted {(mutedLines.muted.size + mutedLines.mutedPhrases.size) === 1 ? 'passage' : 'passages'}
             </Chip>
-            <Chip tone="mint">
-              <Clock className="size-3.5" aria-hidden="true" />
-              ~{docStats.listenMins} min audio listen
-            </Chip>
-            {mode === 'full_text' && (mutedLines.muted.size > 0 || mutedLines.mutedPhrases.size > 0) && (
-              <Chip tone="amber">
-                <VolumeX className="size-3.5" aria-hidden="true" />
-                <span className="tabular">
-                  {mutedLines.muted.size + mutedLines.mutedPhrases.size}
-                </span>{' '}
-                muted {(mutedLines.muted.size + mutedLines.mutedPhrases.size) === 1 ? 'passage' : 'passages'}
-              </Chip>
-            )}
           </div>
         )}
 
