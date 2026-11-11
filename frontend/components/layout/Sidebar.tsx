@@ -31,11 +31,8 @@ import { motion } from 'motion/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-import { Companion } from '@/components/companion/Companion';
 import { LogoMark } from '@/components/layout/Logo';
 import { SidebarUpload } from '@/components/layout/SidebarUpload';
-import { SoundWave } from '@/components/ui/Motion';
-import { useAudioStore } from '@/lib/stores/audio';
 import { useDocumentOutlineStore } from '@/lib/stores/documentOutline';
 import { cn } from '@/lib/utils/cn';
 
@@ -55,7 +52,6 @@ export function Sidebar({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const isPlaying = useAudioStore((s) => s.isPlaying);
   const {
     items: outlineItems,
     stats: docStats,
@@ -271,23 +267,6 @@ export function Sidebar({
 
       {/* Spacer when no outline is present */}
       {!hasOutline && <div className="flex-1" />}
-
-      {/* Brand presence that never steals content space (§4.2 point 3). */}
-      <div
-        className={cn(
-          'mt-4 flex flex-col items-center gap-2 border-t-[1.5px] border-line pt-4 shrink-0',
-        )}
-      >
-        <Companion mood={isPlaying ? 'listening' : 'idle'} size={collapsed ? 'xs' : 'sm'} />
-        {!collapsed && (
-          <div className="flex items-center gap-2">
-            {isPlaying && <SoundWave playing bars={5} tone="mint" className="h-3.5" />}
-            <p className="text-caption font-medium text-muted">
-              {isPlaying ? 'Playing audio' : '✦ On device'}
-            </p>
-          </div>
-        )}
-      </div>
     </nav>
   );
 }

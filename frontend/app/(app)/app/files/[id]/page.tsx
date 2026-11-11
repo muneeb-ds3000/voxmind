@@ -18,6 +18,7 @@ import { Chip } from '@/components/ui/Card';
 
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
+import { FloatingCompanionCopilot } from '@/components/files/FloatingCompanionCopilot';
 import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
 import { ListenChoiceModal } from '@/components/files/ListenChoiceModal';
@@ -671,16 +672,6 @@ export default function FileDetailPage({
                   </Button>
 
                   <Button
-                    variant={isChatOpen ? 'primary' : 'secondary'}
-                    size="sm"
-                    leadingIcon={<Sparkles className="size-3.5 text-blue" />}
-                    onClick={() => setIsChatOpen(!isChatOpen)}
-                    title="VoxMind AI Copilot: Grounded Q&A and Document Refinement Studio"
-                  >
-                    Ask & Refine
-                  </Button>
-
-                  <Button
                     variant="secondary"
                     size="sm"
                     leadingIcon={<Layers className="size-3.5 text-sunny-ink" />}
@@ -918,6 +909,19 @@ export default function FileDetailPage({
           </>
         }
       />
+
+        {/* Interactive Floating Companion Copilot Widget (§12.26) */}
+        <FloatingCompanionCopilot
+          isOpen={isChatOpen}
+          onClick={() => setIsChatOpen(!isChatOpen)}
+          mood={
+            busyMode !== null || textJobRunning || imagePassRunning
+              ? 'thinking'
+              : existingAudio && audio.track && audio.track.fileId === file.id
+              ? 'listening'
+              : 'idle'
+          }
+        />
 
         {/* Interactive Drawers and Study Modals (VoxMind §12.26) */}
         <DocumentChatDrawer

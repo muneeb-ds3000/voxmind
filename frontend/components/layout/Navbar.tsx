@@ -9,7 +9,7 @@
  * live state needs a persistent, always-visible home that isn't a nav list.
  */
 
-import { Menu, ShieldCheck } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { ProfileMenu } from '@/components/layout/ProfileMenu';
@@ -44,13 +44,6 @@ export function Navbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       </h1>
 
       <div className="flex items-center gap-3">
-        <div
-          title="100% Offline: All OCR, LLM inference, and TTS run locally on this machine with 0 outbound network calls."
-          className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-mint/40 bg-mint-wash px-3 py-1 text-xs font-semibold text-mint-ink cursor-default select-none shadow-2xs"
-        >
-          <ShieldCheck className="size-3.5 text-mint" />
-          <span>100% Offline Verified</span>
-        </div>
         <TierBadge className="hidden sm:inline-flex" />
         <ProfileMenu />
       </div>
