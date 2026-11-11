@@ -158,16 +158,22 @@ export function PipelineStepper({
       engineIcon = <FileText className="size-4 text-blue-ink animate-pulse" />;
     }
 
-    const stageLabel = jobProgress?.stage ?? STATUS_LABEL[file.status] ?? modelSub;
     const isDeterminate = Boolean(
       jobProgress && jobProgress.determinate && jobProgress.total > 0,
     );
     const percent = isDeterminate
       ? Math.min(
           100,
-          Math.max(5, Math.round((jobProgress!.current / jobProgress!.total) * 100)),
+          Math.max(0, Math.round((jobProgress!.current / jobProgress!.total) * 100)),
         )
       : null;
+    const progressDetail =
+      isDeterminate && jobProgress
+        ? ` (segment ${Math.min(jobProgress.current + 1, jobProgress.total)} of ${jobProgress.total})`
+        : '';
+    const stageLabel =
+      (jobProgress?.stage ?? STATUS_LABEL[file.status] ?? modelSub) + progressDetail;
+    const barWidthPercent = percent !== null ? Math.max(percent, isDeterminate && percent === 0 ? 4 : 0) : null;
 
     return (
       <div className="relative overflow-hidden rounded-xl border border-blue/30 bg-gradient-to-r from-blue-wash/90 via-paper-alt to-mint-wash/70 p-3 shadow-xs">
@@ -207,7 +213,7 @@ export function PipelineStepper({
           {isDeterminate ? (
             <div
               className="h-full rounded-full bg-gradient-to-r from-blue to-mint transition-all duration-300"
-              style={{ width: `${percent}%` }}
+              style={{ width: `${barWidthPercent}%` }}
             />
           ) : (
             <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-blue to-mint animate-[shimmer_1.8s_infinite] shadow-xs" />

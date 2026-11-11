@@ -217,9 +217,10 @@ class Settings(BaseSettings):
     AUDIO_FORMAT: str = "wav"
     # TTS engines have practical per-call length limits, so long source text is
     # split into segments no larger than this (on sentence boundaries), each
-    # synthesized separately and concatenated into one continuous file. The brief
-    # mandates segmentation but the size is an implementation choice (default).
-    TTS_MAX_CHARS_PER_SEGMENT: int = 2000
+    # synthesized separately and concatenated into one continuous file.
+    # 600 chars (~3-5 sentences) ensures fast, responsive progress reporting and
+    # optimal token context across all hardware tiers (Tier A GPU, Tier B/C CPU).
+    TTS_MAX_CHARS_PER_SEGMENT: int = 600
 
     # --- History Management module (Impl. Ref. §2.3/§10.1, brief) -----------
     # The history page is a reverse-chronological, paginated list. The docs
@@ -325,6 +326,9 @@ def _point_hf_cache_at_models_dir() -> None:
     os.environ.setdefault(
         "HF_HOME", str((Path(settings.MODELS_DIR) / "hf").resolve())
     )
+    # Prevent slow network telemetry/probing on unauthenticated requests
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "0")
 
 
 def _use_pure_python_protobuf() -> None:

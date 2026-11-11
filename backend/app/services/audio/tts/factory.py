@@ -47,5 +47,6 @@ def get_tts_engine(
     if engine_cls is None:  # pragma: no cover - resolve_tts only yields the three
         raise ValueError(f"No TTS engine wrapper for {engine!r}")
     if engine is Engine.KOKORO:
-        return engine_cls(voice=voice)
+        device = "cuda" if gpu_usable else "cpu"
+        return engine_cls(voice=voice, device=device)
     return engine_cls()

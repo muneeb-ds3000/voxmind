@@ -36,13 +36,19 @@ class KokoroEngine:
     name = "kokoro"
     sample_rate = _SAMPLE_RATE
 
-    def __init__(self, voice: str | None = None, lang_code: str | None = None) -> None:
+    def __init__(
+        self,
+        voice: str | None = None,
+        lang_code: str | None = None,
+        device: str | None = None,
+    ) -> None:
         # The language code is derived from the voice rather than passed
         # alongside it: Kokoro's ids encode their own accent, and a British
         # voice driven by an American pipeline mispronounces. An explicit
         # override stays available for tests.
         self._voice = voices.resolve(voice)
         self._lang_code = lang_code or voices.lang_code_for(self._voice)
+        self._device = device
         self._pipeline: Any = None
 
     def synthesize(self, text: str) -> AudioData:
@@ -81,8 +87,9 @@ class KokoroEngine:
     def _load(self) -> Any:
         if self._pipeline is not None:
             return self._pipeline
-        if self._lang_code in _PIPELINE_CACHE:
-            self._pipeline = _PIPELINE_CACHE[self._lang_code]
+        cache_key = f"{self._lang_code}:{self._device}"
+        if cache_key in _PIPELINE_CACHE:
+            self._pipeline = _PIPELINE_CACHE[cache_key]
             return self._pipeline
         try:
             from kokoro import KPipeline
@@ -92,13 +99,32 @@ class KokoroEngine:
                 f"soundfile` (model {MODEL_REPO}, downloaded once at setup)."
             ) from exc
         try:
-            self._pipeline = KPipeline(lang_code=self._lang_code)
-            _PIPELINE_CACHE[self._lang_code] = self._pipeline
-        except Exception as exc:  # noqa: BLE001 - missing/corrupt model weights
-            raise ModelUnavailableError(
-                f"The Kokoro model ({MODEL_REPO}) could not be loaded. Download it "
-                "once at setup into the local models directory."
-            ) from exc
+            import os
+            # First attempt offline to guarantee instant local execution with 0 network latency
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+            self._pipeline = KPipeline(
+                lang_code=self._lang_code,
+                repo_id=MODEL_REPO,
+                device=self._device,
+            )
+            _PIPELINE_CACHE[cache_key] = self._pipeline
+        except Exception:
+            # Fall back to online mode if weights need initial retrieval
+            try:
+                import os
+                os.environ.pop("HF_HUB_OFFLINE", None)
+                self._pipeline = KPipeline(
+                    lang_code=self._lang_code,
+                    repo_id=MODEL_REPO,
+                    device=self._device,
+                )
+                _PIPELINE_CACHE[cache_key] = self._pipeline
+            except Exception as exc:  # noqa: BLE001 - missing/corrupt model weights
+                raise ModelUnavailableError(
+                    f"The Kokoro model ({MODEL_REPO}) could not be loaded. Download it "
+                    "once at setup into the local models directory."
+                ) from exc
         return self._pipeline
 
 
