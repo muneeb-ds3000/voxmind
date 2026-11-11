@@ -85,7 +85,9 @@ export function ExtractedTextView({
         )}
       </section>
 
-      {parsed.parseOk && (
+      {/* When renderBody is not provided (standalone fallback), render images at bottom.
+          When renderBody is provided, images and their visual analysis are rendered inline directly in context. */}
+      {!renderBody && parsed.parseOk && parsed.images.length > 0 && (
         <section aria-labelledby="images-heading" id={imagesSectionId}>
           <SectionHeading
             id="images-heading"

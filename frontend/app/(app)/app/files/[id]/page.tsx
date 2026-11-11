@@ -589,11 +589,12 @@ export default function FileDetailPage({
           onAnalyze={handleAnalyze}
           onSkip={skipImages}
           skipped={imagesSkipped}
-          onJumpToImages={() =>
-            document
-              .getElementById(IMAGES_SECTION_ID)
-              ?.scrollIntoView({ behavior: 'smooth' })
-          }
+          onJumpToImages={() => {
+            const target =
+              document.getElementById('diagram-inline-1') ||
+              document.querySelector('[data-visual-card]');
+            target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
         />
       </div>
 
@@ -933,8 +934,10 @@ export default function FileDetailPage({
           busy={busyMode !== null || isTextJobRunning(file)}
           onGenerate={(targetMode) => handleGenerate(targetMode)}
           onCitationClick={() => {
-            const el = document.getElementById(IMAGES_SECTION_ID);
-            if (el) el.scrollIntoView({ behavior: 'smooth' });
+            const el =
+              document.getElementById('diagram-inline-1') ||
+              document.querySelector('[data-visual-card]');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }}
         />
 

@@ -14,7 +14,7 @@
  * level, and read what they need from context so React updates them in-place.
  */
 
-import { ImageIcon, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { ExternalLink, ImageIcon, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -41,6 +41,7 @@ import { usePrefs, type ReadingMode } from '@/lib/stores/prefs';
 import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
+import { filesApi } from '@/lib/api/endpoints';
 import {
   computeInlineImagePlacements,
   splitImageText,
@@ -237,6 +238,7 @@ interface MuteState {
   activeSentenceEndLine?: number | null;
   onSeekToBlock?: (range: BlockRange) => void;
   hasAudio?: boolean;
+  fileId?: number;
 }
 
 const MuteContext = createContext<MuteState>({
@@ -453,6 +455,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       activeSentenceEndLine,
       onSeekToBlock,
       hasAudio,
+      fileId,
     } = useContext(MuteContext);
     const range = getBlockRange(node, source);
 
@@ -552,9 +555,9 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
           </div>
         </div>
         {attachedImages && (
-          <div className="my-4 flex flex-wrap gap-3">
+          <div className="my-5 flex flex-col gap-4">
             {attachedImages.map((img) => (
-              <InlineDiagramCard key={img.index} image={img} />
+              <InlineDiagramCard key={img.index} image={img} fileId={fileId} />
             ))}
           </div>
         )}
@@ -564,10 +567,17 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
 }
 
 /**
- * Clean inline diagram component placed directly beneath the paragraph that
- * introduces it.
+ * Interactive inline visual diagram card placed directly beneath the paragraph
+ * that introduces it. Renders both the authentic high-resolution image and the
+ * AI visual analysis in an integrated, responsive study container.
  */
-function InlineDiagramCard({ image }: { image: ParsedImage }) {
+function InlineDiagramCard({
+  image,
+  fileId,
+}: {
+  image: ParsedImage;
+  fileId?: number;
+}) {
   const { prose, imageText } = splitImageText(image.description);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -575,30 +585,103 @@ function InlineDiagramCard({ image }: { image: ParsedImage }) {
     <div
       id={`diagram-inline-${image.index}`}
       data-visual-card="true"
-      className="w-full md:w-[calc(50%-0.375rem)] md:max-w-[50%] rounded-lg border border-blue/20 bg-blue-wash/25 p-3.5 text-xs text-ink shadow-2xs transition-colors hover:border-blue/35 scroll-mt-28"
+      className="w-full rounded-xl border-[1.5px] border-blue/25 bg-blue-wash/15 p-4 text-xs text-ink shadow-xs transition-all hover:border-blue/40 scroll-mt-28"
     >
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1.5 font-semibold text-blue-ink">
-          <ImageIcon className="size-3.5" aria-hidden="true" />
-          <span>Diagram / Image {image.index} (Inline visual analysis)</span>
-        </span>
-        <button
-          type="button"
-          onClick={() => setCollapsed((v) => !v)}
-          className="text-caption font-semibold text-muted underline-offset-2 hover:underline"
-        >
-          {collapsed ? 'Show details' : 'Hide'}
-        </button>
+      <div className="flex items-center justify-between border-b border-line pb-2.5">
+        <div className="flex items-center gap-2">
+          <span className="flex items-center gap-1.5 font-bold text-ink">
+            <ImageIcon className="size-4 text-blue" aria-hidden="true" />
+            <span>Diagram / Image {image.index}</span>
+          </span>
+          <span className="rounded-full bg-blue-wash px-2 py-0.5 text-[10px] font-semibold text-blue-ink border border-blue/20">
+            Inline Visual &amp; Analysis
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {fileId && (
+            <a
+              href={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-blue hover:underline"
+              title="Open full size image in new tab"
+            >
+              <ExternalLink className="size-3" />
+              <span>Full Size</span>
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            className="text-caption font-semibold text-muted hover:text-ink transition-colors"
+          >
+            {collapsed ? 'Show' : 'Hide'}
+          </button>
+        </div>
       </div>
 
       {!collapsed && (
-        <div className="mt-2 space-y-1.5">
-          {prose && <p className="leading-relaxed text-ink/90">{prose}</p>}
-          {imageText && (
-            <p className="border-t border-blue/15 pt-1.5 text-muted">
-              <strong className="font-semibold text-ink">Text in diagram: </strong>“{imageText}”
-            </p>
+        <div className="mt-3.5 grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+          {/* Authentic Extracted Diagram Image */}
+          {fileId ? (
+            <div className="group relative flex min-h-[180px] max-h-[340px] items-center justify-center overflow-hidden rounded-lg border border-line bg-card p-3 shadow-2xs">
+              <img
+                src={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+                alt={`Extracted visual ${image.index}`}
+                className="h-auto max-h-[310px] w-auto max-w-full rounded object-contain transition-transform group-hover:scale-[1.02]"
+                onError={(e) => {
+                  const target = e.currentTarget;
+                  if (!target.dataset.triedJpeg) {
+                    target.dataset.triedJpeg = 'true';
+                    target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpeg`);
+                  } else if (!target.dataset.triedJpg) {
+                    target.dataset.triedJpg = 'true';
+                    target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpg`);
+                  }
+                }}
+              />
+              <a
+                href={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="absolute bottom-2 right-2 flex items-center gap-1 rounded bg-ink/75 px-2 py-1 text-[10px] font-medium text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100 shadow-sm"
+                title="Open full size in new tab"
+              >
+                <ExternalLink className="size-3" />
+                <span>View full</span>
+              </a>
+            </div>
+          ) : (
+            <div className="flex h-36 items-center justify-center rounded-lg border border-line bg-paper text-muted">
+              <span className="text-[11px]">Visual source mapped</span>
+            </div>
           )}
+
+          {/* AI Visual Analysis & Diagram Text */}
+          <div className="flex flex-col justify-center space-y-2.5">
+            {prose && (
+              <div className="rounded-lg border border-line/60 bg-card p-3.5 shadow-2xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-muted flex items-center gap-1">
+                  <Sparkles className="size-3 text-sunny" />
+                  <span>AI Visual Analysis:</span>
+                </span>
+                <p className="mt-1.5 text-xs leading-relaxed text-ink/90">
+                  {prose}
+                </p>
+              </div>
+            )}
+
+            {imageText && (
+              <div className="rounded-lg border border-line/60 bg-card p-3 shadow-2xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                  Text Inside Diagram:
+                </span>
+                <p className="mt-1 font-mono text-[11px] text-muted">
+                  “{imageText}”
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -958,6 +1041,7 @@ export function MutableMarkdown({
       activeSentenceEndLine: activeSentence?.endLine ?? null,
       onSeekToBlock,
       hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
+      fileId,
     }),
     [
       muted,
