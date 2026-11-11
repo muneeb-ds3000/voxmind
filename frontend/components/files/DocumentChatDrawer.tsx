@@ -1,31 +1,71 @@
 'use client';
 
 /**
- * Interactive Moveable & Resizeable Document Chat Window (Ask Document).
+ * VoxMind Floating AI Copilot & Document Studio (§12.26).
  *
- * Provides grounded offline Q&A against the active document context.
- * Users can freely drag the window anywhere on screen via the header bar
- * and resize it from any edge or corner to comfortably read and cross-reference
- * content alongside the document canvas.
+ * Unifies interactive Grounded Document Q&A (with citations & text search) and
+ * live Multi-Turn Document Refinement into a single, moveable, resizable floating
+ * AI workspace.
+ *
+ * Tab 1 (Ask Q&A): Grounded offline Q&A querying the full document context with
+ * precise section citations and copyable answers.
+ *
+ * Tab 2 (Refine & Polish): Multi-turn document refinement engine that updates
+ * the active Summary or Plain Explanation live in the reader view, with:
+ *  - Categorized contextual power chips (Tables, Key Definitions, Exam Pitfalls, Code Examples)
+ *  - Live document synchronization and audio narration status indicator
+ *  - Full version history stack with 1-click restore/rollback
+ *  - Mode target switching between Summary and Explanation
  */
 
 import { useState, useRef, useEffect } from 'react';
 import {
+  AlertTriangle,
+  ArrowRight,
+  BookOpen,
   Bot,
-  ChevronRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   CornerDownLeft,
+  FileText,
   GripHorizontal,
+  History,
+  Lightbulb,
+  ListOrdered,
   Loader2,
   Maximize2,
   Minimize2,
+  RotateCcw,
   Send,
   Sparkles,
-  User,
+  Table,
+  Trash2,
   X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { studyApi, type DocumentChatResponse } from '@/lib/api/endpoints';
+import { toast } from 'sonner';
+
+import { MarkdownView } from '@/components/files/MarkdownView';
 import { Button } from '@/components/ui/Button';
+import { ApiError } from '@/lib/api/client';
+import { studyApi } from '@/lib/api/endpoints';
+import {
+  useClearRefinement,
+  useRefine,
+  useRefinementThread,
+  useRestoreRefinement,
+} from '@/lib/hooks/queries';
+import { cn } from '@/lib/utils/cn';
+import {
+  isRefinableMode,
+  type OutputMode,
+  type RefinableMode,
+  type RefinementTurn,
+} from '@/types/api';
+
+export type CopilotTab = 'chat' | 'refine';
 
 interface ChatMessage {
   id: string;
@@ -34,30 +74,138 @@ interface ChatMessage {
   citations?: string[];
 }
 
-interface DocumentChatDrawerProps {
+export interface DocumentChatDrawerProps {
   fileId: number;
   isOpen: boolean;
   onClose: () => void;
   onCitationClick?: (citation: string) => void;
+  mode?: OutputMode;
+  onModeChange?: (mode: OutputMode) => void;
+  busy?: boolean;
+  onGenerate?: (mode: OutputMode) => void;
+  initialTab?: CopilotTab;
 }
 
 const SUGGESTED_QUESTIONS = [
   'What are the primary conclusions?',
   'Explain the main concept in simple terms',
-  'What methods or algorithms are introduced?',
+  'What methods, algorithms, or formulas are introduced?',
+  'What are the key trade-offs and real-world applications?',
 ];
 
-const MIN_WIDTH = 340;
-const MIN_HEIGHT = 420;
-const DEFAULT_WIDTH = 440;
-const DEFAULT_HEIGHT = 600;
+interface PowerChip {
+  id: string;
+  label: string;
+  icon: string;
+  category: 'synthesis' | 'academic' | 'brevity';
+  prompt: string;
+}
+
+const POWER_CHIPS: PowerChip[] = [
+  {
+    id: 'table',
+    label: 'Add Comparison Table',
+    icon: '📊',
+    category: 'synthesis',
+    prompt:
+      'Format the key concepts, differences, and trade-offs into a clean comparison markdown table.',
+  },
+  {
+    id: 'definitions',
+    label: 'Extract Key Definitions',
+    icon: '🎯',
+    category: 'synthesis',
+    prompt:
+      'Extract and highlight all core definitions, key terminology, and technical formulas with clear explanations.',
+  },
+  {
+    id: 'steps',
+    label: 'Procedural Steps',
+    icon: '🔢',
+    category: 'synthesis',
+    prompt:
+      'Restructure the core mechanism into sequential numbered steps with clear inputs, operations, and outputs.',
+  },
+  {
+    id: 'pitfalls',
+    label: 'Exam Pitfalls & FAQs',
+    icon: '⚠️',
+    category: 'academic',
+    prompt:
+      'Add an Exam Pitfalls & FAQs section highlighting common student traps, edge cases, and critical test insights.',
+  },
+  {
+    id: 'example',
+    label: 'Practical Code Example',
+    icon: '💡',
+    category: 'academic',
+    prompt:
+      'Add concrete real-world code or practical application examples illustrating these concepts step-by-step.',
+  },
+  {
+    id: 'nuances',
+    label: 'Deep Dive on Nuances',
+    icon: '🧠',
+    category: 'academic',
+    prompt:
+      'Elaborate on edge cases, architectural trade-offs, performance implications, and advanced nuances.',
+  },
+  {
+    id: 'concise',
+    label: 'Make More Concise',
+    icon: '⚡',
+    category: 'brevity',
+    prompt:
+      'Condense this text to be punchy and direct, removing conversational filler while strictly preserving all facts.',
+  },
+  {
+    id: 'bullets',
+    label: 'Scannable Bullets',
+    icon: '📋',
+    category: 'brevity',
+    prompt:
+      'Restructure the key takeaways into clean, scannable bullet points with bold leading concepts.',
+  },
+  {
+    id: 'simple',
+    label: 'Simpler Language',
+    icon: '👶',
+    category: 'brevity',
+    prompt:
+      'Explain this using everyday analogies and plain, simple language that anyone can easily understand.',
+  },
+];
+
+const MIN_WIDTH = 380;
+const MIN_HEIGHT = 460;
+const DEFAULT_WIDTH = 480;
+const DEFAULT_HEIGHT = 640;
+const MAX_INSTRUCTION = 500;
 
 export function DocumentChatDrawer({
   fileId,
   isOpen,
   onClose,
   onCitationClick,
+  mode = 'full_text',
+  onModeChange,
+  busy = false,
+  onGenerate,
+  initialTab = 'chat',
 }: DocumentChatDrawerProps) {
+  const [activeTab, setActiveTab] = useState<CopilotTab>(initialTab);
+
+  // Target mode for refinement: defaults to current mode if refinable, else 'summarize'
+  const [selectedRefineTarget, setSelectedRefineTarget] =
+    useState<RefinableMode>(mode === 'explain' ? 'explain' : 'summarize');
+
+  useEffect(() => {
+    if (isRefinableMode(mode)) {
+      setSelectedRefineTarget(mode);
+    }
+  }, [mode]);
+
+  // --- Q&A Chat State ---
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'init',
@@ -66,12 +214,32 @@ export function DocumentChatDrawer({
         'Hello! I am your VoxMind study companion. Ask me anything about this document, its diagrams, or concepts, and I will cite exact sections.',
     },
   ]);
-  const [input, setInput] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const [chatInput, setChatInput] = useState('');
+  const [isChatLoading, setIsChatLoading] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
 
-  // Position and dimension state (persists across open/close toggles in session)
-  const [pos, setPos] = useState<{ x: number; y: number }>({ x: 260, y: 80 });
+  // --- Refinement State & Hooks ---
+  const activeRefineMode = selectedRefineTarget;
+  const { data: thread, isPending: isThreadPending } = useRefinementThread(
+    fileId,
+    activeRefineMode,
+    isOpen,
+  );
+  const refine = useRefine(fileId, activeRefineMode);
+  const restore = useRestoreRefinement(fileId, activeRefineMode);
+  const clear = useClearRefinement(fileId, activeRefineMode);
+
+  const [refineInstruction, setRefineInstruction] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
+  const refineInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const turns = thread?.turns ?? [];
+  const conversation = turns.filter((t) => t.turn_index > 0);
+  const isRefineLocked = busy || refine.isPending || restore.isPending;
+
+  // Window position and dimension state
+  const [pos, setPos] = useState<{ x: number; y: number }>({ x: 260, y: 70 });
   const [size, setSize] = useState<{ width: number; height: number }>({
     width: DEFAULT_WIDTH,
     height: DEFAULT_HEIGHT,
@@ -96,36 +264,37 @@ export function DocumentChatDrawer({
     initialPosY: number;
   } | null>(null);
 
-  // Center/left alignment on initial mount
+  // Initial positioning
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const initialWidth = Math.min(DEFAULT_WIDTH, window.innerWidth - 40);
-    const initialHeight = Math.min(DEFAULT_HEIGHT, window.innerHeight - 100);
+    const initialHeight = Math.min(DEFAULT_HEIGHT, window.innerHeight - 90);
     const initialX =
-      window.innerWidth >= 1024
-        ? 260
+      window.innerWidth >= 1200
+        ? Math.max(20, window.innerWidth - initialWidth - 40)
         : Math.max(16, Math.round((window.innerWidth - initialWidth) / 2));
     const initialY = Math.max(
-      70,
-      Math.min(100, window.innerHeight - initialHeight - 30),
+      60,
+      Math.min(90, window.innerHeight - initialHeight - 30),
     );
 
     setPos({ x: initialX, y: initialY });
     setSize({ width: initialWidth, height: initialHeight });
   }, []);
 
-  // Auto-scroll chat history on new messages
+  // Auto-scroll chat on new messages
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (chatScrollRef.current && activeTab === 'chat') {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [messages, isLoading]);
+  }, [messages, isChatLoading, activeTab]);
 
   // Window drag via header
   const handlePointerDownHeader = (e: React.PointerEvent<HTMLDivElement>) => {
     if (
       (e.target as HTMLElement).closest('button') ||
-      (e.target as HTMLElement).closest('input')
+      (e.target as HTMLElement).closest('input') ||
+      (e.target as HTMLElement).closest('textarea')
     ) {
       return;
     }
@@ -245,9 +414,10 @@ export function DocumentChatDrawer({
     window.addEventListener('pointerup', handlePointerUp);
   };
 
-  const handleSend = async (questionText?: string) => {
-    const q = (questionText || input).trim();
-    if (!q || isLoading) return;
+  // --- Q&A Handlers ---
+  const handleChatSend = async (questionText?: string) => {
+    const q = (questionText || chatInput).trim();
+    if (!q || isChatLoading) return;
 
     const userMsg: ChatMessage = {
       id: String(Date.now()),
@@ -256,8 +426,8 @@ export function DocumentChatDrawer({
     };
 
     setMessages((prev) => [...prev, userMsg]);
-    setInput('');
-    setIsLoading(true);
+    setChatInput('');
+    setIsChatLoading(true);
 
     try {
       const history = messages
@@ -285,8 +455,83 @@ export function DocumentChatDrawer({
         },
       ]);
     } finally {
-      setIsLoading(false);
+      setIsChatLoading(false);
     }
+  };
+
+  const handleCopy = (id: string, text: string) => {
+    void navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    toast.success('Copied to clipboard');
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleResetChat = () => {
+    setMessages([
+      {
+        id: 'init',
+        role: 'assistant',
+        content:
+          'Hello! I am your VoxMind study companion. Ask me anything about this document, its diagrams, or concepts, and I will cite exact sections.',
+      },
+    ]);
+    toast.info('Chat session reset.');
+  };
+
+  // --- Refinement Handlers ---
+  const handleSelectRefineMode = (target: RefinableMode) => {
+    setSelectedRefineTarget(target);
+    onModeChange?.(target);
+  };
+
+  const handleSubmitRefinement = async (overridePrompt?: string) => {
+    const text = (overridePrompt || refineInstruction).trim();
+    if (!text || isRefineLocked) return;
+
+    try {
+      await refine.mutateAsync(text);
+      setRefineInstruction('');
+      setShowHistory(true);
+      toast.success(
+        `Applying changes to ${selectedRefineTarget === 'summarize' ? 'Summary' : 'Explanation'}… Watch it update live!`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError
+          ? err.message
+          : 'That refinement could not be applied.',
+      );
+    }
+  };
+
+  const handleRestoreTurn = async (turn: RefinementTurn) => {
+    try {
+      await restore.mutateAsync(turn.turn_index);
+      toast.success(`Restored Version ${turn.turn_index + 1}.`);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError
+          ? err.message
+          : 'Could not restore that version.',
+      );
+    }
+  };
+
+  const handleClearThread = async () => {
+    try {
+      await clear.mutateAsync();
+      setShowHistory(false);
+      toast.success('Refinement history cleared. Baseline retained.');
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : 'Could not clear history.',
+      );
+    }
+  };
+
+  const handleApplyChip = (chip: PowerChip) => {
+    setRefineInstruction(chip.prompt);
+    refineInputRef.current?.focus();
   };
 
   if (!isOpen) return null;
@@ -306,29 +551,61 @@ export function DocumentChatDrawer({
         }}
         className="fixed z-40 flex flex-col overflow-hidden rounded-2xl border-[1.5px] border-line bg-card shadow-2xl backdrop-blur-md"
       >
-        {/* Drag Header Bar */}
+        {/* Drag Header Bar with Dual-Mode Tabs */}
         <div
           onPointerDown={handlePointerDownHeader}
           onDoubleClick={() => setIsMaximized(!isMaximized)}
-          className="flex shrink-0 cursor-grab items-center justify-between border-b border-line bg-paper-alt/90 px-4 py-2.5 select-none active:cursor-grabbing"
-          title="Drag to move chat window (Double-click to toggle maximize)"
+          className="flex shrink-0 cursor-grab items-center justify-between border-b border-line bg-paper-alt/90 px-3.5 py-2.5 select-none active:cursor-grabbing"
+          title="Drag header to move Copilot window (Double-click to toggle maximize)"
         >
+          {/* Left: Grip & Segmented Mode Switcher */}
           <div className="flex items-center gap-2">
             <GripHorizontal className="h-4 w-4 shrink-0 text-muted/50" />
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue/10 text-blue">
-              <Bot className="h-4 w-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-xs font-bold text-ink">Ask Document</h3>
-                <span className="rounded-full bg-blue-wash px-1.5 py-0.2 text-[9px] font-semibold text-blue-ink">
-                  AI Companion
-                </span>
-              </div>
-              <p className="text-[10px] text-muted">Offline Grounded Q&amp;A</p>
+
+            <div className="flex items-center rounded-xl border border-line bg-card p-0.5 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab('chat')}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                  activeTab === 'chat'
+                    ? 'bg-blue text-white shadow-xs'
+                    : 'text-muted hover:bg-paper-alt hover:text-ink',
+                )}
+              >
+                <Bot className="h-3.5 w-3.5" />
+                <span>Ask Q&amp;A</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('refine')}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                  activeTab === 'refine'
+                    ? 'bg-blue text-white shadow-xs'
+                    : 'text-muted hover:bg-paper-alt hover:text-ink',
+                )}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Refine &amp; Polish</span>
+                {conversation.length > 0 && (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.2 text-[9px] font-bold',
+                      activeTab === 'refine'
+                        ? 'bg-white/25 text-white'
+                        : 'bg-blue-wash text-blue-ink',
+                    )}
+                  >
+                    {conversation.length}
+                  </span>
+                )}
+              </button>
             </div>
           </div>
 
+          {/* Right: Window Controls */}
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -345,7 +622,7 @@ export function DocumentChatDrawer({
             <button
               type="button"
               onClick={onClose}
-              title="Close chat window"
+              title="Close Copilot window"
               className="rounded-lg p-1 text-muted transition-colors hover:bg-paper hover:text-ink"
             >
               <X className="h-4 w-4" />
@@ -353,133 +630,473 @@ export function DocumentChatDrawer({
           </div>
         </div>
 
-        {/* Message History */}
-        <div ref={scrollRef} className="flex-1 min-h-0 space-y-4 overflow-y-auto p-4 [scrollbar-width:thin]">
-          {messages.map((m) => (
+        {/* -------------------------------------------------------------
+            TAB 1: Grounded Q&A Chat Window
+           ------------------------------------------------------------- */}
+        {activeTab === 'chat' && (
+          <div className="flex flex-1 min-h-0 flex-col">
+            {/* Message History */}
             <div
-              key={m.id}
-              className={`flex flex-col ${
-                m.role === 'user' ? 'items-end' : 'items-start'
-              }`}
+              ref={chatScrollRef}
+              className="flex-1 min-h-0 space-y-3.5 overflow-y-auto p-4 [scrollbar-width:thin]"
             >
-              <div
-                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs ${
-                  m.role === 'user'
-                    ? 'rounded-br-none bg-blue text-white'
-                    : 'rounded-bl-none border border-line bg-paper-alt text-ink'
-                }`}
-              >
-                {m.content}
+              {messages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`group flex flex-col ${
+                    m.role === 'user' ? 'items-end' : 'items-start'
+                  }`}
+                >
+                  <div
+                    className={cn(
+                      'relative max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs transition-shadow',
+                      m.role === 'user'
+                        ? 'rounded-br-none bg-blue text-white'
+                        : 'rounded-bl-none border border-line bg-paper-alt text-ink hover:shadow-sm',
+                    )}
+                  >
+                    {m.role === 'assistant' ? (
+                      <MarkdownView>{m.content}</MarkdownView>
+                    ) : (
+                      <div className="whitespace-pre-wrap">{m.content}</div>
+                    )}
 
-                {/* Grounded Citation Chips */}
-                {m.citations && m.citations.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1 border-t border-line/60 pt-2">
-                    <span className="mr-1 text-[10px] font-medium text-muted">
-                      Citations:
-                    </span>
-                    {m.citations.map((cite, idx) => (
+                    {/* Copy button for Assistant replies */}
+                    {m.role === 'assistant' && (
                       <button
-                        key={idx}
                         type="button"
-                        onClick={() => onCitationClick?.(cite)}
-                        className="inline-flex items-center rounded-md bg-blue-wash px-1.5 py-0.5 text-[10px] font-medium text-blue-ink transition-colors hover:bg-blue/20"
-                        title="Jump to this section in document"
+                        onClick={() => handleCopy(m.id, m.content)}
+                        className="absolute -top-2 right-2 hidden rounded-md border border-line bg-card p-1 text-muted shadow-xs transition-colors hover:text-ink group-hover:flex"
+                        title="Copy answer"
                       >
-                        📌 {cite}
+                        {copiedId === m.id ? (
+                          <Check className="h-3 w-3 text-leaf" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
                       </button>
-                    ))}
+                    )}
+
+                    {/* Grounded Citation Chips */}
+                    {m.citations && m.citations.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1 border-t border-line/60 pt-2">
+                        <span className="mr-1 text-[10px] font-medium text-muted">
+                          Citations:
+                        </span>
+                        {m.citations.map((cite, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => onCitationClick?.(cite)}
+                            className="inline-flex items-center rounded-md bg-blue-wash px-1.5 py-0.5 text-[10px] font-semibold text-blue-ink transition-colors hover:bg-blue/20"
+                            title="Jump to this citation in document"
+                          >
+                            📌 {cite}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
+                </div>
+              ))}
+
+              {isChatLoading && (
+                <div className="flex items-center gap-2 rounded-xl border border-line/60 bg-paper-alt px-3 py-2 text-xs text-muted shadow-2xs">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-blue" />
+                  <span>Searching document context and diagrams…</span>
+                </div>
+              )}
+            </div>
+
+            {/* Quick Suggested Questions (shown on initial state) */}
+            {messages.length === 1 && (
+              <div className="shrink-0 border-t border-line/60 bg-paper/60 p-3">
+                <div className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold text-muted">
+                  <Sparkles className="h-3 w-3 text-sunny" />
+                  <span>Suggested Study Questions:</span>
+                </div>
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {SUGGESTED_QUESTIONS.map((sq, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => void handleChatSend(sq)}
+                      className="rounded-lg border border-line bg-card px-2.5 py-1.5 text-left text-[11px] font-medium text-ink transition-colors hover:border-blue hover:bg-blue-wash/30"
+                    >
+                      {sq}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Chat Input Bar */}
+            <div className="shrink-0 border-t border-line bg-card p-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleChatSend();
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder="Ask any question about this document…"
+                  disabled={isChatLoading}
+                  className="flex-1 rounded-xl border border-line bg-paper-alt px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-1 focus:ring-blue"
+                />
+                <Button
+                  type="submit"
+                  disabled={isChatLoading || !chatInput.trim()}
+                  size="sm"
+                  className="h-8 w-8 !p-0 rounded-xl shrink-0"
+                  title="Send question"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </Button>
+              </form>
+
+              <div className="mt-2 flex items-center justify-between text-[10px] text-muted">
+                <span>Grounded with exact document &amp; diagram facts</span>
+                {messages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleResetChat}
+                    className="flex items-center gap-1 text-muted transition-colors hover:text-ink"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Clear chat</span>
+                  </button>
                 )}
               </div>
-            </div>
-          ))}
-
-          {isLoading && (
-            <div className="flex items-center gap-2 text-xs text-muted">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue" />
-              <span>Analyzing document context…</span>
-            </div>
-          )}
-        </div>
-
-        {/* Suggested Quick Questions */}
-        {messages.length === 1 && (
-          <div className="shrink-0 border-t border-line/60 bg-paper/50 p-2.5">
-            <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-muted">
-              <Sparkles className="h-3 w-3 text-sunny" />
-              <span>Suggested questions:</span>
-            </div>
-            <div className="flex flex-col gap-1">
-              {SUGGESTED_QUESTIONS.map((sq, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => handleSend(sq)}
-                  className="rounded-lg border border-line bg-card px-2.5 py-1 text-left text-[11px] text-ink transition-colors hover:border-blue hover:bg-blue-wash/40"
-                >
-                  {sq}
-                </button>
-              ))}
             </div>
           </div>
         )}
 
-        {/* Input Bar */}
-        <div className="shrink-0 border-t border-line bg-card p-3">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSend();
-            }}
-            className="flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask a question about this file…"
-              disabled={isLoading}
-              className="flex-1 rounded-xl border border-line bg-paper-alt px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-1 focus:ring-blue"
-            />
-            <Button
-              type="submit"
-              disabled={isLoading || !input.trim()}
-              size="sm"
-              className="h-8 w-8 !p-0 rounded-xl shrink-0"
-            >
-              <Send className="h-3.5 w-3.5" />
-            </Button>
-          </form>
-        </div>
+        {/* -------------------------------------------------------------
+            TAB 2: Document Refinement Studio
+           ------------------------------------------------------------- */}
+        {activeTab === 'refine' && (
+          <div className="flex flex-1 min-h-0 flex-col">
+            {/* Target Mode Segmented Pill Bar */}
+            <div className="flex shrink-0 items-center justify-between border-b border-line bg-paper/50 px-4 py-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-medium text-muted">
+                  Refining Layer:
+                </span>
+                <div className="flex rounded-lg border border-line bg-card p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectRefineMode('summarize')}
+                    className={cn(
+                      'rounded-md px-2.5 py-0.5 text-[11px] font-semibold transition-all',
+                      selectedRefineTarget === 'summarize'
+                        ? 'bg-blue text-white shadow-2xs'
+                        : 'text-muted hover:text-ink',
+                    )}
+                  >
+                    📝 Summary
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectRefineMode('explain')}
+                    className={cn(
+                      'rounded-md px-2.5 py-0.5 text-[11px] font-semibold transition-all',
+                      selectedRefineTarget === 'explain'
+                        ? 'bg-blue text-white shadow-2xs'
+                        : 'text-muted hover:text-ink',
+                    )}
+                  >
+                    💡 Explanation
+                  </button>
+                </div>
+              </div>
 
-        {/* Resize Handles (Active when not maximized) */}
+              {/* Version & History Toggle */}
+              {thread?.current && conversation.length > 0 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowHistory((v) => !v)}
+                    className={cn(
+                      'flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                      showHistory
+                        ? 'border-blue bg-blue-wash text-blue-ink'
+                        : 'border-line bg-card text-muted hover:text-ink',
+                    )}
+                  >
+                    <History className="h-3 w-3" />
+                    <span>History ({conversation.length})</span>
+                    {showHistory ? (
+                      <ChevronUp className="h-3 w-3" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleClearThread()}
+                    title="Reset history back to original baseline (Current text kept)"
+                    className="rounded-lg p-1 text-muted transition-colors hover:bg-paper hover:text-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Refinement Scroll Area */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 [scrollbar-width:thin]">
+              {/* If on full_text mode in reader, show an informative banner */}
+              {mode === 'full_text' && (
+                <div className="rounded-xl border border-blue/30 bg-blue-wash/40 p-3 text-xs leading-relaxed text-blue-ink">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <BookOpen className="h-4 w-4" />
+                    <span>Raw Extracted Document is Protected</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Your raw source text is preserved as ground-truth. Switch to
+                    an AI layer below to sculpt, reformat, and customize it live.
+                  </p>
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectRefineMode('summarize')}
+                      className="inline-flex items-center gap-1 rounded-lg bg-blue px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs hover:bg-blue-dark"
+                    >
+                      <span>Switch to Summary</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectRefineMode('explain')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[11px] font-semibold text-ink shadow-2xs hover:border-blue"
+                    >
+                      <span>Switch to Explanation</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Tier Limitation Warning */}
+              {thread && !thread.available && (
+                <div className="rounded-xl border border-line bg-paper-alt p-4">
+                  <p className="flex items-start gap-2 text-xs text-muted">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-sunny-ink"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {thread.reason ??
+                        'AI Refinement is unavailable on this hardware tier.'}
+                    </span>
+                  </p>
+                </div>
+              )}
+
+              {/* Empty / Not Generated Warning */}
+              {thread && thread.available && !thread.current && (
+                <div className="rounded-xl border border-dashed border-line bg-paper/40 p-6 text-center">
+                  <Sparkles className="mx-auto h-8 w-8 text-blue/40" />
+                  <h4 className="mt-2 text-xs font-bold text-ink">
+                    No {selectedRefineTarget === 'summarize' ? 'Summary' : 'Plain Explanation'} Generated Yet
+                  </h4>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Generate the base output first, then sculpt and customize it
+                    here using multi-turn instructions.
+                  </p>
+                  <Button
+                    size="sm"
+                    className="mt-3"
+                    loading={busy}
+                    onClick={() => {
+                      if (onGenerate) {
+                        onGenerate(selectedRefineTarget);
+                      } else {
+                        onModeChange?.(selectedRefineTarget);
+                      }
+                    }}
+                  >
+                    ✨ Generate {selectedRefineTarget === 'summarize' ? 'Summary' : 'Explanation'}
+                  </Button>
+                </div>
+              )}
+
+              {/* Version History Stack Accordion */}
+              {showHistory && conversation.length > 0 && (
+                <div className="rounded-xl border border-line bg-paper/60 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-ink flex items-center gap-1.5">
+                      <History className="h-3.5 w-3.5 text-blue" />
+                      <span>Version Rollback History</span>
+                    </h4>
+                    <span className="text-[10px] text-muted">
+                      {turns.length} total revisions
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {/* Reverse order: Latest first */}
+                    {[...conversation].reverse().map((turn) => (
+                      <TurnRowItem
+                        key={turn.id}
+                        turn={turn}
+                        isCurrent={
+                          turn.turn_index === turns[turns.length - 1]?.turn_index
+                        }
+                        disabled={isRefineLocked}
+                        onRestore={() => void handleRestoreTurn(turn)}
+                      />
+                    ))}
+
+                    {/* Baseline Turn 0 */}
+                    {turns[0] && (
+                      <TurnRowItem
+                        turn={turns[0]}
+                        isCurrent={turns.length === 1}
+                        disabled={isRefineLocked}
+                        onRestore={() => void handleRestoreTurn(turns[0])}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Active Workspace when content exists */}
+              {thread && thread.available && thread.current && (
+                <>
+                  {/* Live Document Sync Status Banner */}
+                  <div className="flex items-center justify-between rounded-xl border border-line bg-paper-alt px-3 py-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-ink font-medium">
+                      <span className="inline-block size-2 rounded-full bg-leaf animate-pulse" />
+                      <span>
+                        Active:{' '}
+                        <strong>
+                          Version {turns.length || 1}
+                        </strong>{' '}
+                        (Live in Reader)
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-muted">
+                      Audio syncs on next listen
+                    </span>
+                  </div>
+
+                  {/* Contextual Power Refinement Chips */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-ink flex items-center gap-1">
+                        <Sparkles className="h-3 w-3 text-sunny" />
+                        <span>Instant Study Refinements:</span>
+                      </span>
+                      <span className="text-[10px] text-muted">
+                        Click to compose
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {POWER_CHIPS.map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => handleApplyChip(chip)}
+                          disabled={isRefineLocked}
+                          className="flex items-center gap-2 rounded-xl border border-line bg-card p-2 text-left transition-all hover:border-blue hover:bg-blue-wash/30 hover:shadow-2xs disabled:opacity-60"
+                        >
+                          <span className="text-sm shrink-0">{chip.icon}</span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[11px] font-semibold text-ink leading-tight">
+                              {chip.label}
+                            </p>
+                            <p className="text-[9px] text-muted truncate mt-0.5">
+                              {chip.prompt}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Refinement Instruction Composer Bar */}
+            {thread && thread.available && thread.current && (
+              <div className="shrink-0 border-t border-line bg-card p-3">
+                <div className="space-y-2">
+                  <div className="relative">
+                    <textarea
+                      ref={refineInputRef}
+                      rows={2}
+                      value={refineInstruction}
+                      maxLength={MAX_INSTRUCTION}
+                      disabled={isRefineLocked}
+                      placeholder={`e.g. Add comparison table for concepts, or simplify section 2...`}
+                      onChange={(e) => setRefineInstruction(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          void handleSubmitRefinement();
+                        }
+                      }}
+                      className="w-full resize-none rounded-xl border border-line bg-paper-alt px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-1 focus:ring-blue disabled:opacity-60"
+                    />
+
+                    {refineInstruction.trim().length > 0 && (
+                      <span className="absolute bottom-2 right-2 text-[9px] text-muted font-mono">
+                        {refineInstruction.length}/{MAX_INSTRUCTION}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <p className="text-[10px] text-muted">
+                      Press <strong>Enter ↵</strong> to apply · Shifts remain grounded
+                    </p>
+
+                    <Button
+                      size="sm"
+                      onClick={() => void handleSubmitRefinement()}
+                      disabled={!refineInstruction.trim() || isRefineLocked}
+                      loading={refine.isPending || busy}
+                      leadingIcon={<Sparkles className="h-3.5 w-3.5" />}
+                    >
+                      Apply Changes
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tactile Edge Resizers (Active when not maximized) */}
         {!isMaximized && (
           <>
-            {/* Right edge */}
             <div
               onPointerDown={(e) => startResize('e', e)}
               className="absolute top-0 right-0 bottom-4 w-2 cursor-ew-resize transition-colors hover:bg-blue/20 z-20"
               title="Drag to resize width"
             />
-            {/* Left edge */}
             <div
               onPointerDown={(e) => startResize('w', e)}
               className="absolute top-0 left-0 bottom-4 w-2 cursor-ew-resize transition-colors hover:bg-blue/20 z-20"
               title="Drag to resize width"
             />
-            {/* Bottom edge */}
             <div
               onPointerDown={(e) => startResize('s', e)}
               className="absolute bottom-0 left-4 right-4 h-2 cursor-ns-resize transition-colors hover:bg-blue/20 z-20"
               title="Drag to resize height"
             />
-            {/* Bottom-left corner */}
             <div
               onPointerDown={(e) => startResize('sw', e)}
               className="absolute bottom-0 left-0 size-4 cursor-nesw-resize z-30"
               title="Drag to resize"
             />
-            {/* Bottom-right corner with tactile grip icon */}
             <div
               onPointerDown={(e) => startResize('se', e)}
               className="group absolute right-0 bottom-0 z-30 flex size-5 cursor-nwse-resize items-center justify-center"
@@ -502,5 +1119,102 @@ export function DocumentChatDrawer({
         )}
       </motion.aside>
     </AnimatePresence>
+  );
+}
+
+/** Individual row in the Version History Rollback list */
+function TurnRowItem({
+  turn,
+  isCurrent,
+  disabled,
+  onRestore,
+}: {
+  turn: RefinementTurn;
+  isCurrent: boolean;
+  disabled: boolean;
+  onRestore: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  const restoredFrom =
+    typeof turn.restored_from_turn_index === 'number'
+      ? turn.restored_from_turn_index
+      : null;
+  const isRestore = restoredFrom !== null;
+
+  const label = isRestore
+    ? `Restored Version ${restoredFrom + 1}`
+    : turn.instruction
+      ? turn.instruction
+      : 'Original baseline output';
+
+  return (
+    <div
+      className={cn(
+        'rounded-xl border p-2.5 text-xs transition-colors',
+        isCurrent
+          ? 'border-blue/50 bg-blue-wash/30'
+          : 'border-line bg-card hover:border-line/80',
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                'rounded-md px-1.5 py-0.2 text-[9px] font-bold',
+                isCurrent
+                  ? 'bg-blue text-white'
+                  : 'bg-paper-alt text-muted border border-line',
+              )}
+            >
+              v{turn.turn_index + 1}
+            </span>
+            {isCurrent && (
+              <span className="text-[10px] font-semibold text-blue-ink">
+                · Showing Now
+              </span>
+            )}
+          </div>
+          <p
+            className="mt-1 truncate font-medium text-ink max-w-[280px]"
+            title={label}
+          >
+            {isRestore || !turn.instruction ? (
+              <span className="italic text-muted">{label}</span>
+            ) : (
+              <>&ldquo;{label}&rdquo;</>
+            )}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="rounded-lg border border-line bg-paper px-2 py-0.5 text-[10px] font-medium text-muted hover:text-ink transition-colors"
+          >
+            {expanded ? 'Hide' : 'View'}
+          </button>
+          {!isCurrent && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onRestore}
+              className="flex items-center gap-1 rounded-lg bg-blue-wash px-2 py-0.5 text-[10px] font-semibold text-blue-ink hover:bg-blue/20 transition-colors disabled:opacity-50"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Restore</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="mt-2.5 max-h-48 overflow-y-auto rounded-lg border border-line bg-paper p-2.5 text-[11px] [scrollbar-width:thin]">
+          <MarkdownView>{turn.result}</MarkdownView>
+        </div>
+      )}
+    </div>
   );
 }

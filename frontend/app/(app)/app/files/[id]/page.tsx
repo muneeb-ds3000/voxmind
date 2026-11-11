@@ -24,7 +24,6 @@ import { ListenChoiceModal } from '@/components/files/ListenChoiceModal';
 import { OriginalDocumentViewer } from '@/components/files/OriginalDocumentViewer';
 import { MarkdownView } from '@/components/files/MarkdownView';
 import { MutableMarkdown } from '@/components/files/MutableMarkdown';
-import { RefinementPanel } from '@/components/files/RefinementPanel';
 import { ImageAnalysisCard } from '@/components/files/ImageAnalysisCard';
 import { PipelineStepper } from '@/components/files/PipelineStepper';
 import {
@@ -672,12 +671,13 @@ export default function FileDetailPage({
                   </Button>
 
                   <Button
-                    variant="secondary"
+                    variant={isChatOpen ? 'primary' : 'secondary'}
                     size="sm"
-                    leadingIcon={<Bot className="size-3.5 text-blue" />}
+                    leadingIcon={<Sparkles className="size-3.5 text-blue" />}
                     onClick={() => setIsChatOpen(!isChatOpen)}
+                    title="VoxMind AI Copilot: Grounded Q&A and Document Refinement Studio"
                   >
-                    Ask Document
+                    Ask & Refine
                   </Button>
 
                   <Button
@@ -889,15 +889,6 @@ export default function FileDetailPage({
               end of the page. They are in the sticky bar above now, so they stay
               reachable at any scroll position. */}
 
-          {/* Refinement only applies to the two generated outputs — the raw
-              extracted text has nothing to revise. */}
-          {content !== null && isRefinableMode(mode) && (
-            <RefinementPanel
-              fileId={fileId}
-              mode={mode}
-              busy={busyMode !== null || isTextJobRunning(file)}
-            />
-          )}
         </>
       )}
 
@@ -933,6 +924,10 @@ export default function FileDetailPage({
           fileId={fileId}
           isOpen={isChatOpen}
           onClose={() => setIsChatOpen(false)}
+          mode={mode}
+          onModeChange={(targetMode) => guardEditing(() => setMode(targetMode))}
+          busy={busyMode !== null || isTextJobRunning(file)}
+          onGenerate={(targetMode) => handleGenerate(targetMode)}
           onCitationClick={() => {
             const el = document.getElementById(IMAGES_SECTION_ID);
             if (el) el.scrollIntoView({ behavior: 'smooth' });
