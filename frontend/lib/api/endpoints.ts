@@ -17,7 +17,7 @@ export interface ExplainOptions {
  * against `types/api.ts` at the only point where a mistake is possible.
  */
 
-import { api, type RequestOptions } from '@/lib/api/client';
+import { api, tokenStore, type RequestOptions } from '@/lib/api/client';
 import type {
   AudioInfo,
   AudioJobResponse,
@@ -240,8 +240,11 @@ export const filesApi = {
   rawUrl: (id: number) => api.url(`/api/files/${id}/raw`),
 
   /** Direct URL to serve extracted embedded diagram / slide images */
-  embeddedImageUrl: (fileId: number, imageName: string) =>
-    api.url(`/api/files/${fileId}/embedded/${imageName}`),
+  embeddedImageUrl: (fileId: number, imageName: string, token?: string | null) => {
+    const activeToken = token ?? tokenStore.get();
+    const query = activeToken ? `?token=${encodeURIComponent(activeToken)}` : '';
+    return api.url(`/api/files/${fileId}/embedded/${imageName}${query}`);
+  },
 
   /** Document preview pages info */
   pagesInfo: (id: number) =>

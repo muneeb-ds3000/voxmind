@@ -1,7 +1,8 @@
 'use client';
 
-import { BookOpen, Headphones, Sparkles, Volume2, X } from 'lucide-react';
+import { BookOpen, Headphones, Play, RefreshCw, Sparkles, Volume2, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { cn } from '@/lib/utils/cn';
 import { NarrationOptions } from './NarrationOptions';
 
 interface ListenChoiceModalProps {
@@ -10,6 +11,7 @@ interface ListenChoiceModalProps {
   filename: string;
   hasExistingAudio: boolean;
   onSelectNarration: () => void;
+  onRegenerateNarration?: () => void;
   onSelectPodcast: () => void;
 }
 
@@ -19,6 +21,7 @@ export function ListenChoiceModal({
   filename,
   hasExistingAudio,
   onSelectNarration,
+  onRegenerateNarration,
   onSelectPodcast,
 }: ListenChoiceModalProps) {
   if (!isOpen) return null;
@@ -55,12 +58,17 @@ export function ListenChoiceModal({
           {/* Option A: Verbatim Document Narration */}
           <div
             onClick={() => {
-              onClose();
-              onSelectNarration();
+              if (!hasExistingAudio) {
+                onClose();
+                onSelectNarration();
+              }
             }}
             role="button"
             tabIndex={0}
-            className="group flex items-start gap-3.5 rounded-xl border border-line bg-paper p-4 text-left transition-all hover:border-blue hover:bg-blue-wash/30 hover:shadow-sm cursor-pointer"
+            className={cn(
+              'group flex items-start gap-3.5 rounded-xl border border-line bg-paper p-4 text-left transition-all',
+              !hasExistingAudio ? 'hover:border-blue hover:bg-blue-wash/30 hover:shadow-sm cursor-pointer' : 'border-line/80',
+            )}
           >
             <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue/10 text-blue group-hover:bg-blue group-hover:text-white transition-colors">
               <BookOpen className="size-5" />
@@ -72,7 +80,7 @@ export function ListenChoiceModal({
                 </span>
                 {hasExistingAudio ? (
                   <span className="rounded bg-mint-wash px-1.5 py-0.5 text-[10px] font-semibold text-mint-ink">
-                    Audio Ready
+                    ✓ Audio Ready
                   </span>
                 ) : (
                   <span className="rounded bg-paper-alt px-1.5 py-0.5 text-[10px] text-muted border border-line">
@@ -83,6 +91,38 @@ export function ListenChoiceModal({
               <p className="mt-1 text-[11px] text-muted leading-relaxed">
                 Word-for-word narration with real-time sentence tracking, phrase-level audio muting, and full text alignment.
               </p>
+
+              {hasExistingAudio && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line/60 pt-2.5">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    leadingIcon={<Play className="size-3.5" />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onClose();
+                      onSelectNarration();
+                    }}
+                  >
+                    Play Audio
+                  </Button>
+                  {onRegenerateNarration && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leadingIcon={<RefreshCw className="size-3.5" />}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose();
+                        onRegenerateNarration();
+                      }}
+                      title="Regenerate this audio with the current voice"
+                    >
+                      Regenerate
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

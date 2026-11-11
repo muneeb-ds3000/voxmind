@@ -519,7 +519,7 @@ export default function FileDetailPage({
             </h2>
             <p className="mt-1 text-caption text-muted">{meta.join(' · ')}</p>
           </div>
-          <StatusChip status={file.status} />
+          {file.status === 'FAILED' && <StatusChip status={file.status} />}
         </div>
 
         {mode === 'full_text' && (mutedLines.muted.size > 0 || mutedLines.mutedPhrases.size > 0) && (
@@ -542,8 +542,20 @@ export default function FileDetailPage({
             completedFor={completedFor}
             hasAudio={Boolean(existingAudio)}
             onJumpToImages={() => {
-              const el = document.getElementById(IMAGES_SECTION_ID);
-              if (el) el.scrollIntoView({ behavior: 'smooth' });
+              if (mode !== 'full_text') {
+                setMode('full_text');
+              }
+              setTimeout(() => {
+                const firstDiagram =
+                  document.querySelector('[data-visual-card]') ||
+                  document.getElementById('diagram-inline-1') ||
+                  document.getElementById(IMAGES_SECTION_ID);
+                if (firstDiagram) {
+                  firstDiagram.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  firstDiagram.classList.add('ring-2', 'ring-blue', 'transition-all');
+                  setTimeout(() => firstDiagram.classList.remove('ring-2', 'ring-blue'), 2000);
+                }
+              }, mode !== 'full_text' ? 180 : 20);
             }}
             jobProgress={jobProgress}
           />
@@ -679,8 +691,7 @@ export default function FileDetailPage({
 
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
-                  {/* Play vs make: the label has to tell the truth, because the
-                      two cost wildly different amounts of time. */}
+                  {/* Play & Listen suite */}
                   {existingAudio ? (
                     <>
                       <Button
@@ -692,44 +703,26 @@ export default function FileDetailPage({
                         Play
                       </Button>
                       <Button
-                        variant="ghost"
+                        variant="secondary"
                         size="sm"
-                        leadingIcon={
-                          <RefreshCw className="size-4" aria-hidden="true" />
-                        }
-                        loading={busyMode === mode}
-                        onClick={() => void handleRegenerate()}
-                        title="Make this audio again with the current voice"
+                        leadingIcon={<Headphones className="size-4" aria-hidden="true" />}
+                        onClick={handleListen}
+                        title="Audio narration & study podcast options"
                       >
-                        Regenerate
+                        Listen
                       </Button>
                     </>
                   ) : (
                     <Button
-                      variant="secondary"
+                      variant="primary"
                       size="sm"
-                      leadingIcon={
-                        <Headphones className="size-4" aria-hidden="true" />
-                      }
+                      leadingIcon={<Headphones className="size-4" aria-hidden="true" />}
                       loading={busyMode === mode}
                       onClick={handleListen}
                     >
                       Listen
                     </Button>
                   )}
-
-                  {/* Two-Host Study Podcast Button */}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leadingIcon={
-                      <Sparkles className="size-4 text-mint-ink" aria-hidden="true" />
-                    }
-                    onClick={() => setIsPodcastOpen(true)}
-                    title="Generate or listen to two-host study podcast"
-                  >
-                    Podcast
-                  </Button>
 
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
@@ -857,6 +850,7 @@ export default function FileDetailPage({
               />
             ) : mode === 'full_text' ? (
               <ExtractedTextView
+                fileId={file.id}
                 text={file.extracted_text}
                 embeddedImageCount={file.embedded_image_count}
                 imagesSectionId={IMAGES_SECTION_ID}
@@ -969,6 +963,9 @@ export default function FileDetailPage({
             } else {
               void handleRegenerate();
             }
+          }}
+          onRegenerateNarration={() => {
+            void handleRegenerate();
           }}
           onSelectPodcast={() => setIsPodcastOpen(true)}
         />

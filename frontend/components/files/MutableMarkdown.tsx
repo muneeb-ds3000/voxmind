@@ -572,7 +572,11 @@ function InlineDiagramCard({ image }: { image: ParsedImage }) {
   const [collapsed, setCollapsed] = useState(false);
 
   return (
-    <div className="w-full md:w-[calc(50%-0.375rem)] md:max-w-[50%] rounded-lg border border-blue/20 bg-blue-wash/25 p-3.5 text-xs text-ink shadow-2xs transition-colors hover:border-blue/35">
+    <div
+      id={`diagram-inline-${image.index}`}
+      data-visual-card="true"
+      className="w-full md:w-[calc(50%-0.375rem)] md:max-w-[50%] rounded-lg border border-blue/20 bg-blue-wash/25 p-3.5 text-xs text-ink shadow-2xs transition-colors hover:border-blue/35 scroll-mt-28"
+    >
       <div className="flex items-center justify-between">
         <span className="flex items-center gap-1.5 font-semibold text-blue-ink">
           <ImageIcon className="size-3.5" aria-hidden="true" />
