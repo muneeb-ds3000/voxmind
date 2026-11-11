@@ -15,6 +15,7 @@
  *    speech / duo podcast audio actions.
  */
 
+import { useEffect, useState } from 'react';
 import {
   Check,
   FileText,
@@ -102,6 +103,29 @@ export function PipelineStepper({
   jobProgress,
   hasAudio = false,
 }: PipelineStepperProps) {
+  const [lastFinished, setLastFinished] = useState<{
+    stage: string | null;
+    elapsed: number;
+    mode?: OutputMode;
+  } | null>(null);
+
+  useEffect(() => {
+    if (jobProgress?.done && jobProgress.elapsed_seconds > 0) {
+      setLastFinished({
+        stage: jobProgress.stage,
+        elapsed: jobProgress.elapsed_seconds,
+        mode,
+      });
+    }
+  }, [jobProgress?.done, jobProgress?.elapsed_seconds, jobProgress?.stage, mode]);
+
+  const activeFinished =
+    jobProgress?.done && jobProgress.elapsed_seconds > 0
+      ? { stage: jobProgress.stage, elapsed: jobProgress.elapsed_seconds }
+      : lastFinished && (!lastFinished.mode || lastFinished.mode === mode)
+      ? { stage: lastFinished.stage, elapsed: lastFinished.elapsed }
+      : null;
+
   const isRunning =
     file.status === 'EXTRACTING' ||
     file.status === 'PENDING_OCR' ||
@@ -197,17 +221,11 @@ export function PipelineStepper({
   // STATE 2: READY / STUDY MODE (ACTIVE INTELLIGENCE STRIP)
   // --------------------------------------------------------------------------
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line/70 bg-paper-alt/60 px-3.5 py-2 shadow-2xs backdrop-blur-xs">
+    <div className="flex flex-wrap items-center justify-between gap-2.5 py-1">
       {/* Generated Capability Indicators */}
       <div className="flex flex-wrap items-center gap-2">
-        {/* 1. Document Extraction State */}
-        <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
-          <Check className="size-3.5 stroke-[2.5]" />
-          <span>Document Ready</span>
-        </div>
-
-        {/* 2. Visuals / Diagrams Analysis State */}
-        {file.embedded_image_count > 0 ? (
+        {/* 1. Visuals / Diagrams Analysis State (only if file has images) */}
+        {file.embedded_image_count > 0 && (
           <button
             type="button"
             onClick={onJumpToImages}
@@ -229,49 +247,77 @@ export function PipelineStepper({
               ↓
             </span>
           </button>
-        ) : (
-          <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2.5 py-1 text-xs font-medium text-muted">
-            <FileText className="size-3.5" />
-            <span>Pure Text Flow</span>
-          </div>
         )}
 
-        {/* 3. Summary / Understanding State */}
-        {file.summary ? (
+        {/* 2. Summary State - Only shown when summary is actually generated */}
+        {Boolean(file.summary) && (
           <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-medium text-ink shadow-2xs">
             <Check className="size-3 text-mint stroke-[2.5]" />
             <span>Summary Ready</span>
           </div>
-        ) : (
-          <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted">
-            <span className="size-1.5 rounded-full bg-muted/50" />
-            <span>No Summary</span>
+        )}
+
+        {/* 3. Explanation State - Only shown when explanation is actually generated */}
+        {Boolean(file.explanation) && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-medium text-ink shadow-2xs">
+            <Sparkles className="size-3 text-sunny stroke-[2.5]" />
+            <span>Explanation Ready</span>
           </div>
         )}
 
-        {/* 4. Audio Narration State for this mode */}
-        {hasAudio ? (
-          <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
-            <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
-            <span>Audio Ready</span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted">
-            <Headphones className="size-3.5 text-muted/50" />
-            <span>Audio Not Generated</span>
-          </div>
-        )}
+        {/* 4. Audio Narration State - Contextual to active tab as specified */}
+        {(() => {
+          // In Summary tab: show audio state only if summary exists
+          if (mode === 'summarize' && Boolean(file.summary)) {
+            return hasAudio ? (
+              <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
+                <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
+                <span>Audio Ready</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted opacity-70">
+                <Headphones className="size-3.5 text-muted/60" />
+                <span>Audio Not Generated</span>
+              </div>
+            );
+          }
+
+          // In Explain tab: show audio state only if explanation exists
+          if (mode === 'explain' && Boolean(file.explanation)) {
+            return hasAudio ? (
+              <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
+                <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
+                <span>Audio Ready</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted opacity-70">
+                <Headphones className="size-3.5 text-muted/60" />
+                <span>Audio Not Generated</span>
+              </div>
+            );
+          }
+
+          // In Full text tab: show green Audio Ready if audio was generated
+          if (mode === 'full_text' && hasAudio) {
+            return (
+              <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
+                <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
+                <span>Audio Ready</span>
+              </div>
+            );
+          }
+
+          return null;
+        })()}
       </div>
 
-      {/* Specific Completion Duration Badge pinned to far right */}
-      {jobProgress?.done &&
-        jobProgress.elapsed_seconds > 0 &&
-        (!completedFor || completedFor === mode) && (
-          <div className="ml-auto flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-mono font-medium text-ink shadow-2xs animate-in fade-in duration-300">
-            <span className="size-1.5 rounded-full bg-mint" />
-            <span>{getCompletionLabel(jobProgress.stage, jobProgress.elapsed_seconds)}</span>
-          </div>
-        )}
+      {/* Dynamic Completion Duration Badge pinned to far right */}
+      {activeFinished && activeFinished.elapsed > 0 && (
+        <div className="ml-auto flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-mono font-medium text-ink shadow-2xs animate-in fade-in duration-300">
+          <span className="size-1.5 rounded-full bg-mint" />
+          <span>{getCompletionLabel(activeFinished.stage, activeFinished.elapsed)}</span>
+        </div>
+      )}
     </div>
   );
 }
