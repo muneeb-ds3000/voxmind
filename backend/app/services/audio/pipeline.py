@@ -38,7 +38,7 @@ from app.crud import file as file_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.services import job_progress
-from app.services.audio import audio_file
+from app.services.audio import audio_file, narration_prefs
 from app.services.audio.output_mode import (
     EXPLAIN_UNAVAILABLE_MESSAGE,
     ExplainNotAvailableError,
@@ -124,6 +124,9 @@ def run_audio_generation(
                 duration_seconds=duration,
                 engine=engine_name,
             )
+            narration_prefs.record_audio_source_hash(pc, mode)
+            db.add(pc)
+            db.commit()
 
             file_crud.update_status(db, pc, ProcessingStatus.COMPLETED)
             job_progress.finish(pc.id)

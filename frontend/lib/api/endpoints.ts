@@ -34,6 +34,8 @@ import type {
   ProcessingStatus,
   RefinableMode,
   RefinementThread,
+  RewriteSelectionRequest,
+  RewriteSelectionResponse,
   SelectTierResponse,
   SetupOverview,
   SignupResponse,
@@ -216,6 +218,9 @@ export const filesApi = {
    */
   editContent: (id: number, mode: OutputMode, text: string) =>
     api.patch<FileDetail>(`/api/files/${id}/content`, { mode, text }),
+
+  rewriteSelection: (id: number, payload: RewriteSelectionRequest) =>
+    api.post<RewriteSelectionResponse>(`/api/files/${id}/rewrite-selection`, payload),
 
   /**
    * Follow the text of a running Summarize/Explain job as it is produced.
@@ -406,6 +411,20 @@ export const refinementApi = {
   /** Discard the conversation. The current text is deliberately kept. */
   clear: (id: number, mode: RefinableMode) =>
     api.delete<void>(`/api/files/${id}/refine/${mode}`),
+
+  /** Version history thread for any output mode (full_text, summarize, explain). */
+  versions: (id: number, mode: OutputMode) =>
+    api.get<RefinementThread>(`/api/files/${id}/versions/${mode}`),
+
+  /** Restore a version turn across any output mode. */
+  restoreVersion: (id: number, mode: OutputMode, turnIndex: number) =>
+    api.post<RefinementThread>(
+      `/api/files/${id}/versions/${mode}/restore/${turnIndex}`,
+    ),
+
+  /** Discard saved version history for any output mode. */
+  clearVersions: (id: number, mode: OutputMode) =>
+    api.delete<void>(`/api/files/${id}/versions/${mode}`),
 };
 
 /* ==========================================================================

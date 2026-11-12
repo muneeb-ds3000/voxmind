@@ -28,7 +28,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  CornerDownLeft,
   FileText,
   GripHorizontal,
   History,
@@ -48,6 +47,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 
 import { MarkdownView } from '@/components/files/MarkdownView';
+import { TurnVersionRow } from '@/components/files/VersionHistoryModal';
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
 import { studyApi } from '@/lib/api/endpoints';
@@ -941,22 +941,30 @@ export function DocumentChatDrawer({
 
                   <div className="space-y-2">
                     {/* Reverse order: Latest first */}
-                    {[...conversation].reverse().map((turn) => (
-                      <TurnRowItem
-                        key={turn.id}
-                        turn={turn}
-                        isCurrent={
-                          turn.turn_index === turns[turns.length - 1]?.turn_index
-                        }
-                        disabled={isRefineLocked}
-                        onRestore={() => void handleRestoreTurn(turn)}
-                      />
-                    ))}
+                    {[...conversation].reverse().map((turn) => {
+                      const prev =
+                        turn.turn_index > 0
+                          ? turns.find((t) => t.turn_index === turn.turn_index - 1) ?? null
+                          : null;
+                      return (
+                        <TurnVersionRow
+                          key={turn.id}
+                          turn={turn}
+                          previousTurn={prev}
+                          isCurrent={
+                            turn.turn_index === turns[turns.length - 1]?.turn_index
+                          }
+                          disabled={isRefineLocked}
+                          onRestore={() => void handleRestoreTurn(turn)}
+                        />
+                      );
+                    })}
 
                     {/* Baseline Turn 0 */}
                     {turns[0] && (
-                      <TurnRowItem
+                      <TurnVersionRow
                         turn={turns[0]}
+                        previousTurn={null}
                         isCurrent={turns.length === 1}
                         disabled={isRefineLocked}
                         onRestore={() => void handleRestoreTurn(turns[0])}
@@ -1119,102 +1127,5 @@ export function DocumentChatDrawer({
         )}
       </motion.aside>
     </AnimatePresence>
-  );
-}
-
-/** Individual row in the Version History Rollback list */
-function TurnRowItem({
-  turn,
-  isCurrent,
-  disabled,
-  onRestore,
-}: {
-  turn: RefinementTurn;
-  isCurrent: boolean;
-  disabled: boolean;
-  onRestore: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-
-  const restoredFrom =
-    typeof turn.restored_from_turn_index === 'number'
-      ? turn.restored_from_turn_index
-      : null;
-  const isRestore = restoredFrom !== null;
-
-  const label = isRestore
-    ? `Restored Version ${restoredFrom + 1}`
-    : turn.instruction
-      ? turn.instruction
-      : 'Original baseline output';
-
-  return (
-    <div
-      className={cn(
-        'rounded-xl border p-2.5 text-xs transition-colors',
-        isCurrent
-          ? 'border-blue/50 bg-blue-wash/30'
-          : 'border-line bg-card hover:border-line/80',
-      )}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                'rounded-md px-1.5 py-0.2 text-[9px] font-bold',
-                isCurrent
-                  ? 'bg-blue text-white'
-                  : 'bg-paper-alt text-muted border border-line',
-              )}
-            >
-              v{turn.turn_index + 1}
-            </span>
-            {isCurrent && (
-              <span className="text-[10px] font-semibold text-blue-ink">
-                · Showing Now
-              </span>
-            )}
-          </div>
-          <p
-            className="mt-1 truncate font-medium text-ink max-w-[280px]"
-            title={label}
-          >
-            {isRestore || !turn.instruction ? (
-              <span className="italic text-muted">{label}</span>
-            ) : (
-              <>&ldquo;{label}&rdquo;</>
-            )}
-          </p>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="rounded-lg border border-line bg-paper px-2 py-0.5 text-[10px] font-medium text-muted hover:text-ink transition-colors"
-          >
-            {expanded ? 'Hide' : 'View'}
-          </button>
-          {!isCurrent && (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={onRestore}
-              className="flex items-center gap-1 rounded-lg bg-blue-wash px-2 py-0.5 text-[10px] font-semibold text-blue-ink hover:bg-blue/20 transition-colors disabled:opacity-50"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>Restore</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {expanded && (
-        <div className="mt-2.5 max-h-48 overflow-y-auto rounded-lg border border-line bg-paper p-2.5 text-[11px] [scrollbar-width:thin]">
-          <MarkdownView>{turn.result}</MarkdownView>
-        </div>
-      )}
-    </div>
   );
 }

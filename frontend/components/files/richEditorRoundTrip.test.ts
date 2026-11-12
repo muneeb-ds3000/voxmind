@@ -262,4 +262,22 @@ describe('the editor gives back the document it was given', () => {
     const once = throughTheEditor(document);
     expect(throughTheEditor(once)).toBe(once);
   });
+
+  it('preserves inline code, fenced code blocks, horizontal rules, and strikethrough', () => {
+    const ed = open('Use `malloc()` carefully.\n\n```python\ndef f(x):\n    return x + 1\n```\n\n---\n\nOld text');
+    ed.commands.selectAll();
+    // Apply strikethrough on last block via StarterKit Strike extension (<s>)
+    ed.commands.setTextSelection({
+      from: ed.state.doc.content.size - 9,
+      to: ed.state.doc.content.size - 1,
+    });
+    ed.chain().focus().toggleStrike().run();
+
+    const out = htmlToMarkdown(ed.getHTML());
+    expect(out).toContain('`malloc()`');
+    expect(out).toContain('```python');
+    expect(out).toContain('def f(x):');
+    expect(out).toContain('---');
+    expect(out).toContain('~~Old text~~');
+  });
 });

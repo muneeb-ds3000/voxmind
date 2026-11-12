@@ -72,3 +72,27 @@ class RefinementThread(BaseModel):
     reason: str | None = None
     turns: list[RefinementTurnRead]
     current: str | None
+
+
+class RewriteSelectionRequest(BaseModel):
+    """Inline selection AI rewrite request."""
+
+    mode: OutputMode
+    selection: str = Field(..., min_length=1, max_length=12_000)
+    instruction: str = Field(..., min_length=1, max_length=settings.REFINE_MAX_INSTRUCTION_CHARS)
+    context_before: str | None = Field(default=None, max_length=2_000)
+    context_after: str | None = Field(default=None, max_length=2_000)
+
+    @field_validator("selection", "instruction")
+    @classmethod
+    def _not_blank_text(cls, v: str) -> str:
+        text = v.strip()
+        if not text:
+            raise ValueError("Field must not be blank.")
+        return text
+
+
+class RewriteSelectionResponse(BaseModel):
+    """Rewritten excerpt returned for preview/apply inside the editor."""
+
+    rewritten: str

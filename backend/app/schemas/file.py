@@ -12,6 +12,7 @@ are reachable only through authenticated endpoints, never a path or public URL
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,6 +24,7 @@ from app.models.enums import (
     ProcessingStatus,
 )
 from app.models.uploaded_file import UploadedFile
+from app.services.audio import narration_prefs
 from app.services.math_notation import math_notation_warning
 
 
@@ -93,6 +95,9 @@ class FileDetail(FileRead):
     image_analysis_completed_at: datetime | None
     summary_generated_at: datetime | None
     explanation_generated_at: datetime | None
+    full_text_edited_at: datetime | None = None
+    audio_stale_modes: list[OutputMode] = Field(default_factory=list)
+    study_pack_stale: bool = False
     error_message: str | None
     updated_at: datetime | None
     # Honest disclosure that equation content may not survive extraction or read
@@ -106,13 +111,19 @@ class FileDetail(FileRead):
         "image_analysis_completed_at",
         "summary_generated_at",
         "explanation_generated_at",
+        "full_text_edited_at",
     )
     @classmethod
     def _ensure_aware_optional(cls, v: datetime | None) -> datetime | None:
         return _aware(v)
 
     @classmethod
-    def from_orm_file(cls, uf: UploadedFile) -> "FileDetail":
+    def from_orm_file(
+        cls,
+        uf: UploadedFile,
+        *,
+        audio_rows: Iterable[object] | None = None,
+    ) -> "FileDetail":
         pc = uf.processed_content
         return cls(
             id=uf.id,
@@ -141,6 +152,9 @@ class FileDetail(FileRead):
             explanation_generated_at=(
                 pc.explanation_generated_at if pc is not None else None
             ),
+            full_text_edited_at=narration_prefs.full_text_edited_at(pc),
+            audio_stale_modes=narration_prefs.audio_stale_modes(pc, audio_rows),
+            study_pack_stale=narration_prefs.is_study_pack_stale(pc),
             error_message=pc.error_message if pc is not None else None,
             updated_at=pc.updated_at if pc is not None else None,
             math_notation_warning=math_notation_warning(

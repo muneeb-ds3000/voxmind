@@ -37,8 +37,10 @@ import {
   isTerminalStatus,
   type FileDetail,
   type FileRead,
+  type OutputMode,
   type ProcessingStatus,
   type RefinableMode,
+  type RewriteSelectionRequest,
   type Tier,
   type FileStatus,
   type JobProgress,
@@ -52,6 +54,7 @@ export const queryKeys = {
   files: ['files'] as const,
   file: (id: number) => ['files', id] as const,
   refinement: (id: number, mode: string) => ['files', id, 'refine', mode] as const,
+  versions: (id: number, mode: string) => ['files', id, 'versions', mode] as const,
   fileStatus: (id: number) => ['files', id, 'status'] as const,
   audioInfo: (id: number) => ['files', id, 'audio', 'info'] as const,
   history: (params: Record<string, unknown>) => ['history', params] as const,
@@ -398,6 +401,7 @@ export function useRefine(id: number, mode: RefinableMode) {
     onSuccess: () => {
       // The record is now SUMMARIZING; the detail poll drives the rest.
       void queryClient.invalidateQueries({ queryKey: queryKeys.file(id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.versions(id, mode) });
     },
   });
 }
@@ -414,8 +418,10 @@ export function useRestoreRefinement(id: number, mode: RefinableMode) {
     mutationFn: (turnIndex: number) => refinementApi.restore(id, mode, turnIndex),
     onSuccess: (thread) => {
       queryClient.setQueryData(queryKeys.refinement(id, mode), thread);
+      queryClient.setQueryData(queryKeys.versions(id, mode), thread);
       // The live summary/explanation changed, so the detail view is stale.
       void queryClient.invalidateQueries({ queryKey: queryKeys.file(id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.audioInfo(id) });
     },
   });
 }
@@ -427,7 +433,55 @@ export function useClearRefinement(id: number, mode: RefinableMode) {
     mutationFn: () => refinementApi.clear(id, mode),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.refinement(id, mode) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.versions(id, mode) });
     },
+  });
+}
+
+/** Version history thread for any output mode (full_text, summarize, explain). */
+export function useVersionThread(id: number, mode: OutputMode, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.versions(id, mode),
+    queryFn: () => refinementApi.versions(id, mode),
+    enabled,
+  });
+}
+
+/** Restore an earlier version across any output mode. */
+export function useRestoreVersion(id: number, mode: OutputMode) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (turnIndex: number) => refinementApi.restoreVersion(id, mode, turnIndex),
+    onSuccess: (thread) => {
+      queryClient.setQueryData(queryKeys.versions(id, mode), thread);
+      if (mode !== 'full_text') {
+        queryClient.setQueryData(queryKeys.refinement(id, mode), thread);
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.file(id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.audioInfo(id) });
+    },
+  });
+}
+
+/** Discard version history for any output mode (current live text is kept). */
+export function useClearVersions(id: number, mode: OutputMode) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => refinementApi.clearVersions(id, mode),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.versions(id, mode) });
+      if (mode !== 'full_text') {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.refinement(id, mode) });
+      }
+    },
+  });
+}
+
+/** Inline AI selection rewrite using the local Gemma model. */
+export function useRewriteSelection(id: number) {
+  return useMutation({
+    mutationFn: (payload: RewriteSelectionRequest) =>
+      filesApi.rewriteSelection(id, payload),
   });
 }
 

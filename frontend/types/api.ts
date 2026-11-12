@@ -172,8 +172,11 @@ export interface FileDetail extends FileRead {
   embedded_images_described: boolean;
   /** Set by the embedded pass AND by standalone-image / scanned-PDF outcomes. */
   image_analysis_completed_at: string | null;
+  full_text_edited_at: string | null;
   summary_generated_at: string | null;
   explanation_generated_at: string | null;
+  audio_stale_modes: OutputMode[];
+  study_pack_stale: boolean;
   error_message: string | null;
   updated_at: string | null;
 }
@@ -498,13 +501,61 @@ const isStale = (generatedAt: string | null, analyzedAt: string | null): boolean
  * describes a document the user is no longer looking at. Both stamps are null
  * until their event happens, so a fresh upload is never flagged.
  */
+export type StaleReason = 'image_pass' | 'source_edited';
+
+function computeStaleReason(
+  generatedAt: string | null,
+  imageAnalyzedAt: string | null,
+  fullTextEditedAt?: string | null,
+): StaleReason | null {
+  if (!generatedAt) return null;
+  const genMs = new Date(generatedAt).getTime();
+  if (Number.isNaN(genMs)) return null;
+  const editedMs = fullTextEditedAt ? new Date(fullTextEditedAt).getTime() : NaN;
+  const imgMs = imageAnalyzedAt ? new Date(imageAnalyzedAt).getTime() : NaN;
+  const editedStale = !Number.isNaN(editedMs) && genMs < editedMs;
+  const imgStale = !Number.isNaN(imgMs) && genMs < imgMs;
+  if (editedStale && imgStale) {
+    return editedMs >= imgMs ? 'source_edited' : 'image_pass';
+  }
+  if (editedStale) return 'source_edited';
+  if (imgStale) return 'image_pass';
+  return null;
+}
+
+export const summaryStaleReason = (
+  f: Pick<FileDetail, 'summary_generated_at' | 'image_analysis_completed_at'> & {
+    full_text_edited_at?: string | null;
+  },
+): StaleReason | null =>
+  computeStaleReason(
+    f.summary_generated_at,
+    f.image_analysis_completed_at,
+    f.full_text_edited_at,
+  );
+
+export const explanationStaleReason = (
+  f: Pick<FileDetail, 'explanation_generated_at' | 'image_analysis_completed_at'> & {
+    full_text_edited_at?: string | null;
+  },
+): StaleReason | null =>
+  computeStaleReason(
+    f.explanation_generated_at,
+    f.image_analysis_completed_at,
+    f.full_text_edited_at,
+  );
+
 export const isSummaryStale = (
-  f: Pick<FileDetail, 'summary_generated_at' | 'image_analysis_completed_at'>,
-): boolean => isStale(f.summary_generated_at, f.image_analysis_completed_at);
+  f: Pick<FileDetail, 'summary_generated_at' | 'image_analysis_completed_at'> & {
+    full_text_edited_at?: string | null;
+  },
+): boolean => summaryStaleReason(f) !== null;
 
 export const isExplanationStale = (
-  f: Pick<FileDetail, 'explanation_generated_at' | 'image_analysis_completed_at'>,
-): boolean => isStale(f.explanation_generated_at, f.image_analysis_completed_at);
+  f: Pick<FileDetail, 'explanation_generated_at' | 'image_analysis_completed_at'> & {
+    full_text_edited_at?: string | null;
+  },
+): boolean => explanationStaleReason(f) !== null;
 
 /** Explain needs an instruction-following LLM, which Tier C cannot run. */
 export const canExplain = (tier: Tier | null): boolean =>
@@ -545,11 +596,23 @@ export interface RefinementTurn {
  */
 export interface RefinementThread {
   file_id: number;
-  mode: RefinableMode;
+  mode: OutputMode;
   available: boolean;
   reason: string | null;
   turns: RefinementTurn[];
   current: string | null;
+}
+
+export interface RewriteSelectionRequest {
+  mode: OutputMode;
+  selection: string;
+  instruction: string;
+  context_before?: string | null;
+  context_after?: string | null;
+}
+
+export interface RewriteSelectionResponse {
+  rewritten: string;
 }
 
 /** Refining needs the same instruction-following model as Explain. */

@@ -12,7 +12,7 @@
  * "what went into this?" but "is this still current?".
  */
 
-import { RefreshCw } from 'lucide-react';
+import { Headphones, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 
 import { Button } from '@/components/ui/Button';
@@ -22,6 +22,7 @@ import {
   imagesUnavailableOnTier,
   includesImageContent,
   type FileDetail,
+  type StaleReason,
   type Tier,
 } from '@/types/api';
 
@@ -95,14 +96,20 @@ export function ProvenanceBadge({
  */
 export function StaleWarning({
   kind,
+  reason = 'image_pass',
   onRegenerate,
   regenerating,
 }: {
   kind: 'summary' | 'explanation';
+  reason?: StaleReason;
   onRegenerate: () => void;
   regenerating: boolean;
 }) {
   const noun = kind === 'summary' ? 'summary' : 'explanation';
+  const message =
+    reason === 'source_edited'
+      ? `You edited the full text after this ${noun} was generated. Regenerate to reflect your edits.`
+      : `Your ${noun} was made before the images were analyzed. It doesn’t include what’s in them.`;
 
   return (
     <div
@@ -111,7 +118,7 @@ export function StaleWarning({
     >
       <p className="flex-1 text-caption font-medium text-amber-ink">
         <span aria-hidden="true">🟡 </span>
-        {`Your ${noun} was made before the images were analyzed. It doesn’t include what’s in them.`}
+        {message}
       </p>
       <Button
         size="sm"
@@ -121,6 +128,37 @@ export function StaleWarning({
         onClick={onRegenerate}
       >
         Regenerate {noun}
+      </Button>
+    </div>
+  );
+}
+
+export function AudioStaleWarning({
+  onRegenerate,
+  regenerating,
+}: {
+  onRegenerate: () => void;
+  regenerating: boolean;
+}) {
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-md border-[1.5px] border-sunny/45 bg-sunny-wash px-4 py-2.5"
+    >
+      <p className="flex flex-1 items-center gap-2 text-caption font-medium text-amber-ink">
+        <Headphones className="size-4 shrink-0" aria-hidden="true" />
+        <span>
+          Text in this view was edited after its audio was generated. Regenerate narration so listening stays in sync.
+        </span>
+      </p>
+      <Button
+        size="sm"
+        variant="secondary"
+        loading={regenerating}
+        leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+        onClick={onRegenerate}
+      >
+        Regenerate audio
       </Button>
     </div>
   );

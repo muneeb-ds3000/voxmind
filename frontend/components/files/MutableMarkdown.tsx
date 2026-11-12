@@ -14,7 +14,7 @@
  * level, and read what they need from context so React updates them in-place.
  */
 
-import { ExternalLink, ImageIcon, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { ExternalLink, ImageIcon, Pencil, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -237,6 +237,7 @@ interface MuteState {
   activeSentenceStartLine?: number | null;
   activeSentenceEndLine?: number | null;
   onSeekToBlock?: (range: BlockRange) => void;
+  onEditSectionAtLine?: (line: number) => void;
   hasAudio?: boolean;
   fileId?: number;
 }
@@ -454,6 +455,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       activeSentenceStartLine,
       activeSentenceEndLine,
       onSeekToBlock,
+      onEditSectionAtLine,
       hasAudio,
       fileId,
     } = useContext(MuteContext);
@@ -521,6 +523,24 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
                 )}
               >
                 <Play className="size-3 fill-current" aria-hidden="true" />
+              </button>
+            )}
+            {onEditSectionAtLine && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditSectionAtLine(startLine);
+                }}
+                aria-label="Quick edit this section"
+                title="Quick edit this section in place"
+                className={cn(
+                  'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
+                  'border-line/70 bg-paper shadow-2xs hover:border-blue hover:bg-blue-wash hover:text-blue-ink hover:scale-105',
+                  'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                )}
+              >
+                <Pencil className="size-3" aria-hidden="true" />
               </button>
             )}
             <button
@@ -781,6 +801,7 @@ export function MutableMarkdown({
   images,
   fileId,
   hasAudio = false,
+  onEditSectionAtLine,
 }: {
   children: string;
   muted: Set<string>;
@@ -793,6 +814,8 @@ export function MutableMarkdown({
   images?: ParsedImage[];
   fileId?: number;
   hasAudio?: boolean;
+  /** Trigger in-place Per-Section Quick Edit for the section containing `line`. */
+  onEditSectionAtLine?: (line: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const { readingMode } = usePrefs();
@@ -1040,6 +1063,7 @@ export function MutableMarkdown({
       activeSentenceStartLine: activeSentence?.startLine ?? null,
       activeSentenceEndLine: activeSentence?.endLine ?? null,
       onSeekToBlock,
+      onEditSectionAtLine,
       hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
       fileId,
     }),
@@ -1054,6 +1078,7 @@ export function MutableMarkdown({
       inlineImagesByEndLine,
       activeSentence,
       onSeekToBlock,
+      onEditSectionAtLine,
       hasAudio,
       track,
       fileId,

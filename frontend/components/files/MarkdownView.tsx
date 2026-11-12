@@ -1,5 +1,6 @@
 'use client';
 
+import { Pencil } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -48,34 +49,75 @@ export function escapeRawHtmlTags(markdown: string): string {
  * elements rather than injecting HTML — so there is no dangerouslySetInnerHTML
  * and no injection surface here.
  */
-export function MarkdownView({ children }: { children: string }) {
+function nodeStartLine(node: unknown): number | null {
+  const line = (node as { position?: { start?: { line?: number } } })?.position
+    ?.start?.line;
+  return typeof line === 'number' && line > 0 ? line : null;
+}
+
+export function MarkdownView({
+  children,
+  onEditSectionAtLine,
+}: {
+  children: string;
+  onEditSectionAtLine?: (line: number) => void;
+}) {
   const safeMarkdown = escapeRawHtmlTags(children);
+  const sectionButton = (node: unknown) => {
+    if (!onEditSectionAtLine) return null;
+    const line = nodeStartLine(node);
+    if (line === null) return null;
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onEditSectionAtLine(line);
+        }}
+        aria-label="Quick edit this section"
+        title="Quick edit this section in place"
+        className="ml-2 inline-flex size-6 align-middle items-center justify-center rounded-md border border-line/70 bg-paper text-muted opacity-0 shadow-2xs transition-all duration-150 hover:border-blue hover:bg-blue-wash hover:text-blue-ink group-hover:opacity-100 focus-visible:opacity-100"
+      >
+        <Pencil className="size-3" aria-hidden="true" />
+      </button>
+    );
+  };
+
   return (
     <div className="reading-column w-full max-w-none">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
-          h1: ({ children }) => (
-            <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">
+          h1: ({ children, node }) => (
+            <h2 className="group mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">
               {children}
+              {sectionButton(node)}
             </h2>
           ),
-          h2: ({ children }) => (
-            <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">
+          h2: ({ children, node }) => (
+            <h2 className="group mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">
               {children}
+              {sectionButton(node)}
             </h2>
           ),
-          h3: ({ children }) => (
-            <h3 className="mt-5 mb-2 text-base font-semibold text-ink first:mt-0">
+          h3: ({ children, node }) => (
+            <h3 className="group mt-5 mb-2 text-base font-semibold text-ink first:mt-0">
               {children}
+              {sectionButton(node)}
             </h3>
           ),
-          h4: ({ children }) => (
-            <h4 className="mt-4 mb-1 text-base font-medium text-ink first:mt-0">
+          h4: ({ children, node }) => (
+            <h4 className="group mt-4 mb-1 text-base font-medium text-ink first:mt-0">
               {children}
+              {sectionButton(node)}
             </h4>
           ),
-          p: ({ children }) => <p className="mt-3 first:mt-0">{children}</p>,
+          p: ({ children, node }) => (
+            <p className="group mt-3 first:mt-0">
+              {children}
+              {sectionButton(node)}
+            </p>
+          ),
           // `space-y` rather than margins on <li>, so nested lists stay tight.
           ul: ({ children }) => (
             <ul className="mt-3 list-disc space-y-1.5 pl-5 first:mt-0">{children}</ul>

@@ -20,9 +20,11 @@ from sqlalchemy.orm import Session
 from app.models.enums import OutputMode
 from app.models.processed_content import ProcessedContent
 from app.models.refinement_turn import RefinementTurn
+from app.services.audio import narration_prefs
 
-# Which column each refinable mode keeps its live output in.
+# Which column each output mode keeps its live output in.
 _LIVE_COLUMN = {
+    OutputMode.FULL_TEXT: "extracted_text",
     OutputMode.SUMMARIZE: "summary",
     OutputMode.EXPLAIN: "explanation",
 }
@@ -33,13 +35,25 @@ _STAMP_COLUMN = {
 
 
 def refinable_modes() -> tuple[OutputMode, ...]:
-    """The modes that can be refined — FULL_TEXT is raw text, so it cannot."""
+    """The modes that can be refined by the AI — FULL_TEXT is only edited by hand."""
     return (OutputMode.SUMMARIZE, OutputMode.EXPLAIN)
 
 
 def live_output(pc: ProcessedContent, mode: OutputMode) -> str | None:
     """The current text for ``mode`` (the column the rest of the app reads)."""
     return getattr(pc, _LIVE_COLUMN[mode], None)
+
+
+def _apply_live_update(pc: ProcessedContent, mode: OutputMode, text: str) -> None:
+    """Promote ``text`` onto the live column and update mode-specific freshness/mutes."""
+    setattr(pc, _LIVE_COLUMN[mode], text)
+    if mode in _STAMP_COLUMN:
+        setattr(pc, _STAMP_COLUMN[mode], datetime.now(timezone.utc))
+        if mode is OutputMode.SUMMARIZE:
+            narration_prefs.mark_study_pack_dirty_if_unhashed(pc)
+    elif mode is OutputMode.FULL_TEXT:
+        narration_prefs.prune_muted_lines(pc, text)
+        narration_prefs.mark_full_text_edited(pc)
 
 
 def list_turns(
@@ -91,7 +105,7 @@ def ensure_baseline(
 def add_turn(
     db: Session, pc: ProcessedContent, mode: OutputMode, instruction: str, result: str
 ) -> RefinementTurn:
-    """Append a refinement and promote its result to the live column."""
+    """Append a turn and promote its result to the live column."""
     turn = _append(
         db,
         pc.id,
@@ -101,8 +115,7 @@ def add_turn(
         result=result,
     )
 
-    setattr(pc, _LIVE_COLUMN[mode], result)
-    setattr(pc, _STAMP_COLUMN[mode], datetime.now(timezone.utc))
+    _apply_live_update(pc, mode, result)
     db.add(pc)
     db.commit()
     db.refresh(turn)
@@ -146,8 +159,7 @@ def restore_turn(
         restored_from_turn_index=turn.turn_index,
     )
 
-    setattr(pc, _LIVE_COLUMN[mode], turn.result)
-    setattr(pc, _STAMP_COLUMN[mode], datetime.now(timezone.utc))
+    _apply_live_update(pc, mode, turn.result)
     db.add(pc)
     db.commit()
     db.refresh(restored)

@@ -42,6 +42,7 @@ interface PipelineStepperProps {
   onJumpToImages?: () => void;
   jobProgress?: JobProgress | null;
   hasAudio?: boolean;
+  isAudioStale?: boolean;
 }
 
 const STATUS_LABEL: Partial<Record<ProcessingStatus, string>> = {
@@ -102,6 +103,7 @@ export function PipelineStepper({
   onJumpToImages,
   jobProgress,
   hasAudio = false,
+  isAudioStale = false,
 }: PipelineStepperProps) {
   const [lastFinished, setLastFinished] = useState<{
     stage: string | null;
@@ -271,44 +273,40 @@ export function PipelineStepper({
           </div>
         )}
 
-        {/* 4. Audio Narration State - Contextual to active tab as specified */}
+        {/* 4. Audio Narration State - Contextual to active tab & staleness */}
         {(() => {
-          // In Summary tab: show audio state only if summary exists
-          if (mode === 'summarize' && Boolean(file.summary)) {
-            return hasAudio ? (
-              <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
-                <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
-                <span>Audio Ready</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted opacity-70">
-                <Headphones className="size-3.5 text-muted/60" />
-                <span>Audio Not Generated</span>
+          const canHaveContextualAudio =
+            mode === 'full_text' ||
+            (mode === 'summarize' && Boolean(file.summary)) ||
+            (mode === 'explain' && Boolean(file.explanation));
+          if (!canHaveContextualAudio) return null;
+
+          if (hasAudio && isAudioStale) {
+            return (
+              <div
+                className="flex items-center gap-1.5 rounded-lg border border-sunny/45 bg-sunny-wash px-2.5 py-1 text-xs font-semibold text-amber-ink shadow-2xs"
+                title="Text changed after audio was generated"
+              >
+                <Headphones className="size-3.5 text-amber-ink stroke-[2.5]" />
+                <span>Audio Outdated</span>
               </div>
             );
           }
 
-          // In Explain tab: show audio state only if explanation exists
-          if (mode === 'explain' && Boolean(file.explanation)) {
-            return hasAudio ? (
-              <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
-                <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
-                <span>Audio Ready</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted opacity-70">
-                <Headphones className="size-3.5 text-muted/60" />
-                <span>Audio Not Generated</span>
-              </div>
-            );
-          }
-
-          // In Full text tab: show green Audio Ready if audio was generated
-          if (mode === 'full_text' && hasAudio) {
+          if (hasAudio) {
             return (
               <div className="flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint-wash px-2.5 py-1 text-xs font-semibold text-mint-ink shadow-2xs">
                 <Headphones className="size-3.5 text-mint-ink stroke-[2.5]" />
                 <span>Audio Ready</span>
+              </div>
+            );
+          }
+
+          if (mode === 'summarize' || mode === 'explain') {
+            return (
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-card/60 px-2 py-1 text-xs font-medium text-muted opacity-70">
+                <Headphones className="size-3.5 text-muted/60" />
+                <span>Audio Not Generated</span>
               </div>
             );
           }

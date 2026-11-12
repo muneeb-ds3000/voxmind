@@ -54,36 +54,37 @@ def edit_content(
 ) -> ProcessedContent:
     """Replace the text for ``mode`` with the user's version.
 
-    Raises ``ContentNotEditableError`` when the mode has no content yet — there
-    is nothing to edit, and creating content this way would bypass the pipeline
-    that decides what a summary is.
+    Records an initial baseline if this is the first edit for ``mode`` and
+    appends a ``MANUAL_EDIT_INSTRUCTION`` turn so Full text, Summary, and
+    Explanation all share the same non-destructive version rollback trail.
     """
     cleaned = (text or "").strip()
     if not cleaned:
         raise ContentNotEditableError("The text cannot be empty.")
 
-    if mode is OutputMode.FULL_TEXT:
-        if not (pc.extracted_text or "").strip():
+    if not (refinement_crud.live_output(pc, mode) or "").strip():
+        if mode is OutputMode.FULL_TEXT:
             raise ContentNotEditableError("This document has no extracted text yet.")
-        pc.extracted_text = cleaned
-        # A muted passage is keyed on the line it was applied to. Editing that
-        # line orphans the key, and the passage silently starts being read aloud
-        # again — nothing broken, nothing said. Pruning here makes it something
-        # the endpoint can report instead of a surprise during playback.
-        orphaned = narration_prefs.prune_muted_lines(pc, cleaned)
-        if orphaned:
-            logger.info("Edit orphaned %d muted passage(s) on content %s", orphaned, pc.id)
-        db.add(pc)
-        db.commit()
-        db.refresh(pc)
-        return pc
-
-    if refinement_crud.live_output(pc, mode) is None:
         raise ContentNotEditableError("Generate this first, then you can edit it.")
 
-    # Record where the thread started before overwriting it, so the pre-edit
-    # version is restorable even if this is the first change ever made.
+    muted_before = (
+        len(narration_prefs.muted_lines(pc)) + len(narration_prefs.muted_phrases(pc))
+        if mode is OutputMode.FULL_TEXT
+        else 0
+    )
+
     refinement_crud.ensure_baseline(db, pc, mode)
     refinement_crud.add_turn(db, pc, mode, MANUAL_EDIT_INSTRUCTION, cleaned)
     db.refresh(pc)
+
+    if mode is OutputMode.FULL_TEXT:
+        muted_after = len(narration_prefs.muted_lines(pc)) + len(
+            narration_prefs.muted_phrases(pc)
+        )
+        orphaned = max(0, muted_before - muted_after)
+        if orphaned:
+            logger.info(
+                "Edit orphaned %d muted passage(s) on content %s", orphaned, pc.id
+            )
+
     return pc

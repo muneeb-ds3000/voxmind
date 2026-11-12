@@ -22,11 +22,19 @@ interface StudyPackModalProps {
   fileId: number;
   isOpen: boolean;
   onClose: () => void;
+  isStale?: boolean;
+  onRegenerated?: () => void;
 }
 
 const COUNT_OPTIONS = [3, 5, 8, 10];
 
-export function StudyPackModal({ fileId, isOpen, onClose }: StudyPackModalProps) {
+export function StudyPackModal({
+  fileId,
+  isOpen,
+  onClose,
+  isStale = false,
+  onRegenerated,
+}: StudyPackModalProps) {
   const [activeTab, setActiveTab] = useState<'flashcards' | 'quiz'>('flashcards');
   const [isLoading, setIsLoading] = useState(true);
   const [data, setData] = useState<StudyPackResponse | null>(null);
@@ -57,6 +65,9 @@ export function StudyPackModal({ fileId, isOpen, onClose }: StudyPackModalProps)
           ? await studyApi.generateStudyPack(fileId, { num_cards: numCards, num_quiz: numQuiz })
           : await studyApi.getStudyPack(fileId);
         setData(res);
+        if (forceRegenerate) {
+          onRegenerated?.();
+        }
       } catch {
         // Fallback demo pack
         setData({
@@ -258,6 +269,25 @@ export function StudyPackModal({ fileId, isOpen, onClose }: StudyPackModalProps)
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-6">
+          {isStale && !isLoading && (
+            <div
+              role="status"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sunny/45 bg-sunny-wash px-3.5 py-2.5 text-xs text-amber-ink"
+            >
+              <span className="font-medium">
+                🟡 Source text was edited since these cards &amp; quiz were generated.
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void fetchStudyPack(true)}
+                leadingIcon={<RefreshCw className="size-3" />}
+                className="h-7 px-2.5 text-[11px]"
+              >
+                Refresh Pack
+              </Button>
+            </div>
+          )}
           {isLoading ? (
             <div className="flex h-72 flex-col items-center justify-center gap-3 text-sm text-muted">
               <Loader2 className="h-8 w-8 animate-spin text-blue" />

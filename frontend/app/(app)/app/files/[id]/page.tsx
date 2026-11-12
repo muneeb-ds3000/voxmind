@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Bot, Columns2, Copy, Download, Headphones, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX } from 'lucide-react';
+import { Bot, Columns2, Copy, Download, Headphones, History, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -28,9 +28,11 @@ import { MutableMarkdown } from '@/components/files/MutableMarkdown';
 import { ImageAnalysisCard } from '@/components/files/ImageAnalysisCard';
 import { PipelineStepper } from '@/components/files/PipelineStepper';
 import {
+  AudioStaleWarning,
   ProvenanceBadge,
   StaleWarning,
 } from '@/components/files/ProvenanceBadge';
+import { VersionHistoryModal } from '@/components/files/VersionHistoryModal';
 import { StatusChip } from '@/components/files/StatusChip';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -44,6 +46,7 @@ import {
   useFileDetail,
   useJobProgress,
   useOptimisticJob,
+  useRewriteSelection,
   useTierValue,
 } from '@/lib/hooks/queries';
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
@@ -56,19 +59,29 @@ import { cn } from '@/lib/utils/cn';
 import {
   formatFileType,
 } from '@/lib/utils/format';
-import { parseExtractedText } from '@/lib/utils/parseExtractedText';
+import {
+  findRegionAtLine,
+  replaceMarkdownRegion,
+  sliceEditableRegions,
+  type MarkdownRegion,
+} from '@/lib/utils/markdownSections';
+import {
+  formatExtractedTextWithImages,
+  parseExtractedText,
+  type ParsedImage,
+} from '@/lib/utils/parseExtractedText';
 import {
   canEnrichWithImages,
   canExplain,
+  explanationStaleReason,
   isEmptyResult,
-  isExplanationStale,
   isImagePassRunning,
-  isSummaryStale,
   type FileDetail,
   type OutputMode,
   type ProcessingStatus,
   isRefinableMode,
   isTextJobRunning,
+  summaryStaleReason,
 } from '@/types/api';
 
 // Loaded only when someone actually edits. The editor carries ProseMirror and
@@ -143,7 +156,9 @@ export default function FileDetailPage({
   const [completedFor, setCompletedFor] = useState<OutputMode | null>(null);
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  const [editingSection, setEditingSection] = useState<MarkdownRegion | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   // Typed but unsaved. Leaving the editor by any route used to discard it
   // without a word — closing the panel with the Edit button, or switching to
   // another mode, both simply threw the work away.
@@ -151,13 +166,49 @@ export default function FileDetailPage({
   // What to do once the reader has said the work can go.
   const [discardThen, setDiscardThen] = useState<(() => void) | null>(null);
 
+  const isEditingAny = editing || editingSection !== null;
+  const rewriteSelectionMutation = useRewriteSelection(fileId);
+
+  const closeEditorState = () => {
+    setEditing(false);
+    setEditingSection(null);
+    setUnsavedEdits(false);
+  };
+
   /** Run `leave`, unless it would silently cost the reader something. */
   const guardEditing = (leave: () => void) => {
-    if (editing && unsavedEdits) {
+    if (isEditingAny && unsavedEdits) {
       setDiscardThen(() => leave);
       return;
     }
     leave();
+  };
+
+  const switchMode = (target: OutputMode) => {
+    guardEditing(() => {
+      closeEditorState();
+      setMode(target);
+    });
+  };
+
+  const startQuickEditSection = (line: number) => {
+    guardEditing(() => {
+      const currentText = file ? contentFor(file, mode) : null;
+      if (!currentText) return;
+      const parsed = mode === 'full_text' ? parseExtractedText(currentText) : null;
+      const body = parsed && parsed.parseOk ? parsed.body : currentText;
+      const regions = sliceEditableRegions(body);
+      const target = findRegionAtLine(regions, line) ?? regions[0] ?? null;
+      if (!target) {
+        setEditing(true);
+        setEditingSection(null);
+        setUnsavedEdits(false);
+        return;
+      }
+      setEditing(false);
+      setEditingSection(target);
+      setUnsavedEdits(false);
+    });
   };
 
   // The last way out of the editor, and the one nothing could catch: a link.
@@ -171,7 +222,7 @@ export default function FileDetailPage({
   // question can be asked as everywhere else. Modified clicks and links to
   // another origin are left alone — those open elsewhere and cost nothing.
   useEffect(() => {
-    if (!editing || !unsavedEdits) return;
+    if (!isEditingAny || !unsavedEdits) return;
 
     const intercept = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;
@@ -192,7 +243,7 @@ export default function FileDetailPage({
 
     document.addEventListener('click', intercept, true);
     return () => document.removeEventListener('click', intercept, true);
-  }, [editing, unsavedEdits, router]);
+  }, [isEditingAny, unsavedEdits, router]);
   const previousStatus = useRef<ProcessingStatus | null>(null);
 
   // Reacting to the job ENDING, which the POST cannot report: it returns as
@@ -305,7 +356,7 @@ export default function FileDetailPage({
     }
   };
 
-  const handleSaveEdit = async (text: string) => {
+  const handleSaveEdit = async (text: string, updatedImages?: ParsedImage[]) => {
     // Clearing the document and saving is a real thing to do by accident, and
     // the API rightly refuses it — but it refused in its own words ("String
     // should have at least 1 character"), which tells the reader nothing about
@@ -318,40 +369,45 @@ export default function FileDetailPage({
 
     setSavingEdit(true);
     try {
-      const mutedBefore = mutedLines.muted.size;
-      let payloadText = text;
-      if (mode === 'full_text' && file?.extracted_text) {
-        const parsedExisting = parseExtractedText(file.extracted_text);
-        if (parsedExisting.parseOk && parsedExisting.images.length > 0) {
-          const appendix = parsedExisting.images
-            .map((img) => `[Embedded image ${img.index}: ${img.description}]`)
-            .join('\n\n');
-          payloadText = `${text.trim()}\n\n${appendix}`;
-        }
+      const mutedBefore = mutedLines.muted.size + mutedLines.mutedPhrases.size;
+      const rawCurrent = file ? contentFor(file, mode) : '';
+      const parsedExisting =
+        mode === 'full_text' && rawCurrent ? parseExtractedText(rawCurrent) : null;
+
+      let nextBody = text;
+      if (editingSection && rawCurrent) {
+        const existingBody =
+          parsedExisting && parsedExisting.parseOk ? parsedExisting.body : rawCurrent;
+        nextBody = replaceMarkdownRegion(existingBody, editingSection, text);
       }
+
+      let payloadText = nextBody;
+      if (mode === 'full_text') {
+        const imagesToKeep =
+          updatedImages ??
+          (parsedExisting && parsedExisting.parseOk ? parsedExisting.images : []);
+        payloadText = formatExtractedTextWithImages(nextBody, imagesToKeep);
+      }
+
       await filesApi.editContent(fileId, mode, payloadText);
       await refresh();
-      // The thread gained a turn (the edit is recorded as one), and any audio
-      // for this mode now speaks text that no longer exists.
+      // The version history gained a turn, and any audio for this mode may now be outdated.
       void queryClient.invalidateQueries({
         queryKey: queryKeys.refinement(fileId, mode),
       });
-      setEditing(false);
-      // Saved is the definition of nothing left to lose. Without this the flag
-      // stayed true until the editor was opened again and reported itself
-      // clean, which is a correction rather than a fact.
-      setUnsavedEdits(false);
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.versions(fileId, mode),
+      });
+      closeEditorState();
 
-      // A mute is keyed on the line it was applied to, so editing that line
-      // orphans it and the backend drops it. Saying so is the point: otherwise
-      // the passage quietly starts being read aloud again with nothing to
-      // explain why.
-      const orphaned = mutedBefore - (await mutedLines.reload());
+      // Mutes (both block and phrase) key on source text, so editing changed lines
+      // orphans and prunes them on save. Report the exact count when any drop.
+      const orphaned = Math.max(0, mutedBefore - (await mutedLines.reload()));
       toast.success(
         orphaned > 0
           ? `Saved. ${orphaned} muted passage${orphaned === 1 ? '' : 's'} changed, so ${orphaned === 1 ? 'it' : 'they'} will be read aloud again.`
           : existingAudio
-            ? 'Saved. Regenerate the audio to hear your changes.'
+            ? 'Saved. Audio is now outdated — regenerate narration when ready.'
             : 'Saved.',
       );
     } catch (err) {
@@ -361,6 +417,22 @@ export default function FileDetailPage({
     } finally {
       setSavingEdit(false);
     }
+  };
+
+  const handleAiRewrite = async (params: {
+    selection: string;
+    instruction: string;
+    contextBefore: string;
+    contextAfter: string;
+  }) => {
+    const res = await rewriteSelectionMutation.mutateAsync({
+      mode,
+      selection: params.selection,
+      instruction: params.instruction,
+      context_before: params.contextBefore,
+      context_after: params.contextAfter,
+    });
+    return res.rewritten;
   };
 
   /** Play audio this mode already has — no regeneration. */
@@ -505,9 +577,16 @@ export default function FileDetailPage({
     tier && tier !== 'BELOW_MIN' ? `Tier ${tier}` : null,
   ].filter(Boolean);
 
-  const stale =
-    (mode === 'summarize' && isSummaryStale(file)) ||
-    (mode === 'explain' && isExplanationStale(file));
+  const staleReason =
+    mode === 'summarize'
+      ? summaryStaleReason(file)
+      : mode === 'explain'
+        ? explanationStaleReason(file)
+        : null;
+  const stale = staleReason !== null;
+  const isAudioStale = Boolean(
+    existingAudio && file.audio_stale_modes?.includes(mode),
+  );
 
   return (
     <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
@@ -541,6 +620,7 @@ export default function FileDetailPage({
             mode={mode}
             completedFor={completedFor}
             hasAudio={Boolean(existingAudio)}
+            isAudioStale={isAudioStale}
             onJumpToImages={() => {
               if (mode !== 'full_text') {
                 setMode('full_text');
@@ -634,7 +714,7 @@ export default function FileDetailPage({
                     <button
                       key={m}
                       type="button"
-                      onClick={() => !disabled && guardEditing(() => setMode(m))}
+                      onClick={() => !disabled && switchMode(m)}
                       disabled={disabled}
                       title={disabled ? 'Explain needs Tier A or B' : undefined}
                       aria-pressed={active}
@@ -721,14 +801,38 @@ export default function FileDetailPage({
                   {/* Editing by hand sits beside asking the model to edit —
                       two routes to the same outcome, neither hidden. */}
                   <Button
-                    variant="ghost"
+                    variant={isEditingAny ? 'secondary' : 'ghost'}
                     size="sm"
                     leadingIcon={<Pencil className="size-4" aria-hidden="true" />}
                     onClick={() =>
-                      editing ? guardEditing(() => setEditing(false)) : setEditing(true)
+                      isEditingAny
+                        ? guardEditing(closeEditorState)
+                        : (() => {
+                            setEditingSection(null);
+                            setEditing(true);
+                          })()
                     }
                   >
-                    {editing ? 'Editing' : 'Edit'}
+                    <span>{editingSection ? 'Editing section' : editing ? 'Editing' : 'Edit'}</span>
+                    {isEditingAny && unsavedEdits && (
+                      <span className="ml-1.5 rounded-full bg-sunny-wash px-1.5 py-0.5 text-[10px] font-semibold text-amber-ink">
+                        Unsaved
+                      </span>
+                    )}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={<History className="size-4" aria-hidden="true" />}
+                    onClick={() =>
+                      guardEditing(() => {
+                        closeEditorState();
+                        setIsHistoryOpen(true);
+                      })
+                    }
+                    title="View edit & refinement version history with word diffs"
+                  >
+                    History
                   </Button>
                   <Button
                     variant="ghost"
@@ -765,11 +869,18 @@ export default function FileDetailPage({
 
           <div className="mt-4 space-y-3">
             <ProvenanceBadge file={file} tier={tier} onAnalyze={handleAnalyze} />
-            {stale && (
+            {stale && staleReason && (
               <StaleWarning
                 kind={mode === 'summarize' ? 'summary' : 'explanation'}
+                reason={staleReason}
                 regenerating={busyMode === mode}
                 onRegenerate={() => handleGenerate(mode)}
+              />
+            )}
+            {isAudioStale && (
+              <AudioStaleWarning
+                regenerating={busyMode === mode}
+                onRegenerate={() => void handleRegenerate()}
               />
             )}
           </div>
@@ -828,18 +939,84 @@ export default function FileDetailPage({
                 </Button>
               </div>
             ) : editing ? (
-              <RichEditor
-                key={`${mode}:${file.updated_at ?? ''}`}
-                initialText={
-                  mode === 'full_text' && parseExtractedText(content).parseOk
-                    ? parseExtractedText(content).body
-                    : content
-                }
-                saving={savingEdit}
-                onSave={handleSaveEdit}
-                onCancel={() => guardEditing(() => setEditing(false))}
-                onDirtyChange={setUnsavedEdits}
-              />
+              (() => {
+                const parsedFull =
+                  mode === 'full_text' ? parseExtractedText(content) : null;
+                return (
+                  <RichEditor
+                    key={`${mode}:${file.updated_at ?? ''}`}
+                    initialText={
+                      parsedFull && parsedFull.parseOk ? parsedFull.body : content
+                    }
+                    embeddedImages={
+                      parsedFull && parsedFull.parseOk ? parsedFull.images : undefined
+                    }
+                    fileId={file.id}
+                    mode={mode}
+                    canAiRewrite={canExplain(tier)}
+                    onAiRewrite={handleAiRewrite}
+                    saving={savingEdit}
+                    onSave={handleSaveEdit}
+                    onCancel={() => guardEditing(closeEditorState)}
+                    onDirtyChange={setUnsavedEdits}
+                  />
+                );
+              })()
+            ) : editingSection !== null ? (
+              (() => {
+                const parsedFull =
+                  mode === 'full_text' ? parseExtractedText(content) : null;
+                const activeBody =
+                  parsedFull && parsedFull.parseOk ? parsedFull.body : content;
+                const regions = sliceEditableRegions(activeBody);
+                const idx = regions.findIndex(
+                  (r) => r.startLine === editingSection.startLine,
+                );
+                const current = idx >= 0 ? regions[idx] : editingSection;
+                const beforeText =
+                  idx > 0
+                    ? regions
+                        .slice(0, idx)
+                        .map((r) => r.content)
+                        .join('\n\n')
+                    : '';
+                const afterText =
+                  idx >= 0 && idx + 1 < regions.length
+                    ? regions
+                        .slice(idx + 1)
+                        .map((r) => r.content)
+                        .join('\n\n')
+                    : '';
+                return (
+                  <div className="space-y-6">
+                    {beforeText && (
+                      <div className="opacity-70">
+                        <MarkdownView>{beforeText}</MarkdownView>
+                      </div>
+                    )}
+                    <RichEditor
+                      key={`section:${mode}:${current.startLine}:${file.updated_at ?? ''}`}
+                      compact
+                      sectionLabel={
+                        current.title ?? `Block ${current.index + 1}`
+                      }
+                      initialText={current.content}
+                      mode={mode}
+                      canAiRewrite={canExplain(tier)}
+                      onAiRewrite={handleAiRewrite}
+                      saving={savingEdit}
+                      onSave={handleSaveEdit}
+                      onCancel={() => guardEditing(closeEditorState)}
+                      onDirtyChange={setUnsavedEdits}
+                    />
+                    {afterText && (
+                      <div className="opacity-70">
+                        <MarkdownView>{afterText}</MarkdownView>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             ) : mode === 'full_text' ? (
               <ExtractedTextView
                 fileId={file.id}
@@ -855,6 +1032,7 @@ export default function FileDetailPage({
                     onToggle={mutedLines.toggle}
                     onTogglePhrase={mutedLines.togglePhrase}
                     images={images}
+                    onEditSectionAtLine={startQuickEditSection}
                   >
                     {body}
                   </MutableMarkdown>
@@ -870,6 +1048,7 @@ export default function FileDetailPage({
                 mutedPhrases={mutedLines.mutedPhrases}
                 onToggle={mutedLines.toggle}
                 onTogglePhrase={mutedLines.togglePhrase}
+                onEditSectionAtLine={startQuickEditSection}
               >
                 {content}
               </MutableMarkdown>
@@ -900,9 +1079,9 @@ export default function FileDetailPage({
             <Button
               variant="danger"
               onClick={() => {
+                closeEditorState();
                 discardThen?.();
                 setDiscardThen(null);
-                setUnsavedEdits(false);
               }}
             >
               Discard
@@ -930,7 +1109,7 @@ export default function FileDetailPage({
           isOpen={isChatOpen}
           onClose={() => setIsChatOpen(false)}
           mode={mode}
-          onModeChange={(targetMode) => guardEditing(() => setMode(targetMode))}
+          onModeChange={(targetMode) => switchMode(targetMode)}
           busy={busyMode !== null || isTextJobRunning(file)}
           onGenerate={(targetMode) => handleGenerate(targetMode)}
           onCitationClick={() => {
@@ -945,6 +1124,15 @@ export default function FileDetailPage({
           fileId={fileId}
           isOpen={isStudyPackOpen}
           onClose={() => setIsStudyPackOpen(false)}
+          isStale={file.study_pack_stale}
+          onRegenerated={() => void refresh()}
+        />
+
+        <VersionHistoryModal
+          fileId={fileId}
+          mode={mode}
+          open={isHistoryOpen}
+          onClose={() => setIsHistoryOpen(false)}
         />
 
         <PodcastModal

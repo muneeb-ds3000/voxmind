@@ -32,6 +32,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.api.deps import CurrentUser, DbSession, FlexibleUser
 from app.core.config import settings
 from app.core.tiers import Tier, get_active_tier
+from app.crud import audio as audio_crud
 from app.crud import file as file_crud
 from app.crud import refinement as refinement_crud
 from app.models.enums import FileCategory, OutputMode, ProcessingStatus
@@ -60,6 +61,8 @@ from app.schemas.refinement import (
     RefinementThread,
     RefinementTurnRead,
     RefineRequest,
+    RewriteSelectionRequest,
+    RewriteSelectionResponse,
 )
 from app.services import (
     content_edit,
@@ -69,7 +72,7 @@ from app.services import (
     storage,
     token_stream,
 )
-from app.services.audio import audio_file
+from app.services.audio import audio_file, narration_prefs
 from app.services.extraction import detector
 from app.services.extraction.detector import (
     InvalidFileError,
@@ -77,7 +80,9 @@ from app.services.extraction.detector import (
 )
 from app.services.extraction.pipeline import run_extraction
 from app.services.image_understanding.pipeline import process_file
+from app.services.models.errors import ModelUnavailableError
 from app.services.text_understanding import refine as refine_service
+from app.services.text_understanding import rewrite as rewrite_service
 from app.services.text_understanding.pipeline import (
     run_explain,
     run_refine,
@@ -291,13 +296,22 @@ def search_user_files(
     return results
 
 
+def _file_detail(db: DbSession, uf: UploadedFile) -> FileDetail:
+    """Serialize ``UploadedFile`` with live audio/study staleness flags."""
+    pc = uf.processed_content
+    audio_rows = (
+        audio_crud.list_for_processed_content(db, pc.id) if pc is not None else []
+    )
+    return FileDetail.from_orm_file(uf, audio_rows=audio_rows)
+
+
 @router.get("/{file_id}", response_model=FileDetail, summary="File detail")
 def get_file(file_id: int, current_user: CurrentUser, db: DbSession) -> FileDetail:
     """Metadata + status + extracted text. 404 if not owned by the caller."""
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
-    return FileDetail.from_orm_file(uf)
+    return _file_detail(db, uf)
 
 
 @router.patch(
@@ -333,7 +347,7 @@ def edit_file_content(
         ) from exc
 
     db.refresh(uf)
-    return FileDetail.from_orm_file(uf)
+    return _file_detail(db, uf)
 
 
 def _format_content_disposition(disposition: str, filename: str) -> str:
@@ -789,7 +803,7 @@ def process_file_endpoint(
         )
 
     background_tasks.add_task(process_file, db.get_bind(), pc.id)
-    return FileDetail.from_orm_file(uf)
+    return _file_detail(db, uf)
 
 
 def _is_processable(uf: UploadedFile, pc: ProcessedContent) -> bool:
@@ -835,7 +849,7 @@ def summarize_file_endpoint(
     options = request_body.model_dump() if request_body is not None else None
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
     background_tasks.add_task(run_summarize, db.get_bind(), pc.id, options)
-    return FileDetail.from_orm_file(uf)
+    return _file_detail(db, uf)
 
 
 @router.post(
@@ -873,7 +887,7 @@ def explain_file_endpoint(
     options = request_body.model_dump() if request_body is not None else None
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
     background_tasks.add_task(run_explain, db.get_bind(), pc.id, options)
-    return FileDetail.from_orm_file(uf)
+    return _file_detail(db, uf)
 
 
 def _ensure_text_job_allowed(pc: ProcessedContent | None) -> None:
@@ -953,6 +967,67 @@ def _refinable_mode(mode: OutputMode) -> OutputMode:
     return mode
 
 
+def _build_version_thread(
+    db: DbSession, uf: UploadedFile, file_id: int, mode: OutputMode
+) -> RefinementThread:
+    pc = uf.processed_content
+    tier = get_active_tier().tier
+    if mode is OutputMode.FULL_TEXT:
+        available = False
+        reason: str | None = "AI refinement is only available for Summary and Explanation."
+    else:
+        available = refine_service.refine_available(tier)
+        reason = None if available else refine_service.REFINE_UNAVAILABLE_MESSAGE
+
+    turns = refinement_crud.list_turns(db, pc.id, mode) if pc is not None else []
+    return RefinementThread(
+        file_id=file_id,
+        mode=mode,
+        available=available,
+        reason=reason,
+        turns=[RefinementTurnRead.model_validate(t) for t in turns],
+        current=refinement_crud.live_output(pc, mode) if pc is not None else None,
+    )
+
+
+def _clear_version_thread(
+    db: DbSession, user_id: int, file_id: int, mode: OutputMode
+) -> None:
+    uf = file_crud.get_file_for_user(db, user_id, file_id)
+    if uf is None:
+        raise _not_found()
+    if uf.processed_content is not None:
+        refinement_crud.clear_thread(db, uf.processed_content.id, mode)
+
+
+def _restore_version_turn(
+    db: DbSession, user_id: int, file_id: int, mode: OutputMode, turn_index: int
+) -> RefinementThread:
+    uf = file_crud.get_file_for_user(db, user_id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    if pc is None:
+        raise _not_found()
+    if pc.status in (
+        ProcessingStatus.SUMMARIZING,
+        ProcessingStatus.EXTRACTING,
+        ProcessingStatus.GENERATING_AUDIO,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A processing job is already running for this file.",
+        )
+
+    turn = refinement_crud.get_turn(db, pc.id, mode, turn_index)
+    if turn is None:
+        raise _not_found()
+
+    refinement_crud.restore_turn(db, pc, mode, turn)
+    return _build_version_thread(db, uf, file_id, mode)
+
+
 @router.get(
     "/{file_id}/refine/{mode}",
     response_model=RefinementThread,
@@ -973,20 +1048,7 @@ def get_refinement_thread(
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
-
-    pc = uf.processed_content
-    tier = get_active_tier().tier
-    available = refine_service.refine_available(tier)
-
-    turns = refinement_crud.list_turns(db, pc.id, mode) if pc is not None else []
-    return RefinementThread(
-        file_id=file_id,
-        mode=mode,
-        available=available,
-        reason=None if available else refine_service.REFINE_UNAVAILABLE_MESSAGE,
-        turns=[RefinementTurnRead.model_validate(t) for t in turns],
-        current=refinement_crud.live_output(pc, mode) if pc is not None else None,
-    )
+    return _build_version_thread(db, uf, file_id, mode)
 
 
 @router.post(
@@ -1040,7 +1102,7 @@ def refine_file_endpoint(
     background_tasks.add_task(
         run_refine, db.get_bind(), pc.id, mode, payload.instruction
     )
-    return FileDetail.from_orm_file(uf)
+    return _file_detail(db, uf)
 
 
 @router.delete(
@@ -1057,11 +1119,7 @@ def clear_refinement_thread(
     """Start the conversation over. The current text is deliberately kept — throwing
     away the history should not throw away the output the user is looking at."""
     _refinable_mode(mode)
-    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
-    if uf is None:
-        raise _not_found()
-    if uf.processed_content is not None:
-        refinement_crud.clear_thread(db, uf.processed_content.id, mode)
+    _clear_version_thread(db, current_user.id, file_id, mode)
 
 
 @router.post(
@@ -1076,48 +1134,106 @@ def restore_refinement_turn(
     current_user: CurrentUser,
     db: DbSession,
 ) -> RefinementThread:
-    """Re-instate an earlier version as the current summary/explanation.
-
-    **Appends** a new turn carrying that text rather than truncating the thread, so
-    going back is itself recorded and nothing is destroyed. Synchronous — this
-    copies stored text and needs no model, which is also why it works on every
-    tier: a Tier C machine cannot create new refinements but can still navigate a
-    thread made earlier.
-
-    404 if the file is not the caller's or that turn does not exist; 409 while a
-    text job is running, so a restore cannot race a refinement mid-flight.
-    """
+    """Re-instate an earlier version as the current summary/explanation."""
     _refinable_mode(mode)
+    return _restore_version_turn(db, current_user.id, file_id, mode, turn_index)
+
+
+# --------------------------------------------------------------------------- #
+# Unified edit version history (ALL output modes) & inline AI selection rewrite
+# --------------------------------------------------------------------------- #
+@router.get(
+    "/{file_id}/versions/{mode}",
+    response_model=RefinementThread,
+    summary="Edit & refinement version history for any output mode",
+)
+def get_version_thread(
+    file_id: int,
+    mode: OutputMode,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> RefinementThread:
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
+    return _build_version_thread(db, uf, file_id, mode)
+
+
+@router.post(
+    "/{file_id}/versions/{mode}/restore/{turn_index}",
+    response_model=RefinementThread,
+    summary="Restore an earlier version of any output mode (including Full text)",
+)
+def restore_version_turn(
+    file_id: int,
+    mode: OutputMode,
+    turn_index: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> RefinementThread:
+    return _restore_version_turn(db, current_user.id, file_id, mode, turn_index)
+
+
+@router.delete(
+    "/{file_id}/versions/{mode}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Discard version history for a mode (keeps current live text)",
+)
+def clear_version_thread(
+    file_id: int,
+    mode: OutputMode,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> None:
+    _clear_version_thread(db, current_user.id, file_id, mode)
+
+
+@router.post(
+    "/{file_id}/rewrite-selection",
+    response_model=RewriteSelectionResponse,
+    summary="AI-rewrite a highlighted passage in place (Tiers A/B only)",
+)
+def rewrite_selection_endpoint(
+    file_id: int,
+    payload: RewriteSelectionRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> RewriteSelectionResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
 
     pc = uf.processed_content
-    if pc is None:
-        raise _not_found()
-    if pc.status is ProcessingStatus.SUMMARIZING:
+    tier = get_active_tier().tier
+    if not refine_service.refine_available(tier):
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A processing job is already running for this file.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=refine_service.REFINE_UNAVAILABLE_MESSAGE,
         )
 
-    turn = refinement_crud.get_turn(db, pc.id, mode, turn_index)
-    if turn is None:
-        raise _not_found()
+    source = pc.extracted_text or refinement_crud.live_output(pc, payload.mode) or ""
+    if not source.strip():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This document has no readable text yet.",
+        )
 
-    refinement_crud.restore_turn(db, pc, mode, turn)
+    try:
+        rewritten = rewrite_service.rewrite_selection(
+            source=source,
+            selection=payload.selection,
+            instruction=payload.instruction,
+            mode=payload.mode,
+            tier=tier,
+            context_before=payload.context_before,
+            context_after=payload.context_after,
+        )
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
 
-    tier = get_active_tier().tier
-    available = refine_service.refine_available(tier)
-    turns = refinement_crud.list_turns(db, pc.id, mode)
-    return RefinementThread(
-        file_id=file_id,
-        mode=mode,
-        available=available,
-        reason=None if available else refine_service.REFINE_UNAVAILABLE_MESSAGE,
-        turns=[RefinementTurnRead.model_validate(t) for t in turns],
-        current=refinement_crud.live_output(pc, mode),
-    )
+    return RewriteSelectionResponse(rewritten=rewritten)
 
 
 # --------------------------------------------------------------------------- #
@@ -1277,6 +1393,8 @@ def generate_study_pack_endpoint(
     )
 
     labels_dict["study_pack"] = pack
+    labels_dict["study_pack_hash"] = narration_prefs.compute_study_pack_hash(pc)
+    labels_dict.pop("study_pack_dirty", None)
     pc.narration_labels = json.dumps(labels_dict)
     db.add(pc)
     try:

@@ -340,3 +340,19 @@ export function computeInlineImagePlacements(
 
   return placements;
 }
+
+/**
+ * Recombine an edited body with its `[Embedded image N: ...]` visual analysis
+ * blocks so full-text saves preserve diagram descriptions cleanly.
+ */
+export function formatExtractedTextWithImages(
+  body: string,
+  images: ParsedImage[],
+): string {
+  const cleanBody = body.trim();
+  if (!images || images.length === 0) return cleanBody;
+  const appendix = images
+    .map((img) => `[Embedded image ${img.index}: ${img.description.trim()}]`)
+    .join('\n\n');
+  return cleanBody ? `${cleanBody}\n\n${appendix}` : appendix;
+}

@@ -107,11 +107,11 @@ export function useMutedLines(fileId: number) {
       const res = await audioApi.mutedLines(fileId);
       setMuted(new Set(res.lines));
       setMutedPhrases(new Set(res.phrases ?? []));
-      return res.lines.length;
+      return res.lines.length + (res.phrases?.length ?? 0);
     } catch {
-      return muted.size;
+      return muted.size + mutedPhrases.size;
     }
-  }, [fileId, muted]);
+  }, [fileId, muted.size, mutedPhrases.size]);
 
   return { muted, mutedPhrases, toggle, togglePhrase, reload, ready };
 }
