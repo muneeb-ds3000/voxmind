@@ -64,6 +64,7 @@ def run_summarize(
         try:
             tier = get_active_tier().tier
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+            job_progress.ensure_started(pc.id, "Summarizing")
             token_stream.start(pc.id)
             profile = options.get("profile", "structured_clean") if options else "structured_clean"
             default_detail = "complete" if profile == "structured_clean" else "balanced"
@@ -115,6 +116,7 @@ def run_explain(
                 return
 
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+            job_progress.ensure_started(pc.id, "Explaining")
             token_stream.start(pc.id)
             profile = options.get("profile", "intuitive_analogies") if options else "intuitive_analogies"
             complexity = options.get("complexity", "beginner") if options else "beginner"
@@ -191,6 +193,10 @@ def run_refine(
             ]
 
             file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+            job_progress.ensure_started(
+                pc.id,
+                "Refining summary" if mode is OutputMode.SUMMARIZE else "Refining explanation",
+            )
             token_stream.start(pc.id)
             result = refine_service.refine_text(
                 source=pc.extracted_text or "",

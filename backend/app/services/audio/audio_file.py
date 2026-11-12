@@ -126,14 +126,15 @@ def synthesize(
     if not segments:
         raise ValueError("No text to synthesize.")
 
-    track = progress_id is not None and len(segments) > 1
-    if track:
-        job_progress.start(progress_id, "Generating audio", total=len(segments))
+    # Single-segment runs keep total=1 (indeterminate bar) while recording real
+    # elapsed/finished duration so the completion badge still shows on completion.
+    if progress_id is not None:
+        job_progress.configure(progress_id, "Generating audio", total=len(segments))
 
     parts = []
     for segment in segments:
         parts.append(engine.synthesize(segment))
-        if track:
+        if progress_id is not None:
             job_progress.advance(progress_id)
 
     return concatenate(parts)

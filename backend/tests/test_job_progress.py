@@ -128,8 +128,8 @@ def test_multi_chunk_summarize_reports_real_steps(monkeypatch):
     assert [c for c, _ in seen] == [0, 1, 2, 3]
 
 
-def test_single_chunk_summarize_reports_no_progress(monkeypatch):
-    """The common case: one call, so nothing is tracked at all."""
+def test_single_chunk_summarize_is_indeterminate_with_timing(monkeypatch):
+    """Single-chunk summarize stays indeterminate (total=1) while tracking duration."""
     from app.core.tiers.tier import Tier
     from app.services.models import ollama_client
     from app.services.text_understanding import chunker, summarize
@@ -143,7 +143,123 @@ def test_single_chunk_summarize_reports_no_progress(monkeypatch):
     )
 
     summarize.summarize_text("short text", Tier.A, progress_id=101)
-    assert job_progress.get(101) is None
+    prog = job_progress.get(101)
+    assert prog is not None
+    assert prog.stage == "Summarizing"
+    assert prog.total == 1
+    assert prog.determinate is False
+    assert prog.elapsed_seconds >= 0
+
+
+def test_single_chunk_explain_is_indeterminate_with_timing(monkeypatch):
+    """Single-chunk explain stays indeterminate (total=1) while tracking duration."""
+    from app.core.tiers.tier import Tier
+    from app.services.models import ollama_client
+    from app.services.text_understanding import chunker, explain
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    reset_tier_cache()
+    monkeypatch.setattr(chunker, "chunk_text", lambda text: ["only one"])
+    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ollama_client, "generate_text", lambda model, prompt, host=None: "plain explanation"
+    )
+
+    explain.explain_text("short text", Tier.A, progress_id=102)
+    prog = job_progress.get(102)
+    assert prog is not None
+    assert prog.stage == "Explaining"
+    assert prog.total == 1
+    assert prog.determinate is False
+    assert prog.elapsed_seconds >= 0
+
+
+def test_tier_c_extractive_summarize_tracks_duration(monkeypatch):
+    """Tier C extractive summarization records indeterminate job progress for completion badges."""
+    from app.core.tiers.tier import Tier
+    from app.services.text_understanding import summarize
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    reset_tier_cache()
+
+    res = summarize.summarize_text(
+        "Sentence one about architecture. Sentence two explains decorators. Sentence three wraps objects cleanly.",
+        Tier.C,
+        progress_id=103,
+    )
+    assert res
+    prog = job_progress.get(103)
+    assert prog is not None
+    assert prog.stage == "Summarizing"
+    assert prog.determinate is False
+
+
+def test_single_segment_audio_tracks_duration(monkeypatch):
+    """Single-segment audio stays indeterminate while allowing completion duration reporting."""
+    from app.services.audio import audio_file
+    from app.services.audio.tts.base import AudioData
+
+    monkeypatch.setattr(
+        audio_file, "segment_text", lambda text, max_chars=None: ["short segment"]
+    )
+
+    class FakeEngine:
+        name = "fake"
+        sample_rate = 22050
+
+        def synthesize(self, text):
+            return AudioData(pcm=b"\x00\x00" * 10, sample_rate=22050)
+
+    audio_file.synthesize(FakeEngine(), "short", progress_id=78)
+    prog = job_progress.get(78)
+    assert prog is not None
+    assert prog.stage == "Generating audio"
+    assert prog.total == 1
+    assert prog.determinate is False
+
+
+def test_ensure_started_and_configure_preserve_active_clock_and_replace_done():
+    job_progress.start(88, "Generating audio", total=2)
+    job_progress.finish(88)
+    assert job_progress.get(88).done is True
+
+    # Starting/configuring a subsequent job replaces the completed entry cleanly.
+    job_progress.ensure_started(88, "Explaining")
+    active = job_progress.get(88)
+    assert active is not None
+    assert active.done is False
+    assert active.stage == "Explaining"
+    started_at = active.started_at
+
+    # Configuring total while running preserves original started_at.
+    job_progress.configure(88, "Explaining", total=3)
+    updated = job_progress.get(88)
+    assert updated.started_at == started_at
+    assert updated.total == 3
+    assert updated.determinate is True
+
+
+def test_multi_chunk_summarize_stage_and_completion_via_pipeline(monkeypatch):
+    """run_summarize / run_explain finish with done=True even on single-chunk docs."""
+    from app.core.tiers.tier import Tier
+    from app.services.models import ollama_client
+    from app.services.text_understanding import chunker, summarize
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    reset_tier_cache()
+    monkeypatch.setattr(chunker, "chunk_text", lambda text: ["c1", "c2"])
+    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ollama_client, "generate_text", lambda model, prompt, host=None: "combined"
+    )
+
+    summarize.summarize_text("long text", Tier.A, progress_id=104)
+    prog = job_progress.get(104)
+    assert prog is not None
+    assert prog.stage == "Combining summary"
+    job_progress.finish(104)
+    assert job_progress.get(104).done is True
+    assert job_progress.get(104).elapsed_seconds >= 0
 
 
 def test_multi_segment_audio_reports_real_steps(monkeypatch):

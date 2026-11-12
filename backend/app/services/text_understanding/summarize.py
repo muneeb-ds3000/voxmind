@@ -57,7 +57,12 @@ def summarize_text(
     if spec.engine is Engine.OLLAMA and spec.model:
         return _summarize_llm(cleaned, spec.model, progress_id, profile, detail_level, format_style)
     # Engine.SUMY (Tier C / BELOW_MIN) — extractive, no model weights.
-    return _summarize_extractive(cleaned)
+    if progress_id is not None:
+        job_progress.configure(progress_id, "Summarizing", total=1)
+    summary = _summarize_extractive(cleaned)
+    if progress_id is not None:
+        job_progress.advance(progress_id)
+    return summary
 
 
 # --------------------------------------------------------------------------- #
@@ -80,11 +85,16 @@ def _summarize_llm(
         )
 
     if len(chunks) <= 1:
+        if progress_id is not None:
+            job_progress.configure(progress_id, "Summarizing", total=1)
         single = chunks[0] if chunks else text
-        return _generate(model, prompt_for(single), progress_id)
+        result = _generate(model, prompt_for(single), progress_id)
+        if progress_id is not None:
+            job_progress.advance(progress_id)
+        return result
 
     if progress_id is not None:
-        job_progress.start(progress_id, "Summarizing", total=len(chunks) + 1)
+        job_progress.configure(progress_id, "Summarizing", total=len(chunks) + 1)
 
     partials = []
     for chunk in chunks:
@@ -95,7 +105,7 @@ def _summarize_llm(
             job_progress.advance(progress_id)
 
     if progress_id is not None:
-        job_progress.set_stage(progress_id, "Combining")
+        job_progress.set_stage(progress_id, "Combining summary")
     # Only the combine step streams. The per-chunk partials are working notes
     # that the combine pass rewrites, so showing them would put text on screen
     # and then take it away — the map phase reports countable steps instead.

@@ -78,6 +78,7 @@ def run_audio_generation(
                 return
 
             file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
+            job_progress.ensure_started(pc.id, "Generating audio")
 
             # Both narration preferences are read from the owner here rather
             # than passed in, so every entry point — the endpoint, a regenerate,

@@ -71,17 +71,16 @@ def _explain_llm(
     chunks = chunker.chunk_text(text)
     ollama_client.require_ready(model)
 
-    # One chunk means one model call — nothing to count, so nothing is reported
-    # and the UI shows an indeterminate bar instead of a fabricated percentage.
-    track = progress_id is not None and len(chunks) > 1
-    if track:
-        job_progress.start(progress_id, "Explaining", total=len(chunks))
+    # One chunk keeps total=1 (indeterminate UI bar) while recording real
+    # elapsed/finished timing so the completion badge displays cleanly.
+    if progress_id is not None:
+        job_progress.configure(progress_id, "Explaining", total=max(1, len(chunks)))
 
     parts = []
     for chunk in chunks:
         # Every chunk's output ends up in the result, so all of it streams.
         parts.append(_generate(model, build_explain_prompt(chunk, profile=profile, complexity=complexity), progress_id))
-        if track:
+        if progress_id is not None:
             job_progress.advance(progress_id)
 
     return "\n\n".join(part for part in parts if part).strip()

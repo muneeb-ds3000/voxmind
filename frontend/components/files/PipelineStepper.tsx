@@ -26,6 +26,10 @@ import {
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils/cn';
+import {
+  formatElapsed,
+  getCompletionLabel,
+} from '@/lib/utils/pipelineLabels';
 import type {
   FileDetail,
   JobProgress,
@@ -38,7 +42,6 @@ interface PipelineStepperProps {
   file: FileDetail;
   tier: Tier | null;
   mode?: OutputMode;
-  completedFor?: OutputMode | null;
   onJumpToImages?: () => void;
   jobProgress?: JobProgress | null;
   hasAudio?: boolean;
@@ -52,79 +55,41 @@ const STATUS_LABEL: Partial<Record<ProcessingStatus, string>> = {
   GENERATING_AUDIO: 'Generating neural audio narration',
 };
 
-function formatElapsed(seconds?: number): string {
-  if (!seconds || seconds <= 0) return 'Active';
-  const total = Math.max(0, Math.round(seconds));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return m > 0 ? `${m}m ${s}s` : `${s}s`;
-}
-
-function formatDuration(seconds?: number): string {
-  if (!seconds || seconds <= 0) return '0s';
-  const total = Math.max(0, Math.round(seconds));
-  if (total < 60) return `${total}s`;
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return s > 0 ? `${m}m ${s}s` : `${m}m`;
-}
-
-function getCompletionLabel(stage?: string | null, elapsedSeconds?: number): string {
-  const duration = formatDuration(elapsedSeconds);
-  if (!stage) return `Done in ${duration}`;
-
-  const s = stage.toLowerCase();
-  if (s.includes('audio') || s.includes('tts') || s.includes('speech')) {
-    return `Audio generated in ${duration}`;
-  }
-  if (s.includes('summar')) {
-    return `Summary generated in ${duration}`;
-  }
-  if (s.includes('explain')) {
-    return `Explanation generated in ${duration}`;
-  }
-  if (s.includes('extract') || s.includes('read document') || s.includes('reading')) {
-    return `Text extracted in ${duration}`;
-  }
-  if (s.includes('ocr') || s.includes('pages')) {
-    return `OCR completed in ${duration}`;
-  }
-  if (s.includes('image') || s.includes('visual') || s.includes('describ')) {
-    return `Visuals analyzed in ${duration}`;
-  }
-  return `${stage} in ${duration}`;
-}
-
 export function PipelineStepper({
   file,
   tier,
   mode,
-  completedFor,
   onJumpToImages,
   jobProgress,
   hasAudio = false,
   isAudioStale = false,
 }: PipelineStepperProps) {
   const [lastFinished, setLastFinished] = useState<{
+    fileId: number;
     stage: string | null;
     elapsed: number;
-    mode?: OutputMode;
   } | null>(null);
 
   useEffect(() => {
-    if (jobProgress?.done && jobProgress.elapsed_seconds > 0) {
+    if (
+      jobProgress?.done &&
+      typeof jobProgress.elapsed_seconds === 'number' &&
+      jobProgress.elapsed_seconds >= 0
+    ) {
       setLastFinished({
+        fileId: file.id,
         stage: jobProgress.stage,
         elapsed: jobProgress.elapsed_seconds,
-        mode,
       });
     }
-  }, [jobProgress?.done, jobProgress?.elapsed_seconds, jobProgress?.stage, mode]);
+  }, [file.id, jobProgress?.done, jobProgress?.elapsed_seconds, jobProgress?.stage]);
 
   const activeFinished =
-    jobProgress?.done && jobProgress.elapsed_seconds > 0
+    jobProgress?.done &&
+    typeof jobProgress.elapsed_seconds === 'number' &&
+    jobProgress.elapsed_seconds >= 0
       ? { stage: jobProgress.stage, elapsed: jobProgress.elapsed_seconds }
-      : lastFinished && (!lastFinished.mode || lastFinished.mode === mode)
+      : lastFinished && lastFinished.fileId === file.id
       ? { stage: lastFinished.stage, elapsed: lastFinished.elapsed }
       : null;
 
@@ -149,10 +114,11 @@ export function PipelineStepper({
       engineIcon = <Headphones className="size-4 text-mint-ink animate-bounce" />;
     } else if (file.status === 'SUMMARIZING') {
       modelTitle = 'Ollama Gemma 3 Neural Engine';
-      modelSub =
-        mode === 'explain'
-          ? 'Generating conceptual explanations & walkthrough'
-          : 'Synthesizing structured exam notes & study highlights';
+      const isExplainStage =
+        jobProgress?.stage?.toLowerCase().includes('explain') ?? mode === 'explain';
+      modelSub = isExplainStage
+        ? 'Generating conceptual explanations & walkthrough'
+        : 'Synthesizing structured exam notes & study highlights';
       engineIcon = <Zap className="size-4 text-sunny-ink animate-pulse" />;
     } else if (file.status === 'EXTRACTING' || file.status === 'PENDING_OCR') {
       modelTitle = 'Document Layout & OCR Engine';
@@ -316,7 +282,7 @@ export function PipelineStepper({
       </div>
 
       {/* Dynamic Completion Duration Badge pinned to far right */}
-      {activeFinished && activeFinished.elapsed > 0 && (
+      {activeFinished && activeFinished.elapsed >= 0 && (
         <div className="ml-auto flex items-center gap-1.5 rounded-lg border border-mint/30 bg-card px-2.5 py-1 text-xs font-mono font-medium text-ink shadow-2xs animate-in fade-in duration-300">
           <span className="size-1.5 rounded-full bg-mint" />
           <span>{getCompletionLabel(activeFinished.stage, activeFinished.elapsed)}</span>

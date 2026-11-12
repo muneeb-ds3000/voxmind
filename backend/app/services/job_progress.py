@@ -73,6 +73,41 @@ def start(processed_content_id: int, stage: str, total: int = 1) -> None:
         )
 
 
+def ensure_started(processed_content_id: int, stage: str, total: int = 1) -> None:
+    """Start tracking only if no active (in-flight) job exists for this record.
+
+    Replaces any finished entry from an earlier job so stale durations never bleed
+    into a newly scheduled run, while preserving ``started_at`` if the endpoint
+    already initialized the entry moments before the background task started.
+    """
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is None or job.finished_seconds is not None:
+            _jobs[processed_content_id] = JobProgress(
+                stage=stage, current=0, total=max(1, total), started_at=time.monotonic()
+            )
+
+
+def configure(processed_content_id: int, stage: str, total: int = 1) -> None:
+    """Set stage and unit count without resetting the clock if already running.
+
+    If no active job exists (e.g. a finished entry or direct service call), starts
+    a fresh entry. Keeps ``total=1`` honest (``determinate == False``) while
+    recording real elapsed time and enabling ``finish()`` duration badges.
+    """
+    norm_total = max(1, total)
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is None or job.finished_seconds is not None:
+            _jobs[processed_content_id] = JobProgress(
+                stage=stage, current=0, total=norm_total, started_at=time.monotonic()
+            )
+            return
+        job.stage = stage
+        job.total = norm_total
+        job.current = min(job.current, norm_total)
+
+
 def advance(processed_content_id: int, by: int = 1) -> None:
     """Mark ``by`` more units complete. Never exceeds the declared total."""
     with _lock:

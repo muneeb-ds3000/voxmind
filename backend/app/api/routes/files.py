@@ -848,6 +848,7 @@ def summarize_file_endpoint(
 
     options = request_body.model_dump() if request_body is not None else None
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    job_progress.start(pc.id, "Summarizing")
     background_tasks.add_task(run_summarize, db.get_bind(), pc.id, options)
     return _file_detail(db, uf)
 
@@ -886,6 +887,7 @@ def explain_file_endpoint(
 
     options = request_body.model_dump() if request_body is not None else None
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    job_progress.start(pc.id, "Explaining")
     background_tasks.add_task(run_explain, db.get_bind(), pc.id, options)
     return _file_detail(db, uf)
 
@@ -1099,6 +1101,10 @@ def refine_file_endpoint(
 
     # Flip synchronously so a concurrent request 409s race-free (as elsewhere).
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    job_progress.start(
+        pc.id,
+        "Refining summary" if mode is OutputMode.SUMMARIZE else "Refining explanation",
+    )
     background_tasks.add_task(
         run_refine, db.get_bind(), pc.id, mode, payload.instruction
     )

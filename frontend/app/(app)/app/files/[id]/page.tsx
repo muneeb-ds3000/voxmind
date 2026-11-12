@@ -77,6 +77,7 @@ import {
   isEmptyResult,
   isImagePassRunning,
   type FileDetail,
+  type FileStatus,
   type OutputMode,
   type ProcessingStatus,
   isRefinableMode,
@@ -150,10 +151,6 @@ export default function FileDetailPage({
   const imagePassRunning = file ? isImagePassRunning(file) : false;
   const job = useOptimisticJob(imagePassRunning);
 
-  // Which mode a job just finished for. Scopes the "done in 1m 12s" line to the
-  // mode it belongs to, so switching tabs does not briefly show the previous
-  // operation's result against the new one.
-  const [completedFor, setCompletedFor] = useState<OutputMode | null>(null);
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [editingSection, setEditingSection] = useState<MarkdownRegion | null>(null);
@@ -260,7 +257,18 @@ export default function FileDetailPage({
     if (!finishedAudio && !finishedText) return;
 
     setBusyMode(null);
-    setCompletedFor(mode);
+
+    // Ensure final job timing (done: true, elapsed_seconds) is present even if
+    // the file detail refetch beat the /status poll after completion.
+    const cachedStatus = queryClient.getQueryData<FileStatus>(queryKeys.fileStatus(fileId));
+    if (!cachedStatus?.progress?.done) {
+      void filesApi
+        .status(fileId)
+        .then((statusSnapshot) => {
+          queryClient.setQueryData(queryKeys.fileStatus(fileId), statusSnapshot);
+        })
+        .catch(() => {});
+    }
 
     if (!finishedAudio) return;
     void (async () => {
@@ -339,11 +347,13 @@ export default function FileDetailPage({
     if (target === 'full_text') return;
     setBusyMode(target);
     try {
-      if (target === 'summarize') {
-        await filesApi.summarize(fileId, options as SummarizeOptions);
-      } else {
-        await filesApi.explain(fileId, options as ExplainOptions);
-      }
+      const updated =
+        target === 'summarize'
+          ? await filesApi.summarize(fileId, options as SummarizeOptions)
+          : await filesApi.explain(fileId, options as ExplainOptions);
+      // Immediately reflect SUMMARIZING in cache so /status polling starts on frame 0
+      // and captures progress timing even for fast jobs.
+      queryClient.setQueryData(queryKeys.file(fileId), updated);
       await refresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -618,7 +628,6 @@ export default function FileDetailPage({
             file={file}
             tier={tier}
             mode={mode}
-            completedFor={completedFor}
             hasAudio={Boolean(existingAudio)}
             isAudioStale={isAudioStale}
             onJumpToImages={() => {
