@@ -225,17 +225,6 @@ export default function SystemPage() {
           <Button variant="secondary">Switch tier</Button>
         </Link>
       </div>
-
-      {/* Offline panel — the thesis, with the one honest exception (§7.1). */}
-      <Card className="mt-8 bg-paper-alt p-5">
-        <p className="font-display text-h3 font-bold text-ink">✦ Runs on your device</p>
-        <p className="mt-1.5 text-body text-muted">
-          Every document you process — reading, summarizing, explaining, image
-          understanding, and speech — happens on this computer. Nothing you upload
-          leaves it. The one exception is verifying your account email, which is
-          the single feature that uses the internet.
-        </p>
-      </Card>
     </div>
   );
 }
