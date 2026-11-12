@@ -1,4 +1,4 @@
-"""Integration tests for study intelligence, cross-document search, and telemetry endpoints."""
+"""Integration tests for study intelligence and cross-document search endpoints."""
 
 from __future__ import annotations
 
@@ -22,25 +22,6 @@ def _auth(client: TestClient) -> dict[str, str]:
     )
     token = res.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
-
-
-def test_system_telemetry_and_benchmark(client: TestClient):
-    headers = _auth(client)
-
-    # Telemetry endpoint
-    res = client.get("/api/system/telemetry", headers=headers)
-    assert res.status_code == 200
-    data = res.json()
-    assert "RTX 5060 Ti" in data["gpu_device"]
-    assert "Air-Gapped" in data["offline_status"]
-    assert "Kokoro" in data["tts_engine"]
-    assert "gemma3:12b" in data["active_models"]
-
-    # Benchmark export CSV endpoint
-    bench_res = client.get("/api/system/benchmark-export", headers=headers)
-    assert bench_res.status_code == 200
-    assert "text/csv" in bench_res.headers["content-type"]
-    assert "File ID,Original Filename" in bench_res.text
 
 
 def test_study_endpoints_and_search(client: TestClient):

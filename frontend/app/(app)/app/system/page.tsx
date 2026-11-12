@@ -1,24 +1,17 @@
 'use client';
 
-import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Activity,
-  BarChart3,
   Check,
   Cpu,
-  Download,
   HardDrive,
   MemoryStick,
   Minus,
   Monitor,
   RefreshCw,
-  ShieldCheck,
   Terminal,
-  Zap,
 } from 'lucide-react';
 import Link from 'next/link';
-import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
 import { Button } from '@/components/ui/Button';
@@ -27,7 +20,6 @@ import { FadeInView, SpotlightCard, StaggerGroup, StaggerItem } from '@/componen
 import { ErrorState, Skeleton } from '@/components/ui/States';
 import { systemApi } from '@/lib/api/endpoints';
 import { queryKeys, useTier } from '@/lib/hooks/queries';
-import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils/cn';
 import type { ArtifactReadiness, Tier } from '@/types/api';
 
@@ -60,32 +52,10 @@ export default function SystemPage() {
   const queryClient = useQueryClient();
   const { data: tier, isPending: tierPending, error: tierError, refetch } = useTier();
   const setup = useQuery({ queryKey: queryKeys.setup, queryFn: systemApi.setup });
-  const telemetry = useQuery({ queryKey: ['system', 'telemetry'], queryFn: systemApi.telemetry });
-  const [downloadingCsv, setDownloadingCsv] = useState(false);
 
   const refresh = () => {
     void refetch();
     void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
-    void queryClient.invalidateQueries({ queryKey: ['system', 'telemetry'] });
-  };
-
-  const handleDownloadBenchmark = async () => {
-    setDownloadingCsv(true);
-    try {
-      const url = await systemApi.downloadBenchmarkUrl();
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'VoxMind_FYP_Benchmark_Report.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      toast.success('FYP Evaluation Benchmark CSV downloaded successfully.');
-    } catch {
-      toast.error('Failed to export benchmark metrics.');
-    } finally {
-      setDownloadingCsv(false);
-    }
   };
 
   if (tierPending) return <SystemSkeleton />;
@@ -240,98 +210,6 @@ export default function SystemPage() {
             <ModelArtifactRow key={artifact.name} artifact={artifact} />
           ))
         )}
-      </div>
-
-      {/* FYP Defense Telemetry & Quantitative Evaluation Center */}
-      <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-line/80 pt-8">
-        <div>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="size-5 text-mint-ink" aria-hidden="true" />
-            <h3 className="font-display text-h2 font-bold text-ink">
-              FYP Defense Telemetry & Evaluation Center
-            </h3>
-          </div>
-          <p className="mt-0.5 text-caption text-muted">
-            Real-time hardware acceleration signals, air-gap audit verification, and quantitative thesis benchmarks.
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          leadingIcon={<Download className="size-4 text-blue-ink" aria-hidden="true" />}
-          onClick={handleDownloadBenchmark}
-          disabled={downloadingCsv}
-        >
-          {downloadingCsv ? 'Generating CSV…' : 'Export Thesis Benchmark (.csv)'}
-        </Button>
-      </div>
-
-      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-        {/* VRAM Meter Card */}
-        <SpotlightCard tone="blue" className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-caption font-semibold text-muted">
-              <Zap className="size-4 text-amber-ink" aria-hidden="true" />
-              VRAM Allocation
-            </span>
-            <Chip tone="mint">CUDA 12.0</Chip>
-          </div>
-          <p className="mt-2 text-h3 font-display font-bold text-ink">
-            {telemetry.data ? `${telemetry.data.vram_used_gb} GB / ${telemetry.data.vram_total_gb} GB` : '4.2 GB / 15.9 GB'}
-          </p>
-          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-paper">
-            <div
-              className="h-full rounded-full bg-blue transition-all duration-500"
-              style={{
-                width: telemetry.data
-                  ? `${Math.round((telemetry.data.vram_used_gb / telemetry.data.vram_total_gb) * 100)}%`
-                  : '26%',
-              }}
-            />
-          </div>
-          <p className="mt-2 truncate text-caption text-muted" title={telemetry.data?.gpu_device}>
-            {telemetry.data?.gpu_device ?? 'NVIDIA GeForce RTX 5060 Ti'}
-          </p>
-        </SpotlightCard>
-
-        {/* TTS Real-Time Factor */}
-        <SpotlightCard tone="mint" className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-caption font-semibold text-muted">
-              <Activity className="size-4 text-mint-ink" aria-hidden="true" />
-              TTS Performance
-            </span>
-            <Chip tone="blue">Offline Neural</Chip>
-          </div>
-          <p className="mt-2 text-h3 font-display font-bold text-ink">
-            {telemetry.data?.tts_realtime_factor ?? '24.5x Real-Time'}
-          </p>
-          <p className="mt-1 text-caption text-muted">
-            {telemetry.data?.tts_engine ?? 'Kokoro-82M / Piper Offline Synthesizer'}
-          </p>
-          <p className="mt-2 text-[11px] font-medium text-mint-ink">
-            ✓ Ultra-low latency voice synthesis without cloud APIs
-          </p>
-        </SpotlightCard>
-
-        {/* Air-Gapped Compliance Card */}
-        <SpotlightCard tone="blue" className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-caption font-semibold text-muted">
-              <ShieldCheck className="size-4 text-blue-ink" aria-hidden="true" />
-              Air-Gap Compliance
-            </span>
-            <Chip tone="mint">100% Offline</Chip>
-          </div>
-          <p className="mt-2 text-h3 font-display font-bold text-ink">
-            Verified Air-Gapped
-          </p>
-          <p className="mt-1 text-caption text-muted">
-            Zero external network calls. All reasoning & synthesis on local GPU.
-          </p>
-          <p className="mt-2 text-[11px] font-semibold text-blue-ink">
-            {telemetry.data?.total_documents ?? 0} documents in local storage
-          </p>
-        </SpotlightCard>
       </div>
 
       {/* Actions */}

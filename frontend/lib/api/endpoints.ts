@@ -366,12 +366,6 @@ export const systemApi = {
 
   /** Removes other tiers' weights after a switch. */
   cleanup: () => api.post<{ detail: string }>('/api/system/setup/cleanup'),
-
-  /** Real-time telemetry & offline audit stats */
-  telemetry: () => api.get<TelemetryInfo>('/api/system/telemetry'),
-
-  /** Benchmark CSV export URL */
-  downloadBenchmarkUrl: () => api.blobUrl('/api/system/benchmark-export'),
 };
 
 /* ==========================================================================
@@ -533,18 +527,6 @@ export interface FileSearchResult {
   matched_field: string;
   snippet: string;
   created_at: string;
-}
-
-export interface TelemetryInfo {
-  gpu_device: string;
-  vram_total_gb: number;
-  vram_used_gb: number;
-  tier: string;
-  offline_status: string;
-  tts_engine: string;
-  tts_realtime_factor: string;
-  active_models: string[];
-  total_documents: number;
 }
 
 export const studyApi = {
