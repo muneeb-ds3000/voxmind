@@ -12,7 +12,7 @@
  * "what went into this?" but "is this still current?".
  */
 
-import { Headphones, RefreshCw } from 'lucide-react';
+import { Headphones, RefreshCw, X } from 'lucide-react';
 import Link from 'next/link';
 
 import { Button } from '@/components/ui/Button';
@@ -98,11 +98,13 @@ export function StaleWarning({
   kind,
   reason = 'image_pass',
   onRegenerate,
+  onDismiss,
   regenerating,
 }: {
   kind: 'summary' | 'explanation';
   reason?: StaleReason;
   onRegenerate: () => void;
+  onDismiss?: () => void;
   regenerating: boolean;
 }) {
   const noun = kind === 'summary' ? 'summary' : 'explanation';
@@ -120,24 +122,39 @@ export function StaleWarning({
         <span aria-hidden="true">🟡 </span>
         {message}
       </p>
-      <Button
-        size="sm"
-        variant="secondary"
-        loading={regenerating}
-        leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
-        onClick={onRegenerate}
-      >
-        Regenerate {noun}
-      </Button>
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={regenerating}
+          leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+          onClick={onRegenerate}
+        >
+          Regenerate {noun}
+        </Button>
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label={`Dismiss ${noun} outdated notice`}
+            title="Dismiss"
+            className="inline-flex size-7 items-center justify-center rounded-md text-amber-ink/70 transition-colors hover:bg-amber-ink/10 hover:text-amber-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
 export function AudioStaleWarning({
   onRegenerate,
+  onDismiss,
   regenerating,
 }: {
   onRegenerate: () => void;
+  onDismiss?: () => void;
   regenerating: boolean;
 }) {
   return (
@@ -151,15 +168,28 @@ export function AudioStaleWarning({
           Text in this view was edited after its audio was generated. Regenerate narration so listening stays in sync.
         </span>
       </p>
-      <Button
-        size="sm"
-        variant="secondary"
-        loading={regenerating}
-        leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
-        onClick={onRegenerate}
-      >
-        Regenerate audio
-      </Button>
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={regenerating}
+          leadingIcon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+          onClick={onRegenerate}
+        >
+          Regenerate audio
+        </Button>
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss audio out-of-sync notice"
+            title="Dismiss"
+            className="inline-flex size-7 items-center justify-center rounded-md text-amber-ink/70 transition-colors hover:bg-amber-ink/10 hover:text-amber-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

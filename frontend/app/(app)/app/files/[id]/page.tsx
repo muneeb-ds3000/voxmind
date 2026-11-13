@@ -162,6 +162,9 @@ export default function FileDetailPage({
   const [unsavedEdits, setUnsavedEdits] = useState(false);
   // What to do once the reader has said the work can go.
   const [discardThen, setDiscardThen] = useState<(() => void) | null>(null);
+  // Signature of stale notices dismissed by the user so they stay hidden across
+  // tab switches, while reappearing cleanly if a newer edit creates new staleness.
+  const [dismissedWarnings, setDismissedWarnings] = useState<Record<string, string>>({});
 
   const isEditingAny = editing || editingSection !== null;
   const rewriteSelectionMutation = useRewriteSelection(fileId);
@@ -597,6 +600,11 @@ export default function FileDetailPage({
   const isAudioStale = Boolean(
     existingAudio && file.audio_stale_modes?.includes(mode),
   );
+  const staleNoticeSig = `${file.updated_at ?? ''}:${file.extracted_text?.length ?? 0}:${staleReason ?? ''}`;
+  const audioStaleSig = `${file.updated_at ?? ''}:${content?.length ?? 0}:${existingAudio?.duration_seconds ?? ''}`;
+  const showStaleBanner = stale && dismissedWarnings[`stale:${mode}`] !== staleNoticeSig;
+  const showAudioStaleBanner =
+    isAudioStale && dismissedWarnings[`audio:${mode}`] !== audioStaleSig;
 
   return (
     <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
@@ -878,18 +886,30 @@ export default function FileDetailPage({
 
           <div className="mt-4 space-y-3">
             <ProvenanceBadge file={file} tier={tier} onAnalyze={handleAnalyze} />
-            {stale && staleReason && (
+            {showStaleBanner && staleReason && (
               <StaleWarning
                 kind={mode === 'summarize' ? 'summary' : 'explanation'}
                 reason={staleReason}
                 regenerating={busyMode === mode}
                 onRegenerate={() => handleGenerate(mode)}
+                onDismiss={() =>
+                  setDismissedWarnings((prev) => ({
+                    ...prev,
+                    [`stale:${mode}`]: staleNoticeSig,
+                  }))
+                }
               />
             )}
-            {isAudioStale && (
+            {showAudioStaleBanner && (
               <AudioStaleWarning
                 regenerating={busyMode === mode}
                 onRegenerate={() => void handleRegenerate()}
+                onDismiss={() =>
+                  setDismissedWarnings((prev) => ({
+                    ...prev,
+                    [`audio:${mode}`]: audioStaleSig,
+                  }))
+                }
               />
             )}
           </div>
