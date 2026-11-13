@@ -21,8 +21,6 @@
 import { useState, useRef, useEffect } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
-  BookOpen,
   Bot,
   Check,
   ChevronDown,
@@ -204,6 +202,17 @@ export function DocumentChatDrawer({
       setSelectedRefineTarget(mode);
     }
   }, [mode]);
+
+  useEffect(() => {
+    if (isOpen && initialTab === 'refine') {
+      setActiveTab('refine');
+      if (!isRefinableMode(mode)) {
+        onModeChange?.(selectedRefineTarget);
+      }
+    }
+    // Only auto-switch on open transitions; manual tab switches in the reader stay respected.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialTab]);
 
   // --- Q&A Chat State ---
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -579,7 +588,12 @@ export function DocumentChatDrawer({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('refine')}
+                onClick={() => {
+                  setActiveTab('refine');
+                  if (!isRefinableMode(mode)) {
+                    onModeChange?.(selectedRefineTarget);
+                  }
+                }}
                 className={cn(
                   'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
                   activeTab === 'refine'
@@ -850,38 +864,6 @@ export function DocumentChatDrawer({
 
             {/* Refinement Scroll Area */}
             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 [scrollbar-width:thin]">
-              {/* If on full_text mode in reader, show an informative banner */}
-              {mode === 'full_text' && (
-                <div className="rounded-xl border border-blue/30 bg-blue-wash/40 p-3 text-xs leading-relaxed text-blue-ink">
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    <BookOpen className="h-4 w-4" />
-                    <span>Raw Extracted Document is Protected</span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-muted">
-                    Your raw source text is preserved as ground-truth. Switch to
-                    an AI layer below to sculpt, reformat, and customize it live.
-                  </p>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectRefineMode('summarize')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-blue px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs hover:bg-blue-dark"
-                    >
-                      <span>Switch to Summary</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectRefineMode('explain')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2.5 py-1 text-[11px] font-semibold text-ink shadow-2xs hover:border-blue"
-                    >
-                      <span>Switch to Explanation</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {/* Tier Limitation Warning */}
               {thread && !thread.available && (
                 <div className="rounded-xl border border-line bg-paper-alt p-4">
