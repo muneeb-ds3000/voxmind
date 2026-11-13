@@ -138,12 +138,8 @@ export function Sidebar({
           {/* Quick Study Telemetry */}
           {docStats && (
             <div className="mb-2.5 rounded-lg border border-line bg-paper-alt/80 p-2.5 text-caption">
-              <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted uppercase">
+              <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
                 <span>Study Telemetry</span>
-                <span className="flex items-center gap-1 font-mono text-[10px] text-blue-ink">
-                  <Zap className="size-3 text-blue-ink" />
-                  Live
-                </span>
               </div>
               <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[11px] font-medium text-ink">
                 <div
