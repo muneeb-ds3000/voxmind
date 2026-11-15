@@ -109,7 +109,13 @@ class KokoroEngine:
                 device=self._device,
             )
             _PIPELINE_CACHE[cache_key] = self._pipeline
-        except Exception:
+        except Exception as offline_exc:
+            msg_lower = str(offline_exc).lower()
+            if isinstance(offline_exc, MemoryError) or "not enough memory" in msg_lower or "out of memory" in msg_lower:
+                raise ModelUnavailableError(
+                    f"Not enough system RAM or GPU VRAM right now to load Kokoro-82M ({MODEL_REPO}). "
+                    "Close unused apps or wait for heavy models to release memory and retry."
+                ) from offline_exc
             # Fall back to online mode if weights need initial retrieval
             try:
                 import os

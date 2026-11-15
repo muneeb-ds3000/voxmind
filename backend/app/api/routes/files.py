@@ -64,6 +64,7 @@ from app.schemas.refinement import (
     RewriteSelectionRequest,
     RewriteSelectionResponse,
 )
+from app.schemas.text_understanding import ExplainRequest, SummarizeRequest
 from app.services import (
     content_edit,
     document_export,

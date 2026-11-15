@@ -91,6 +91,7 @@ def refine_text(
         current=current,
         instruction=instruction,
         prior_instructions=prior_instructions,
+        tier=tier,
     )
 
     logger.info(
@@ -115,23 +116,33 @@ def refine_text(
 
 
 def build_prompt(
-    *, source: str, current: str, instruction: str, prior_instructions: list[str]
+    *,
+    source: str,
+    current: str,
+    instruction: str,
+    prior_instructions: list[str],
+    tier: Tier | None = None,
 ) -> str:
     """Assemble the refinement prompt (separated out so it is directly testable)."""
     return REFINE_PROMPT.format(
-        source=_anchor(source),
+        source=_anchor(source, tier=tier),
         current=current.strip(),
         history=_history_block(prior_instructions),
         instruction=instruction.strip(),
     )
 
 
-def _anchor(source: str) -> str:
-    """The original text, capped so a long document cannot blow the context window."""
+def _anchor(source: str, tier: Tier | None = None) -> str:
+    """The original text, capped cleanly within the tier's context budget."""
     text = (source or "").strip()
     if not text:
         return "(the original text is unavailable)"
     limit = settings.REFINE_SOURCE_ANCHOR_CHARS
+    if limit == 12000:
+        if tier == Tier.A:
+            limit = 36000
+        elif tier == Tier.B:
+            limit = 20000
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + _TRUNCATION_NOTE

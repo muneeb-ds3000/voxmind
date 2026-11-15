@@ -361,3 +361,22 @@ def test_explain_tier_c_raises_not_available(monkeypatch):
     for tier in (Tier.C, Tier.BELOW_MIN):
         with pytest.raises(explain.ExplainNotAvailableError):
             explain.explain_text("Some technical text.", tier)
+
+
+def test_tier_aware_chunking_keeps_medium_docs_single_pass():
+    from app.services.text_understanding import refine as refine_service
+
+    text = ("Software architecture separates concerns cleanly. " * 550).strip()  # ~27.5K chars
+    assert len(text) > 25000
+
+    with chunker.tier_chunk_scope(Tier.A):
+        assert len(chunker.chunk_text(text)) == 1
+    with chunker.tier_chunk_scope(Tier.B):
+        assert len(chunker.chunk_text(text)) == 1
+    with chunker.tier_chunk_scope(Tier.C):
+        assert len(chunker.chunk_text(text)) > 1
+
+    prompt_a = refine_service.build_prompt(
+        source=text, current="Short summary.", instruction="Keep brief", prior_instructions=[], tier=Tier.A
+    )
+    assert "source truncated for length" not in prompt_a

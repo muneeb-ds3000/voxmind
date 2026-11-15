@@ -58,7 +58,8 @@ def explain_text(
         raise ExplainNotAvailableError(EXPLAIN_UNAVAILABLE_MESSAGE)
 
     cleaned = preprocess.clean_text(text)
-    return _explain_llm(cleaned, spec.model, progress_id, profile, complexity)
+    with chunker.tier_chunk_scope(tier):
+        return _explain_llm(cleaned, spec.model, progress_id, profile, complexity)
 
 
 def _explain_llm(

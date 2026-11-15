@@ -13,19 +13,44 @@ from pathlib import Path
 from app.services.ocr.engines import OCREngine, OCRResult
 
 
+def _prepare_padded_bgr(path: Path):
+    """Return a BGR numpy array with a 40px white quiet zone around the page/card."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as img:
+        if img.mode in ("RGBA", "LA") or (
+            img.mode == "P" and "transparency" in img.info
+        ):
+            rgba = img.convert("RGBA")
+            canvas = Image.new("RGB", rgba.size, "white")
+            canvas.paste(rgba, mask=rgba.getchannel("A"))
+            rgb = canvas
+        else:
+            rgb = img.convert("RGB")
+        padded = ImageOps.expand(rgb, border=40, fill="white")
+        # RapidOCR expects OpenCV-native BGR channel order when given an ndarray.
+        return np.asarray(padded)[:, :, ::-1]
+
+
 class RapidOCREngine(OCREngine):
     name = "rapidocr"
 
     def __init__(self) -> None:
         from rapidocr_onnxruntime import RapidOCR
 
-        self._ocr = RapidOCR()
+        # Slightly lower box threshold and wider unclip catch tight headers and dark-on-light edges.
+        self._ocr = RapidOCR(det_box_thresh=0.35, det_unclip_ratio=1.8)
 
     def recognize(self, image_paths: Sequence[Path]) -> OCRResult:
         lines: list[str] = []
         confidences: list[float] = []
         for path in image_paths:
-            result, _elapse = self._ocr(str(path))
+            try:
+                ocr_input = _prepare_padded_bgr(path)
+            except OSError:
+                ocr_input = str(path)
+            result, _elapse = self._ocr(ocr_input)
             for item in result or []:
                 try:
                     text = item[1]

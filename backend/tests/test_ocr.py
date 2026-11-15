@@ -379,3 +379,28 @@ def test_real_rapidocr_engine_smoke(tmp_path):
     assert "voxmind" in res.text.lower()
     assert "rapidocr" in res.text.lower()
     assert res.avg_confidence is not None and res.avg_confidence > 50.0
+
+
+def test_real_rapidocr_engine_reads_tight_edge_card_lines(tmp_path):
+    """Quiet-zone border padding and tuned thresholds keep tight edge lines intact."""
+    import importlib.util
+
+    if importlib.util.find_spec("rapidocr_onnxruntime") is None:
+        pytest.skip("rapidocr-onnxruntime not installed")
+
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (620, 120), "white")
+    draw = ImageDraw.Draw(img)
+    # Place text near top/left edges (no outer padding in raw image)
+    draw.text((4, 4), "Header Line Near Edge", fill="black")
+    draw.text((4, 48), "1. Core Point One", fill="black")
+    draw.text((4, 86), "2. Benefit: Clean Runtime Extension", fill="black")
+    card_path = tmp_path / "tight_card.png"
+    img.save(card_path)
+
+    res = ocr_service.run_ocr([card_path], Tier.C)
+    low = res.text.lower()
+    assert "header line near edge" in low
+    assert "core point one" in low
+    assert "benefit" in low

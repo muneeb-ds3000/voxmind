@@ -55,7 +55,8 @@ def summarize_text(
     spec = registry.resolve(tier, Task.SUMMARIZE)
 
     if spec.engine is Engine.OLLAMA and spec.model:
-        return _summarize_llm(cleaned, spec.model, progress_id, profile, detail_level, format_style)
+        with chunker.tier_chunk_scope(tier):
+            return _summarize_llm(cleaned, spec.model, progress_id, profile, detail_level, format_style)
     # Engine.SUMY (Tier C / BELOW_MIN) — extractive, no model weights.
     if progress_id is not None:
         job_progress.configure(progress_id, "Summarizing", total=1)

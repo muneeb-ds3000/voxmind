@@ -106,8 +106,9 @@ def answer_document_question(
             "citations": [],
         }
 
-    # Truncate context to ~12,000 chars to fit prompt context comfortably
-    truncated_text = doc_text[:12000]
+    # Scale document budget by tier context window while keeping latency predictable.
+    max_chars = 36000 if tier == Tier.A else 20000
+    truncated_text = doc_text[:max_chars]
 
     conversation_context = ""
     if history:
@@ -140,7 +141,10 @@ RESPONSE:"""
         answer = "I could not find an answer to that question within the document text."
 
     # Extract bracketed citations like [Slide 3] or [Section X]
-    citations = re.findall(r"\[(Slide \d+|Heading: [^\]]+|Section [^\]]+)\]", answer)
+    citations = re.findall(
+        r"\[(Slide \d+|Page \d+|Heading:\s*[^\]]+|Section:?\s*[^\]]+)\]",
+        answer,
+    )
     unique_citations = list(dict.fromkeys(citations))
 
     return {
@@ -163,7 +167,7 @@ def generate_study_pack(
             "quiz": DEFAULT_FALLBACK_QUIZ[:num_quiz],
         }
 
-    max_chars = 20000 if tier == Tier.A else 11000
+    max_chars = 32000 if tier == Tier.A else 16000
     truncated_text = doc_text[:max_chars]
 
     avoid_instruction = ""
@@ -197,6 +201,7 @@ REQUIREMENTS:
 1. Generate EXACTLY {num_cards} flashcards and EXACTLY {num_quiz} quiz questions.
 2. For the quiz, make options plausible and educational. Ensure correct_index matches the right option (0 to 3).
 3. Return ONLY the raw JSON object. Do not include markdown code fences or conversational text.
+4. Keep your reasoning brief and direct; emit the valid JSON immediately once planned.
 {avoid_instruction}
 DOCUMENT CONTENT:
 \"\"\"
@@ -365,12 +370,16 @@ PODCAST SCRIPT:'''
     dialogue: list[dict[str, Any]] = []
     for line in lines:
         line = line.strip()
-        if not line:
+        if not line or ":" not in line:
             continue
-        match = re.match(r"^(Alex|Jordan):\s*(.*)$", line, re.IGNORECASE)
-        if match:
-            spk = "Alex" if match.group(1).lower() == "alex" else "Jordan"
-            text_line = match.group(2).strip()
+        head, tail = line.split(":", 1)
+        head_norm = re.sub(r"^(?:[-*•]+|\d+[.)])\s*", "", head)
+        head_norm = re.sub(r"\([^)]*\)", "", head_norm)
+        head_norm = re.sub(r"[*_`\[\]\"' ]+", "", head_norm).lower()
+        if head_norm in ("alex", "jordan"):
+            spk = "Alex" if head_norm == "alex" else "Jordan"
+            # Strip trailing emphasis markers left over from formats like `**Alex:**`.
+            text_line = re.sub(r"^[*_`\"']+(?=\s|$)", "", tail).strip()
             if text_line:
                 dialogue.append({"speaker": spk, "line": text_line})
 
@@ -423,9 +432,16 @@ def synthesize_podcast_audio(
         if not line:
             continue
 
+        from app.services.audio.speech_text import strip_markdown_for_speech
+
+        spoken_line = strip_markdown_for_speech(
+            line, skip_redundant_headings=False, apply_lexicon=True
+        )
+        if not spoken_line:
+            continue
         voice = duo_cfg.get(speaker, "af_bella")
         engine.set_voice(voice)
-        turn_audio = engine.synthesize(line)
+        turn_audio = engine.synthesize(spoken_line)
 
         duration = len(turn_audio.pcm) / (sample_rate * 2)  # 16-bit mono = 2 bytes/sample
         start_time = round(current_time, 2)
@@ -456,7 +472,8 @@ def generate_mermaid_concept_map(doc_text: str, tier: Tier = Tier.A) -> str:
     if not doc_text or not doc_text.strip():
         return "flowchart TD\n  Start[Document Input] --> Review[Review Contents]"
 
-    truncated_text = doc_text[:8000]
+    max_chars = 24000 if tier == Tier.A else 14000
+    truncated_text = doc_text[:max_chars]
 
     prompt = f"""You are a software architect and visual information designer.
 Read the following document text and construct a clean, valid Mermaid.js diagram (`flowchart TD` or `graph TD`).
@@ -464,7 +481,7 @@ Read the following document text and construct a clean, valid Mermaid.js diagram
 Rules:
 - Capture the primary entities, process flow, or concept relationships.
 - Use valid Mermaid syntax only.
-- Node labels with special characters or parentheses MUST be quoted with double quotes: id["Node Name (Detail)"].
+- Node labels with special characters or parentheses MUST use an identifier followed by brackets and double quotes: e.g. A["Node Name (Detail)"], NEVER bare `--> "Label"`.
 - Keep it clean, structured, and between 5 and 10 connected nodes.
 - Output ONLY the Mermaid diagram code block. Do NOT include markdown code fences (```) or explanatory commentary.
 
@@ -482,5 +499,26 @@ MERMAID DIAGRAM:"""
 
     if not cleaned.startswith("flowchart") and not cleaned.startswith("graph") and not cleaned.startswith("mindmap"):
         cleaned = "flowchart TD\n" + cleaned
+
+    # Repair bare quoted literals emitted instead of node IDs (e.g. A --> "Label").
+    quote_nodes: dict[str, str] = {}
+
+    def _node_for_label(label: str) -> str:
+        if label not in quote_nodes:
+            quote_nodes[label] = f'Q{len(quote_nodes) + 1}["{label}"]'
+        return quote_nodes[label]
+
+    cleaned = re.sub(
+        r'^([ \t]*)"([^"\n]+)"([ \t]*(?:--?>|-\.->|==?>|---))',
+        lambda m: f"{m.group(1)}{_node_for_label(m.group(2))}{m.group(3)}",
+        cleaned,
+        flags=re.MULTILINE,
+    )
+    cleaned = re.sub(
+        r'((?:--?>|-\.->|==?>|---)(?:\|[^|\n]*\|)?[ \t]*)"([^"\n]+)"(?=[ \t]*(?:$|;|%%))',
+        lambda m: f"{m.group(1)}{_node_for_label(m.group(2))}",
+        cleaned,
+        flags=re.MULTILINE,
+    )
 
     return cleaned

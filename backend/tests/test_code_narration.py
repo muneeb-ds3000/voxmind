@@ -78,3 +78,70 @@ class Car:
     muted = narration_prefs.muted_lines(pc)
     assert len(muted) > 0
     assert any("class car:" in l for l in muted)
+
+
+def test_prepare_code_for_speech_batches_multiple_uncached_blocks(monkeypatch):
+    from app.services.models import ollama_client
+
+    markdown = """```python
+class A:
+    pass
+```
+
+Text between blocks.
+
+```python
+def b():
+    return 1
+```"""
+    calls: list[str] = []
+
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
+
+    def fake_generate(model, prompt, **kwargs):
+        calls.append(prompt)
+        return '["An empty Python class named A is defined here.", "This function returns one."]'
+
+    monkeypatch.setattr(ollama_client, "generate_text", fake_generate)
+
+    pc = ProcessedContent(id=1001, narration_labels="{}")
+    out = prepare_code_for_speech(markdown, Tier.A, pc)
+    assert len(calls) == 1
+    assert "An empty Python class named A is defined here." in out
+    assert "This function returns one." in out
+
+    # Second pass uses SHA-256 cache with zero additional LLM calls
+    out_cached = prepare_code_for_speech(markdown, Tier.A, pc)
+    assert out_cached == out
+    assert len(calls) == 1
+
+
+def test_prepare_code_for_speech_falls_back_individually_on_bad_batch(monkeypatch):
+    from app.services.models import ollama_client
+
+    markdown = """```python
+def one():
+    return 1
+```
+
+```python
+def two():
+    return 2
+```"""
+    calls: list[str] = []
+
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
+
+    def fake_generate(model, prompt, **kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return "not valid json"
+        return f"Plain explanation call {len(calls)}."
+
+    monkeypatch.setattr(ollama_client, "generate_text", fake_generate)
+
+    pc = ProcessedContent(id=1002, narration_labels="{}")
+    out = prepare_code_for_speech(markdown, Tier.A, pc)
+    assert len(calls) == 3  # 1 failed batch + 2 individual fallbacks
+    assert "Plain explanation call 2." in out
+    assert "Plain explanation call 3." in out

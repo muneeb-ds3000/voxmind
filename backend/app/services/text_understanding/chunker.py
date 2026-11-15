@@ -13,21 +13,53 @@ text and does not use this module.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import re
+from typing import Iterator
 
 from app.core.config import settings
+from app.core.tiers.tier import Tier, get_active_tier
 
 # Sentence-ending punctuation followed by whitespace — a good place to cut.
 _SENTENCE_END = re.compile(r"[.!?][\"')\]]?\s")
 
+_DEFAULT_MAX_CHUNK_CHARS = 12000
+_TIER_MAX_CHUNK_CHARS: dict[Tier, int] = {
+    Tier.A: 48000,  # Fits comfortably in 32K num_ctx (~12K tokens + headroom)
+    Tier.B: 30000,  # Fits comfortably in 16K num_ctx (~7.5K tokens + headroom)
+}
+_TIER_SCOPE: ContextVar[Tier | None] = ContextVar("chunker_tier_scope", default=None)
+
+
+@contextmanager
+def tier_chunk_scope(tier: Tier | None) -> Iterator[None]:
+    """Bind an explicit tier for ``chunk_text(text)`` calls without changing its 1-arg signature."""
+    token = _TIER_SCOPE.set(tier)
+    try:
+        yield
+    finally:
+        _TIER_SCOPE.reset(token)
+
+
+def effective_max_chunk_chars(tier: Tier | None = None) -> int:
+    """Return max chunk chars scaled for tier unless TEXT_MAX_CHUNK_CHARS was customized."""
+    configured = settings.TEXT_MAX_CHUNK_CHARS
+    if configured != _DEFAULT_MAX_CHUNK_CHARS:
+        return configured
+    resolved_tier = tier or _TIER_SCOPE.get()
+    if resolved_tier is None:
+        resolved_tier = get_active_tier().tier
+    return _TIER_MAX_CHUNK_CHARS.get(resolved_tier, configured)
+
 
 def chunk_text(text: str) -> list[str]:
-    """Split ``text`` into chunks ``<= TEXT_MAX_CHUNK_CHARS`` with overlap.
+    """Split ``text`` into chunks ``<= effective_max_chunk_chars()`` with overlap.
 
     Returns ``[text]`` unchanged when it already fits (the common case). Each
     returned chunk is guaranteed to be no longer than the configured maximum.
     """
-    max_chars = settings.TEXT_MAX_CHUNK_CHARS
+    max_chars = effective_max_chunk_chars()
     if len(text) <= max_chars:
         return [text]
 

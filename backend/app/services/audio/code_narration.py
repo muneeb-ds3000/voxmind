@@ -105,7 +105,7 @@ def _clean_spoken_summary(raw: str) -> str:
     text = raw.strip()
     # Strip conversational LLM prefixes
     text = re.sub(
-        r"^(?:here(?:'s| is) (?:a )?(?:spoken )?summary:?|in summary:?|this code:?)\s*",
+        r"^(?:here(?:'s| is) (?:a )?(?:spoken )?summary:?|in summary:?|this code:)\s*",
         "",
         text,
         flags=re.IGNORECASE,
@@ -159,6 +159,77 @@ def summarize_code_block(
     return summary
 
 
+BATCH_PROMPT_TEMPLATE = """You prepare study notes for a text-to-speech audio reader.
+Summarize what each of the {count} code blocks below does in 1 or 2 plain spoken English sentences.
+NEVER read code syntax, symbols, punctuation, or variable names.
+Return ONLY a valid JSON array of {count} strings in the exact same order, with no markdown fences or extra text.
+
+{blocks}
+
+JSON array:"""
+
+
+def _batch_summarize_uncached(
+    blocks: list[tuple[str, str]],
+    tier: Tier,
+    cached: dict[str, str],
+) -> None:
+    """Populate ``cached`` for >=2 uncached code blocks in one batched LLM call per 8 blocks."""
+    if tier in (Tier.C, Tier.BELOW_MIN):
+        return
+    model = heading_labels.model_for(tier)
+    if not model:
+        return
+
+    uncached: list[tuple[str, str, str]] = []
+    seen_hashes: set[str] = set()
+    for lang, code in blocks:
+        code_hash = hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
+        if code_hash in cached or code_hash in seen_hashes:
+            continue
+        seen_hashes.add(code_hash)
+        snippet = code.strip()
+        if len(snippet) > 1200:
+            snippet = snippet[:1200] + "\n# ... (remaining lines truncated)"
+        uncached.append((code_hash, lang or "programming", snippet))
+
+    if len(uncached) < 2:
+        return
+
+    batch_size = 8
+    try:
+        ollama_client.require_ready(model)
+    except Exception:
+        logger.info("Ollama unavailable for batched code narration; individual fallback will handle.", exc_info=True)
+        return
+
+    for start in range(0, len(uncached), batch_size):
+        chunk = uncached[start : start + batch_size]
+        rendered_blocks = "\n\n".join(
+            f"Block {idx + 1} ({lang}):\n{snippet}"
+            for idx, (_, lang, snippet) in enumerate(chunk)
+        )
+        prompt = BATCH_PROMPT_TEMPLATE.format(count=len(chunk), blocks=rendered_blocks)
+        try:
+            raw_reply = ollama_client.generate_text(model, prompt, temperature=0.2)
+            cleaned = re.sub(r"^```(?:json)?\s*", "", raw_reply.strip())
+            cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+            lbracket = cleaned.find("[")
+            rbracket = cleaned.rfind("]")
+            if lbracket == -1 or rbracket <= lbracket:
+                continue
+            parsed = json.loads(cleaned[lbracket : rbracket + 1])
+            if not isinstance(parsed, list):
+                continue
+            for (code_hash, _, _), item in zip(chunk, parsed):
+                if isinstance(item, str):
+                    spoken = _clean_spoken_summary(item)
+                    if spoken:
+                        cached[code_hash] = spoken
+        except Exception:
+            logger.info("Batched code narration parse/call failed; remaining blocks fall back individually.", exc_info=True)
+
+
 def prepare_code_for_speech(
     text: str | None,
     tier: Tier,
@@ -175,6 +246,13 @@ def prepare_code_for_speech(
     cached = _load_cache(pc)
     cache_dirty = False
     tier_c_muted_lines: list[str] = []
+
+    blocks = extract_code_blocks(text)
+    if len(blocks) >= 2:
+        before_count = len(cached)
+        _batch_summarize_uncached(blocks, tier, cached)
+        if len(cached) > before_count:
+            cache_dirty = True
 
     def _replace_block(match: re.Match) -> str:
         nonlocal cache_dirty

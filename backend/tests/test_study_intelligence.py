@@ -125,3 +125,62 @@ def test_call_llm_forwards_think_to_ollama_client(monkeypatch):
 
     assert seen[0] == {"model": settings.OLLAMA_MODEL_TIER_A, "think": False}
     assert seen[1] == {"model": settings.OLLAMA_MODEL_TIER_A, "think": True}
+
+
+def test_answer_document_question_matches_section_colon_and_page_citations():
+    mock_reply = "Decorators compose at runtime [Section: 3. Structure] and shown in [Page 2]."
+    with patch("app.services.study_intelligence._call_llm", return_value=mock_reply):
+        res = answer_document_question("Sample architecture text", "How do they compose?", tier=Tier.B)
+        assert "Section: 3. Structure" in res["citations"]
+        assert "Page 2" in res["citations"]
+
+
+def test_generate_podcast_dialogue_handles_markdown_speaker_variants():
+    mock_script = """**Alex:** Welcome back!
+- **Jordan (Guest):** Thanks, excited to unpack CSS selectors.
+1. [Alex]: Let's jump right into specificity."""
+    with patch("app.services.study_intelligence._call_llm", return_value=mock_script):
+        res = generate_podcast_dialogue("CSS specificity rules.", tier=Tier.B)
+        assert len(res["dialogue"]) == 3
+        assert [t["speaker"] for t in res["dialogue"]] == ["Alex", "Jordan", "Alex"]
+        assert res["dialogue"][0]["line"] == "Welcome back!"
+        assert res["dialogue"][1]["line"] == "Thanks, excited to unpack CSS selectors."
+
+
+def test_generate_mermaid_concept_map_repairs_bare_quoted_nodes():
+    mock_mermaid = 'flowchart TD\n  "Coffee Order" -->|"add milk"| "Total: $2.70"\n  "Total: $2.70" --> Receipt'
+    with patch("app.services.study_intelligence._call_llm", return_value=mock_mermaid):
+        res = generate_mermaid_concept_map("Coffee decorator billing flow.", tier=Tier.B)
+        assert 'Q1["Coffee Order"]' in res
+        assert 'Q2["Total: $2.70"]' in res
+        assert '-->|"add milk"| Q2["Total: $2.70"]' in res
+
+
+def test_synthesize_podcast_audio_strips_markdown_for_speech(monkeypatch):
+    from app.services import study_intelligence
+    from app.services.audio.tts.base import AudioData
+
+    spoken_inputs: list[str] = []
+
+    class _FakeKokoro:
+        sample_rate = 24000
+
+        def __init__(self, voice=None):
+            self.voice = voice
+
+        def set_voice(self, voice):
+            self.voice = voice
+
+        def synthesize(self, text):
+            spoken_inputs.append(text)
+            return AudioData(pcm=b"\x00\x01" * 4800, sample_rate=24000)
+
+    monkeypatch.setattr("app.services.audio.tts.kokoro.KokoroEngine", _FakeKokoro)
+    audio_bytes, timeline, _ = study_intelligence.synthesize_podcast_audio(
+        [{"speaker": "Alex", "line": "Use `CoffeeDecorator` for **runtime** extensions."}]
+    )
+    assert audio_bytes
+    assert len(timeline) == 1
+    assert "`" not in spoken_inputs[0]
+    assert "**" not in spoken_inputs[0]
+    assert "CoffeeDecorator" in spoken_inputs[0]

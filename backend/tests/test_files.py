@@ -338,3 +338,33 @@ def test_create_sample_file_creates_and_extracts_markdown(client: TestClient, au
     assert detail["status"] == "EXTRACTED"
     assert "Welcome to VoxMind" in (detail["extracted_text"] or "")
     assert "| Tier | Target Hardware |" in (detail["extracted_text"] or "")
+
+
+def test_openapi_schema_renders_and_exposes_summarize_request(client: TestClient):
+    r = client.get("/openapi.json")
+    assert r.status_code == 200, r.text
+    schema = r.json()
+    summarize_op = schema["paths"]["/api/files/{file_id}/summarize"]["post"]
+    assert "requestBody" in summarize_op
+
+
+def test_summarize_endpoint_forwards_request_options(client: TestClient, auth, monkeypatch):
+    from app.services.text_understanding import summarize as summarize_service
+
+    seen: dict = {}
+
+    def fake_summarize(text, tier, **kwargs):
+        seen.update(kwargs)
+        return "Executive brief summary."
+
+    monkeypatch.setattr(summarize_service, "summarize_text", fake_summarize)
+    fid = _upload(client, auth, "opts.txt", _txt_bytes("Quarter 1 metrics report.")).json()["id"]
+    r = client.post(
+        f"/api/files/{fid}/summarize",
+        headers=auth,
+        json={"profile": "executive_tldr", "detail_level": "concise", "format_style": "bullets"},
+    )
+    assert r.status_code == 200, r.text
+    assert seen["profile"] == "executive_tldr"
+    assert seen["detail_level"] == "concise"
+    assert seen["format_style"] == "bullets"
