@@ -1116,3 +1116,15 @@ def test_pruning_a_document_with_no_mutes_is_a_no_op(db_session):
 
     pc = _make_pc(db_session, extracted_text=MUTABLE)
     assert narration_prefs.prune_muted_lines(pc, "Anything at all.") == 0
+
+
+def test_kokoro_hf_offline_scope_toggles_constants_and_restores(monkeypatch):
+    import huggingface_hub.constants as hf_constants
+    from app.services.audio.tts import kokoro
+
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.setattr(hf_constants, "HF_HUB_OFFLINE", False)
+
+    with kokoro._hf_offline_scope(True):
+        assert hf_constants.HF_HUB_OFFLINE is True
+    assert hf_constants.HF_HUB_OFFLINE is False

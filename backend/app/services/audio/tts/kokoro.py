@@ -16,7 +16,9 @@ requires ``kokoro`` to be installed — tests use a fake engine.
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import contextmanager
+import sys
+from typing import Any, Iterator
 
 from app.services.audio.tts import voices
 from app.services.audio.tts.base import AudioData, pcm16_from_float
@@ -28,6 +30,36 @@ VOICE = voices.DEFAULT_VOICE
 
 _SAMPLE_RATE = 24000
 _PIPELINE_CACHE: dict[str, Any] = {}
+
+
+@contextmanager
+def _hf_offline_scope(offline: bool = True) -> Iterator[None]:
+    """Enforce huggingface_hub offline state before importing/calling Kokoro, then restore."""
+    import os
+
+    was_loaded = "huggingface_hub.constants" in sys.modules
+    prev_env = os.environ.get("HF_HUB_OFFLINE")
+    os.environ["HF_HUB_OFFLINE"] = "1" if offline else "0"
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    hf_constants = None
+    prev_const = str(prev_env or "").strip().lower() in ("1", "true", "yes", "on")
+    try:
+        import huggingface_hub.constants as hf_constants  # type: ignore[import-not-found]
+
+        if was_loaded:
+            prev_const = bool(getattr(hf_constants, "HF_HUB_OFFLINE", False))
+        hf_constants.HF_HUB_OFFLINE = offline
+    except ImportError:
+        hf_constants = None
+    try:
+        yield
+    finally:
+        if prev_env is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = prev_env
+        if hf_constants is not None:
+            hf_constants.HF_HUB_OFFLINE = prev_const
 
 
 class KokoroEngine:
@@ -56,10 +88,19 @@ class KokoroEngine:
         # Kokoro yields Result objects whose __iter__ deliberately unpacks as
         # (graphemes, phonemes, audio) — confirmed against kokoro 0.9.4. A chunk's
         # audio is None when a segment produced no speech, so those are dropped.
-        chunks = [
-            audio for _, _, audio in pipeline(text, voice=self._voice)
-            if audio is not None
-        ]
+        try:
+            with _hf_offline_scope(True):
+                chunks = [
+                    audio for _, _, audio in pipeline(text, voice=self._voice)
+                    if audio is not None
+                ]
+        except Exception:
+            # Allow fetching a single missing voice tensor if not yet cached.
+            with _hf_offline_scope(False):
+                chunks = [
+                    audio for _, _, audio in pipeline(text, voice=self._voice)
+                    if audio is not None
+                ]
         pcm = _concat_float_to_pcm(chunks)
         return AudioData(pcm=pcm, sample_rate=self.sample_rate)
 
@@ -92,23 +133,20 @@ class KokoroEngine:
             self._pipeline = _PIPELINE_CACHE[cache_key]
             return self._pipeline
         try:
-            from kokoro import KPipeline
+            with _hf_offline_scope(True):
+                from kokoro import KPipeline
+
+                self._pipeline = KPipeline(
+                    lang_code=self._lang_code,
+                    repo_id=MODEL_REPO,
+                    device=self._device,
+                )
+                _PIPELINE_CACHE[cache_key] = self._pipeline
         except ImportError as exc:
             raise ModelUnavailableError(
                 "This tier's voice requires Kokoro-82M — run `pip install kokoro "
                 f"soundfile` (model {MODEL_REPO}, downloaded once at setup)."
             ) from exc
-        try:
-            import os
-            # First attempt offline to guarantee instant local execution with 0 network latency
-            os.environ["HF_HUB_OFFLINE"] = "1"
-            os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-            self._pipeline = KPipeline(
-                lang_code=self._lang_code,
-                repo_id=MODEL_REPO,
-                device=self._device,
-            )
-            _PIPELINE_CACHE[cache_key] = self._pipeline
         except Exception as offline_exc:
             msg_lower = str(offline_exc).lower()
             if isinstance(offline_exc, MemoryError) or "not enough memory" in msg_lower or "out of memory" in msg_lower:
@@ -118,14 +156,15 @@ class KokoroEngine:
                 ) from offline_exc
             # Fall back to online mode if weights need initial retrieval
             try:
-                import os
-                os.environ.pop("HF_HUB_OFFLINE", None)
-                self._pipeline = KPipeline(
-                    lang_code=self._lang_code,
-                    repo_id=MODEL_REPO,
-                    device=self._device,
-                )
-                _PIPELINE_CACHE[cache_key] = self._pipeline
+                with _hf_offline_scope(False):
+                    from kokoro import KPipeline
+
+                    self._pipeline = KPipeline(
+                        lang_code=self._lang_code,
+                        repo_id=MODEL_REPO,
+                        device=self._device,
+                    )
+                    _PIPELINE_CACHE[cache_key] = self._pipeline
             except Exception as exc:  # noqa: BLE001 - missing/corrupt model weights
                 raise ModelUnavailableError(
                     f"The Kokoro model ({MODEL_REPO}) could not be loaded. Download it "
