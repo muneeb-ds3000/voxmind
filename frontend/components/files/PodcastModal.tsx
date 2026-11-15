@@ -467,7 +467,7 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
               <Loader2 className="size-8 animate-spin text-blue" />
               <span className="font-medium text-ink">Producing Kokoro study podcast…</span>
               <p className="text-xs text-muted max-w-xs text-center">
-                Generating conversational script with local Gemma and synthesizing dual-speaker neural speech.
+                Generating conversational script with local AI and synthesizing dual-speaker neural speech.
               </p>
             </div>
           )}

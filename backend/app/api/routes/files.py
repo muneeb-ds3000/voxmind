@@ -184,9 +184,9 @@ Every file you drop into VoxMind flows through five modular stages without ever 
 
 | Tier | Target Hardware | Text & Vision Stack | Speech Engine |
 | --- | --- | --- | --- |
-| Tier A | 16 GB+ RAM & 16 GB+ VRAM | Unified VLM (Gemma 3 12B) + RapidOCR | Kokoro-82M Neural TTS |
-| Tier B | 8 GB+ RAM (Mid-range) | Multimodal LLM (Qwen 2.5 VL) + RapidOCR | Kokoro-82M / Piper Neural TTS |
-| Tier C | 4 GB+ RAM (CPU lightweight) | Compact Summarizer + RapidOCR | Piper Fast Neural TTS |
+| Tier A | 16 GB+ RAM & 16 GB+ VRAM | Unified VLM (Gemma 4 12B, 32K ctx) + RapidOCR | Kokoro-82M Neural TTS |
+| Tier B | 8 GB+ RAM (Mid-range) | Multimodal VLM (Qwen 3.5 4B, 16K ctx) + RapidOCR | Kokoro-82M Neural TTS |
+| Tier C | 4 GB+ RAM (CPU lightweight) | Compact Summarizer (sumy) + RapidOCR | Kokoro-82M Neural TTS |
 
 ## 3. Try Interactive Reading & Narration Controls
 

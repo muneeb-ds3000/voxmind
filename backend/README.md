@@ -20,9 +20,9 @@ the first-run model-provisioning flow.
 
 ## Requirements
 
-> **Python 3.12 is required** (pinned in `.python-version`). Newer runtimes are not
-> supported: **PaddlePaddle/PaddleOCR** publish no wheels for 3.14. Create the
-> virtual environment with 3.12 specifically.
+> **Python 3.12 is recommended** (pinned in `.python-version`). VoxMind uses
+> **RapidOCR** (bundled PP-OCRv4 ONNX weights) across all hardware tiers,
+> eliminating heavy PaddlePaddle and system Tesseract dependencies.
 
 ## Tech stack
 
@@ -85,9 +85,9 @@ Install only your tier's engines:
 
 | Tier | Command |
 |---|---|
-| **A** | `pip install paddleocr paddlepaddle ollama chatterbox-tts kokoro soundfile` + `ollama pull gemma3:12b` |
-| **B** | `pip install paddleocr paddlepaddle ollama kokoro soundfile` + `ollama pull gemma3:4b` |
-| **C** | `pip install pytesseract piper-tts` + system **Tesseract 5** |
+| **A** | `pip install rapidocr-onnxruntime ollama kokoro soundfile` + `ollama pull gemma4:12b` |
+| **B** | `pip install rapidocr-onnxruntime ollama kokoro soundfile` + `ollama pull qwen3.5:4b` |
+| **C** | `pip install rapidocr-onnxruntime kokoro soundfile sumy nltk` |
 
 Tier C's summarizer additionally needs `punkt`; the exact working command is in
 `registry.PUNKT_DOWNLOAD_COMMAND` and is surfaced in the readiness report.

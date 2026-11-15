@@ -110,7 +110,7 @@ def test_multi_chunk_summarize_reports_real_steps(monkeypatch):
     monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
     reset_tier_cache()
     monkeypatch.setattr(chunker, "chunk_text", lambda text: ["a", "b", "c"])
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
 
     seen: list[tuple[int, int]] = []
 
@@ -137,7 +137,7 @@ def test_single_chunk_summarize_is_indeterminate_with_timing(monkeypatch):
     monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
     reset_tier_cache()
     monkeypatch.setattr(chunker, "chunk_text", lambda text: ["only one"])
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
         ollama_client, "generate_text", lambda model, prompt, host=None: "summary"
     )
@@ -160,7 +160,7 @@ def test_single_chunk_explain_is_indeterminate_with_timing(monkeypatch):
     monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
     reset_tier_cache()
     monkeypatch.setattr(chunker, "chunk_text", lambda text: ["only one"])
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
         ollama_client, "generate_text", lambda model, prompt, host=None: "plain explanation"
     )
@@ -248,7 +248,7 @@ def test_multi_chunk_summarize_stage_and_completion_via_pipeline(monkeypatch):
     monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
     reset_tier_cache()
     monkeypatch.setattr(chunker, "chunk_text", lambda text: ["c1", "c2"])
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
         ollama_client, "generate_text", lambda model, prompt, host=None: "combined"
     )

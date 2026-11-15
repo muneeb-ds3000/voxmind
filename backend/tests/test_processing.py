@@ -296,8 +296,6 @@ def test_page_count_is_null_for_pageless_formats(client: TestClient):
 
 def test_scanned_pdf_records_rasterized_page_count(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
-
     monkeypatch.setattr(
         ocr_service,
         "run_ocr",
@@ -307,6 +305,7 @@ def test_scanned_pdf_records_rasterized_page_count(client: TestClient, monkeypat
             engine="fake",
         ),
     )
+    fid = _upload(client, auth, "scan.pdf", _blank_pdf_bytes()).json()["id"]
     client.post(f"/api/files/{fid}/process", headers=auth)
 
     assert _detail(client, auth, fid)["page_count"] == 1

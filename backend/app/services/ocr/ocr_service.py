@@ -1,10 +1,10 @@
 """OCR orchestration: ``run_ocr(image_paths, tier) -> OCRResult`` (§8.2).
 
 Routes to the tier's engine via the registry and runs it through the sequential
-runtime (load → recognize → free). Tier A is special: PaddleOCR is a fast
-**pre-pass**, and Gemma 12B is invoked as the OCR fallback **only** when the
+runtime (load → recognize → free). Tier A is special: RapidOCR is a fast
+**pre-pass**, and Gemma 4 12B is invoked as the OCR fallback **only** when the
 pre-pass fails the quality check (a genuinely image-like page). The VLM is never
-run when PaddleOCR already produced useful text — that is the whole point of
+run when RapidOCR already produced useful text — that is the whole point of
 keeping OCR separate from the VLM on Tier A.
 
 Engines and the Ollama client sit behind seams (``engines.get_engine`` and the

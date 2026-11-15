@@ -63,7 +63,7 @@ def test_build_explain_prompt_profiles():
 
 
 def test_summarize_passes_parameters_to_llm(monkeypatch):
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     captured_prompts = []
 
@@ -88,7 +88,7 @@ def test_summarize_passes_parameters_to_llm(monkeypatch):
 
 
 def test_explain_passes_parameters_to_llm(monkeypatch):
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     captured_prompts = []
 

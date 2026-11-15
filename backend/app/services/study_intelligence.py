@@ -49,7 +49,12 @@ DEFAULT_FALLBACK_QUIZ = [
 ]
 
 
-def _call_llm(prompt: str, tier: Tier | Any = Tier.A, temperature: float = 0.3) -> str:
+def _call_llm(
+    prompt: str,
+    tier: Tier | Any = Tier.A,
+    temperature: float = 0.3,
+    think: bool = False,
+) -> str:
     """Internal helper to call the local Ollama understanding model safely."""
     try:
         tier_enum = getattr(tier, "tier", tier) or Tier.A
@@ -62,7 +67,13 @@ def _call_llm(prompt: str, tier: Tier | Any = Tier.A, temperature: float = 0.3) 
         if not model:
             # Fallback to locally installed Gemma variants in Ollama
             installed = ollama_client.list_models()
-            for cand in ["gemma3:12b", "gemma3:4b", "gemma3:2b"]:
+            for cand in [
+                "gemma4:12b",
+                "qwen3.5:4b",
+                "qwen3.5:9b",
+                "gemma3:12b",
+                "gemma3:4b",
+            ]:
                 if cand in installed:
                     model = cand
                     break
@@ -72,6 +83,10 @@ def _call_llm(prompt: str, tier: Tier | Any = Tier.A, temperature: float = 0.3) 
             return ""
 
         ollama_client.require_ready(model)
+        if think:
+            return ollama_client.generate_text(
+                model, prompt, temperature=temperature, think=True
+            ).strip()
         return ollama_client.generate_text(model, prompt, temperature=temperature).strip()
     except Exception as exc:
         logger.warning("Local LLM call failed in study_intelligence: %s", exc)
@@ -148,7 +163,8 @@ def generate_study_pack(
             "quiz": DEFAULT_FALLBACK_QUIZ[:num_quiz],
         }
 
-    truncated_text = doc_text[:11000]
+    max_chars = 20000 if tier == Tier.A else 11000
+    truncated_text = doc_text[:max_chars]
 
     avoid_instruction = ""
     if avoid_items and len(avoid_items) > 0:
@@ -189,7 +205,7 @@ DOCUMENT CONTENT:
 JSON:"""
 
     temp = 0.65 if avoid_items else 0.35
-    raw_response = _call_llm(prompt, tier=tier, temperature=temp)
+    raw_response = _call_llm(prompt, tier=tier, temperature=temp, think=True)
     cleaned = (raw_response or "").strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)

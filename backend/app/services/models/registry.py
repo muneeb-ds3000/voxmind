@@ -73,10 +73,10 @@ class ModelSpec:
 # Primary OCR engine per tier (Tier A's Gemma fallback is separate, below).
 # BELOW_MIN degrades to the lightest real OCR rather than crashing.
 _OCR_ENGINE: dict[Tier, Engine] = {
-    Tier.A: Engine.PADDLEOCR,
-    Tier.B: Engine.PADDLEOCR,
-    Tier.C: Engine.TESSERACT,
-    Tier.BELOW_MIN: Engine.TESSERACT,
+    Tier.A: Engine.RAPIDOCR,
+    Tier.B: Engine.RAPIDOCR,
+    Tier.C: Engine.RAPIDOCR,
+    Tier.BELOW_MIN: Engine.RAPIDOCR,
 }
 
 # Image-description engine per tier (Tier C / BELOW_MIN have no image model).

@@ -113,7 +113,7 @@ export function PipelineStepper({
       modelSub = 'Synthesizing on-device speech narration & study podcast';
       engineIcon = <Headphones className="size-4 text-mint-ink animate-bounce" />;
     } else if (file.status === 'SUMMARIZING') {
-      modelTitle = 'Ollama Gemma 3 Neural Engine';
+      modelTitle = 'Local Neural AI Engine';
       const isExplainStage =
         jobProgress?.stage?.toLowerCase().includes('explain') ?? mode === 'explain';
       modelSub = isExplainStage

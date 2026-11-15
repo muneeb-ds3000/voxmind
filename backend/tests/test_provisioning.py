@@ -48,31 +48,26 @@ def _register(client: TestClient, email: str) -> dict[str, str]:
 # Manifest
 # --------------------------------------------------------------------------- #
 def test_weights_are_downloadable_kinds():
-    # PADDLE joins the three original kinds: PaddleOCR fetches its own det/rec/cls
-    # models, so they are weights the setup flow must pre-fetch (§12.7) rather
-    # than a prerequisite it merely reports.
     for tier in (Tier.A, Tier.B, Tier.C):
         for art in manifest.weights_for(tier):
             assert art.kind in (
                 ArtifactKind.OLLAMA,
                 ArtifactKind.HF,
                 ArtifactKind.URL,
-                ArtifactKind.PADDLE,
             )
             assert art.downloadable
 
 
-def test_paddle_models_are_weights_on_tiers_a_and_b_only():
-    """The OCR models ship with the tiers that use PaddleOCR — not Tier C."""
-    for tier in (Tier.A, Tier.B):
-        names = {a.name for a in manifest.weights_for(tier)}
-        assert "paddleocr-models" in names, f"Tier {tier.value} must pre-fetch them"
-    assert "paddleocr-models" not in {a.name for a in manifest.artifacts_for(Tier.C)}
-
-
-def test_paddle_models_counted_in_download_total():
-    """They must appear in the up-front size total, or setup under-reports (§7.3)."""
-    assert manifest.total_download_mb(Tier.B) >= 3300 + 350 + 16
+def test_rapidocr_is_configured_on_all_tiers_and_weights_sum():
+    """All tiers use bundled RapidOCR (PIP) alongside tier-specific weights."""
+    for tier in (Tier.A, Tier.B, Tier.C):
+        names = {a.name for a in manifest.artifacts_for(tier)}
+        assert "rapidocr" in names, f"Tier {tier.value} must declare RapidOCR"
+        assert "paddleocr-models" not in names
+        assert "pytesseract-pip" not in names
+        assert "tesseract-system" not in names
+    assert manifest.total_download_mb(Tier.A) >= 8000 + 350
+    assert manifest.total_download_mb(Tier.B) >= 3300 + 350
 
 
 def test_prerequisites_carry_install_hints():
@@ -393,12 +388,21 @@ def test_cleanup_removes_other_tier_weights(monkeypatch):
     wholesale would take the kept tier's voice with it and leave the install
     unable to speak.
     """
-    # A weight Tier B has and Tier C does not.
-    b_only = next(
-        a for a in manifest.weights_for(Tier.B)
-        if a.name not in {x.name for x in manifest.artifacts_for(Tier.C)}
-        and a.kind is not ArtifactKind.OLLAMA
+    # Synthetic non-Ollama weight on Tier B only, while Kokoro stays shared.
+    extra_weight = manifest.Artifact(
+        name="tier-b-extra-weight",
+        label="Tier B exclusive test weight",
+        task="OCR",
+        kind=ArtifactKind.HF,
+        identifier="test/tier-b-only",
+        approx_size_mb=10,
     )
+    monkeypatch.setitem(
+        manifest.TIER_MANIFEST,
+        Tier.B,
+        [*manifest.TIER_MANIFEST[Tier.B], extra_weight],
+    )
+    b_only = extra_weight
     b_dir = provisioner._weights_dir(b_only)
     b_dir.mkdir(parents=True)
     (b_dir / "model.bin").write_bytes(b"x")

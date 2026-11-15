@@ -76,3 +76,52 @@ def test_generate_mermaid_concept_map():
         res = generate_mermaid_concept_map("OS text", tier=Tier.A)
         assert "flowchart TD" in res
         assert "Process 1" in res
+
+
+def test_selective_thinking_enabled_only_for_study_pack():
+    """think=True is passed ONLY by generate_study_pack; all other paths leave think=False."""
+    from app.services import study_intelligence
+
+    with patch("app.services.study_intelligence._call_llm", return_value="{}") as mock_llm:
+        generate_study_pack("OS synchronization text", tier=Tier.A)
+        assert mock_llm.call_args.kwargs.get("think") is True
+
+    with patch("app.services.study_intelligence._call_llm", return_value="Answer") as mock_llm:
+        study_intelligence.answer_document_question("Doc text", "What is X?", tier=Tier.A)
+        assert mock_llm.call_args.kwargs.get("think", False) is False
+
+    with patch(
+        "app.services.study_intelligence._call_llm",
+        return_value="Alex: Hi\nJordan: Hello",
+    ) as mock_llm:
+        generate_podcast_dialogue("Deadlock text", tier=Tier.A)
+        assert mock_llm.call_args.kwargs.get("think", False) is False
+
+    with patch(
+        "app.services.study_intelligence._call_llm",
+        return_value="flowchart TD\n  A --> B",
+    ) as mock_llm:
+        generate_mermaid_concept_map("OS text", tier=Tier.A)
+        assert mock_llm.call_args.kwargs.get("think", False) is False
+
+
+def test_call_llm_forwards_think_to_ollama_client(monkeypatch):
+    from app.core.config import settings
+    from app.services import study_intelligence
+    from app.services.models import ollama_client
+
+    seen: list[dict] = []
+
+    def fake_gen(model, prompt, temperature=None, think=False):
+        seen.append({"model": model, "think": think})
+        return "ok"
+
+    monkeypatch.setattr(ollama_client, "is_server_reachable", lambda *a, **k: True)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "generate_text", fake_gen)
+
+    study_intelligence._call_llm("fast prompt", tier=Tier.A, think=False)
+    study_intelligence._call_llm("deep prompt", tier=Tier.A, think=True)
+
+    assert seen[0] == {"model": settings.OLLAMA_MODEL_TIER_A, "think": False}
+    assert seen[1] == {"model": settings.OLLAMA_MODEL_TIER_A, "think": True}

@@ -900,7 +900,7 @@ export function RichEditor({
                 </>
               ) : (
                 <span className="text-[11px] text-muted">
-                  Highlight any sentence or paragraph below to rewrite it locally with Gemma.
+                  Highlight any sentence or paragraph below to rewrite it locally with AI.
                 </span>
               )}
 

@@ -25,9 +25,10 @@ from app.services.models.registry import Engine, ModelSpec, Task
 # Registry: resolve the locked matrix (§8.1, §8.5)
 # --------------------------------------------------------------------------- #
 def test_resolve_ocr_engine_per_tier():
-    assert registry.resolve(Tier.A, Task.OCR).engine is Engine.PADDLEOCR
-    assert registry.resolve(Tier.B, Task.OCR).engine is Engine.PADDLEOCR
-    assert registry.resolve(Tier.C, Task.OCR).engine is Engine.TESSERACT
+    assert registry.resolve(Tier.A, Task.OCR).engine is Engine.RAPIDOCR
+    assert registry.resolve(Tier.B, Task.OCR).engine is Engine.RAPIDOCR
+    assert registry.resolve(Tier.C, Task.OCR).engine is Engine.RAPIDOCR
+    assert registry.resolve(Tier.BELOW_MIN, Task.OCR).engine is Engine.RAPIDOCR
 
 
 def test_resolve_image_engine_and_model_per_tier():
@@ -53,31 +54,31 @@ def test_ocr_fallback_only_on_tier_a():
 # --------------------------------------------------------------------------- #
 # Registry: presence checks give actionable errors (mocked engines)
 # --------------------------------------------------------------------------- #
-def test_check_available_tier_c_missing_tesseract(monkeypatch):
-    monkeypatch.setattr(registry, "_tesseract_present", lambda: False)
+def test_check_available_tier_c_missing_rapidocr(monkeypatch):
+    monkeypatch.setattr(registry, "_rapidocr_present", lambda: False)
     with pytest.raises(ModelUnavailableError) as exc:
         registry.check_available(Tier.C)
-    assert "Tesseract" in str(exc.value)
-    assert "pytesseract" in str(exc.value)  # actionable install hint
+    assert "RapidOCR" in str(exc.value)
+    assert "rapidocr-onnxruntime" in str(exc.value)  # actionable install hint
 
 
-def test_check_available_tier_c_ok_when_tesseract_present(monkeypatch):
-    monkeypatch.setattr(registry, "_tesseract_present", lambda: True)
+def test_check_available_tier_c_ok_when_rapidocr_present(monkeypatch):
+    monkeypatch.setattr(registry, "_rapidocr_present", lambda: True)
     # Tier C has no image model, so no Ollama needed — must not raise.
     registry.check_available(Tier.C)
 
 
-def test_check_available_tier_b_missing_paddleocr(monkeypatch):
-    monkeypatch.setattr(registry, "_paddleocr_present", lambda: False)
+def test_check_available_tier_b_missing_rapidocr(monkeypatch):
+    monkeypatch.setattr(registry, "_rapidocr_present", lambda: False)
     monkeypatch.setattr(ollama_client, "is_server_reachable", lambda *a, **k: True)
     with pytest.raises(ModelUnavailableError) as exc:
         registry.check_available(Tier.B)
-    assert "PaddleOCR" in str(exc.value)
-    assert "pip install paddleocr paddlepaddle" in str(exc.value)
+    assert "RapidOCR" in str(exc.value)
+    assert "pip install rapidocr-onnxruntime" in str(exc.value)
 
 
 def test_check_available_tier_a_ollama_unreachable(monkeypatch):
-    monkeypatch.setattr(registry, "_paddleocr_present", lambda: True)
+    monkeypatch.setattr(registry, "_rapidocr_present", lambda: True)
     monkeypatch.setattr(ollama_client, "is_server_reachable", lambda *a, **k: False)
     with pytest.raises(ModelUnavailableError) as exc:
         registry.check_available(Tier.A)
@@ -86,7 +87,7 @@ def test_check_available_tier_a_ollama_unreachable(monkeypatch):
 
 
 def test_check_available_tier_a_ok(monkeypatch):
-    monkeypatch.setattr(registry, "_paddleocr_present", lambda: True)
+    monkeypatch.setattr(registry, "_rapidocr_present", lambda: True)
     monkeypatch.setattr(ollama_client, "is_server_reachable", lambda *a, **k: True)
     registry.check_available(Tier.A)
 
@@ -110,7 +111,16 @@ class FakeOllamaClient:
         self.pulled.append(model)
         self._models.append(model)
 
-    def generate(self, model, prompt, images=None, options=None, keep_alive=None):
+    def generate(
+        self,
+        model,
+        prompt,
+        images=None,
+        options=None,
+        keep_alive=None,
+        think=None,
+        stream=False,
+    ):
         self.generate_calls.append(
             {
                 "model": model,
@@ -118,6 +128,8 @@ class FakeOllamaClient:
                 "images": images,
                 "options": options,
                 "keep_alive": keep_alive,
+                "think": think,
+                "stream": stream,
             }
         )
         return {"response": f"  generated:{prompt[:12]}  "}
@@ -125,7 +137,7 @@ class FakeOllamaClient:
 
 @pytest.fixture()
 def fake_client(monkeypatch):
-    client = FakeOllamaClient(models=["gemma3:4b"])
+    client = FakeOllamaClient(models=[settings.OLLAMA_MODEL_TIER_B, "gemma3:4b"])
     monkeypatch.setattr(ollama_client, "_get_client", lambda host=None: client)
     return client
 
@@ -181,24 +193,36 @@ def test_generate_with_image_base64_encodes(fake_client, tmp_path):
 
 @pytest.mark.parametrize("with_image", [False, True])
 def test_every_call_pins_the_context_window(fake_client, tmp_path, with_image):
-    """Regression guard for the single biggest perf setting in the app.
-
-    Without an explicit ``num_ctx`` Ollama allocates gemma3's full 131072-token
-    context; the KV cache then does not fit beside the weights on a 16 GB card,
-    a quarter of the model spills to CPU, and decode drops from ~38 tok/s to
-    ~4 tok/s. Dropping this kwarg in a refactor would be a silent 10x
-    regression that no other test would notice, so it is asserted directly.
-    """
+    """Regression guard for Tier A 32K vs Tier B 16K context and default think=False."""
     if with_image:
         img = tmp_path / "pic.png"
         img.write_bytes(b"\x89PNG\r\n fake bytes")
-        ollama_client.generate_with_image("gemma3:4b", "describe", img)
+        ollama_client.generate_with_image(settings.OLLAMA_MODEL_TIER_B, "describe", img)
     else:
-        ollama_client.generate_text("gemma3:4b", "prompt")
+        ollama_client.generate_text(settings.OLLAMA_MODEL_TIER_B, "prompt")
 
     call = fake_client.generate_calls[0]
     assert call["options"]["num_ctx"] == settings.OLLAMA_NUM_CTX
     assert call["keep_alive"] == settings.OLLAMA_KEEP_ALIVE
+    assert call["think"] is False
+
+
+def test_tier_a_uses_32k_ctx_and_selective_think_toggle(fake_client, tmp_path):
+    """Tier A uses 32768 num_ctx; think defaults False everywhere and enables on demand."""
+    img = tmp_path / "pic.png"
+    img.write_bytes(b"\x89PNG\r\n fake bytes")
+
+    ollama_client.generate_text(settings.OLLAMA_MODEL_TIER_A, "fast task")
+    ollama_client.generate_text(settings.OLLAMA_MODEL_TIER_A, "study pack", think=True)
+    ollama_client.generate_with_image(settings.OLLAMA_MODEL_TIER_A, "ocr fallback", img)
+
+    fast_call, think_call, img_call = fake_client.generate_calls
+    assert fast_call["options"]["num_ctx"] == settings.OLLAMA_NUM_CTX_TIER_A == 32768
+    assert fast_call["think"] is False
+    assert think_call["options"]["num_ctx"] == settings.OLLAMA_NUM_CTX_TIER_A == 32768
+    assert think_call["think"] is True
+    assert img_call["options"]["num_ctx"] == settings.OLLAMA_NUM_CTX_TIER_A == 32768
+    assert img_call["think"] is False
 
 
 @pytest.mark.skipif(
@@ -254,7 +278,7 @@ def _clean_runtime():
 
 def test_load_model_frees_on_exit_when_not_resident(monkeypatch):
     monkeypatch.setattr(runtime, "should_keep_resident", lambda *a, **k: False)
-    spec = ModelSpec(tier=Tier.C, task=Task.OCR, engine=Engine.TESSERACT)
+    spec = ModelSpec(tier=Tier.C, task=Task.OCR, engine=Engine.RAPIDOCR)
     loaded = []
 
     def loader():
@@ -269,7 +293,7 @@ def test_load_model_frees_on_exit_when_not_resident(monkeypatch):
 
 def test_load_model_keeps_resident_and_reuses(monkeypatch):
     monkeypatch.setattr(runtime, "should_keep_resident", lambda *a, **k: True)
-    spec = ModelSpec(tier=Tier.A, task=Task.OCR, engine=Engine.PADDLEOCR)
+    spec = ModelSpec(tier=Tier.A, task=Task.OCR, engine=Engine.RAPIDOCR)
     load_count = {"n": 0}
 
     def loader():
@@ -290,7 +314,7 @@ def test_load_model_keeps_resident_and_reuses(monkeypatch):
 
 def test_force_free_overrides_residency(monkeypatch):
     monkeypatch.setattr(runtime, "should_keep_resident", lambda *a, **k: True)
-    spec = ModelSpec(tier=Tier.A, task=Task.OCR, engine=Engine.PADDLEOCR)
+    spec = ModelSpec(tier=Tier.A, task=Task.OCR, engine=Engine.RAPIDOCR)
     model = FakeModel()
     with runtime.load_model(spec, lambda: model, force_free=True):
         pass
@@ -310,21 +334,21 @@ def test_require_ready_never_downloads(fake_client):
     and shows progress.
     """
     with pytest.raises(ModelUnavailableError) as exc:
-        ollama_client.require_ready("gemma3:12b")     # fake_client has only 4b
+        ollama_client.require_ready(settings.OLLAMA_MODEL_TIER_A)
 
     assert fake_client.pulled == []                   # nothing was fetched
-    assert "ollama pull gemma3:12b" in str(exc.value)  # and it says how to fix it
+    assert f"ollama pull {settings.OLLAMA_MODEL_TIER_A}" in str(exc.value)
 
 
 def test_require_ready_passes_when_the_model_is_there(fake_client):
-    ollama_client.require_ready("gemma3:4b")
+    ollama_client.require_ready(settings.OLLAMA_MODEL_TIER_B)
     assert fake_client.pulled == []
 
 
 def test_ensure_ready_still_pulls_for_provisioning(fake_client):
     """Setup keeps the downloading behaviour -- that is what setup is for."""
-    ollama_client.ensure_ready("gemma3:12b")
-    assert fake_client.pulled == ["gemma3:12b"]
+    ollama_client.ensure_ready(settings.OLLAMA_MODEL_TIER_A)
+    assert fake_client.pulled == [settings.OLLAMA_MODEL_TIER_A]
 
 
 def test_no_processing_path_can_download():

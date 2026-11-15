@@ -208,7 +208,7 @@ def test_tier_a_useful_prepass_skips_gemma(monkeypatch, image):
     def _fail(*a, **k):
         pytest.fail("Gemma fallback must not run when the pre-pass is useful")
 
-    monkeypatch.setattr(ollama_client, "ensure_ready", _fail)
+    monkeypatch.setattr(ollama_client, "require_ready", _fail)
     monkeypatch.setattr(ollama_client, "generate_with_image", _fail)
 
     result = ocr_service.run_ocr([image], Tier.A)
@@ -219,7 +219,7 @@ def test_tier_a_useful_prepass_skips_gemma(monkeypatch, image):
 def test_tier_a_weak_prepass_falls_back_to_gemma(monkeypatch, image):
     weak = OCRResult(text="a", avg_confidence=10.0, engine="paddleocr")
     monkeypatch.setattr(engines, "get_engine", lambda e: FakeEngine(weak))
-    monkeypatch.setattr(ollama_client, "ensure_ready", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
         ollama_client,
         "generate_with_image",
@@ -354,3 +354,28 @@ def test_ocr_without_progress_id_batches_as_before(monkeypatch, tmp_path):
 
     ocr_service.run_ocr(pages, Tier.C)
     assert calls == [3]      # one batched call, not three
+
+
+def test_real_rapidocr_engine_smoke(tmp_path):
+    """End-to-end smoke check on bundled PP-OCRv4 weights when rapidocr_onnxruntime is present."""
+    import importlib.util
+
+    if importlib.util.find_spec("rapidocr_onnxruntime") is None:
+        pytest.skip("rapidocr-onnxruntime not installed")
+
+    import fitz
+
+    # Render a clean synthetic scanned page image via PyMuPDF
+    doc = fitz.open()
+    page = doc.new_page(width=420, height=140)
+    page.insert_text((36, 80), "VoxMind RapidOCR Verification", fontsize=22)
+    pix = page.get_pixmap(dpi=150)
+    img_path = tmp_path / "sample_scan.png"
+    pix.save(str(img_path))
+    doc.close()
+
+    res = ocr_service.run_ocr([img_path], Tier.C)
+    assert res.engine == "rapidocr"
+    assert "voxmind" in res.text.lower()
+    assert "rapidocr" in res.text.lower()
+    assert res.avg_confidence is not None and res.avg_confidence > 50.0

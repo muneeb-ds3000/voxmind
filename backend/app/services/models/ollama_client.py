@@ -132,7 +132,18 @@ def ensure_ready(model: str, host: str | None = None) -> None:
         ) from exc
 
 
-def _runtime_options(temperature: float | None = None) -> dict[str, Any]:
+def num_ctx_for_model(model: str) -> int:
+    """Return the configured Ollama context window for ``model``."""
+    if model == settings.OLLAMA_MODEL_TIER_A:
+        return settings.OLLAMA_NUM_CTX_TIER_A
+    return settings.OLLAMA_NUM_CTX
+
+
+def _runtime_options(
+    temperature: float | None = None,
+    model: str | None = None,
+    num_ctx: int | None = None,
+) -> dict[str, Any]:
     """Per-request Ollama options.
 
     ``num_ctx`` matters enormously — see ``OLLAMA_NUM_CTX``. Ollama reloads the
@@ -145,7 +156,12 @@ def _runtime_options(temperature: float | None = None) -> dict[str, Any]:
     wants some variation; a classification does not, and a caller that will
     persist the answer needs the same input to give the same result.
     """
-    options: dict[str, Any] = {"num_ctx": settings.OLLAMA_NUM_CTX}
+    ctx = (
+        num_ctx
+        if num_ctx is not None
+        else (num_ctx_for_model(model) if model else settings.OLLAMA_NUM_CTX)
+    )
+    options: dict[str, Any] = {"num_ctx": ctx}
     if temperature is not None:
         options["temperature"] = temperature
     return options
@@ -156,13 +172,15 @@ def generate_text(
     prompt: str,
     host: str | None = None,
     temperature: float | None = None,
+    think: bool = False,
 ) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
-        options=_runtime_options(temperature),
+        options=_runtime_options(temperature, model=model),
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
+        think=think,
     )
     return _extract_text(resp)
 
@@ -172,6 +190,7 @@ def generate_text_streamed(
     prompt: str,
     on_delta: Callable[[str], None],
     host: str | None = None,
+    think: bool = False,
 ) -> str:
     """Generate text, reporting each piece as it arrives, and return the whole.
 
@@ -183,9 +202,10 @@ def generate_text_streamed(
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
-        options=_runtime_options(),
+        options=_runtime_options(model=model),
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
         stream=True,
+        think=think,
     )
 
     parts: list[str] = []
@@ -209,7 +229,11 @@ def _delta_of(piece: Any) -> str:
 
 
 def generate_with_image(
-    model: str, prompt: str, image_path: str | Path, host: str | None = None
+    model: str,
+    prompt: str,
+    image_path: str | Path,
+    host: str | None = None,
+    think: bool = False,
 ) -> str:
     """Generate text about an image (description / OCR-fallback).
 
@@ -221,8 +245,9 @@ def generate_with_image(
         model=model,
         prompt=prompt,
         images=[encoded],
-        options=_runtime_options(),
+        options=_runtime_options(model=model),
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
+        think=think,
     )
     return _extract_text(resp)
 

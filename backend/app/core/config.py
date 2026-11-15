@@ -99,26 +99,17 @@ class Settings(BaseSettings):
     # The ONLY network endpoint the app ever talks to is this LOCAL Ollama
     # server (localhost). No cloud APIs — the offline principle is preserved.
     OLLAMA_HOST: str = "http://localhost:11434"
-    # Gemma 3 is multimodal at 4B/12B — same model does OCR-fallback and image
-    # description; only the prompt differs (§8.5, §8.7). Tier C has no Gemma.
-    OLLAMA_MODEL_TIER_A: str = "gemma3:12b"
-    OLLAMA_MODEL_TIER_B: str = "gemma3:4b"
+    # Multimodal local VLMs via Ollama: Gemma 4 12B on Tier A (text + image
+    # description + OCR fallback) and Qwen 3.5 4B on Tier B. Tier C has no VLM.
+    OLLAMA_MODEL_TIER_A: str = "gemma4:12b"
+    OLLAMA_MODEL_TIER_B: str = "qwen3.5:4b"
 
-    # Context window per request. This is the single highest-impact performance
-    # setting in the app, and leaving it unset was costing ~10x.
-    #
-    # Ollama defaults gemma3 to its full 131072-token context. The KV cache for
-    # that pushes the 12B model to ~10 GB, which does not fit alongside its own
-    # weights on a 16 GB card — `ollama ps` reported "27%/73% CPU/GPU", and the
-    # quarter living on CPU dragged decode down to ~4 tok/s. Pinning the context
-    # to a size we actually use puts the model 100% on GPU at ~38 tok/s.
-    #
-    # 16384 is chosen for headroom, not need: the largest prompt the app can
-    # build is a Refine turn (REFINE_SOURCE_ANCHOR_CHARS 12000 + 12 replayed
-    # instructions x 500 chars ~= 4.5k tokens) plus its output. Measured
-    # identical in speed to 8192 while leaving roughly 2x margin, so a long
-    # refine thread can never be silently truncated.
+    # Context window per request. Leaving ``num_ctx`` unset lets Ollama allocate
+    # massive default KV caches (e.g. 131K–256K), pushing 12B weights onto CPU.
+    # Pinning 16384 on Tier B and 32768 on Tier A (16 GB VRAM) keeps weights
+    # GPU-resident with generous headroom for Summarize, Explain, Refine & Study Pack.
     OLLAMA_NUM_CTX: int = 16384
+    OLLAMA_NUM_CTX_TIER_A: int = 32768
 
     # How long Ollama keeps the model resident after a call. A cold load costs
     # 15-26 s, which was being paid again on every operation; holding the model

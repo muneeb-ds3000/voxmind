@@ -56,11 +56,11 @@ huggingface-hub>=0.23        # snapshot_download for tier model weights
 # presence-checks them and fails with a clear, actionable error if the tier's
 # engine is missing. All run locally; the only network endpoint is the LOCAL
 # Ollama server (localhost). Install per tier:
-#   Tier A : pip install paddleocr paddlepaddle ollama   + `ollama pull gemma3:12b`
-#   Tier B : pip install paddleocr paddlepaddle ollama   + `ollama pull gemma3:4b`
-#   Tier C : pip install pytesseract   + system Tesseract 5 (UB-Mannheim on Windows)
-#   Emergency OCR fallback (optional) : pip install rapidocr-onnxruntime
+#   Tier A : pip install rapidocr-onnxruntime ollama   + `ollama pull gemma4:12b`
+#   Tier B : pip install rapidocr-onnxruntime ollama   + `ollama pull qwen3.5:4b`
+#   Tier C : pip install rapidocr-onnxruntime sumy nltk
 # (PDF rasterization for scanned PDFs uses PyMuPDF, already a hard requirement.)
+rapidocr-onnxruntime>=1.4    # unified cross-tier local OCR (ONNX PP-OCRv4)
 
 # --- Text Understanding module: Tier C extractive summarizer (Impl. Ref. §8.3) --
 # Only Tier C needs these — Tiers A/B reuse the Gemma model already pulled for

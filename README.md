@@ -42,10 +42,10 @@ so plainly rather than producing a bad result quietly.
 
 | | **Tier A** (16 GB+) | **Tier B** (8 GB) | **Tier C** (4 GB) |
 |---|---|---|---|
-| OCR | PaddleOCR → Gemma 3 12B fallback | PaddleOCR | Tesseract 5 |
-| Summarize | Gemma 3 12B | Gemma 3 4B | sumy (extractive) |
-| Explain | Gemma 3 12B | Gemma 3 4B | **Not available** |
-| Image description | Gemma 3 12B | Gemma 3 4B | **Not available** |
+| OCR | RapidOCR → Gemma 4 12B fallback | RapidOCR | RapidOCR |
+| Summarize | Gemma 4 12B | Qwen 3.5 4B | sumy (extractive) |
+| Explain | Gemma 4 12B | Qwen 3.5 4B | **Not available** |
+| Image description | Gemma 4 12B | Qwen 3.5 4B | **Not available** |
 | Text-to-speech | Chatterbox (GPU) / Kokoro (CPU) | Kokoro-82M | Piper |
 
 RAM decides the tier; GPU and CPU only affect speed. Models load **sequentially**
@@ -78,10 +78,9 @@ works there via extractive sentence ranking. This limit is deliberate and final.
 
 | | |
 |---|---|
-| Python | **3.12** (not 3.13/3.14 — PaddleOCR has no wheels for them) |
+| Python | **3.12** (recommended) |
 | Node.js | 20+ |
-| [Ollama](https://ollama.com) | for Gemma on Tiers A/B |
-| Tesseract 5 | Tier C OCR ([UB-Mannheim build](https://github.com/UB-Mannheim/tesseract/wiki) on Windows) |
+| [Ollama](https://ollama.com) | for Gemma 4 12B (Tier A) and Qwen 3.5 4B (Tier B) |
 | LibreOffice | optional — only for legacy `.doc`/`.ppt` |
 
 **Backend**
@@ -143,7 +142,7 @@ PyJWT · bcrypt · PyMuPDF · python-docx · python-pptx · ebooklib
 **Frontend** — Next.js 16 (App Router) · TypeScript · Tailwind CSS v4 ·
 TanStack Query · Zustand · React Hook Form + Zod
 
-**Models** — Ollama (Gemma 3) · PaddleOCR · Tesseract · Chatterbox · Kokoro-82M · Piper
+**Models** — Ollama (Gemma 4 12B, Qwen 3.5 4B) · RapidOCR · Kokoro-82M
 
 ---
 

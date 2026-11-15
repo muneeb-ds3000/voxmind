@@ -1,9 +1,8 @@
-"""RapidOCR engine — emergency fallback only (Impl. Ref. §8.2, v1.1).
+"""RapidOCR engine — unified local OCR across all hardware tiers (Tiers A/B/C).
 
-Not installed by default. Tesseract 5 is the locked Tier C OCR; RapidOCR (ONNX,
-still lightweight) is retained only as a drop-in upgrade if Tesseract's accuracy
-proves insufficient in testing. Kept behind the same interface so switching is a
-one-line registry change. Confidences (0–1) are scaled to 0–100. Lazy imports.
+Uses ``rapidocr_onnxruntime`` with bundled PP-OCRv4 ONNX weights for fast,
+dependency-light local document OCR on CPU without needing system Tesseract or
+PaddlePaddle binaries. Confidences (0–1) are scaled to 0–100. Lazy imports.
 """
 
 from __future__ import annotations

@@ -79,26 +79,16 @@ class Artifact:
 # PaddleOCR's detection/recognition/angle models. Unlike the pip package above
 # these are WEIGHTS: PaddleOCR downloads them itself on first use, which would
 # otherwise leave a Tier A/B machine needing the network after setup reported
-# success (§2.2's offline principle). Declaring them here makes the setup flow
-# pre-fetch them into MODELS_DIR and count them in the up-front size total.
-_PADDLE_MODELS = Artifact(
-    name="paddleocr-models",
-    label="PaddleOCR detection + recognition models",
-    task="OCR",
-    kind=ArtifactKind.PADDLE,
-    identifier="paddleocr-models",   # resolved by the engine's model_dirs()
-    approx_size_mb=16,
-)
-
-# Prerequisites shared by Tiers A and B (both use PaddleOCR + a local Ollama/Gemma).
-_PADDLE_PIP = Artifact(
-    name="paddleocr",
-    label="PaddleOCR + PaddlePaddle (OCR engine)",
+# Prerequisites shared across all tiers (Tiers A/B/C use RapidOCR with bundled
+# ONNX PP-OCRv4 weights; Tiers A/B also use a local Ollama VLM).
+_RAPIDOCR_PIP = Artifact(
+    name="rapidocr",
+    label="RapidOCR (ONNX PP-OCRv4 OCR engine + bundled models)",
     task="OCR",
     kind=ArtifactKind.PIP,
-    identifier="paddleocr",
-    approx_size_mb=0,
-    install_hint="pip install paddleocr paddlepaddle",
+    identifier="rapidocr_onnxruntime",
+    approx_size_mb=16,
+    install_hint="pip install rapidocr-onnxruntime",
 )
 _OLLAMA_PIP = Artifact(
     name="ollama-python",
@@ -161,20 +151,15 @@ _KOKORO_SPACY = Artifact(
 TIER_MANIFEST: dict[Tier, list[Artifact]] = {
     Tier.A: [
         Artifact(
-            name="gemma3-12b",
-            label="Gemma 3 12B — vision+text LLM (OCR-fallback, image, summarize, explain)",
+            name="gemma4-12b",
+            label="Gemma 4 12B — vision+text LLM (OCR-fallback, image, summarize, explain)",
             task="IMAGE/TEXT",
             kind=ArtifactKind.OLLAMA,
             identifier=settings.OLLAMA_MODEL_TIER_A,
-            approx_size_mb=8100,
+            approx_size_mb=8000,
         ),
-        # Kokoro is now the voice on every tier, so Chatterbox (3050 MB) is no
-        # longer downloaded at all: its library caps generation at 1000 tokens
-        # (~40s of audio) with no way to raise it, which silently truncated
-        # anything longer. See registry._TTS_PRIMARY for the measurements.
         _KOKORO_MODEL,
-        _PADDLE_MODELS,
-        _PADDLE_PIP,
+        _RAPIDOCR_PIP,
         _OLLAMA_PIP,
         _OLLAMA_SYSTEM,
         _KOKORO_PIP,
@@ -182,16 +167,15 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
     ],
     Tier.B: [
         Artifact(
-            name="gemma3-4b",
-            label="Gemma 3 4B — multimodal LLM (image, summarize, explain)",
+            name="qwen3.5-4b",
+            label="Qwen 3.5 4B — multimodal LLM (image, summarize, explain)",
             task="IMAGE/TEXT",
             kind=ArtifactKind.OLLAMA,
             identifier=settings.OLLAMA_MODEL_TIER_B,
             approx_size_mb=3300,
         ),
         _KOKORO_MODEL,
-        _PADDLE_MODELS,
-        _PADDLE_PIP,
+        _RAPIDOCR_PIP,
         _OLLAMA_PIP,
         _OLLAMA_SYSTEM,
         _KOKORO_PIP,
@@ -204,27 +188,7 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
         # measured), so it is viable without a GPU — which is the whole reason
         # a single engine is possible.
         _KOKORO_MODEL,
-        Artifact(
-            name="pytesseract-pip",
-            label="pytesseract (Tesseract Python binding)",
-            task="OCR",
-            kind=ArtifactKind.PIP,
-            identifier="pytesseract",
-            approx_size_mb=0,
-            install_hint="pip install pytesseract",
-        ),
-        Artifact(
-            name="tesseract-system",
-            label="Tesseract 5 OCR engine",
-            task="OCR",
-            kind=ArtifactKind.SYSTEM,
-            identifier="tesseract",
-            approx_size_mb=0,
-            install_hint=(
-                "Install Tesseract 5 (Windows: the UB-Mannheim installer; "
-                "Linux/macOS: your package manager)"
-            ),
-        ),
+        _RAPIDOCR_PIP,
         _KOKORO_PIP,
         _KOKORO_SPACY,
         Artifact(
