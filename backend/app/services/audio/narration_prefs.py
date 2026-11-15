@@ -308,3 +308,28 @@ def audio_stale_modes(
             stale.append(mode)
 
     return stale
+
+
+def audio_timings(pc: ProcessedContent | None, mode_value: str) -> list[dict]:
+    """Return saved read-along chunk timings for ``mode_value``."""
+    if pc is None:
+        return []
+    data = _load(pc)
+    by_mode = data.get("audio_timings")
+    if not isinstance(by_mode, dict):
+        return []
+    entries = by_mode.get(mode_value)
+    return list(entries) if isinstance(entries, list) else []
+
+
+def set_audio_timings(
+    pc: ProcessedContent, mode_value: str, timings: list[dict]
+) -> None:
+    """Persist read-along timings for one output mode in ``narration_labels``."""
+    data = _load(pc)
+    by_mode = data.get("audio_timings")
+    if not isinstance(by_mode, dict):
+        by_mode = {}
+    by_mode[mode_value] = timings
+    data["audio_timings"] = by_mode
+    _save(pc, data)

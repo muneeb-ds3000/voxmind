@@ -32,6 +32,7 @@ interface OriginalDocumentViewerProps {
   filename: string;
   extractedText: string;
   fileType?: string | null;
+  jumpToPageRequest?: { page: number; seq: number } | null;
 }
 
 interface SlideItem {
@@ -46,6 +47,7 @@ export function OriginalDocumentViewer({
   filename,
   extractedText,
   fileType,
+  jumpToPageRequest,
 }: OriginalDocumentViewerProps) {
   const isPdf = filename.toLowerCase().endsWith('.pdf');
   const isPresentation =
@@ -253,6 +255,21 @@ export function OriginalDocumentViewer({
     if (pageBlobUrls[pageIdx]) return pageBlobUrls[pageIdx];
     return filesApi.pageImageUrl(fileId, pageIdx, token);
   };
+
+  // External citation jump request (e.g. [Page 4] / [Slide 2] click from Copilot)
+  useEffect(() => {
+    if (!jumpToPageRequest || pageCount <= 0) return;
+    setDisplayMode('pages');
+    const targetIdx = Math.max(0, Math.min(pageCount - 1, jumpToPageRequest.page - 1));
+    setCurrentPage(targetIdx);
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(`doc-page-${targetIdx}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [jumpToPageRequest, pageCount]);
 
   // Ctrl + Mouse Wheel zoom when hovering over the document viewer pane
   useEffect(() => {

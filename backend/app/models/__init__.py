@@ -9,6 +9,7 @@ from app.models.generated_audio import GeneratedAudio
 from app.models.otp_code import OtpCode
 from app.models.processed_content import ProcessedContent
 from app.models.refinement_turn import RefinementTurn
+from app.models.collection import DocumentCollection
 from app.models.uploaded_file import UploadedFile
 from app.models.user import User
 

@@ -45,6 +45,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 
 import { MarkdownView } from '@/components/files/MarkdownView';
+import { OfflineMicButton } from '@/components/files/OfflineMicButton';
 import { TurnVersionRow } from '@/components/files/VersionHistoryModal';
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
@@ -54,9 +55,11 @@ import {
   useRefine,
   useRefinementThread,
   useRestoreRefinement,
+  useTier,
 } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 import {
+  canExplain,
   isRefinableMode,
   type OutputMode,
   type RefinableMode,
@@ -82,6 +85,8 @@ export interface DocumentChatDrawerProps {
   busy?: boolean;
   onGenerate?: (mode: OutputMode) => void;
   initialTab?: CopilotTab;
+  initialPrompt?: string | null;
+  onClearInitialPrompt?: () => void;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -190,7 +195,11 @@ export function DocumentChatDrawer({
   busy = false,
   onGenerate,
   initialTab = 'chat',
+  initialPrompt = null,
+  onClearInitialPrompt,
 }: DocumentChatDrawerProps) {
+  const { data: tierInfo } = useTier();
+  const chatAvailable = tierInfo ? canExplain(tierInfo.tier) : true;
   const [activeTab, setActiveTab] = useState<CopilotTab>(initialTab);
 
   // Target mode for refinement: defaults to current mode if refinable, else 'summarize'
@@ -213,6 +222,14 @@ export function DocumentChatDrawer({
     // Only auto-switch on open transitions; manual tab switches in the reader stay respected.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (isOpen && initialPrompt && initialPrompt.trim()) {
+      setActiveTab('chat');
+      setChatInput(initialPrompt.trim());
+      onClearInitialPrompt?.();
+    }
+  }, [isOpen, initialPrompt, onClearInitialPrompt]);
 
   // --- Q&A Chat State ---
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -427,6 +444,10 @@ export function DocumentChatDrawer({
   const handleChatSend = async (questionText?: string) => {
     const q = (questionText || chatInput).trim();
     if (!q || isChatLoading) return;
+    if (!chatAvailable) {
+      toast.error('Document Copilot Q&A requires Tier A or Tier B hardware.');
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: String(Date.now()),
@@ -453,14 +474,17 @@ export function DocumentChatDrawer({
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-    } catch {
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Sorry, I encountered an issue querying the document. Please try again.';
       setMessages((prev) => [
         ...prev,
         {
           id: String(Date.now() + 1),
           role: 'assistant',
-          content:
-            'Sorry, I encountered an issue querying the document. Please try again.',
+          content: msg,
         },
       ]);
     } finally {
@@ -723,7 +747,7 @@ export function DocumentChatDrawer({
             </div>
 
             {/* Quick Suggested Questions (shown on initial state) */}
-            {messages.length === 1 && (
+            {messages.length === 1 && chatAvailable && (
               <div className="shrink-0 border-t border-line/60 bg-paper/60 p-3">
                 <div className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold text-muted">
                   <Sparkles className="h-3 w-3 text-sunny" />
@@ -746,6 +770,14 @@ export function DocumentChatDrawer({
 
             {/* Chat Input Bar */}
             <div className="shrink-0 border-t border-line bg-card p-3">
+              {!chatAvailable && (
+                <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber/40 bg-amber-wash px-2.5 py-1.5 text-[11px] font-medium text-amber-ink">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    AI Q&amp;A is unavailable on Tier C (&lt;6 GB RAM). Audio narration &amp; text reading remain active.
+                  </span>
+                </div>
+              )}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -757,13 +789,25 @@ export function DocumentChatDrawer({
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="Ask any question about this document…"
-                  disabled={isChatLoading}
-                  className="flex-1 rounded-xl border border-line bg-paper-alt px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-1 focus:ring-blue"
+                  placeholder={
+                    chatAvailable
+                      ? 'Ask any question or dictate via mic…'
+                      : 'AI Q&A requires Tier A or Tier B hardware'
+                  }
+                  disabled={isChatLoading || !chatAvailable}
+                  className="flex-1 rounded-xl border border-line bg-paper-alt px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-1 focus:ring-blue disabled:opacity-60"
+                />
+                <OfflineMicButton
+                  disabled={isChatLoading || !chatAvailable}
+                  onTranscript={(transcript) =>
+                    setChatInput((prev) =>
+                      prev.trim() ? `${prev.trim()} ${transcript}` : transcript,
+                    )
+                  }
                 />
                 <Button
                   type="submit"
-                  disabled={isChatLoading || !chatInput.trim()}
+                  disabled={isChatLoading || !chatAvailable || !chatInput.trim()}
                   size="sm"
                   className="h-8 w-8 !p-0 rounded-xl shrink-0"
                   title="Send question"
@@ -773,7 +817,7 @@ export function DocumentChatDrawer({
               </form>
 
               <div className="mt-2 flex items-center justify-between text-[10px] text-muted">
-                <span>Grounded with exact document &amp; diagram facts</span>
+                <span>100% offline local Q&amp;A &amp; voice STT · Exact citations</span>
                 {messages.length > 1 && (
                   <button
                     type="button"

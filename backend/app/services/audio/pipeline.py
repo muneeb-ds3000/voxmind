@@ -106,7 +106,7 @@ def run_audio_generation(
                     tier, decision.usable_gpu, voice=voice
                 ),
             ) as tts_engine:
-                engine_name, duration = audio_file.render(
+                engine_name, duration, timings = audio_file.render_with_timings(
                     tts_engine, text, out_path, progress_id=pc.id
                 )
 
@@ -126,6 +126,7 @@ def run_audio_generation(
                 engine=engine_name,
             )
             narration_prefs.record_audio_source_hash(pc, mode)
+            narration_prefs.set_audio_timings(pc, mode.value, timings)
             db.add(pc)
             db.commit()
 

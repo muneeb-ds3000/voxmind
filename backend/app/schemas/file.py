@@ -42,6 +42,7 @@ class FileRead(BaseModel):
 
     id: int
     original_filename: str
+    collection_id: int | None = None
     file_type: FileType
     category: FileCategory
     mime_type: str
@@ -64,6 +65,7 @@ class FileRead(BaseModel):
         return cls(
             id=uf.id,
             original_filename=uf.original_filename,
+            collection_id=uf.collection_id,
             file_type=uf.file_type,
             category=uf.category,
             mime_type=uf.mime_type,
@@ -128,6 +130,7 @@ class FileDetail(FileRead):
         return cls(
             id=uf.id,
             original_filename=uf.original_filename,
+            collection_id=uf.collection_id,
             file_type=uf.file_type,
             category=uf.category,
             mime_type=uf.mime_type,

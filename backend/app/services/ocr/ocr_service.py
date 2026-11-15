@@ -84,8 +84,9 @@ def run_ocr(
 def _recognize_with_progress(engine, paths: list[Path], progress_id: int) -> OCRResult:
     """Recognize page by page, reporting each one, then merge into one result.
 
-    Merging keeps the shape the callers already expect: joined text, a mean
-    confidence over the pages that reported one, and the engine name.
+    When the engine supports ``preprocess_page`` + ``recognize_prepared`` (e.g.
+    RapidOCREngine), image decoding and border-padding for upcoming pages run
+    concurrently in a small worker pool while ONNX runs sequentially in order.
     """
     job_progress.start(progress_id, "Reading pages", total=len(paths))
 
@@ -93,14 +94,34 @@ def _recognize_with_progress(engine, paths: list[Path], progress_id: int) -> OCR
     confidences: list[float] = []
     engine_name = getattr(engine, "name", "ocr")
 
-    for path in paths:
-        page = engine.recognize([path])
-        if page.text.strip():
-            texts.append(page.text.strip())
-        if page.avg_confidence is not None:
-            confidences.append(page.avg_confidence)
-        engine_name = page.engine or engine_name
-        job_progress.advance(progress_id)
+    can_prefetch = (
+        len(paths) > 1
+        and callable(getattr(engine, "preprocess_page", None))
+        and callable(getattr(engine, "recognize_prepared", None))
+    )
+    if can_prefetch:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(engine.preprocess_page, p) for p in paths]
+            for fut in futures:
+                prepared = fut.result()
+                page = engine.recognize_prepared(prepared)
+                if page.text.strip():
+                    texts.append(page.text.strip())
+                if page.avg_confidence is not None:
+                    confidences.append(page.avg_confidence)
+                engine_name = page.engine or engine_name
+                job_progress.advance(progress_id)
+    else:
+        for path in paths:
+            page = engine.recognize([path])
+            if page.text.strip():
+                texts.append(page.text.strip())
+            if page.avg_confidence is not None:
+                confidences.append(page.avg_confidence)
+            engine_name = page.engine or engine_name
+            job_progress.advance(progress_id)
 
     return OCRResult(
         text="\n".join(texts).strip(),

@@ -110,6 +110,50 @@ def _hard_split(chunk: str, max_chars: int) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Synthesis + concatenation
 # --------------------------------------------------------------------------- #
+def synthesize_with_timings(
+    engine: TTSEngine, text: str, progress_id: int | None = None
+) -> tuple[AudioData, list[dict[str, object]]]:
+    """Segment ``text``, synthesize each segment, and collect read-along timings."""
+    segments = segment_text(text)
+    if not segments:
+        raise ValueError("No text to synthesize.")
+
+    # Single-segment runs keep total=1 (indeterminate bar) while recording real
+    # elapsed/finished duration so the completion badge still shows on completion.
+    if progress_id is not None:
+        job_progress.configure(progress_id, "Generating audio", total=len(segments))
+
+    parts: list[AudioData] = []
+    timings: list[dict[str, object]] = []
+    cursor = 0.0
+    for segment in segments:
+        block = engine.synthesize(segment)
+        parts.append(block)
+        chunk_timings = getattr(block, "timings", ()) or ()
+        if chunk_timings:
+            for span in chunk_timings:
+                timings.append(
+                    {
+                        "text": span.text,
+                        "start": round(cursor + span.start_time, 3),
+                        "end": round(cursor + span.end_time, 3),
+                    }
+                )
+        else:
+            timings.append(
+                {
+                    "text": segment,
+                    "start": round(cursor, 3),
+                    "end": round(cursor + block.duration_seconds, 3),
+                }
+            )
+        cursor += block.duration_seconds
+        if progress_id is not None:
+            job_progress.advance(progress_id)
+
+    return concatenate(parts), timings
+
+
 def synthesize(
     engine: TTSEngine, text: str, progress_id: int | None = None
 ) -> AudioData:
@@ -122,22 +166,8 @@ def synthesize(
     unit of work here, so this progress is genuine rather than a timer; a single
     segment reports nothing and the UI stays indeterminate.
     """
-    segments = segment_text(text)
-    if not segments:
-        raise ValueError("No text to synthesize.")
-
-    # Single-segment runs keep total=1 (indeterminate bar) while recording real
-    # elapsed/finished duration so the completion badge still shows on completion.
-    if progress_id is not None:
-        job_progress.configure(progress_id, "Generating audio", total=len(segments))
-
-    parts = []
-    for segment in segments:
-        parts.append(engine.synthesize(segment))
-        if progress_id is not None:
-            job_progress.advance(progress_id)
-
-    return concatenate(parts)
+    audio, _timings = synthesize_with_timings(engine, text, progress_id)
+    return audio
 
 
 def concatenate(parts: list[AudioData]) -> AudioData:
@@ -177,6 +207,18 @@ def wav_duration_seconds(path: str | Path) -> float:
         return frames / rate if rate else 0.0
 
 
+def render_with_timings(
+    engine: TTSEngine,
+    text: str,
+    out_path: str | Path,
+    progress_id: int | None = None,
+) -> tuple[str, float, list[dict[str, object]]]:
+    """Synthesize ``text``, write WAV, and return ``(engine_name, duration, timings)``."""
+    audio, timings = synthesize_with_timings(engine, text, progress_id)
+    out_path = write_wav(audio, out_path)
+    return engine.name, wav_duration_seconds(out_path), timings
+
+
 def render(
     engine: TTSEngine,
     text: str,
@@ -184,9 +226,8 @@ def render(
     progress_id: int | None = None,
 ) -> tuple[str, float]:
     """Full flow: synthesize ``text``, write the WAV, return ``(engine_name, duration)``."""
-    audio = synthesize(engine, text, progress_id)
-    out_path = write_wav(audio, out_path)
-    return engine.name, wav_duration_seconds(out_path)
+    name, duration, _timings = render_with_timings(engine, text, out_path, progress_id)
+    return name, duration
 
 
 # --------------------------------------------------------------------------- #

@@ -112,7 +112,7 @@ def test_call_llm_forwards_think_to_ollama_client(monkeypatch):
 
     seen: list[dict] = []
 
-    def fake_gen(model, prompt, temperature=None, think=False):
+    def fake_gen(model, prompt, temperature=None, think=False, **_kwargs):
         seen.append({"model": model, "think": think})
         return "ok"
 
@@ -159,14 +159,17 @@ def test_generate_mermaid_concept_map_repairs_bare_quoted_nodes():
 def test_synthesize_podcast_audio_strips_markdown_for_speech(monkeypatch):
     from app.services import study_intelligence
     from app.services.audio.tts.base import AudioData
+    from app.services.models import runtime
 
+    runtime.reset_runtime()
     spoken_inputs: list[str] = []
 
     class _FakeKokoro:
         sample_rate = 24000
 
-        def __init__(self, voice=None):
+        def __init__(self, voice=None, device="cpu"):
             self.voice = voice
+            self.device = device
 
         def set_voice(self, voice):
             self.voice = voice
@@ -175,12 +178,18 @@ def test_synthesize_podcast_audio_strips_markdown_for_speech(monkeypatch):
             spoken_inputs.append(text)
             return AudioData(pcm=b"\x00\x01" * 4800, sample_rate=24000)
 
-    monkeypatch.setattr("app.services.audio.tts.kokoro.KokoroEngine", _FakeKokoro)
-    audio_bytes, timeline, _ = study_intelligence.synthesize_podcast_audio(
-        [{"speaker": "Alex", "line": "Use `CoffeeDecorator` for **runtime** extensions."}]
+    monkeypatch.setattr(
+        "app.services.audio.tts.factory.get_tts_engine",
+        lambda *_args, voice=None, **_kwargs: _FakeKokoro(voice=voice),
     )
-    assert audio_bytes
-    assert len(timeline) == 1
-    assert "`" not in spoken_inputs[0]
-    assert "**" not in spoken_inputs[0]
-    assert "CoffeeDecorator" in spoken_inputs[0]
+    try:
+        audio_bytes, timeline, _ = study_intelligence.synthesize_podcast_audio(
+            [{"speaker": "Alex", "line": "Use `CoffeeDecorator` for **runtime** extensions."}]
+        )
+        assert audio_bytes
+        assert len(timeline) == 1
+        assert "`" not in spoken_inputs[0]
+        assert "**" not in spoken_inputs[0]
+        assert "CoffeeDecorator" in spoken_inputs[0]
+    finally:
+        runtime.reset_runtime()

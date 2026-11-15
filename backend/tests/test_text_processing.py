@@ -94,7 +94,7 @@ def _detail(client, headers, fid):
 def _mock_llm(monkeypatch, reply: str) -> None:
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
-        ollama_client, "generate_text", lambda model, prompt, host=None: reply
+        ollama_client, "generate_text", lambda model, prompt, host=None, **_kw: reply
     )
 
 
@@ -230,7 +230,7 @@ def test_summarize_llm_error_is_sanitized(client: TestClient, monkeypatch):
     fid = _extracted_txt(client, auth, "Body text to summarize.")
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
 
-    def boom(model, prompt, host=None):
+    def boom(model, prompt, host=None, **_kwargs):
         raise RuntimeError("Traceback: secret internal detail at line 99")
 
     monkeypatch.setattr(ollama_client, "generate_text", boom)

@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { AudioDock, useAudioKeyboard } from '@/components/audio/AudioDock';
 import { Companion } from '@/components/companion/Companion';
 import { Navbar } from '@/components/layout/Navbar';
+import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { useAuthStore } from '@/lib/stores/auth';
 
@@ -32,6 +33,28 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   useAudioKeyboard();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!ready) return;
@@ -109,7 +132,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Navbar onOpenSidebar={() => setDrawerOpen(true)} />
+        <Navbar
+          onOpenSidebar={() => setDrawerOpen(true)}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+        />
 
         <main id="main" className="flex-1">
           {/* Only the content area animates — the sidebar, navbar, and dock
@@ -140,6 +166,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </main>
 
         <AudioDock />
+        <ShortcutHelpModal
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+        />
       </div>
     </div>
   );

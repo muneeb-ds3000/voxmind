@@ -266,6 +266,27 @@ def set_muted_lines(
     )
 
 
+@router.get(
+    "/{file_id}/audio/timings",
+    summary="Get frame-accurate read-along audio segment timings",
+)
+def get_audio_timings(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+    mode: OutputMode | None = None,
+) -> dict:
+    """Return timed text spans for synchronized read-along highlighting."""
+    _uf, pc, audio = _load_owned_audio(db, current_user.id, file_id, mode)
+    resolved_mode = mode or audio.output_mode
+    spans = narration_prefs.audio_timings(pc, resolved_mode.value)
+    return {
+        "file_id": file_id,
+        "mode": resolved_mode.value,
+        "timings": spans,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #

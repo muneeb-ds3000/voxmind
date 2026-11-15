@@ -21,7 +21,13 @@ import { api, tokenStore, type RequestOptions } from '@/lib/api/client';
 import type {
   AudioInfo,
   AudioJobResponse,
+  AudioTimingsResponse,
+  CodeStudyResponse,
+  CollectionChatResponse,
+  CollectionCreate,
+  CollectionUpdate,
   ContactCreate,
+  DocumentCollection,
   DownloadProgress,
   FileDetail,
   FileRead,
@@ -39,9 +45,13 @@ import type {
   SelectTierResponse,
   SetupOverview,
   SignupResponse,
+  StudyPackProgress,
+  StudyPackProgressUpdate,
+  SystemTelemetry,
   Tier,
   TierInfo,
   Token,
+  TranscribeResponse,
   UserRead,
   VoiceOption,
 } from '@/types/api';
@@ -237,6 +247,10 @@ export const filesApi = {
   /** Cascades: deletes the record, the upload, and any generated audio. */
   remove: (id: number) => api.delete<void>(`/api/files/${id}`),
 
+  /** Move a document into a Subject Folder (or unfiled when null). */
+  assignCollection: (id: number, collectionId: number | null) =>
+    api.patch<FileRead>(`/api/files/${id}/collection`, { collection_id: collectionId }),
+
   /** Authenticated blob URL to stream the original uploaded file (PDF, PPTX, etc.) for Split View */
   rawBlobUrl: (id: number, download = false) =>
     api.blobUrl(`/api/files/${id}/raw${download ? '?download=true' : ''}`),
@@ -319,6 +333,9 @@ export const audioApi = {
     api.blobUrl(
       `/api/files/${id}/audio/download${mode ? `?mode=${mode}` : ''}`,
     ),
+
+  timings: (id: number, mode: OutputMode) =>
+    api.get<AudioTimingsResponse>(`/api/files/${id}/audio/timings?mode=${mode}`),
 };
 
 /* ==========================================================================
@@ -366,6 +383,14 @@ export const systemApi = {
 
   /** Removes other tiers' weights after a switch. */
   cleanup: () => api.post<{ detail: string }>('/api/system/setup/cleanup'),
+
+  telemetry: () => api.get<SystemTelemetry>('/api/system/telemetry'),
+
+  transcribe: (audioBlob: Blob) => {
+    const form = new FormData();
+    form.append('file', audioBlob, 'query.wav');
+    return api.post<TranscribeResponse>('/api/system/transcribe', form);
+  },
 };
 
 /* ==========================================================================
@@ -491,6 +516,8 @@ export interface StudyPackRequest {
 export interface StudyPackResponse {
   flashcards: FlashcardItem[];
   quiz: QuizItem[];
+  is_fallback?: boolean;
+  progress?: StudyPackProgress | null;
 }
 
 export interface PodcastDialogueItem {
@@ -539,6 +566,12 @@ export const studyApi = {
   generateStudyPack: (fileId: number, options?: StudyPackRequest) =>
     api.post<StudyPackResponse>(`/api/files/${fileId}/study-pack`, options ?? { num_cards: 5, num_quiz: 5 }),
 
+  saveStudyPackProgress: (fileId: number, payload: StudyPackProgressUpdate) =>
+    api.put<StudyPackProgress>(`/api/files/${fileId}/study-pack/progress`, payload),
+
+  studyPackExportUrl: (fileId: number, format: 'anki' | 'markdown') =>
+    api.blobUrl(`/api/files/${fileId}/study-pack/export?format=${format}`),
+
   generatePodcast: (fileId: number, options?: PodcastRequest) =>
     api.post<PodcastResponse>(`/api/files/${fileId}/podcast`, options ?? { depth: 'quick', duo: 'bella_michael' }),
 
@@ -550,8 +583,39 @@ export const studyApi = {
       ? `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/files/${fileId}/podcast/audio?token=${encodeURIComponent(token)}`
       : `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/files/${fileId}/podcast/audio`,
 
-  generateConceptMap: (fileId: number) =>
-    api.post<ConceptMapResponse>(`/api/files/${fileId}/concept-map`),
+  getConceptMap: (fileId: number) =>
+    api.get<ConceptMapResponse>(`/api/files/${fileId}/concept-map`),
+
+  generateConceptMap: (fileId: number, force = false) =>
+    api.post<ConceptMapResponse>(`/api/files/${fileId}/concept-map`, { force }),
+
+  codeStudy: (
+    fileId: number,
+    payload: { code: string; language?: string | null; action: 'explain' | 'flowchart' },
+  ) => api.post<CodeStudyResponse>(`/api/files/${fileId}/code-study`, payload),
+};
+
+export const collectionsApi = {
+  list: () => api.get<DocumentCollection[]>('/api/collections'),
+  create: (payload: CollectionCreate) =>
+    api.post<DocumentCollection>('/api/collections', payload),
+  update: (id: number, payload: CollectionUpdate) =>
+    api.patch<DocumentCollection>(`/api/collections/${id}`, payload),
+  remove: (id: number) => api.delete<void>(`/api/collections/${id}`),
+  bulkAssign: (fileIds: number[], collectionId: number | null) =>
+    api.post<{ updated: number }>('/api/collections/bulk-assign', {
+      file_ids: fileIds,
+      collection_id: collectionId,
+    }),
+  chat: (
+    collectionId: number,
+    question: string,
+    history: Array<{ role: string; content: string }> = [],
+  ) =>
+    api.post<CollectionChatResponse>(`/api/collections/${collectionId}/chat`, {
+      question,
+      history,
+    }),
 };
 
 export const searchApi = {

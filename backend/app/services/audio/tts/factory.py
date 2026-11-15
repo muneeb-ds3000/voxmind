@@ -16,6 +16,7 @@ returns without importing any TTS package.
 
 from __future__ import annotations
 
+from app.core.config import settings
 from app.core.tiers.tier import Tier
 from app.services.audio.tts.base import TTSEngine
 from app.services.audio.tts.chatterbox import ChatterboxEngine
@@ -47,6 +48,12 @@ def get_tts_engine(
     if engine_cls is None:  # pragma: no cover - resolve_tts only yields the three
         raise ValueError(f"No TTS engine wrapper for {engine!r}")
     if engine is Engine.KOKORO:
-        device = "cuda" if gpu_usable else "cpu"
+        pref = (settings.KOKORO_DEVICE or "auto").strip().lower()
+        if pref == "cpu":
+            device = "cpu"
+        elif pref == "cuda":
+            device = "cuda" if gpu_usable else "cpu"
+        else:
+            device = "cuda" if gpu_usable else "cpu"
         return engine_cls(voice=voice, device=device)
     return engine_cls()

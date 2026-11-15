@@ -139,6 +139,42 @@ def num_ctx_for_model(model: str) -> int:
     return settings.OLLAMA_NUM_CTX
 
 
+def recommended_num_ctx(
+    model: str,
+    prompt_chars: int,
+    *,
+    min_ctx: int = 4096,
+    headroom_tokens: int = 2048,
+) -> int:
+    """Right-size ``num_ctx`` dynamically to avoid unneeded KV-cache VRAM bloat.
+
+    Direct callers passing ``num_ctx=None`` still get ``num_ctx_for_model(model)``;
+    document services can pass ``recommended_num_ctx(...)`` to shrink KV cache
+    for short prompts and grow smoothly up to the tier ceiling on dense pages.
+    """
+    max_ctx = num_ctx_for_model(model)
+    if not settings.OLLAMA_DYNAMIC_NUM_CTX:
+        return max_ctx
+    est_tokens = max(0, prompt_chars) // 3 + max(512, headroom_tokens)
+    target = max(min_ctx, est_tokens)
+    for bucket in (4096, 8192, 16384, 32768):
+        if bucket >= target and bucket <= max_ctx:
+            return bucket
+    return max_ctx
+
+
+def _evict_kokoro_cuda_if_needed(model: str) -> None:
+    """Release resident Kokoro CUDA pipelines before Tier-A 12B VRAM-heavy inference."""
+    if model != settings.OLLAMA_MODEL_TIER_A:
+        return
+    try:
+        from app.services.audio.tts.kokoro import evict_cuda_pipelines
+
+        evict_cuda_pipelines()
+    except Exception:
+        pass
+
+
 def _runtime_options(
     temperature: float | None = None,
     model: str | None = None,
@@ -173,12 +209,14 @@ def generate_text(
     host: str | None = None,
     temperature: float | None = None,
     think: bool = False,
+    num_ctx: int | None = None,
 ) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
+    _evict_kokoro_cuda_if_needed(model)
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
-        options=_runtime_options(temperature, model=model),
+        options=_runtime_options(temperature, model=model, num_ctx=num_ctx),
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
         think=think,
     )
@@ -191,6 +229,7 @@ def generate_text_streamed(
     on_delta: Callable[[str], None],
     host: str | None = None,
     think: bool = False,
+    num_ctx: int | None = None,
 ) -> str:
     """Generate text, reporting each piece as it arrives, and return the whole.
 
@@ -199,10 +238,11 @@ def generate_text_streamed(
     is deliberately allowed to fail without affecting generation: a browser that
     disconnected mid-summary must not take the job down with it.
     """
+    _evict_kokoro_cuda_if_needed(model)
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
-        options=_runtime_options(model=model),
+        options=_runtime_options(model=model, num_ctx=num_ctx),
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
         stream=True,
         think=think,
@@ -234,22 +274,53 @@ def generate_with_image(
     image_path: str | Path,
     host: str | None = None,
     think: bool = False,
+    num_ctx: int | None = None,
 ) -> str:
     """Generate text about an image (description / OCR-fallback).
 
     The image bytes are base64-encoded — Gemma's multimodal input format.
     """
+    _evict_kokoro_cuda_if_needed(model)
     data = Path(image_path).read_bytes()
     encoded = base64.b64encode(data).decode("ascii")
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
         images=[encoded],
-        options=_runtime_options(model=model),
+        options=_runtime_options(model=model, num_ctx=num_ctx),
         keep_alive=settings.OLLAMA_KEEP_ALIVE,
         think=think,
     )
     return _extract_text(resp)
+
+
+def list_running_models(host: str | None = None) -> list[dict[str, Any]]:
+    """Return models currently resident in Ollama VRAM/RAM via ``ollama ps``."""
+    try:
+        resp = _get_client(host).ps()
+    except Exception:
+        return []
+    raw_models = getattr(resp, "models", None)
+    if raw_models is None and isinstance(resp, dict):
+        raw_models = resp.get("models", [])
+    out: list[dict[str, Any]] = []
+    for item in raw_models or []:
+        name = getattr(item, "model", None) or getattr(item, "name", None)
+        size_vram = getattr(item, "size_vram", None)
+        size = getattr(item, "size", None)
+        if isinstance(item, dict):
+            name = name or item.get("model") or item.get("name")
+            size_vram = size_vram if size_vram is not None else item.get("size_vram")
+            size = size if size is not None else item.get("size")
+        if name:
+            out.append(
+                {
+                    "name": str(name),
+                    "size_bytes": int(size or 0),
+                    "size_vram_bytes": int(size_vram or 0),
+                }
+            )
+    return out
 
 
 # --------------------------------------------------------------------------- #

@@ -240,7 +240,7 @@ def test_summarize_llm_single_chunk_one_call(monkeypatch):
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     calls: list[str] = []
 
-    def fake_gen(model, prompt, host=None):
+    def fake_gen(model, prompt, host=None, **_kwargs):
         calls.append(prompt)
         return "  SHORT SUMMARY  "
 
@@ -259,7 +259,7 @@ def test_summarize_llm_maps_and_reduces_for_long_text(monkeypatch):
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     calls: list[str] = []
 
-    def fake_gen(model, prompt, host=None):
+    def fake_gen(model, prompt, host=None, **_kwargs):
         calls.append(prompt)
         if "partial summaries" in prompt.lower():
             return "COMBINED SUMMARY"
@@ -340,7 +340,7 @@ def test_explain_tier_b_uses_gemma_with_explain_prompt(monkeypatch):
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     seen: dict[str, str] = {}
 
-    def fake_gen(model, prompt, host=None):
+    def fake_gen(model, prompt, host=None, **_kwargs):
         seen["model"] = model
         seen["prompt"] = prompt
         return "In simple words, this is what it means."

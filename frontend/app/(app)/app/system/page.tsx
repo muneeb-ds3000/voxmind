@@ -14,6 +14,7 @@ import {
 import Link from 'next/link';
 
 import { Companion } from '@/components/companion/Companion';
+import { LiveTelemetryPanel } from '@/components/system/LiveTelemetryPanel';
 import { Button } from '@/components/ui/Button';
 import { Card, Chip } from '@/components/ui/Card';
 import { FadeInView, SpotlightCard, StaggerGroup, StaggerItem } from '@/components/ui/Motion';
@@ -98,6 +99,10 @@ export default function SystemPage() {
           </div>
         </SpotlightCard>
       </FadeInView>
+
+      <div className="mt-6">
+        <LiveTelemetryPanel />
+      </div>
 
       {/* Detected hardware */}
       <h3 className="mt-8 font-display text-h2 font-bold text-ink">

@@ -1,100 +1,128 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
 import {
-  Award,
-  CheckCircle,
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
+  FileText,
+  Filter,
+  Headphones,
   HelpCircle,
-  Layers,
   Loader2,
+  MessageSquare,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Sparkles,
   X,
+  XCircle,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { studyApi, type FlashcardItem, type QuizItem, type StudyPackResponse } from '@/lib/api/endpoints';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+
 import { Button } from '@/components/ui/Button';
+import { ApiError } from '@/lib/api/client';
+import { filesApi, studyApi, type StudyPackResponse } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
+import type { JobProgress, StudyPackProgress } from '@/types/api';
 
 interface StudyPackModalProps {
   fileId: number;
   isOpen: boolean;
   onClose: () => void;
-  isStale?: boolean;
-  onRegenerated?: () => void;
+  onAskCopilot?: (question: string) => void;
+  onWeakTopicsPodcast?: (topics: string[]) => void;
 }
 
-const COUNT_OPTIONS = [3, 5, 8, 10];
+type Rating = 'again' | 'hard' | 'good' | 'easy';
 
 export function StudyPackModal({
   fileId,
   isOpen,
   onClose,
-  isStale = false,
-  onRegenerated,
+  onAskCopilot,
+  onWeakTopicsPodcast,
 }: StudyPackModalProps) {
   const [activeTab, setActiveTab] = useState<'flashcards' | 'quiz'>('flashcards');
-  const [isLoading, setIsLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [data, setData] = useState<StudyPackResponse | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [liveProgress, setLiveProgress] = useState<JobProgress | null>(null);
 
-  // Configurable counts (default: 5 cards, 5 quiz questions)
+  // Generation count selectors
   const [numCards, setNumCards] = useState<number>(5);
   const [numQuiz, setNumQuiz] = useState<number>(5);
 
-  // Flashcards state
-  const [cardIdx, setCardIdx] = useState(0);
+  // Flashcards state & SM-2 persistence
+  const [cardIndex, setCardIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
-  const [masteredCount, setMasteredCount] = useState(0);
+  const [progress, setProgress] = useState<StudyPackProgress>({
+    card_ratings: {},
+    quiz_answers: {},
+  });
 
   // Quiz state
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
-  const [submitted, setSubmitted] = useState(false);
+  const [weakOnly, setWeakOnly] = useState(false);
+  const [exporting, setExporting] = useState<'anki' | 'markdown' | null>(null);
+
+  // Live backend progress polling while generating / loading study pack
+  useEffect(() => {
+    if (!loading) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const st = await filesApi.status(fileId);
+        if (!cancelled) setLiveProgress(st.progress);
+      } catch {
+        /* ignore transient poll error */
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 900);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [fileId, loading]);
 
   const fetchStudyPack = useCallback(
     async (forceRegenerate = false) => {
-      setIsLoading(true);
-      setCardIdx(0);
-      setIsFlipped(false);
-      setSelectedAnswers({});
-      setSubmitted(false);
-
+      setLoading(true);
+      setErrorMsg(null);
+      setLiveProgress(null);
       try {
         const res = forceRegenerate
           ? await studyApi.generateStudyPack(fileId, { num_cards: numCards, num_quiz: numQuiz })
           : await studyApi.getStudyPack(fileId);
         setData(res);
+        setProgress(
+          res.progress ?? {
+            card_ratings: {},
+            quiz_answers: {},
+          },
+        );
+        setCardIndex(0);
+        setIsFlipped(false);
+        setWeakOnly(false);
         if (forceRegenerate) {
-          onRegenerated?.();
+          toast.success(
+            res.is_fallback
+              ? 'Local AI could not structure cards cleanly; try regenerating.'
+              : 'Fresh AI Study Pack ready!',
+          );
         }
-      } catch {
-        // Fallback demo pack
-        setData({
-          flashcards: [
-            { front: 'Key Concept 1', back: 'Core takeaway definition from document text.', tag: 'Concept' },
-            { front: 'Core Application', back: 'Practical implementation details outlined in sections.', tag: 'Application' },
-            { front: 'Structural Pattern', back: 'Defines flexible relationships between objects and behaviors.', tag: 'Architecture' },
-            { front: 'Runtime Composition', back: 'Dynamically attaches responsibilities to objects without modifying classes.', tag: 'Behavior' },
-            { front: 'Maintainability Principle', back: 'Promotes open for extension, closed for modification.', tag: 'Design' },
-          ].slice(0, numCards),
-          quiz: [
-            {
-              question: 'What is the primary topic covered in this document?',
-              options: ['Technical Analysis', 'Historical Fiction', 'Marketing Flyer', 'General Fiction'],
-              correct_index: 0,
-              explanation: 'The document covers foundational principles and structured technical points.',
-            },
-            {
-              question: 'How are responsibilities added to components in the pattern?',
-              options: ['Static inheritance only', 'Dynamically at runtime via wrapping', 'Global state mutations', 'Database triggers'],
-              correct_index: 1,
-              explanation: 'The pattern uses wrapping decorators to add responsibilities at runtime.',
-            },
-          ].slice(0, numQuiz),
-        });
+      } catch (err) {
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : 'Could not generate Study Pack. Check your local model status and try again.';
+        setErrorMsg(msg);
       } finally {
-        setIsLoading(false);
+        setLoading(false);
+        setLiveProgress(null);
       }
     },
     [fileId, numCards, numQuiz],
@@ -102,423 +130,598 @@ export function StudyPackModal({
 
   useEffect(() => {
     if (isOpen) {
-      void fetchStudyPack();
+      void fetchStudyPack(false);
     }
   }, [isOpen, fileId, fetchStudyPack]);
 
-  // Keyboard navigation for flashcards (Left/Right to navigate, Space/Enter to flip)
+  // Flashcard keyboard shortcuts inside flashcards tab
   useEffect(() => {
-    if (!isOpen || activeTab !== 'flashcards') return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-
-      if (e.key === ' ' || e.key === 'Enter') {
-        e.preventDefault();
-        setIsFlipped((f) => !f);
+    if (!isOpen || activeTab !== 'flashcards' || !data?.flashcards?.length) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.key === 'ArrowRight') {
+        setIsFlipped(false);
+        setCardIndex((prev) => Math.min(data.flashcards.length - 1, prev + 1));
       } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        setCardIdx((i) => Math.max(0, i - 1));
         setIsFlipped(false);
-      } else if (e.key === 'ArrowRight') {
+        setCardIndex((prev) => Math.max(0, prev - 1));
+      } else if (e.key === ' ') {
         e.preventDefault();
-        const flashcardsLen = data?.flashcards?.length ?? 0;
-        setCardIdx((i) => Math.min(flashcardsLen - 1, i + 1));
-        setIsFlipped(false);
+        setIsFlipped((prev) => !prev);
       }
     };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, activeTab, data]);
+
+  const handleRateCard = async (rating: Rating) => {
+    if (!data?.flashcards?.length) return;
+    const key = String(cardIndex);
+    try {
+      const updated = await studyApi.saveStudyPackProgress(fileId, {
+        card_index: cardIndex,
+        rating,
+      });
+      setProgress(updated);
+      const next = updated.card_ratings[key];
+      toast.success(
+        next?.interval_days === 0
+          ? 'Marked for immediate repeat'
+          : `Scheduled review in ${next?.interval_days ?? 1}d`,
+      );
+      if (cardIndex < data.flashcards.length - 1) {
+        setIsFlipped(false);
+        setCardIndex((prev) => prev + 1);
+      }
+    } catch {
+      toast.error('Could not save flashcard progress.');
+    }
+  };
+
+  const handleQuizChoice = async (qIdx: number, optIdx: number, correctIndex: number) => {
+    const isCorrect = optIdx === correctIndex;
+    // Optimistically update local quizAnswers for crisp feedback
+    setProgress((prev) => ({
+      ...prev,
+      quiz_answers: {
+        ...prev.quiz_answers,
+        [String(qIdx)]: {
+          selected_index: optIdx,
+          is_correct: isCorrect,
+          updated_at: new Date().toISOString(),
+        },
+      },
+    }));
+    try {
+      const updated = await studyApi.saveStudyPackProgress(fileId, {
+        quiz_index: qIdx,
+        selected_index: optIdx,
+        is_correct: isCorrect,
+      });
+      setProgress(updated);
+    } catch {
+      /* keep optimistic local answer on transient error */
+    }
+  };
+
+  const handleResetQuiz = async () => {
+    try {
+      const updated = await studyApi.saveStudyPackProgress(fileId, { reset_progress: true });
+      setProgress(updated);
+      setWeakOnly(false);
+      toast.success('Progress cleared — ready for a fresh round.');
+    } catch {
+      toast.error('Failed to reset progress.');
+    }
+  };
+
+  const handleExport = async (format: 'anki' | 'markdown') => {
+    setExporting(format);
+    try {
+      const url = await studyApi.studyPackExportUrl(fileId, format);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        format === 'anki'
+          ? `study-pack-${fileId}-anki.txt`
+          : `study-pack-${fileId}.md`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(format === 'anki' ? 'Exported Anki deck (.txt)' : 'Exported Markdown sheet (.md)');
+    } catch {
+      toast.error('Export unavailable until Study Pack has cards or questions.');
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const quizStats = useMemo(() => {
+    const list = data?.quiz ?? [];
+    let answered = 0;
+    let correct = 0;
+    const missedIndices: number[] = [];
+    const weakTopics: string[] = [];
+    list.forEach((q, idx) => {
+      const rec = progress.quiz_answers[String(idx)];
+      if (rec) {
+        answered += 1;
+        if (rec.is_correct) {
+          correct += 1;
+        } else {
+          missedIndices.push(idx);
+          weakTopics.push(q.question.replace(/[?]+$/, '').trim());
+        }
+      }
+    });
+    return { total: list.length, answered, correct, missedIndices, weakTopics };
+  }, [data?.quiz, progress.quiz_answers]);
 
   if (!isOpen) return null;
 
-  const flashcards = data?.flashcards || [];
-  const quiz = data?.quiz || [];
-  const currentCard = flashcards[cardIdx];
+  const cards = data?.flashcards ?? [];
+  const currentCard = cards[cardIndex];
+  const currentRating = progress.card_ratings[String(cardIndex)];
+  const reviewedCount = Object.keys(progress.card_ratings).length;
 
-  const calculateScore = () => {
-    let score = 0;
-    quiz.forEach((q, i) => {
-      if (selectedAnswers[i] === q.correct_index) score++;
-    });
-    return score;
-  };
+  const visibleQuizEntries = (data?.quiz ?? [])
+    .map((q, idx) => ({ q, idx }))
+    .filter((entry) => (!weakOnly ? true : quizStats.missedIndices.includes(entry.idx)));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs animate-in fade-in-50">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl">
-        {/* Header & Tabs */}
-        <div className="flex items-center justify-between border-b border-line bg-paper-alt px-6 py-3.5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sunny/20 text-sunny-ink shadow-2xs">
-              <Layers className="h-5 w-5" />
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-xs animate-in fade-in duration-150"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-alt px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-blue/10 text-blue">
+              <Sparkles className="size-4" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-ink">Study & Retention Pack</h2>
-              <p className="text-xs text-muted">Interactive Flashcards and Retention Quiz</p>
+              <h2 className="text-sm font-semibold text-ink">AI Study Pack &amp; Retention Deck</h2>
+              <p className="text-[11px] text-muted">
+                SM-2 spaced-repetition flashcards &amp; adaptive weakness loop
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex rounded-xl bg-paper p-1 border border-line shadow-2xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('flashcards');
-                  setIsFlipped(false);
-                }}
-                className={cn(
-                  'rounded-lg px-3 py-1 text-xs font-semibold transition-colors',
-                  activeTab === 'flashcards'
-                    ? 'bg-card text-blue shadow-xs'
-                    : 'text-muted hover:text-ink',
-                )}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Count selectors */}
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-card px-2 py-1 text-[11px] font-medium text-ink">
+              <span className="text-muted">Cards:</span>
+              <select
+                value={numCards}
+                onChange={(e) => setNumCards(Number(e.target.value))}
+                disabled={loading}
+                aria-label="Number of flashcards"
+                className="bg-transparent font-bold text-ink focus:outline-none cursor-pointer"
               >
-                Flashcards ({flashcards.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('quiz')}
-                className={cn(
-                  'rounded-lg px-3 py-1 text-xs font-semibold transition-colors',
-                  activeTab === 'quiz'
-                    ? 'bg-card text-blue shadow-xs'
-                    : 'text-muted hover:text-ink',
-                )}
+                <option value={3}>3</option>
+                <option value={5}>5</option>
+                <option value={8}>8</option>
+                <option value={10}>10</option>
+              </select>
+              <span className="text-line mx-0.5">|</span>
+              <span className="text-muted">Quiz:</span>
+              <select
+                value={numQuiz}
+                onChange={(e) => setNumQuiz(Number(e.target.value))}
+                disabled={loading}
+                aria-label="Number of quiz questions"
+                className="bg-transparent font-bold text-ink focus:outline-none cursor-pointer"
               >
-                Retention Quiz ({quiz.length})
-              </button>
+                <option value={3}>3</option>
+                <option value={5}>5</option>
+                <option value={8}>8</option>
+                <option value={10}>10</option>
+              </select>
             </div>
 
+            {data && !data.is_fallback && (cards.length > 0 || (data.quiz?.length ?? 0) > 0) && (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={exporting !== null}
+                  onClick={() => void handleExport('anki')}
+                  leadingIcon={<Download className="size-3.5" />}
+                  title="Download Anki-compatible TSV deck (.txt)"
+                >
+                  Anki
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={exporting !== null}
+                  onClick={() => void handleExport('markdown')}
+                  leadingIcon={<FileText className="size-3.5" />}
+                  title="Download Markdown revision sheet"
+                >
+                  .md
+                </Button>
+              </>
+            )}
+
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={loading}
+              onClick={() => void fetchStudyPack(true)}
+              leadingIcon={<RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />}
+            >
+              Regenerate
+            </Button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-2 text-muted hover:bg-paper hover:text-ink transition-colors"
-              title="Close modal"
+              aria-label="Close Study Pack"
+              className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-ink transition-colors"
             >
-              <X className="h-4 w-4" />
+              <X className="size-4" />
             </button>
           </div>
         </div>
 
-        {/* Generation Quantity & Variety Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper px-6 py-2.5 text-xs select-none">
-          <div className="flex flex-wrap items-center gap-4">
-            {/* Flashcard Count Selector */}
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-muted">Cards:</span>
-              <div className="flex items-center rounded-md border border-line bg-paper-alt p-0.5">
-                {COUNT_OPTIONS.map((count) => (
-                  <button
-                    key={`cards-${count}`}
-                    type="button"
-                    onClick={() => setNumCards(count)}
-                    className={cn(
-                      'rounded px-2 py-0.5 text-[11px] font-medium transition-colors',
-                      numCards === count
-                        ? 'bg-blue text-white shadow-2xs font-bold'
-                        : 'text-muted hover:text-ink',
-                    )}
-                  >
-                    {count}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="h-4 w-px bg-line" />
-
-            {/* Quiz Count Selector */}
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-muted">Quiz:</span>
-              <div className="flex items-center rounded-md border border-line bg-paper-alt p-0.5">
-                {COUNT_OPTIONS.map((count) => (
-                  <button
-                    key={`quiz-${count}`}
-                    type="button"
-                    onClick={() => setNumQuiz(count)}
-                    className={cn(
-                      'rounded px-2 py-0.5 text-[11px] font-medium transition-colors',
-                      numQuiz === count
-                        ? 'bg-blue text-white shadow-2xs font-bold'
-                        : 'text-muted hover:text-ink',
-                    )}
-                  >
-                    {count}
-                  </button>
-                ))}
-              </div>
-            </div>
+        {/* Navigation Tabs */}
+        <div className="flex items-center justify-between border-b border-line bg-paper px-5 pt-2">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('flashcards')}
+              className={cn(
+                'flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-semibold transition-colors',
+                activeTab === 'flashcards'
+                  ? 'border-blue text-blue-ink'
+                  : 'border-transparent text-muted hover:text-ink',
+              )}
+            >
+              <BookOpen className="size-3.5" />
+              <span>Flashcards ({cards.length})</span>
+              {cards.length > 0 && (
+                <span className="rounded-full bg-paper-alt px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                  {reviewedCount} rated
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('quiz')}
+              className={cn(
+                'flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-semibold transition-colors',
+                activeTab === 'quiz'
+                  ? 'border-blue text-blue-ink'
+                  : 'border-transparent text-muted hover:text-ink',
+              )}
+            >
+              <HelpCircle className="size-3.5" />
+              <span>Retention Quiz ({quizStats.total})</span>
+            </button>
           </div>
 
-          {/* Regenerate Fresh Pack Button */}
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={isLoading}
-            onClick={() => void fetchStudyPack(true)}
-            className="h-7 text-[11px] gap-1.5 px-3 rounded-md"
-            title="Generate brand new questions and cards without repeating previous ones"
-          >
-            <RefreshCw className={cn('size-3 text-blue', isLoading && 'animate-spin')} />
-            <span>Generate Fresh Pack</span>
-          </Button>
-        </div>
-
-        {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {isStale && !isLoading && (
-            <div
-              role="status"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sunny/45 bg-sunny-wash px-3.5 py-2.5 text-xs text-amber-ink"
-            >
-              <span className="font-medium">
-                🟡 Source text was edited since these cards &amp; quiz were generated.
+          {activeTab === 'quiz' && quizStats.answered > 0 && (
+            <div className="flex items-center gap-2 pb-2 text-xs">
+              <span className="font-semibold text-ink">
+                Score: {quizStats.correct}/{quizStats.answered}
               </span>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => void fetchStudyPack(true)}
-                leadingIcon={<RefreshCw className="size-3" />}
-                className="h-7 px-2.5 text-[11px]"
+              {quizStats.missedIndices.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setWeakOnly((v) => !v)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                    weakOnly
+                      ? 'border-amber-ink bg-amber-wash text-amber-ink'
+                      : 'border-line bg-card text-muted hover:text-ink',
+                  )}
+                >
+                  <Filter className="size-3" />
+                  <span>Weak Only ({quizStats.missedIndices.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleResetQuiz()}
+                className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-ink"
+                title="Reset quiz answers and SM-2 card ratings"
               >
-                Refresh Pack
-              </Button>
+                <RotateCcw className="size-3" />
+                Reset
+              </button>
             </div>
           )}
-          {isLoading ? (
-            <div className="flex h-72 flex-col items-center justify-center gap-3 text-sm text-muted">
-              <Loader2 className="h-8 w-8 animate-spin text-blue" />
-              <span className="font-medium">
-                Generating {numCards} unique flashcards & {numQuiz} retention quiz questions…
-              </span>
-              <span className="text-xs text-muted/70">Ensuring novelty and avoiding repeat questions</span>
-            </div>
-          ) : activeTab === 'flashcards' ? (
-            /* Flashcards Mode */
-            <div className="flex flex-col items-center">
-              <div className="mb-4 flex w-full items-center justify-between text-xs text-muted">
-                <span className="font-medium">
-                  Card {cardIdx + 1} of {flashcards.length}
-                </span>
-                <span className="rounded-full bg-mint-wash px-2.5 py-0.5 font-semibold text-mint-ink border border-mint/20">
-                  Mastered: {masteredCount}
-                </span>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {loading && !data ? (
+            <div className="flex h-64 flex-col items-center justify-center gap-3 text-muted">
+              <Loader2 className="size-7 animate-spin text-blue" />
+              <div className="text-center space-y-1">
+                <p className="text-sm font-medium text-ink">
+                  {liveProgress?.stage || 'Synthesizing study flashcards & quiz with local AI…'}
+                </p>
+                {liveProgress && liveProgress.total > 0 && (
+                  <p className="text-xs text-muted">
+                    Step {Math.min(Math.max(liveProgress.current, 1), liveProgress.total)} of {liveProgress.total}
+                  </p>
+                )}
               </div>
+            </div>
+          ) : errorMsg ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-coral/30 bg-coral-wash/35 p-8 text-center">
+              <AlertCircle className="size-8 text-coral" />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-ink">Could not load Study Pack</p>
+                <p className="text-xs text-muted max-w-md">{errorMsg}</p>
+              </div>
+              <Button size="sm" onClick={() => void fetchStudyPack(true)}>
+                Retry Study Pack Generation
+              </Button>
+            </div>
+          ) : data?.is_fallback ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-amber-ink/30 bg-amber-wash/45 p-8 text-center">
+              <AlertCircle className="size-8 text-amber-ink" />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-ink">
+                  Local model returned incomplete Study Pack output
+                </p>
+                <p className="text-xs text-muted max-w-md">
+                  No placeholder cards were saved. Click below to regenerate with the active model.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => void fetchStudyPack(true)}>
+                Regenerate Study Pack
+              </Button>
+            </div>
+          ) : data && activeTab === 'flashcards' ? (
+            cards.length > 0 && currentCard ? (
+              <div className="flex flex-col items-center">
+                <div className="mb-3 flex w-full max-w-lg items-center justify-between text-xs text-muted">
+                  <span className="rounded-full bg-paper-alt px-2.5 py-0.5 font-medium text-ink border border-line">
+                    Topic: {currentCard.tag}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {currentRating && (
+                      <span className="rounded-full bg-mint-wash px-2 py-0.5 text-[10px] font-semibold text-ink">
+                        Next: {currentRating.interval_days === 0 ? 'Now' : `${currentRating.interval_days}d`}
+                      </span>
+                    )}
+                    <span>
+                      Card {cardIndex + 1} of {cards.length}
+                    </span>
+                  </div>
+                </div>
 
-              {/* 3D Flip Card Container */}
-              {currentCard && (
+                {/* Flip Card */}
                 <div
-                  onClick={() => setIsFlipped((prev) => !prev)}
-                  className="group relative h-72 w-full cursor-pointer [perspective:1000px] select-none"
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === ' ' || e.key === 'Enter') {
-                      e.preventDefault();
-                      setIsFlipped((f) => !f);
-                    }
-                  }}
-                  aria-label="Flashcard - click anywhere to reveal answer or question"
+                  onClick={() => setIsFlipped((v) => !v)}
+                  className={cn(
+                    'relative flex h-64 w-full max-w-lg cursor-pointer flex-col items-center justify-center rounded-2xl border-[1.5px] p-6 text-center shadow-sm transition-all duration-200 select-none',
+                    isFlipped
+                      ? 'border-blue/40 bg-blue-wash/30 text-ink'
+                      : 'border-line bg-paper-alt/80 text-ink hover:border-blue/40',
+                  )}
                 >
-                  <motion.div
-                    className="relative h-full w-full rounded-2xl shadow-sm transition-all duration-500 [transform-style:preserve-3d]"
-                    animate={{ rotateY: isFlipped ? 180 : 0 }}
-                    transition={{ duration: 0.45, ease: [0.23, 1, 0.32, 1] }}
+                  <span className="absolute top-3 left-4 text-[10px] font-bold uppercase tracking-wider text-muted">
+                    {isFlipped ? 'Answer' : 'Question / Prompt'}
+                  </span>
+                  <p className="text-base font-medium leading-relaxed">{isFlipped ? currentCard.back : currentCard.front}</p>
+                  <span className="absolute bottom-3 flex items-center gap-1 text-[11px] text-muted">
+                    <RotateCw className="size-3" />
+                    Click or press Space to flip
+                  </span>
+                </div>
+
+                {/* SM-2 Mastery Rating Buttons */}
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  {(
+                    [
+                      { id: 'again', label: 'Again', sub: 'Repeat now', tone: 'border-coral/40 hover:bg-coral-wash text-coral' },
+                      { id: 'hard', label: 'Hard', sub: '1d', tone: 'border-amber-ink/30 hover:bg-amber-wash text-amber-ink' },
+                      { id: 'good', label: 'Good', sub: 'SM-2', tone: 'border-blue/40 hover:bg-blue-wash text-blue-ink' },
+                      { id: 'easy', label: 'Easy', sub: '4d+', tone: 'border-mint/40 hover:bg-mint-wash text-ink' },
+                    ] as const
+                  ).map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => void handleRateCard(btn.id)}
+                      className={cn(
+                        'rounded-xl border bg-card px-3 py-1.5 text-xs font-semibold transition-colors',
+                        btn.tone,
+                        currentRating?.rating === btn.id && 'ring-2 ring-blue/40',
+                      )}
+                    >
+                      <span>{btn.label}</span>
+                      <span className="ml-1 text-[10px] opacity-75">({btn.sub})</span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Flashcard Controls */}
+                <div className="mt-5 flex items-center gap-4">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={cardIndex === 0}
+                    onClick={() => {
+                      setIsFlipped(false);
+                      setCardIndex((prev) => Math.max(0, prev - 1));
+                    }}
+                    leadingIcon={<ChevronLeft className="size-4" />}
                   >
-                    {/* Front Side: Question / Prompt */}
-                    <div className="absolute inset-0 h-full w-full rounded-2xl border-2 border-line bg-card p-6 [backface-visibility:hidden] flex flex-col items-center justify-center text-center shadow-xs transition-colors group-hover:border-blue/50">
-                      <span className="absolute top-4 left-4 rounded-md bg-paper px-2.5 py-0.5 text-[11px] font-semibold text-muted border border-line">
-                        {currentCard.tag || 'Concept'}
-                      </span>
-
-                      <div className="my-auto px-6 max-h-[170px] overflow-y-auto">
-                        <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-blue">
-                          Question / Prompt
-                        </span>
-                        <h3 className="text-lg font-semibold text-ink leading-relaxed">
-                          {currentCard.front}
-                        </h3>
-                      </div>
-
-                      <p className="absolute bottom-4 text-xs font-medium text-muted/80 flex items-center gap-1.5">
-                        <span className="inline-block size-1.5 rounded-full bg-blue animate-pulse" />
-                        Click card anywhere to reveal answer
-                      </p>
-                    </div>
-
-                    {/* Back Side: Answer & Explanation (180deg rotated) */}
-                    <div className="absolute inset-0 h-full w-full rounded-2xl border-2 border-blue/40 bg-blue-wash/25 p-6 [backface-visibility:hidden] [transform:rotateY(180deg)] flex flex-col items-center justify-center text-center shadow-md">
-                      <span className="absolute top-4 left-4 rounded-md bg-blue/15 px-2.5 py-0.5 text-[11px] font-semibold text-blue-ink border border-blue/30">
-                        Answer & Explanation
-                      </span>
-
-                      <div className="my-auto px-6 max-h-[170px] overflow-y-auto">
-                        <h3 className="text-base font-medium text-ink leading-relaxed">
-                          {currentCard.back}
-                        </h3>
-                      </div>
-
-                      <p className="absolute bottom-4 text-xs font-medium text-blue/80 flex items-center gap-1.5">
-                        <span className="inline-block size-1.5 rounded-full bg-blue" />
-                        Click card anywhere to show question
-                      </p>
-                    </div>
-                  </motion.div>
+                    Previous
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={cardIndex === cards.length - 1}
+                    onClick={() => {
+                      setIsFlipped(false);
+                      setCardIndex((prev) => Math.min(cards.length - 1, prev + 1));
+                    }}
+                    trailingIcon={<ChevronRight className="size-4" />}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-center text-sm text-muted py-12">
+                No flashcards generated yet. Click Regenerate above.
+              </p>
+            )
+          ) : data && activeTab === 'quiz' ? (
+            <div className="space-y-6">
+              {/* Weak-Spot Readiness Banner (4.1 Loop) */}
+              {quizStats.missedIndices.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-ink/30 bg-amber-wash/40 p-3.5">
+                  <div className="text-xs">
+                    <p className="font-semibold text-ink">
+                      Exam Readiness: {quizStats.missedIndices.length} concept
+                      {quizStats.missedIndices.length > 1 ? 's' : ''} need reinforcement
+                    </p>
+                    <p className="text-muted">
+                      Launch a targeted podcast or ask Copilot to clarify missed questions.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onWeakTopicsPodcast && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        leadingIcon={<Headphones className="size-3.5 text-blue" />}
+                        onClick={() => {
+                          onWeakTopicsPodcast(quizStats.weakTopics.slice(0, 5));
+                          onClose();
+                        }}
+                      >
+                        2-Min Weak-Topics Podcast
+                      </Button>
+                    )}
+                    {onAskCopilot && (
+                      <Button
+                        size="sm"
+                        leadingIcon={<MessageSquare className="size-3.5" />}
+                        onClick={() => {
+                          onAskCopilot(
+                            `Explain the concepts behind these missed quiz questions simply with examples: ${quizStats.weakTopics
+                              .slice(0, 3)
+                              .join('; ')}`,
+                          );
+                          onClose();
+                        }}
+                      >
+                        Ask Copilot Why
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
 
-              {/* Navigation Controls */}
-              <div className="mt-6 flex w-full items-center justify-between">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={cardIdx === 0}
-                  onClick={() => {
-                    setCardIdx((i) => Math.max(0, i - 1));
-                    setIsFlipped(false);
-                  }}
-                  className="flex items-center gap-1"
-                >
-                  <ChevronLeft className="h-4 w-4" /> Previous
-                </Button>
-
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setMasteredCount((c) => c + 1);
-                      if (cardIdx < flashcards.length - 1) {
-                        setCardIdx((i) => i + 1);
-                        setIsFlipped(false);
-                      }
-                    }}
-                    className="text-mint-ink border-mint/40 hover:bg-mint-wash font-semibold"
-                  >
-                    ✓ Mark Mastered
-                  </Button>
-                </div>
-
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={cardIdx === flashcards.length - 1}
-                  onClick={() => {
-                    setCardIdx((i) => Math.min(flashcards.length - 1, i + 1));
-                    setIsFlipped(false);
-                  }}
-                  className="flex items-center gap-1"
-                >
-                  Next <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          ) : (
-            /* Quiz Mode */
-            <div className="space-y-6">
-              {quiz.map((q, qIndex) => {
-                const userChoice = selectedAnswers[qIndex];
+              {visibleQuizEntries.map(({ q, idx }) => {
+                const saved = progress.quiz_answers[String(idx)];
+                const picked = saved?.selected_index;
+                const isSubmitted = picked !== undefined;
+                const isRight = picked === q.correct_index;
 
                 return (
-                  <div
-                    key={qIndex}
-                    className="rounded-xl border border-line bg-paper-alt/50 p-4 shadow-xs"
-                  >
-                    <h4 className="text-sm font-semibold text-ink mb-3">
-                      {qIndex + 1}. {q.question}
-                    </h4>
+                  <div key={idx} className="rounded-xl border border-line bg-paper/70 p-4 shadow-2xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold text-ink">
+                        <span className="text-blue mr-1.5">Q{idx + 1}.</span>
+                        {q.question}
+                      </p>
+                      {isSubmitted && (
+                        isRight ? (
+                          <CheckCircle2 className="size-4.5 text-mint shrink-0" />
+                        ) : (
+                          <XCircle className="size-4.5 text-coral shrink-0" />
+                        )
+                      )}
+                    </div>
 
-                    <div className="space-y-2">
-                      {q.options.map((option, optIndex) => {
-                        let btnStyle = 'border-line bg-card hover:bg-paper text-ink';
-
-                        if (submitted) {
-                          if (optIndex === q.correct_index) {
-                            btnStyle = 'border-mint bg-mint-wash text-mint-ink font-semibold';
-                          } else if (userChoice === optIndex) {
-                            btnStyle = 'border-coral bg-coral-wash text-coral-ink';
-                          }
-                        } else if (userChoice === optIndex) {
-                          btnStyle = 'border-blue bg-blue-wash text-blue-ink font-semibold';
-                        }
-
+                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {q.options.map((opt, optIdx) => {
+                        const selected = picked === optIdx;
+                        const isOptionCorrect = optIdx === q.correct_index;
                         return (
                           <button
-                            key={optIndex}
+                            key={optIdx}
                             type="button"
-                            disabled={submitted}
-                            onClick={() =>
-                              setSelectedAnswers((prev) => ({
-                                ...prev,
-                                [qIndex]: optIndex,
-                              }))
-                            }
+                            onClick={() => void handleQuizChoice(idx, optIdx, q.correct_index)}
                             className={cn(
-                              'w-full rounded-lg border p-2.5 text-left text-xs transition-all flex items-center justify-between',
-                              btnStyle,
+                              'flex items-center gap-2 rounded-lg border p-2.5 text-left text-xs transition-all',
+                              isSubmitted
+                                ? isOptionCorrect
+                                  ? 'border-mint bg-mint-wash/50 text-ink font-semibold'
+                                  : selected
+                                    ? 'border-coral bg-coral-wash/50 text-coral font-semibold'
+                                    : 'border-line bg-card text-muted'
+                                : selected
+                                  ? 'border-blue bg-blue-wash text-blue-ink font-medium ring-1 ring-blue/40'
+                                  : 'border-line bg-card text-ink hover:bg-paper-alt',
                             )}
                           >
-                            <span>{option}</span>
-                            {submitted && optIndex === q.correct_index && (
-                              <CheckCircle className="h-4 w-4 text-mint shrink-0" />
-                            )}
+                            <span
+                              className={cn(
+                                'flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold',
+                                selected
+                                  ? 'border-blue bg-blue text-white'
+                                  : 'border-line bg-paper text-muted',
+                              )}
+                            >
+                              {String.fromCharCode(65 + optIdx)}
+                            </span>
+                            <span className="flex-1">{opt}</span>
                           </button>
                         );
                       })}
                     </div>
 
-                    {submitted && (
-                      <div className="mt-3 rounded-lg bg-card p-3 text-xs text-muted border border-line">
-                        <strong className="text-ink">Explanation: </strong>
-                        {q.explanation}
+                    {isSubmitted && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue/20 bg-blue-wash/35 p-2.5 text-xs text-ink">
+                        <p className="flex-1 min-w-[200px]">
+                          <span className="font-semibold text-blue-ink">Explanation: </span>
+                          {q.explanation}
+                        </p>
+                        {!isRight && onAskCopilot && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onAskCopilot(
+                                `Why is the correct answer for "${q.question}" "${q.options[q.correct_index]}" instead of "${q.options[picked]}"?`,
+                              );
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-blue/30 bg-card px-2.5 py-1 text-[11px] font-semibold text-blue-ink hover:bg-blue-wash"
+                          >
+                            <MessageSquare className="size-3" />
+                            Ask Copilot why
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
                 );
               })}
 
-              {/* Submit & Score Footer */}
-              <div className="flex items-center justify-between pt-4 border-t border-line">
-                {submitted ? (
-                  <div className="flex items-center gap-2">
-                    <Award className="h-5 w-5 text-sunny-ink" />
-                    <span className="text-sm font-bold text-ink">
-                      Score: {calculateScore()} / {quiz.length} (
-                      {Math.round((calculateScore() / quiz.length) * 100)}%)
-                    </span>
-                  </div>
-                ) : (
-                  <span className="text-xs text-muted">
-                    Answer questions and submit to check score and detailed explanations.
-                  </span>
-                )}
-
-                {submitted ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setSelectedAnswers({});
-                      setSubmitted(false);
-                    }}
-                  >
-                    Retake Quiz
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    disabled={Object.keys(selectedAnswers).length === 0}
-                    onClick={() => setSubmitted(true)}
-                  >
-                    Submit Answers
-                  </Button>
-                )}
-              </div>
+              {visibleQuizEntries.length === 0 && (
+                <p className="text-center text-sm text-muted py-12">
+                  No quiz questions match this filter yet.
+                </p>
+              )}
             </div>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

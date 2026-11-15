@@ -138,7 +138,12 @@ def rewrite_selection(
     )
 
     ollama_client.require_ready(spec.model)
-    raw = ollama_client.generate_text(spec.model, prompt, temperature=0.25)
+    raw = ollama_client.generate_text(
+        spec.model,
+        prompt,
+        temperature=0.25,
+        num_ctx=ollama_client.recommended_num_ctx(spec.model, len(prompt)),
+    )
     rewritten = _clean_model_output(raw, cleaned_selection)
     if not rewritten:
         raise ModelUnavailableError(

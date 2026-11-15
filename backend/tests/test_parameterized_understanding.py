@@ -67,7 +67,7 @@ def test_summarize_passes_parameters_to_llm(monkeypatch):
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     captured_prompts = []
 
-    def fake_gen(model, prompt, host=None):
+    def fake_gen(model, prompt, host=None, **_kwargs):
         captured_prompts.append(prompt)
         return "Executive brief summary result."
 
@@ -92,7 +92,7 @@ def test_explain_passes_parameters_to_llm(monkeypatch):
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     captured_prompts = []
 
-    def fake_gen(model, prompt, host=None):
+    def fake_gen(model, prompt, host=None, **_kwargs):
         captured_prompts.append(prompt)
         return "Deep dive explanation result."
 

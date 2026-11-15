@@ -93,8 +93,9 @@ def _generate(model: str, prompt: str, stream_id: int | None) -> str:
     The returned text is what gets persisted either way; the stream is purely a
     view of it arriving.
     """
+    ctx = ollama_client.recommended_num_ctx(model, len(prompt))
     if stream_id is None or not token_stream.is_active(stream_id):
-        return ollama_client.generate_text(model, prompt).strip()
+        return ollama_client.generate_text(model, prompt, num_ctx=ctx).strip()
     return ollama_client.generate_text_streamed(
-        model, prompt, lambda delta: token_stream.publish(stream_id, delta)
+        model, prompt, lambda delta: token_stream.publish(stream_id, delta), num_ctx=ctx
     )

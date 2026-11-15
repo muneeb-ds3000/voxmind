@@ -11,6 +11,7 @@ status ``UPLOADED``.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from urllib.parse import quote
@@ -33,11 +34,13 @@ from app.api.deps import CurrentUser, DbSession, FlexibleUser
 from app.core.config import settings
 from app.core.tiers import Tier, get_active_tier
 from app.crud import audio as audio_crud
+from app.crud import collection as collection_crud
 from app.crud import file as file_crud
 from app.crud import refinement as refinement_crud
 from app.models.enums import FileCategory, OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
+from app.schemas.collection import FileCollectionAssign
 from app.schemas.file import (
     ContentEdit,
     FileDetail,
@@ -46,6 +49,9 @@ from app.schemas.file import (
     JobProgressRead,
 )
 from app.schemas.study_intelligence import (
+    CodeStudyRequest,
+    CodeStudyResponse,
+    ConceptMapRequest,
     ConceptMapResponse,
     DocumentChatRequest,
     DocumentChatResponse,
@@ -53,6 +59,7 @@ from app.schemas.study_intelligence import (
     FileSearchResult,
     PodcastRequest,
     PodcastResponse,
+    StudyPackProgressUpdate,
     StudyPackRequest,
     StudyPackResponse,
 )
@@ -349,6 +356,38 @@ def edit_file_content(
 
     db.refresh(uf)
     return _file_detail(db, uf)
+
+
+@router.patch(
+    "/{file_id}/collection",
+    response_model=FileRead,
+    summary="Assign or unfile a document from a subject folder",
+)
+def assign_file_collection(
+    file_id: int,
+    payload: FileCollectionAssign,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> FileRead:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    if payload.collection_id is not None:
+        col = collection_crud.get_collection_for_user(
+            db, current_user.id, payload.collection_id
+        )
+        if col is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Collection not found.",
+            )
+
+    uf.collection_id = payload.collection_id
+    db.add(uf)
+    db.commit()
+    db.refresh(uf)
+    return FileRead.from_orm_file(uf)
 
 
 def _format_content_disposition(disposition: str, filename: str) -> str:
@@ -1327,6 +1366,70 @@ def _ascii_filename(stem: str, label: str) -> str:
 
 
 
+def _ensure_study_ai_available() -> Tier:
+    """Reject interactive Study AI requests cleanly with HTTP 400 on Tier C / BELOW_MIN."""
+    tier = get_active_tier().tier
+    if not study_intelligence.study_ai_available(tier):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=study_intelligence.STUDY_AI_UNAVAILABLE_MESSAGE,
+        )
+    return tier
+
+
+def _load_labels_dict(pc: ProcessedContent) -> dict:
+    raw = pc.narration_labels or "{}"
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _can_track_study_progress(pc: ProcessedContent) -> bool:
+    return (
+        pc.status in (ProcessingStatus.EXTRACTED, ProcessingStatus.COMPLETED)
+        and job_progress.get(pc.id) is None
+    )
+
+
+def _compute_sm2_card_state(prev: dict | None, rating: str) -> dict:
+    """Minimal deterministic SM-2 spaced-repetition scheduler."""
+    prev_state = prev if isinstance(prev, dict) else {}
+    ease = float(prev_state.get("ease", 2.5) or 2.5)
+    reps = int(prev_state.get("reps", 0) or 0)
+    interval = int(prev_state.get("interval_days", 0) or 0)
+    r = (rating or "good").strip().lower()
+
+    if r == "again":
+        reps = 0
+        interval = 0
+        ease = max(1.3, round(ease - 0.2, 2))
+    elif r == "hard":
+        reps = max(1, reps + 1)
+        interval = 1 if interval <= 0 else max(1, round(interval * 1.2))
+        ease = max(1.3, round(ease - 0.15, 2))
+    elif r == "easy":
+        reps += 1
+        interval = 4 if reps == 1 else (7 if reps == 2 else max(2, round(interval * ease * 1.3)))
+        ease = round(ease + 0.15, 2)
+    else:  # "good"
+        r = "good"
+        reps += 1
+        interval = 1 if reps == 1 else (6 if reps == 2 else max(2, round(interval * ease)))
+
+    now = datetime.now(timezone.utc)
+    next_review = now + timedelta(days=interval)
+    return {
+        "rating": r,
+        "interval_days": interval,
+        "ease": ease,
+        "reps": reps,
+        "next_review_at": next_review.isoformat(),
+        "updated_at": now.isoformat(),
+    }
+
+
 @router.post(
     "/{file_id}/chat",
     response_model=DocumentChatResponse,
@@ -1338,12 +1441,12 @@ def chat_with_document(
     current_user: CurrentUser,
     db: DbSession,
 ) -> DocumentChatResponse:
+    tier = _ensure_study_ai_available()
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
         raise _not_found()
 
     doc_text = uf.processed_content.extracted_text or uf.processed_content.summary or ""
-    tier = get_active_tier().tier
     res = study_intelligence.answer_document_question(
         doc_text,
         payload.message,
@@ -1364,22 +1467,15 @@ def generate_study_pack_endpoint(
     db: DbSession,
     payload: StudyPackRequest | None = None,
 ) -> StudyPackResponse:
+    tier = _ensure_study_ai_available()
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
         raise _not_found()
 
     pc = uf.processed_content
     doc_text = pc.summary or pc.extracted_text or ""
-    tier = get_active_tier().tier
-
     req = payload or StudyPackRequest()
-
-    # Extract previously generated cards and questions from pc.narration_labels
-    labels_raw = pc.narration_labels or "{}"
-    try:
-        labels_dict = json.loads(labels_raw)
-    except Exception:
-        labels_dict = {}
+    labels_dict = _load_labels_dict(pc)
 
     prev_pack = labels_dict.get("study_pack", {})
     prev_avoids = list(req.avoid_items or [])
@@ -1391,25 +1487,49 @@ def generate_study_pack_endpoint(
             if isinstance(q, dict) and q.get("question"):
                 prev_avoids.append(q["question"])
 
-    pack = study_intelligence.generate_study_pack(
-        doc_text,
-        num_cards=req.num_cards,
-        num_quiz=req.num_quiz,
-        avoid_items=prev_avoids,
-        tier=tier,
-    )
-
-    labels_dict["study_pack"] = pack
-    labels_dict["study_pack_hash"] = narration_prefs.compute_study_pack_hash(pc)
-    labels_dict.pop("study_pack_dirty", None)
-    pc.narration_labels = json.dumps(labels_dict)
-    db.add(pc)
+    tracking = _can_track_study_progress(pc)
+    if tracking:
+        job_progress.start(pc.id, "Synthesizing study flashcards & quiz", total=2)
     try:
-        db.commit()
-    except Exception:
-        db.rollback()
+        pack = study_intelligence.generate_study_pack(
+            doc_text,
+            num_cards=req.num_cards,
+            num_quiz=req.num_quiz,
+            avoid_items=prev_avoids,
+            tier=tier,
+        )
+        if tracking:
+            job_progress.advance(pc.id)
+            job_progress.set_stage(pc.id, "Saving study pack")
 
-    return StudyPackResponse(**pack)
+        if not pack.get("is_fallback"):
+            labels_dict["study_pack"] = {
+                "flashcards": pack["flashcards"],
+                "quiz": pack["quiz"],
+            }
+            labels_dict["study_pack_hash"] = narration_prefs.compute_study_pack_hash(pc)
+            labels_dict.pop("study_pack_dirty", None)
+            # Fresh card/quiz set invalidates prior answer indices cleanly.
+            labels_dict["study_pack_progress"] = {"card_ratings": {}, "quiz_answers": {}}
+            pc.narration_labels = json.dumps(labels_dict)
+            db.add(pc)
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+
+        if tracking:
+            job_progress.finish(pc.id)
+    finally:
+        if tracking:
+            job_progress.discard_if_unfinished(pc.id)
+
+    return StudyPackResponse(
+        flashcards=pack["flashcards"],
+        quiz=pack["quiz"],
+        is_fallback=bool(pack.get("is_fallback", False)),
+        progress=labels_dict.get("study_pack_progress"),
+    )
 
 
 @router.get(
@@ -1427,15 +1547,139 @@ def get_study_pack_endpoint(
         raise _not_found()
 
     pc = uf.processed_content
-    labels_raw = pc.narration_labels or "{}"
-    try:
-        labels_dict = json.loads(labels_raw)
-        if "study_pack" in labels_dict:
-            return StudyPackResponse(**labels_dict["study_pack"])
-    except Exception:
-        pass
+    labels_dict = _load_labels_dict(pc)
+    cached_pack = labels_dict.get("study_pack")
+    if isinstance(cached_pack, dict) and cached_pack.get("flashcards") and cached_pack.get("quiz"):
+        return StudyPackResponse(
+            flashcards=cached_pack["flashcards"],
+            quiz=cached_pack["quiz"],
+            is_fallback=False,
+            progress=labels_dict.get("study_pack_progress"),
+        )
 
     return generate_study_pack_endpoint(file_id, current_user, db)
+
+
+@router.put(
+    "/{file_id}/study-pack/progress",
+    summary="Persist SM-2 flashcard mastery ratings and quiz attempts",
+)
+def update_study_pack_progress(
+    file_id: int,
+    payload: StudyPackProgressUpdate,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> dict:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    labels_dict = _load_labels_dict(pc)
+    if payload.reset_progress:
+        progress_state: dict = {"card_ratings": {}, "quiz_answers": {}}
+    else:
+        raw_prog = labels_dict.get("study_pack_progress")
+        progress_state = dict(raw_prog) if isinstance(raw_prog, dict) else {}
+        if not isinstance(progress_state.get("card_ratings"), dict):
+            progress_state["card_ratings"] = {}
+        if not isinstance(progress_state.get("quiz_answers"), dict):
+            progress_state["quiz_answers"] = {}
+
+        if payload.card_index is not None and payload.rating:
+            key = str(payload.card_index)
+            progress_state["card_ratings"][key] = _compute_sm2_card_state(
+                progress_state["card_ratings"].get(key), payload.rating
+            )
+
+        if payload.quiz_index is not None and payload.selected_index is not None:
+            qkey = str(payload.quiz_index)
+            progress_state["quiz_answers"][qkey] = {
+                "selected_index": int(payload.selected_index),
+                "is_correct": bool(payload.is_correct),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+    labels_dict["study_pack_progress"] = progress_state
+    pc.narration_labels = json.dumps(labels_dict)
+    db.add(pc)
+    db.commit()
+    return progress_state
+
+
+@router.get(
+    "/{file_id}/study-pack/export",
+    summary="Download cached study flashcards as Anki TSV or Markdown revision notes",
+    response_class=Response,
+)
+def export_study_pack(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+    format: str = Query("anki", pattern="^(anki|markdown)$"),
+) -> Response:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    labels_dict = _load_labels_dict(uf.processed_content)
+    pack = labels_dict.get("study_pack")
+    if not isinstance(pack, dict) or not pack.get("flashcards"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No generated study pack to export yet.",
+        )
+
+    stem = os.path.splitext(uf.original_filename)[0] or "study_pack"
+    cards = pack.get("flashcards") or []
+    quiz = pack.get("quiz") or []
+
+    if format == "anki":
+        def _clean_cell(val: str) -> str:
+            return " ".join(str(val or "").replace("\t", " ").splitlines()).strip()
+
+        rows = ["#separator:tab", "#html:false"]
+        for c in cards:
+            front = _clean_cell(c.get("front", ""))
+            back = _clean_cell(c.get("back", ""))
+            tag = _clean_cell(c.get("tag", "")) or "voxmind"
+            rows.append(f"{front}\t{back}\t{tag.replace(' ', '_')}")
+        content = "\n".join(rows) + "\n"
+        fname = f"{stem}_anki_cards.txt"
+        media_type = "text/plain; charset=utf-8"
+    else:
+        lines = [f"# Study Pack — {stem}", "", "## Flashcards", ""]
+        for i, c in enumerate(cards, 1):
+            tag = c.get("tag") or "Concept"
+            lines.append(f"### {i}. [{tag}] {c.get('front', '')}")
+            lines.append(f"{c.get('back', '')}")
+            lines.append("")
+        if quiz:
+            lines.extend(["## Self-Test Quiz", ""])
+            for i, q in enumerate(quiz, 1):
+                lines.append(f"**Q{i}. {q.get('question', '')}**")
+                opts = q.get("options") or []
+                for idx, opt in enumerate(opts):
+                    marker = " (Answer)" if idx == q.get("correct_index") else ""
+                    lines.append(f"- {chr(65 + idx)}. {opt}{marker}")
+                if q.get("explanation"):
+                    lines.append(f"  > Explanation: {q['explanation']}")
+                lines.append("")
+        content = "\n".join(lines)
+        fname = f"{stem}_study_pack.md"
+        media_type = "text/markdown; charset=utf-8"
+
+    safe_ascii = "".join(ch for ch in fname if ch.isascii() and (ch.isalnum() or ch in "._- ")) or "study_pack.txt"
+    return Response(
+        content=content.encode("utf-8"),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{safe_ascii}"; '
+                f"filename*=UTF-8''{quote(fname)}"
+            )
+        },
+    )
 
 
 @router.get(
@@ -1460,7 +1704,7 @@ def get_document_headings_endpoint(
 @router.post(
     "/{file_id}/podcast",
     response_model=PodcastResponse,
-    summary="Generate two-host study podcast dialogue script and Kokoro neural audio",
+    summary="Generate two-host study podcast dialogue script and tier-aware neural audio",
 )
 def generate_podcast_script_endpoint(
     file_id: int,
@@ -1468,6 +1712,7 @@ def generate_podcast_script_endpoint(
     db: DbSession,
     payload: PodcastRequest | None = None,
 ) -> PodcastResponse:
+    tier = _ensure_study_ai_available()
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
         raise _not_found()
@@ -1475,65 +1720,73 @@ def generate_podcast_script_endpoint(
     req = payload or PodcastRequest()
     pc = uf.processed_content
     doc_text = pc.summary or pc.extracted_text or ""
-    tier = get_active_tier().tier
 
-    # 1. Generate multi-speaker dialogue script with requested depth & topics
-    res = study_intelligence.generate_podcast_dialogue(
-        doc_text,
-        depth=req.depth,
-        selected_topics=req.selected_topics,
-        duo=req.duo,
-        tier=tier,
-    )
-
-    # 2. Synthesize studio-grade Kokoro neural audio for the podcast dialogue
-    has_audio = False
-    audio_url = None
-    duration_seconds = 0.0
+    tracking = _can_track_study_progress(pc)
+    if tracking:
+        job_progress.start(pc.id, "Writing two-host podcast script", total=2)
 
     try:
-        combined_audio, enriched_dialogue, dur = study_intelligence.synthesize_podcast_audio(
-            res["dialogue"], duo=req.duo
+        # 1. Generate multi-speaker dialogue script with requested depth & topics
+        res = study_intelligence.generate_podcast_dialogue(
+            doc_text,
+            depth=req.depth,
+            selected_topics=req.selected_topics,
+            duo=req.duo,
+            tier=tier,
         )
-        res["dialogue"] = enriched_dialogue
-        duration_seconds = dur
 
-        # Save to user's audio directory
-        p_dir = audio_file.audio_dir(current_user.id, pc.id)
-        p_dir.mkdir(parents=True, exist_ok=True)
-        podcast_file = p_dir / "podcast.wav"
-        audio_file.write_wav(combined_audio, podcast_file)
+        # 2. Synthesize tier-resolved TTS audio for the podcast dialogue
+        has_audio = False
+        audio_url = None
+        duration_seconds = 0.0
 
-        has_audio = True
-        audio_url = f"/api/files/{file_id}/podcast/audio"
-    except Exception as exc:
-        logger.warning("Could not synthesize Kokoro podcast audio: %s", exc)
+        try:
+            combined_audio, enriched_dialogue, dur = (
+                study_intelligence.synthesize_podcast_audio(
+                    res["dialogue"],
+                    duo=req.duo,
+                    progress_id=pc.id if tracking else None,
+                )
+            )
+            res["dialogue"] = enriched_dialogue
+            duration_seconds = dur
 
-    res["has_audio"] = has_audio
-    res["audio_url"] = audio_url
-    res["duration_seconds"] = duration_seconds
-    res["duo"] = req.duo
-    res["depth"] = req.depth
+            p_dir = audio_file.audio_dir(current_user.id, pc.id)
+            p_dir.mkdir(parents=True, exist_ok=True)
+            podcast_file = p_dir / "podcast.wav"
+            audio_file.write_wav(combined_audio, podcast_file)
 
-    labels_raw = pc.narration_labels or "{}"
-    try:
-        labels_dict = json.loads(labels_raw)
-    except Exception:
-        labels_dict = {}
-    labels_dict["podcast_script"] = res
-    pc.narration_labels = json.dumps(labels_dict)
-    db.add(pc)
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
+            has_audio = True
+            audio_url = f"/api/files/{file_id}/podcast/audio"
+        except Exception as exc:
+            logger.warning("Could not synthesize podcast audio: %s", exc)
 
-    return PodcastResponse(**res)
+        res["has_audio"] = has_audio
+        res["audio_url"] = audio_url
+        res["duration_seconds"] = duration_seconds
+        res["duo"] = req.duo
+        res["depth"] = req.depth
+
+        labels_dict = _load_labels_dict(pc)
+        labels_dict["podcast_script"] = res
+        pc.narration_labels = json.dumps(labels_dict)
+        db.add(pc)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+
+        if tracking:
+            job_progress.finish(pc.id)
+        return PodcastResponse(**res)
+    finally:
+        if tracking:
+            job_progress.discard_if_unfinished(pc.id)
 
 
 @router.get(
     "/{file_id}/podcast/audio",
-    summary="Stream generated Kokoro study podcast audio WAV file",
+    summary="Stream generated study podcast audio WAV file",
 )
 def get_podcast_audio_endpoint(
     file_id: int,
@@ -1560,6 +1813,30 @@ def get_podcast_audio_endpoint(
     )
 
 
+@router.get(
+    "/{file_id}/concept-map",
+    response_model=ConceptMapResponse,
+    summary="Retrieve cached Mermaid.js concept diagram for document",
+)
+def get_concept_map_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> ConceptMapResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    labels_dict = _load_labels_dict(uf.processed_content)
+    cached_map = labels_dict.get("concept_map")
+    if isinstance(cached_map, dict) and isinstance(cached_map.get("mermaid"), str):
+        return ConceptMapResponse(mermaid=cached_map["mermaid"])
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="No concept map generated yet.",
+    )
+
+
 @router.post(
     "/{file_id}/concept-map",
     response_model=ConceptMapResponse,
@@ -1569,13 +1846,79 @@ def generate_concept_map_endpoint(
     file_id: int,
     current_user: CurrentUser,
     db: DbSession,
+    payload: ConceptMapRequest | None = None,
 ) -> ConceptMapResponse:
+    tier = _ensure_study_ai_available()
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
         raise _not_found()
 
     pc = uf.processed_content
+    labels_dict = _load_labels_dict(pc)
+    force = bool(payload and payload.force)
+    if not force:
+        cached_map = labels_dict.get("concept_map")
+        if isinstance(cached_map, dict) and isinstance(cached_map.get("mermaid"), str):
+            return ConceptMapResponse(mermaid=cached_map["mermaid"])
+
     doc_text = pc.summary or pc.extracted_text or ""
-    tier = get_active_tier().tier
-    mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
-    return ConceptMapResponse(mermaid=mermaid_code)
+    tracking = _can_track_study_progress(pc)
+    if tracking:
+        job_progress.start(pc.id, "Mapping document concepts to Mermaid", total=2)
+    try:
+        mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
+        if tracking:
+            job_progress.advance(pc.id)
+            job_progress.set_stage(pc.id, "Saving concept map")
+        labels_dict["concept_map"] = {
+            "mermaid": mermaid_code,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        pc.narration_labels = json.dumps(labels_dict)
+        db.add(pc)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+        if tracking:
+            job_progress.finish(pc.id)
+        return ConceptMapResponse(mermaid=mermaid_code)
+    finally:
+        if tracking:
+            job_progress.discard_if_unfinished(pc.id)
+
+
+@router.post(
+    "/{file_id}/code-study",
+    response_model=CodeStudyResponse,
+    summary="CS Code-Aware Study Mode: generate code breakdown or control-flow Mermaid flowchart",
+)
+def code_study_endpoint(
+    file_id: int,
+    payload: CodeStudyRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> CodeStudyResponse:
+    tier = _ensure_study_ai_available()
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    action = payload.action.strip().lower()
+    if action not in ("explain", "flowchart"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Action must be 'explain' or 'flowchart'.",
+        )
+    try:
+        res = study_intelligence.study_code_block(
+            code=payload.code,
+            language=payload.language,
+            action=action,
+            tier=tier,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return CodeStudyResponse(**res)

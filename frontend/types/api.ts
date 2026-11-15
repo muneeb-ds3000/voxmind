@@ -143,6 +143,7 @@ export interface FileRead {
   id: number;
   original_filename: string;
   file_type: FileType;
+  collection_id?: number | null;
   category: FileCategory;
   mime_type: string;
   size_bytes: number;
@@ -385,6 +386,137 @@ export interface DownloadProgress {
   started_at: string | null;
   finished_at: string | null;
   artifacts: ArtifactProgress[];
+}
+
+/* ==========================================================================
+   Collections, Telemetry, Read-Along Timings & Study Progress
+   ========================================================================== */
+
+export interface DocumentCollection {
+  id: number;
+  name: string;
+  color: string;
+  description: string | null;
+  file_count: number;
+  created_at: string;
+}
+
+export interface CollectionCreate {
+  name: string;
+  color?: string;
+  description?: string | null;
+}
+
+export interface CollectionUpdate {
+  name?: string;
+  color?: string;
+  description?: string | null;
+}
+
+export interface CollectionCitation {
+  file_id: number;
+  filename: string;
+  page_number: number | null;
+  snippet: string;
+}
+
+export interface CollectionChatResponse {
+  answer: string;
+  citations: CollectionCitation[];
+  model: string;
+  doc_count: number;
+}
+
+export interface AudioTimingSpan {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface AudioTimingsResponse {
+  file_id: number;
+  mode: OutputMode;
+  timings: AudioTimingSpan[];
+}
+
+export interface StudyPackCardProgress {
+  rating: 'again' | 'hard' | 'good' | 'easy';
+  interval_days: number;
+  ease: number;
+  reps: number;
+  next_review_at: string;
+  updated_at: string;
+}
+
+export interface StudyPackQuizProgress {
+  selected_index: number;
+  is_correct: boolean;
+  updated_at: string;
+}
+
+export interface StudyPackProgress {
+  card_ratings: Record<string, StudyPackCardProgress>;
+  quiz_answers: Record<string, StudyPackQuizProgress>;
+}
+
+export interface StudyPackProgressUpdate {
+  card_index?: number;
+  rating?: 'again' | 'hard' | 'good' | 'easy';
+  quiz_index?: number;
+  selected_index?: number;
+  is_correct?: boolean;
+  reset_progress?: boolean;
+}
+
+export interface ConceptMapResponse {
+  mermaid: string;
+}
+
+export interface CodeStudyResponse {
+  action: 'explain' | 'flowchart';
+  explanation: string | null;
+  mermaid: string | null;
+}
+
+export interface SystemTelemetry {
+  offline_mode: boolean;
+  cloud_calls_made: number;
+  tier: Tier;
+  usable_gpu: boolean;
+  cpu_cores: number | null;
+  cpu_percent: number;
+  ram: {
+    total_gb: number;
+    used_gb: number;
+    percent: number;
+  };
+  gpu: {
+    present: boolean;
+    usable: boolean;
+    name: string | null;
+    vram_total_mb: number | null;
+    vram_used_mb: number | null;
+    vram_free_mb: number | null;
+  };
+  ollama: {
+    reachable: boolean;
+    host: string;
+    active_model: string;
+    dynamic_num_ctx: boolean;
+    installed_models: string[];
+    running_models: { name: string; size_bytes: number; size_vram_bytes: number }[];
+  };
+  tts: {
+    configured_kokoro_device: string;
+    cached_pipelines: string[];
+    resident_engines: string[];
+  };
+  stt_engine: string;
+}
+
+export interface TranscribeResponse {
+  text: string;
+  engine: string;
 }
 
 /* ==========================================================================

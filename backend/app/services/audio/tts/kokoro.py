@@ -19,6 +19,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import sys
 from typing import Any, Iterator
+import weakref
 
 from app.services.audio.tts import voices
 from app.services.audio.tts.base import AudioData, pcm16_from_float
@@ -30,6 +31,7 @@ VOICE = voices.DEFAULT_VOICE
 
 _SAMPLE_RATE = 24000
 _PIPELINE_CACHE: dict[str, Any] = {}
+_LIVE_ENGINES: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
 
 @contextmanager
@@ -82,6 +84,7 @@ class KokoroEngine:
         self._lang_code = lang_code or voices.lang_code_for(self._voice)
         self._device = device
         self._pipeline: Any = None
+        _LIVE_ENGINES.add(self)
 
     def synthesize(self, text: str) -> AudioData:
         pipeline = self._load()
@@ -90,19 +93,17 @@ class KokoroEngine:
         # audio is None when a segment produced no speech, so those are dropped.
         try:
             with _hf_offline_scope(True):
-                chunks = [
-                    audio for _, _, audio in pipeline(text, voice=self._voice)
-                    if audio is not None
-                ]
+                chunks, timings = _collect_kokoro_chunks(
+                    pipeline, text, self._voice, self.sample_rate
+                )
         except Exception:
             # Allow fetching a single missing voice tensor if not yet cached.
             with _hf_offline_scope(False):
-                chunks = [
-                    audio for _, _, audio in pipeline(text, voice=self._voice)
-                    if audio is not None
-                ]
+                chunks, timings = _collect_kokoro_chunks(
+                    pipeline, text, self._voice, self.sample_rate
+                )
         pcm = _concat_float_to_pcm(chunks)
-        return AudioData(pcm=pcm, sample_rate=self.sample_rate)
+        return AudioData(pcm=pcm, sample_rate=self.sample_rate, timings=tuple(timings))
 
     def set_voice(self, voice: str | None) -> None:
         """Switch voice without rebuilding the pipeline.
@@ -191,6 +192,37 @@ def _concat_float_to_pcm(chunks: list[Any]) -> bytes:
     )
 
 
+def _collect_kokoro_chunks(
+    pipeline: Any, text: str, voice: str, sample_rate: int
+) -> tuple[list[Any], list[Any]]:
+    """Run ``pipeline`` once and capture both host float arrays and span timings."""
+    import numpy as np
+    from app.services.audio.tts.base import ChunkTiming
+
+    chunks: list[Any] = []
+    timings: list[ChunkTiming] = []
+    cursor = 0.0
+    for graphemes, _, audio in pipeline(text, voice=voice):
+        if audio is None:
+            continue
+        arr = np.asarray(_to_host(audio)).reshape(-1)
+        if arr.size == 0:
+            continue
+        duration = float(arr.size) / float(sample_rate)
+        span_text = str(graphemes or "").strip()
+        if span_text:
+            timings.append(
+                ChunkTiming(
+                    text=span_text,
+                    start_time=round(cursor, 3),
+                    end_time=round(cursor + duration, 3),
+                )
+            )
+        cursor += duration
+        chunks.append(arr)
+    return chunks, timings
+
+
 def _to_host(chunk: Any) -> Any:
     """Detach a torch tensor and move it to CPU so numpy can read it."""
     for attr in ("detach", "cpu"):
@@ -198,3 +230,42 @@ def _to_host(chunk: Any) -> Any:
         if callable(method):
             chunk = method()
     return chunk
+
+
+def evict_cuda_pipelines() -> int:
+    """Free any CUDA-resident Kokoro ``KPipeline`` instances to reclaim VRAM.
+
+    Called before Tier-A 12B VRAM-heavy Ollama calls when ``KOKORO_DEVICE`` is
+    ``auto``/``cuda`` so Kokoro does not compete with Gemma KV caches. Next TTS
+    synthesis lazily reloads the pipeline on demand.
+    """
+    import gc
+
+    cuda_keys = [k for k in list(_PIPELINE_CACHE.keys()) if k.endswith(":cuda")]
+    for key in cuda_keys:
+        _PIPELINE_CACHE.pop(key, None)
+    evicted_refs = 0
+    for eng in list(_LIVE_ENGINES):
+        if getattr(eng, "_device", None) == "cuda" and getattr(eng, "_pipeline", None) is not None:
+            eng._pipeline = None
+            evicted_refs += 1
+    if cuda_keys or evicted_refs:
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+    return len(cuda_keys) + evicted_refs
+
+
+def active_device_summary() -> dict[str, Any]:
+    """Return currently cached Kokoro pipeline devices for diagnostics."""
+    from app.core.config import settings
+
+    return {
+        "configured_device": settings.KOKORO_DEVICE,
+        "cached_pipelines": sorted(_PIPELINE_CACHE.keys()),
+    }

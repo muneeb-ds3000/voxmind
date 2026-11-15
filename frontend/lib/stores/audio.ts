@@ -1,17 +1,8 @@
 'use client';
 
 /**
- * Global audio player state (brief §4.2, Decision 4).
- *
- * This lives in a store rather than in the dock component for a concrete
- * technical reason, not tidiness: audio is fetched as a BLOB with the
- * Authorization header and wrapped in an object URL, because a bearer token
- * cannot ride on a raw `<audio src>`. If the `<audio>` element lived inside a
- * route, every navigation would unmount it and restart playback — so the
- * element sits above the route tree and this store drives it.
- *
- * Object URLs are revoked on every track change. Skipping that leaks the whole
- * decoded WAV per file played, which on a long session is real memory.
+ * Global audio player state (brief §4.2, Decision 4) + persistent resume
+ * positions, study bookmarks, and Up Next queue.
  */
 
 import { create } from 'zustand';
@@ -19,13 +10,57 @@ import { create } from 'zustand';
 import { audioApi } from '@/lib/api/endpoints';
 import type { OutputMode } from '@/types/api';
 
-interface AudioTrack {
+const RESUME_KEY = 'voxmind.audio.resume.v1';
+const BOOKMARKS_KEY = 'voxmind.audio.bookmarks.v1';
+
+export interface AudioTrack {
   fileId: number;
   filename: string;
   mode: OutputMode;
   objectUrl: string;
   durationSeconds: number | null;
 }
+
+export interface QueuedAudioTrack {
+  fileId: number;
+  filename: string;
+  mode: OutputMode;
+  durationSeconds?: number | null;
+}
+
+export interface AudioBookmark {
+  id: string;
+  time: number;
+  label: string;
+  createdAt: string;
+}
+
+function trackKey(fileId: number, mode: OutputMode): string {
+  return `${fileId}:${mode}`;
+}
+
+function readJsonMap<T>(storageKey: string): Record<string, T> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeJsonMap(storageKey: string, map: Record<string, unknown>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(map));
+  } catch {
+    /* ignore storage quota failures */
+  }
+}
+
+let lastResumePersistAt = 0;
 
 interface AudioState {
   track: AudioTrack | null;
@@ -37,6 +72,9 @@ interface AudioState {
   duration: number;
   playbackRate: number;
   seekTarget: number | null;
+  queue: QueuedAudioTrack[];
+  bookmarksByTrack: Record<string, AudioBookmark[]>;
+  resumePositions: Record<string, number>;
 
   load: (args: {
     fileId: number;
@@ -44,6 +82,7 @@ interface AudioState {
     mode: OutputMode;
     durationSeconds?: number | null;
     autoPlay?: boolean;
+    ignoreSavedResume?: boolean;
   }) => Promise<void>;
   clear: () => void;
   setPlaying: (playing: boolean) => void;
@@ -52,6 +91,12 @@ interface AudioState {
   seekTo: (time: number) => void;
   clearSeekTarget: () => void;
   setError: (message: string | null) => void;
+  enqueue: (item: QueuedAudioTrack) => boolean;
+  removeFromQueue: (index: number) => void;
+  clearQueue: () => void;
+  playNext: () => Promise<void>;
+  addBookmark: (label?: string) => void;
+  removeBookmark: (bookmarkId: string) => void;
 }
 
 export const useAudioStore = create<AudioState>((set, get) => ({
@@ -63,26 +108,53 @@ export const useAudioStore = create<AudioState>((set, get) => ({
   duration: 0,
   playbackRate: 1,
   seekTarget: null,
+  queue: [],
+  bookmarksByTrack: readJsonMap<AudioBookmark[]>(BOOKMARKS_KEY),
+  resumePositions: readJsonMap<number>(RESUME_KEY),
 
-  async load({ fileId, filename, mode, durationSeconds = null, autoPlay = true }) {
+  async load({
+    fileId,
+    filename,
+    mode,
+    durationSeconds = null,
+    autoPlay = true,
+    ignoreSavedResume = false,
+  }) {
     const previous = get().track;
-    // Re-loading the same track is a no-op; restarting it would be hostile to
-    // someone who clicked play twice.
     if (previous?.fileId === fileId && previous.mode === mode) {
       set({ isPlaying: autoPlay });
       return;
+    }
+
+    // Save outgoing track position immediately before switching.
+    if (previous) {
+      const curTime = get().currentTime;
+      const prevKey = trackKey(previous.fileId, previous.mode);
+      if (curTime > 2) {
+        const nextResume = { ...get().resumePositions, [prevKey]: Math.floor(curTime) };
+        set({ resumePositions: nextResume });
+        writeJsonMap(RESUME_KEY, nextResume);
+      }
     }
 
     set({ isLoading: true, error: null });
     try {
       const objectUrl = await audioApi.streamUrl(fileId, mode);
       if (previous) URL.revokeObjectURL(previous.objectUrl);
+      const key = trackKey(fileId, mode);
+      const savedPos = !ignoreSavedResume ? get().resumePositions[key] : undefined;
+      const shouldResume =
+        typeof savedPos === 'number' &&
+        savedPos > 2 &&
+        (durationSeconds === null || savedPos < Math.max(0, durationSeconds - 2));
+
       set({
         track: { fileId, filename, mode, objectUrl, durationSeconds },
         isLoading: false,
         isPlaying: autoPlay,
-        currentTime: 0,
+        currentTime: shouldResume ? savedPos : 0,
         duration: durationSeconds ?? 0,
+        seekTarget: shouldResume ? savedPos : null,
       });
     } catch {
       set({
@@ -93,27 +165,141 @@ export const useAudioStore = create<AudioState>((set, get) => ({
   },
 
   clear() {
-    const { track } = get();
-    if (track) URL.revokeObjectURL(track.objectUrl);
+    const { track, currentTime, resumePositions } = get();
+    if (track) {
+      if (currentTime > 2) {
+        const nextResume = {
+          ...resumePositions,
+          [trackKey(track.fileId, track.mode)]: Math.floor(currentTime),
+        };
+        writeJsonMap(RESUME_KEY, nextResume);
+        set({ resumePositions: nextResume });
+      }
+      URL.revokeObjectURL(track.objectUrl);
+    }
     set({
       track: null,
       isPlaying: false,
       currentTime: 0,
       duration: 0,
+      seekTarget: null,
       error: null,
     });
   },
 
   setPlaying: (isPlaying) => {
-    const { track } = get();
+    const { track, currentTime, resumePositions } = get();
+    if (track && !isPlaying && currentTime > 2) {
+      const nextResume = {
+        ...resumePositions,
+        [trackKey(track.fileId, track.mode)]: Math.floor(currentTime),
+      };
+      writeJsonMap(RESUME_KEY, nextResume);
+      set({ resumePositions: nextResume });
+    }
     set({ isPlaying: track !== null ? isPlaying : false });
   },
-  setProgress: (currentTime, duration) => set({ currentTime, duration }),
+
+  setProgress: (currentTime, duration) => {
+    const { track, resumePositions } = get();
+    const now = Date.now();
+    if (track && now - lastResumePersistAt >= 3000) {
+      lastResumePersistAt = now;
+      const key = trackKey(track.fileId, track.mode);
+      if (duration > 0 && currentTime >= Math.max(0, duration - 1.5)) {
+        const nextResume = { ...resumePositions };
+        delete nextResume[key];
+        writeJsonMap(RESUME_KEY, nextResume);
+        set({ currentTime, duration, resumePositions: nextResume });
+        return;
+      }
+      if (currentTime > 2) {
+        const nextResume = { ...resumePositions, [key]: Math.floor(currentTime) };
+        writeJsonMap(RESUME_KEY, nextResume);
+        set({ currentTime, duration, resumePositions: nextResume });
+        return;
+      }
+    }
+    set({ currentTime, duration });
+  },
+
   setPlaybackRate: (playbackRate) => set({ playbackRate }),
+
   seekTo: (time) => {
     const { track } = get();
     set({ seekTarget: time, isPlaying: track !== null });
   },
+
   clearSeekTarget: () => set({ seekTarget: null }),
   setError: (error) => set({ error }),
+
+  enqueue: (item) => {
+    const { track, queue } = get();
+    if (!track) {
+      void get().load({ ...item, autoPlay: true });
+      return true;
+    }
+    const alreadyCurrent = track.fileId === item.fileId && track.mode === item.mode;
+    const alreadyQueued = queue.some((q) => q.fileId === item.fileId && q.mode === item.mode);
+    if (alreadyCurrent || alreadyQueued) return false;
+    set({ queue: [...queue, item] });
+    return true;
+  },
+
+  removeFromQueue: (index) =>
+    set((s) => ({ queue: s.queue.filter((_, idx) => idx !== index) })),
+
+  clearQueue: () => set({ queue: [] }),
+
+  async playNext() {
+    const { queue, track, resumePositions } = get();
+    if (track) {
+      const nextResume = { ...resumePositions };
+      delete nextResume[trackKey(track.fileId, track.mode)];
+      writeJsonMap(RESUME_KEY, nextResume);
+      set({ resumePositions: nextResume });
+    }
+    if (queue.length === 0) {
+      set({ isPlaying: false });
+      return;
+    }
+    const [next, ...rest] = queue;
+    set({ queue: rest });
+    if (next) {
+      await get().load({ ...next, autoPlay: true });
+    }
+  },
+
+  addBookmark: (label) => {
+    const { track, currentTime, bookmarksByTrack } = get();
+    if (!track) return;
+    const key = trackKey(track.fileId, track.mode);
+    const existing = bookmarksByTrack[key] ?? [];
+    const sec = Math.max(0, Math.floor(currentTime));
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    const timestampLabel = `${mins}:${rem.toString().padStart(2, '0')}`;
+    const entry: AudioBookmark = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      time: currentTime,
+      label: label?.trim() || `Bookmark ${timestampLabel}`,
+      createdAt: new Date().toISOString(),
+    };
+    const next = {
+      ...bookmarksByTrack,
+      [key]: [...existing, entry].sort((a, b) => a.time - b.time),
+    };
+    writeJsonMap(BOOKMARKS_KEY, next);
+    set({ bookmarksByTrack: next });
+  },
+
+  removeBookmark: (bookmarkId) => {
+    const { track, bookmarksByTrack } = get();
+    if (!track) return;
+    const key = trackKey(track.fileId, track.mode);
+    const filtered = (bookmarksByTrack[key] ?? []).filter((b) => b.id !== bookmarkId);
+    const next = { ...bookmarksByTrack, [key]: filtered };
+    writeJsonMap(BOOKMARKS_KEY, next);
+    set({ bookmarksByTrack: next });
+  },
 }));

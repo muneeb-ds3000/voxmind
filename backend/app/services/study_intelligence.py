@@ -49,6 +49,21 @@ DEFAULT_FALLBACK_QUIZ = [
 ]
 
 
+STUDY_AI_UNAVAILABLE_MESSAGE = (
+    "Interactive Study AI tools require Tier A or Tier B hardware with a local LLM."
+)
+
+
+class StudyAINotAvailableError(RuntimeError):
+    """Raised when an interactive Study AI workflow is invoked on Tier C / BELOW_MIN."""
+
+
+def study_ai_available(tier: Tier | Any) -> bool:
+    """True on hardware tiers capable of running local interactive Study AI."""
+    tier_enum = getattr(tier, "tier", tier) or Tier.C
+    return tier_enum not in (Tier.C, Tier.BELOW_MIN)
+
+
 def _call_llm(
     prompt: str,
     tier: Tier | Any = Tier.A,
@@ -56,38 +71,32 @@ def _call_llm(
     think: bool = False,
 ) -> str:
     """Internal helper to call the local Ollama understanding model safely."""
+    tier_enum = getattr(tier, "tier", tier) or Tier.A
+    if not study_ai_available(tier_enum):
+        raise StudyAINotAvailableError(STUDY_AI_UNAVAILABLE_MESSAGE)
+
     try:
-        tier_enum = getattr(tier, "tier", tier) or Tier.A
         spec = registry.resolve(tier_enum, Task.EXPLAIN)
         model = spec.model
         if not model or spec.engine is not Engine.OLLAMA:
             spec = registry.resolve(tier_enum, Task.SUMMARIZE)
             model = spec.model
 
-        if not model:
-            # Fallback to locally installed Gemma variants in Ollama
-            installed = ollama_client.list_models()
-            for cand in [
-                "gemma4:12b",
-                "qwen3.5:4b",
-                "qwen3.5:9b",
-                "gemma3:12b",
-                "gemma3:4b",
-            ]:
-                if cand in installed:
-                    model = cand
-                    break
-
-        if not model:
-            logger.warning("No suitable Ollama model found for tier %s", tier_enum)
+        if not model or spec.engine is not Engine.OLLAMA:
+            logger.warning("No suitable Ollama model resolved for tier %s", tier_enum)
             return ""
 
         ollama_client.require_ready(model)
-        if think:
-            return ollama_client.generate_text(
-                model, prompt, temperature=temperature, think=True
-            ).strip()
-        return ollama_client.generate_text(model, prompt, temperature=temperature).strip()
+        ctx = ollama_client.recommended_num_ctx(model, len(prompt))
+        return ollama_client.generate_text(
+            model,
+            prompt,
+            temperature=temperature,
+            think=think,
+            num_ctx=ctx,
+        ).strip()
+    except StudyAINotAvailableError:
+        raise
     except Exception as exc:
         logger.warning("Local LLM call failed in study_intelligence: %s", exc)
         return ""
@@ -215,21 +224,32 @@ JSON:"""
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
 
+    parsed_data: dict[str, Any] | None = None
     try:
-        data = json.loads(cleaned)
-        flashcards = data.get("flashcards", [])
-        quiz = data.get("quiz", [])
+        parsed_data = json.loads(cleaned)
+    except Exception:
+        # Extract the outermost JSON object if the model wrapped it in commentary.
+        match = re.search(r"\{[\s\S]*\}", cleaned)
+        if match:
+            try:
+                parsed_data = json.loads(match.group(0))
+            except Exception as exc:
+                logger.warning("Failed to parse JSON study pack from LLM: %s", exc)
+
+    if isinstance(parsed_data, dict):
+        flashcards = parsed_data.get("flashcards", [])
+        quiz = parsed_data.get("quiz", [])
         if flashcards and quiz:
             return {
                 "flashcards": flashcards[:num_cards] if len(flashcards) >= num_cards else flashcards,
                 "quiz": quiz[:num_quiz] if len(quiz) >= num_quiz else quiz,
+                "is_fallback": False,
             }
-    except Exception as exc:
-        logger.warning("Failed to parse JSON study pack from LLM: %s", exc)
 
     return {
         "flashcards": DEFAULT_FALLBACK_CARDS,
         "quiz": DEFAULT_FALLBACK_QUIZ,
+        "is_fallback": True,
     }
 
 
@@ -405,59 +425,89 @@ PODCAST SCRIPT:'''
 def synthesize_podcast_audio(
     dialogue: list[dict[str, Any]],
     duo: str = "bella_michael",
+    progress_id: int | None = None,
 ) -> tuple[Any, list[dict[str, Any]], float]:
-    """Synthesize Kokoro audio for each dialogue turn and concatenate into a single audio block.
-    
-    Returns (AudioData, enriched_dialogue_with_timestamps, duration_seconds).
+    """Synthesize tier-resolved TTS audio for each dialogue turn and concatenate.
+
+    Routes through ``factory.get_tts_engine`` inside ``runtime.load_model`` so
+    ``usable_gpu``, ``KOKORO_DEVICE``, and sequential unloading rules apply
+    consistently across all tiers.
+
+    Returns ``(AudioData, enriched_dialogue_with_timestamps, duration_seconds)``.
     """
-    from app.services.audio.tts.base import AudioData
-    from app.services.audio.tts.kokoro import KokoroEngine
+    from app.core.tiers import get_active_tier
+    from app.services import job_progress
     from app.services.audio.audio_file import concatenate
+    from app.services.audio.speech_text import strip_markdown_for_speech
+    from app.services.audio.tts import factory as tts_factory
+    from app.services.audio.tts.base import AudioData
+    from app.services.models import registry, runtime
 
+    decision = get_active_tier()
+    spec = registry.resolve_tts(decision.tier, decision.usable_gpu)
     duo_cfg = VOICE_DUOS.get(duo, VOICE_DUOS["bella_michael"])
-    engine = KokoroEngine(voice=duo_cfg.get("Alex", "af_bella"))
-
-    sample_rate = engine.sample_rate
-    silence_frames = int(sample_rate * 0.35)  # 350ms natural conversational pause
-    silence_bytes = b"\x00\x00" * silence_frames
-    silence_audio = AudioData(pcm=silence_bytes, sample_rate=sample_rate)
+    first_voice = duo_cfg.get("Alex", "af_bella")
 
     parts: list[AudioData] = []
     enriched: list[dict[str, Any]] = []
     current_time = 0.0
 
-    for turn in dialogue:
-        speaker = turn.get("speaker", "Alex")
-        line = turn.get("line", "").strip()
-        if not line:
-            continue
+    with runtime.load_model(
+        spec,
+        loader=lambda: tts_factory.get_tts_engine(
+            decision.tier, decision.usable_gpu, voice=first_voice
+        ),
+    ) as engine:
+        sample_rate = int(getattr(engine, "sample_rate", 24000) or 24000)
+        speakable_turns = [
+            (str(turn.get("speaker", "Alex")), str(turn.get("line", "")).strip())
+            for turn in dialogue
+            if str(turn.get("line", "")).strip()
+        ]
+        if progress_id is not None:
+            job_progress.set_stage(progress_id, "Synthesizing host voices")
+            job_progress.configure(
+                progress_id,
+                "Synthesizing host voices",
+                total=max(1, len(speakable_turns)),
+            )
 
-        from app.services.audio.speech_text import strip_markdown_for_speech
+        for speaker, line in speakable_turns:
+            spoken_line = strip_markdown_for_speech(
+                line, skip_redundant_headings=False, apply_lexicon=True
+            )
+            if not spoken_line:
+                if progress_id is not None:
+                    job_progress.advance(progress_id)
+                continue
+            voice = duo_cfg.get(speaker, first_voice)
+            if hasattr(engine, "set_voice"):
+                engine.set_voice(voice)
+            turn_audio = engine.synthesize(spoken_line)
 
-        spoken_line = strip_markdown_for_speech(
-            line, skip_redundant_headings=False, apply_lexicon=True
-        )
-        if not spoken_line:
-            continue
-        voice = duo_cfg.get(speaker, "af_bella")
-        engine.set_voice(voice)
-        turn_audio = engine.synthesize(spoken_line)
+            sr = int(getattr(turn_audio, "sample_rate", sample_rate) or sample_rate)
+            sample_rate = sr
+            duration = len(turn_audio.pcm) / (sr * 2)  # 16-bit mono = 2 bytes/sample
+            start_time = round(current_time, 2)
+            end_time = round(current_time + duration, 2)
 
-        duration = len(turn_audio.pcm) / (sample_rate * 2)  # 16-bit mono = 2 bytes/sample
-        start_time = round(current_time, 2)
-        end_time = round(current_time + duration, 2)
+            silence_audio = AudioData(
+                pcm=b"\x00\x00" * int(sr * 0.35),
+                sample_rate=sr,
+            )
+            parts.append(turn_audio)
+            parts.append(silence_audio)
 
-        parts.append(turn_audio)
-        parts.append(silence_audio)
+            enriched.append({
+                "speaker": speaker,
+                "line": line,
+                "start_time": start_time,
+                "end_time": end_time,
+            })
 
-        enriched.append({
-            "speaker": speaker,
-            "line": line,
-            "start_time": start_time,
-            "end_time": end_time,
-        })
-
-        current_time = end_time + 0.35
+            current_time = end_time + 0.35
+            if progress_id is not None:
+                job_progress.advance(progress_id)
 
     if not parts:
         raise ValueError("No audio segments synthesized.")
@@ -467,10 +517,49 @@ def synthesize_podcast_audio(
     return combined, enriched, total_duration
 
 
+def _sanitize_mermaid_diagram(raw: str, *, default_diagram: str) -> str:
+    """Strip fences and repair unquoted node literals so Mermaid parses cleanly."""
+    cleaned = (raw or "").strip()
+    cleaned = re.sub(r"^```(?:mermaid)?\s*", "", cleaned)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    if not cleaned:
+        return default_diagram
+
+    if (
+        not cleaned.startswith("flowchart")
+        and not cleaned.startswith("graph")
+        and not cleaned.startswith("mindmap")
+        and not cleaned.startswith("sequenceDiagram")
+    ):
+        cleaned = "flowchart TD\n" + cleaned
+
+    quote_nodes: dict[str, str] = {}
+
+    def _node_for_label(label: str) -> str:
+        if label not in quote_nodes:
+            quote_nodes[label] = f'Q{len(quote_nodes) + 1}["{label}"]'
+        return quote_nodes[label]
+
+    cleaned = re.sub(
+        r'^([ \t]*)"([^"\n]+)"([ \t]*(?:--?>|-\.->|==?>|---))',
+        lambda m: f"{m.group(1)}{_node_for_label(m.group(2))}{m.group(3)}",
+        cleaned,
+        flags=re.MULTILINE,
+    )
+    cleaned = re.sub(
+        r'((?:--?>|-\.->|==?>|---)(?:\|[^|\n]*\|)?[ \t]*)"([^"\n]+)"(?=[ \t]*(?:$|;|%%))',
+        lambda m: f"{m.group(1)}{_node_for_label(m.group(2))}",
+        cleaned,
+        flags=re.MULTILINE,
+    )
+    return cleaned
+
+
 def generate_mermaid_concept_map(doc_text: str, tier: Tier = Tier.A) -> str:
     """Generate a Mermaid.js diagram capturing the core conceptual architecture or workflow."""
+    default_diagram = "flowchart TD\n  Start[Document Input] --> Review[Review Contents]"
     if not doc_text or not doc_text.strip():
-        return "flowchart TD\n  Start[Document Input] --> Review[Review Contents]"
+        return default_diagram
 
     max_chars = 24000 if tier == Tier.A else 14000
     truncated_text = doc_text[:max_chars]
@@ -493,32 +582,152 @@ DOCUMENT TEXT:
 MERMAID DIAGRAM:"""
 
     raw = _call_llm(prompt, tier=tier)
-    cleaned = (raw or "").strip()
-    cleaned = re.sub(r"^```(?:mermaid)?\s*", "", cleaned)
-    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    return _sanitize_mermaid_diagram(raw, default_diagram=default_diagram)
 
-    if not cleaned.startswith("flowchart") and not cleaned.startswith("graph") and not cleaned.startswith("mindmap"):
-        cleaned = "flowchart TD\n" + cleaned
 
-    # Repair bare quoted literals emitted instead of node IDs (e.g. A --> "Label").
-    quote_nodes: dict[str, str] = {}
+def answer_collection_question(
+    *,
+    collection_name: str,
+    documents: list[dict[str, Any]],
+    question: str,
+    history: list[dict[str, str]] | None = None,
+    tier: Tier = Tier.A,
+) -> dict[str, Any]:
+    """Answer a question synthesized across multiple documents inside one folder."""
+    tier_enum = getattr(tier, "tier", tier) or Tier.A
+    spec = registry.resolve(tier_enum, Task.EXPLAIN)
+    model_name = spec.model or "local-llm"
 
-    def _node_for_label(label: str) -> str:
-        if label not in quote_nodes:
-            quote_nodes[label] = f'Q{len(quote_nodes) + 1}["{label}"]'
-        return quote_nodes[label]
+    max_total_chars = 28000 if tier_enum == Tier.A else 14000
+    per_doc_budget = max(2200, max_total_chars // max(1, min(len(documents), 8)))
+    chunks: list[str] = []
+    doc_lookup: dict[str, dict[str, Any]] = {}
+    used = 0
+    for doc in documents[:8]:
+        fname = str(doc.get("filename") or f"doc-{doc.get('file_id')}")
+        snippet_text = str(doc.get("text") or "")[:per_doc_budget]
+        if not snippet_text.strip():
+            continue
+        block = f"=== DOCUMENT [file_id={doc['file_id']}]: {fname} ===\n{snippet_text}"
+        if used + len(block) > max_total_chars and chunks:
+            break
+        chunks.append(block)
+        used += len(block)
+        doc_lookup[fname.lower()] = doc
 
-    cleaned = re.sub(
-        r'^([ \t]*)"([^"\n]+)"([ \t]*(?:--?>|-\.->|==?>|---))',
-        lambda m: f"{m.group(1)}{_node_for_label(m.group(2))}{m.group(3)}",
-        cleaned,
-        flags=re.MULTILINE,
-    )
-    cleaned = re.sub(
-        r'((?:--?>|-\.->|==?>|---)(?:\|[^|\n]*\|)?[ \t]*)"([^"\n]+)"(?=[ \t]*(?:$|;|%%))',
-        lambda m: f"{m.group(1)}{_node_for_label(m.group(2))}",
-        cleaned,
-        flags=re.MULTILINE,
-    )
+    combined_context = "\n\n".join(chunks)
+    if not combined_context.strip():
+        return {
+            "answer": "None of the documents in this folder contain readable text yet.",
+            "citations": [],
+            "model": model_name,
+            "doc_count": 0,
+        }
 
-    return cleaned
+    conversation_context = ""
+    if history:
+        turns = [
+            f"{str(t.get('role', 'user')).capitalize()}: {str(t.get('content', '')).strip()}"
+            for t in history[-4:]
+        ]
+        conversation_context = "\nRecent Conversation:\n" + "\n".join(turns) + "\n"
+
+    prompt = f"""You are VoxMind Collection Assistant reviewing the study folder "{collection_name}".
+Answer the student's question by synthesizing ONLY the documents provided below.
+When referencing facts from a document, cite its exact filename in square brackets like [Lecture1.pdf] or [Lecture1.pdf - Page 3].
+If the folder's documents do not cover the question, state that clearly.
+
+FOLDER DOCUMENTS:
+\"\"\"
+{combined_context}
+\"\"\"
+{conversation_context}
+USER QUESTION: {question}
+
+RESPONSE:"""
+
+    answer = (_call_llm(prompt, tier=tier) or "").strip()
+    if not answer:
+        answer = "Could not synthesize an answer from the documents in this folder."
+
+    citations: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    for doc in documents:
+        fid = int(doc["file_id"])
+        fname = str(doc.get("filename") or "")
+        if fname and fname.lower() in answer.lower() and fid not in seen_ids:
+            seen_ids.add(fid)
+            page_m = re.search(
+                re.escape(fname) + r"[^\]]*?(?:Page|Slide)\s+(\d+)",
+                answer,
+                re.IGNORECASE,
+            )
+            citations.append(
+                {
+                    "file_id": fid,
+                    "filename": fname,
+                    "page_number": int(page_m.group(1)) if page_m else None,
+                    "snippet": str(doc.get("text") or "")[:140].strip(),
+                }
+            )
+
+    return {
+        "answer": answer,
+        "citations": citations,
+        "model": model_name,
+        "doc_count": len(chunks),
+    }
+
+
+def study_code_block(
+    *,
+    code: str,
+    language: str | None = None,
+    action: str = "explain",
+    tier: Tier = Tier.A,
+) -> dict[str, Any]:
+    """Generate an interactive CS study explanation or control-flow Mermaid flowchart for a code block."""
+    lang = (language or "code").strip() or "code"
+    trimmed = (code or "").strip()[:12000]
+    if not trimmed:
+        raise ValueError("Code snippet cannot be empty.")
+
+    if action == "flowchart":
+        prompt = f"""You are a CS instructor converting source code into a clean Mermaid `flowchart TD` diagram.
+Rules:
+- Show the actual execution order: entry point, conditionals/branches (`{{"condition?"}}`), loops, key calls, and return/exit.
+- Wrap every node label with quotes inside brackets or braces, e.g. A["Start"], B{{"x > 0?"}}, C["Return result"].
+- Keep between 5 and 12 nodes so it fits cleanly on screen.
+- Output ONLY raw Mermaid code (`flowchart TD`), no markdown code fences.
+
+Language: {lang}
+Code:
+{trimmed}
+
+MERMAID FLOWCHART:"""
+        raw = _call_llm(prompt, tier=tier, temperature=0.2)
+        default_flow = f'flowchart TD\n  Start["Start ({lang})"] --> Exec["Execute block"] --> Done["Return / Exit"]'
+        return {
+            "action": "flowchart",
+            "explanation": None,
+            "mermaid": _sanitize_mermaid_diagram(raw, default_diagram=default_flow),
+        }
+
+    prompt = f"""You are a senior CS tutor explaining code to a student studying from lecture notes.
+Analyze the {lang} code snippet below concisely in Markdown with these sections:
+- **What It Does**: 1-2 sentences summarizing its purpose.
+- **Step-by-Step Execution**: Bullet walkthrough of the main logic/control flow.
+- **Complexity & Pitfalls**: Time/space complexity (if applicable) and any subtle edge cases.
+
+Code ({lang}):
+```{lang}
+{trimmed}
+```
+
+STUDY BREAKDOWN:"""
+    raw = _call_llm(prompt, tier=tier, temperature=0.25)
+    return {
+        "action": "explain",
+        "explanation": raw or "Could not generate an explanation for this code block right now.",
+        "mermaid": None,
+    }

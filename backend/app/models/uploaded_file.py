@@ -42,6 +42,11 @@ class UploadedFile(Base):
         index=True,
         nullable=False,
     )
+    collection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("collections.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
 
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
 
@@ -72,6 +77,9 @@ class UploadedFile(Base):
     # finalized file we must not modify; listing a user's files is done by
     # querying ``user_id`` directly in crud, so no back-reference is needed.
     user: Mapped["User"] = relationship("User")
+    collection: Mapped["DocumentCollection | None"] = relationship(
+        "DocumentCollection", back_populates="files"
+    )
     # ORM-level cascade (not passive): SQLite leaves FK enforcement off by
     # default, so we let SQLAlchemy delete the child ProcessedContent itself
     # when the file is deleted — works the same on SQLite and Postgres.

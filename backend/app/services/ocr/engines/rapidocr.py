@@ -42,24 +42,51 @@ class RapidOCREngine(OCREngine):
         # Slightly lower box threshold and wider unclip catch tight headers and dark-on-light edges.
         self._ocr = RapidOCR(det_box_thresh=0.35, det_unclip_ratio=1.8)
 
+    def preprocess_page(self, path: Path):
+        """Prepare one page image in advance (thread-safe PIL -> padded BGR numpy)."""
+        try:
+            return _prepare_padded_bgr(path)
+        except OSError:
+            return str(path)
+
+    def recognize_prepared(self, ocr_input) -> OCRResult:
+        """Run RapidOCR ONNX inference on one already-preprocessed page input."""
+        lines: list[str] = []
+        confidences: list[float] = []
+        result, _elapse = self._ocr(ocr_input)
+        for item in result or []:
+            try:
+                text = item[1]
+                conf = float(item[2])
+            except (IndexError, TypeError, ValueError):
+                continue
+            if text:
+                lines.append(text)
+                confidences.append(conf * 100.0)  # 0–1 -> 0–100
+
+        avg = sum(confidences) / len(confidences) if confidences else None
+        return OCRResult(
+            text="\n".join(lines).strip(), avg_confidence=avg, engine=self.name
+        )
+
     def recognize(self, image_paths: Sequence[Path]) -> OCRResult:
         lines: list[str] = []
         confidences: list[float] = []
-        for path in image_paths:
-            try:
-                ocr_input = _prepare_padded_bgr(path)
-            except OSError:
-                ocr_input = str(path)
-            result, _elapse = self._ocr(ocr_input)
-            for item in result or []:
-                try:
-                    text = item[1]
-                    conf = float(item[2])
-                except (IndexError, TypeError, ValueError):
-                    continue
-                if text:
-                    lines.append(text)
-                    confidences.append(conf * 100.0)  # 0–1 -> 0–100
+        paths = list(image_paths)
+        if len(paths) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                prepared_items = list(pool.map(self.preprocess_page, paths))
+        else:
+            prepared_items = [self.preprocess_page(p) for p in paths]
+
+        for ocr_input in prepared_items:
+            page_res = self.recognize_prepared(ocr_input)
+            if page_res.text:
+                lines.append(page_res.text)
+            if page_res.avg_confidence is not None:
+                confidences.append(page_res.avg_confidence)
 
         avg = sum(confidences) / len(confidences) if confidences else None
         return OCRResult(

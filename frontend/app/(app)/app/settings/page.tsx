@@ -190,6 +190,19 @@ function ReadingTab() {
     <Card className="max-w-xl space-y-6 p-6">
       <VoiceRow />
 
+      <Row label="Color theme" hint="Switch between clean Paper white, warm Sepia for evening study, or Night Slate dark mode.">
+        <Segmented
+          label="Color theme"
+          value={prefs.theme}
+          onChange={(v) => setPref('theme', v)}
+          options={[
+            { value: 'paper', label: 'Paper' },
+            { value: 'sepia', label: 'Warm Sepia' },
+            { value: 'dark', label: 'Night Slate' },
+          ]}
+        />
+      </Row>
+
       <Row label="Reading text size" hint="Applies to the document text only, not the interface.">
         <Segmented
           label="Reading text size"

@@ -18,6 +18,15 @@ from typing import Protocol
 
 
 @dataclass(frozen=True)
+class ChunkTiming:
+    """Frame-accurate alignment span emitted by a neural TTS chunk."""
+
+    text: str
+    start_time: float
+    end_time: float
+
+
+@dataclass(frozen=True)
 class AudioData:
     """A block of mono PCM audio: raw 16-bit little-endian frames + sample rate."""
 
@@ -25,6 +34,7 @@ class AudioData:
     sample_rate: int
     sample_width: int = 2   # bytes per sample (16-bit)
     channels: int = 1
+    timings: tuple[ChunkTiming, ...] = ()
 
     @property
     def frame_count(self) -> int:

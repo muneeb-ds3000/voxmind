@@ -147,7 +147,12 @@ def summarize_code_block(
         if len(code_snippet) > 1500:
             code_snippet = code_snippet[:1500] + "\n# ... (remaining lines truncated)"
         prompt = PROMPT_TEMPLATE.format(lang=lang or "programming", code=code_snippet)
-        raw_reply = ollama_client.generate_text(model, prompt, temperature=0.2)
+        raw_reply = ollama_client.generate_text(
+            model,
+            prompt,
+            temperature=0.2,
+            num_ctx=ollama_client.recommended_num_ctx(model, len(prompt)),
+        )
         summary = _clean_spoken_summary(raw_reply)
         if not summary:
             summary = _deterministic_summary(code, lang, tier_c=False)
@@ -211,7 +216,12 @@ def _batch_summarize_uncached(
         )
         prompt = BATCH_PROMPT_TEMPLATE.format(count=len(chunk), blocks=rendered_blocks)
         try:
-            raw_reply = ollama_client.generate_text(model, prompt, temperature=0.2)
+            raw_reply = ollama_client.generate_text(
+            model,
+            prompt,
+            temperature=0.2,
+            num_ctx=ollama_client.recommended_num_ctx(model, len(prompt)),
+        )
             cleaned = re.sub(r"^```(?:json)?\s*", "", raw_reply.strip())
             cleaned = re.sub(r"\s*```$", "", cleaned).strip()
             lbracket = cleaned.find("[")

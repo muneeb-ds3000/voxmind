@@ -118,8 +118,11 @@ def _streaming_delegates_to_the_plain_call(monkeypatch):
     """
     from app.services.models import ollama_client
 
-    def _delegate(model, prompt, on_delta, host=None):
-        text = ollama_client.generate_text(model, prompt, host=host)
+    def _delegate(model, prompt, on_delta, host=None, **kwargs):
+        try:
+            text = ollama_client.generate_text(model, prompt, host=host, **kwargs)
+        except TypeError:
+            text = ollama_client.generate_text(model, prompt, host=host)
         if text:
             on_delta(text)
         return text.strip()

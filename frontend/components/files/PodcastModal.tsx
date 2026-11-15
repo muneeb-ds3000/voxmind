@@ -20,20 +20,24 @@ import {
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
-import { tokenStore } from '@/lib/api/client';
+import { ApiError, tokenStore } from '@/lib/api/client';
 import {
+  filesApi,
   studyApi,
   type PodcastDialogueItem,
   type PodcastRequest,
   type PodcastResponse,
 } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
+import type { JobProgress } from '@/types/api';
 
 interface PodcastModalProps {
   fileId: number;
   filename: string;
   isOpen: boolean;
   onClose: () => void;
+  initialTopics?: string[];
+  onClearInitialTopics?: () => void;
 }
 
 type DepthMode = 'quick' | 'comprehensive' | 'custom';
@@ -85,7 +89,14 @@ function formatTime(seconds: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModalProps) {
+export function PodcastModal({
+  fileId,
+  filename,
+  isOpen,
+  onClose,
+  initialTopics,
+  onClearInitialTopics,
+}: PodcastModalProps) {
   // Authentication token for audio streaming
   const [token, setToken] = useState<string | null>(null);
 
@@ -101,6 +112,7 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
   // Generation and response state
   const [data, setData] = useState<PodcastResponse | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [liveProgress, setLiveProgress] = useState<JobProgress | null>(null);
 
   // Studio Audio Player states
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -109,6 +121,38 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
   const [duration, setDuration] = useState(0);
   const [activeTurnIdx, setActiveTurnIdx] = useState<number | null>(null);
   const turnsContainerRef = useRef<HTMLDivElement>(null);
+
+  // Poll backend /status for live job_progress while podcast synthesizes
+  useEffect(() => {
+    if (!isGenerating) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const st = await filesApi.status(fileId);
+        if (!cancelled) setLiveProgress(st.progress);
+      } catch {
+        /* ignore transient poll error */
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 900);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [fileId, isGenerating]);
+
+  // Pre-seed custom topics if launched from Quiz Weak-Spot Loop
+  useEffect(() => {
+    if (!isOpen || !initialTopics || initialTopics.length === 0) return;
+    setDepth('custom');
+    setAvailableHeadings((prev) => {
+      const merged = Array.from(new Set([...initialTopics, ...prev]));
+      return merged;
+    });
+    setSelectedTopics(initialTopics);
+    onClearInitialTopics?.();
+  }, [isOpen, initialTopics, onClearInitialTopics]);
 
   // Sync token and load headings
   useEffect(() => {
@@ -121,16 +165,19 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
       .getHeadings(fileId)
       .then((res) => {
         if (res?.headings && res.headings.length > 0) {
-          setAvailableHeadings(res.headings);
-          setSelectedTopics(res.headings.slice(0, 5));
+          setAvailableHeadings((prev) => {
+            if (prev.length > 0 && selectedTopics.length > 0) {
+              return Array.from(new Set([...prev, ...res.headings]));
+            }
+            return res.headings;
+          });
+          setSelectedTopics((prev) => (prev.length > 0 ? prev : res.headings.slice(0, 5)));
         } else {
-          setAvailableHeadings([]);
-          setSelectedTopics([]);
+          setAvailableHeadings((prev) => (prev.length > 0 ? prev : []));
         }
       })
       .catch(() => {
-        setAvailableHeadings([]);
-        setSelectedTopics([]);
+        /* preserve any weak topics seeded for custom focus */
       })
       .finally(() => {
         setLoadingHeadings(false);
@@ -235,8 +282,12 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
       } else {
         toast.info('Podcast script generated.');
       }
-    } catch {
-      toast.error('Failed to generate study podcast. Please try again.');
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError
+          ? err.message
+          : 'Failed to generate study podcast. Please try again.',
+      );
     } finally {
       setIsGenerating(false);
     }
@@ -465,7 +516,14 @@ export function PodcastModal({ fileId, filename, isOpen, onClose }: PodcastModal
           {isGenerating && (
             <div className="flex h-64 flex-col items-center justify-center gap-3 text-sm text-muted">
               <Loader2 className="size-8 animate-spin text-blue" />
-              <span className="font-medium text-ink">Producing Kokoro study podcast…</span>
+              <span className="font-medium text-ink">
+                {liveProgress?.stage || 'Producing Kokoro studio podcast…'}
+              </span>
+              {liveProgress && liveProgress.total > 0 && (
+                <span className="text-xs font-medium text-blue-ink">
+                  Step {Math.min(Math.max(liveProgress.current, 1), liveProgress.total)} of {liveProgress.total}
+                </span>
+              )}
               <p className="text-xs text-muted max-w-xs text-center">
                 Generating conversational script with local AI and synthesizing dual-speaker neural speech.
               </p>

@@ -110,6 +110,7 @@ class Settings(BaseSettings):
     # GPU-resident with generous headroom for Summarize, Explain, Refine & Study Pack.
     OLLAMA_NUM_CTX: int = 16384
     OLLAMA_NUM_CTX_TIER_A: int = 32768
+    OLLAMA_DYNAMIC_NUM_CTX: bool = True
 
     # How long Ollama keeps the model resident after a call. A cold load costs
     # 15-26 s, which was being paid again on every operation; holding the model
@@ -121,6 +122,11 @@ class Settings(BaseSettings):
     # tighter than its tier assumes can set this to "0" to restore strict
     # one-model-at-a-time behavior.
     OLLAMA_KEEP_ALIVE: str = "5m"
+
+    # Kokoro TTS execution device ("auto", "cpu", or "cuda").
+    # "auto" selects CUDA when a usable GPU is present and automatically evicts
+    # CUDA TTS pipelines before Tier-A 12B VRAM-heavy Ollama calls.
+    KOKORO_DEVICE: str = "auto"
 
     # --- OCR language scope (§12.7 — v1 is English-only, by design) ---------
     # VoxMind v1 is English end-to-end: OCR reads English, the Summarize/Explain

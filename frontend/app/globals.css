@@ -499,3 +499,49 @@
   letter-spacing: 0.04em !important;
   line-height: 1.85 !important;
 }
+
+/* --- Multi-Theme Surface Tokens (Paper Default / Warm Sepia / Night Slate) --- */
+:root[data-theme='sepia'],
+[data-theme='sepia'] {
+  color-scheme: light;
+  --color-paper: #F7F1E3;
+  --color-paper-alt: #EFE6D3;
+  --color-card: #FAF5EA;
+  --color-ink: #2C241B;
+  --color-muted: #6C5F51;
+  --color-line: #DED2BC;
+  --color-blue: #2563EB;
+  --color-blue-wash: #E6ECF8;
+  --color-blue-ink: #1E40AF;
+  --color-mint-wash: #E2F1E8;
+  --color-amber-wash: #F8E8C8;
+  --color-amber-ink: #8A4B08;
+  --table-rule-color: #CBBBA0;
+}
+
+:root[data-theme='dark'],
+[data-theme='dark'] {
+  color-scheme: dark;
+  --color-paper: #0F141B;
+  --color-paper-alt: #171E28;
+  --color-card: #1C2430;
+  --color-ink: #E8EDF4;
+  --color-muted: #98A5B8;
+  --color-line: #2C3748;
+  --color-blue: #60A5FA;
+  --color-blue-wash: #1A2B45;
+  --color-blue-ink: #93C5FD;
+  --color-mint: #34D399;
+  --color-mint-wash: #143329;
+  --color-sunny: #FBBF24;
+  --color-amber-wash: #382B14;
+  --color-amber-ink: #FCD34D;
+  --color-coral: #F87171;
+  --color-coral-wash: #3D1A1F;
+  --table-rule-color: #364357;
+}
+
+[data-theme='dark'] mark[data-active-sentence='true'] {
+  background-color: rgb(251 191 36 / 0.28);
+  color: #FEF3C7;
+}

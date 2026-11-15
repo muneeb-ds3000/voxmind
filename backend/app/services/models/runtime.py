@@ -94,6 +94,11 @@ def reset_runtime() -> None:
     _resident_cache.clear()
 
 
+def cached_engine_names() -> list[str]:
+    """Return human-readable identifiers of currently resident runtime models."""
+    return [f"{role}:{name}" for role, name in sorted(_resident_cache.keys())]
+
+
 def _free(model: Any) -> None:
     """Best-effort release: call a close-ish method, drop the ref, run GC."""
     for method_name in ("close", "release", "unload"):

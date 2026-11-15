@@ -27,6 +27,7 @@ import {
 import {
   audioApi,
   avatarApi,
+  collectionsApi,
   filesApi,
   historyApi,
   refinementApi,
@@ -35,6 +36,8 @@ import {
 } from '@/lib/api/endpoints';
 import {
   isTerminalStatus,
+  type CollectionCreate,
+  type CollectionUpdate,
   type FileDetail,
   type FileRead,
   type OutputMode,
@@ -58,6 +61,8 @@ export const queryKeys = {
   fileStatus: (id: number) => ['files', id, 'status'] as const,
   audioInfo: (id: number) => ['files', id, 'audio', 'info'] as const,
   history: (params: Record<string, unknown>) => ['history', params] as const,
+  collections: ['collections'] as const,
+  telemetry: ['system', 'telemetry'] as const,
 };
 
 /**
@@ -598,4 +603,78 @@ export function useJobProgress(id: number): JobProgress | null {
   // The server snapshot is null: there is no cache during SSR, and null is
   // already the "nothing tracked" case the caller handles.
   return useSyncExternalStore(subscribe, getSnapshot, () => null);
+}
+
+export function useCollections() {
+  return useQuery({
+    queryKey: queryKeys.collections,
+    queryFn: collectionsApi.list,
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateCollection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CollectionCreate) => collectionsApi.create(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
+    },
+  });
+}
+
+export function useUpdateCollection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: CollectionUpdate }) =>
+      collectionsApi.update(id, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
+    },
+  });
+}
+
+export function useDeleteCollection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => collectionsApi.remove(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.files });
+    },
+  });
+}
+
+export function useAssignCollection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ fileId, collectionId }: { fileId: number; collectionId: number | null }) =>
+      filesApi.assignCollection(fileId, collectionId),
+    onSuccess: (_, vars) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.files });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.file(vars.fileId), exact: true });
+    },
+  });
+}
+
+export function useBulkAssignCollection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ fileIds, collectionId }: { fileIds: number[]; collectionId: number | null }) =>
+      collectionsApi.bulkAssign(fileIds, collectionId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.files });
+    },
+  });
+}
+
+export function useSystemTelemetry(refetchIntervalMs: number | false = 15_000) {
+  return useQuery({
+    queryKey: queryKeys.telemetry,
+    queryFn: systemApi.telemetry,
+    refetchInterval: refetchIntervalMs,
+    staleTime: 5_000,
+  });
 }

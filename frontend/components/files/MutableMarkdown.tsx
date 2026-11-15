@@ -14,7 +14,7 @@
  * level, and read what they need from context so React updates them in-place.
  */
 
-import { ExternalLink, ImageIcon, Pencil, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { ExternalLink, GitBranch, ImageIcon, Loader2, Pencil, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -37,11 +37,13 @@ const MermaidDiagram = dynamic(
   { ssr: false }
 );
 import { applyBionicReading } from '@/lib/utils/bionicReading';
+import { CodeStudyBlock } from '@/components/files/CodeStudyBlock';
 import { usePrefs, type ReadingMode } from '@/lib/stores/prefs';
 import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
-import { filesApi } from '@/lib/api/endpoints';
+import { audioApi, filesApi } from '@/lib/api/endpoints';
+import type { AudioTimingSpan } from '@/types/api';
 import {
   computeInlineImagePlacements,
   splitImageText,
@@ -217,6 +219,70 @@ export function buildSpokenSentenceIndex(
   });
 }
 
+function normalizeTimingText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function alignSentencesWithTimings(
+  sentences: SpokenSentence[],
+  timings: AudioTimingSpan[] | null,
+): SpokenSentence[] {
+  if (!timings || timings.length === 0 || sentences.length === 0) return sentences;
+
+  const normSpans = timings.map((t) => ({
+    ...t,
+    norm: normalizeTimingText(t.text),
+  }));
+
+  let cursor = 0;
+  return sentences.map((sent) => {
+    const clean = normalizeTimingText(sent.cleanText);
+    if (!clean) return sent;
+
+    // Look ahead within a small window to find matching Kokoro chunk timing
+    const limit = Math.min(normSpans.length, cursor + 8);
+    let matchedStart: number | null = null;
+    let matchedEnd: number | null = null;
+
+    for (let i = cursor; i < limit; i += 1) {
+      const span = normSpans[i];
+      if (!span || !span.norm) continue;
+      const head = clean.slice(0, 24);
+      const spanHead = span.norm.slice(0, 24);
+      if (
+        span.norm === clean ||
+        span.norm.includes(head) ||
+        (spanHead.length >= 6 && clean.includes(spanHead))
+      ) {
+        matchedStart = span.start;
+        matchedEnd = span.end;
+        // Extend end if sentence spans multiple short synthesis chunks
+        let j = i + 1;
+        while (
+          j < limit &&
+          normSpans[j] &&
+          normSpans[j].norm.length >= 6 &&
+          clean.includes(normSpans[j].norm.slice(0, 20))
+        ) {
+          matchedEnd = normSpans[j].end;
+          j += 1;
+        }
+        cursor = j;
+        break;
+      }
+    }
+
+    if (matchedStart !== null && matchedEnd !== null && matchedEnd > matchedStart) {
+      return { ...sent, startTime: matchedStart, endTime: matchedEnd };
+    }
+    return sent;
+  });
+}
+
 interface BlockRange {
   id: string;
   startLine: number;
@@ -240,6 +306,7 @@ interface MuteState {
   onEditSectionAtLine?: (line: number) => void;
   hasAudio?: boolean;
   fileId?: number;
+  canUseAi?: boolean;
 }
 
 const MuteContext = createContext<MuteState>({
@@ -255,7 +322,23 @@ const MuteContext = createContext<MuteState>({
   activeSentenceStartLine: null,
   activeSentenceEndLine: null,
   hasAudio: false,
+  canUseAi: true,
 });
+
+function CodeFenceRenderer({
+  className,
+  children,
+}: {
+  className?: string;
+  children?: ReactNode;
+}) {
+  const { fileId, canUseAi } = useContext(MuteContext);
+  return (
+    <CodeStudyBlock fileId={fileId} className={className} canUseAi={canUseAi}>
+      {children}
+    </CodeStudyBlock>
+  );
+}
 
 /**
  * Recursively walk React children and wrap any muted phrase occurrences in an
@@ -767,7 +850,7 @@ const COMPONENTS = {
     }
 
     if (isBlock) {
-      return <code className="block font-mono text-xs">{children}</code>;
+      return <CodeFenceRenderer className={className}>{children}</CodeFenceRenderer>;
     }
     return (
       <code className="rounded bg-paper-alt px-1.5 py-0.5 font-mono text-[0.88em] text-ink">
@@ -801,6 +884,7 @@ export function MutableMarkdown({
   images,
   fileId,
   hasAudio = false,
+  canUseAi = true,
   onEditSectionAtLine,
 }: {
   children: string;
@@ -814,6 +898,8 @@ export function MutableMarkdown({
   images?: ParsedImage[];
   fileId?: number;
   hasAudio?: boolean;
+  /** Whether Tier A/B AI study actions (code explain/flowchart) are enabled. */
+  canUseAi?: boolean;
   /** Trigger in-place Per-Section Quick Edit for the section containing `line`. */
   onEditSectionAtLine?: (line: number) => void;
 }) {
@@ -823,11 +909,32 @@ export function MutableMarkdown({
 
   const isCurrentTrack = Boolean(track && (fileId === undefined || track.fileId === fileId));
   const activeDuration = duration > 0 ? duration : (track?.durationSeconds ?? 0);
+  const [serverTimings, setServerTimings] = useState<AudioTimingSpan[] | null>(null);
 
-  // High-precision proportional sentence index across the document
+  useEffect(() => {
+    if (!isCurrentTrack || !fileId || !track?.mode) {
+      setServerTimings(null);
+      return;
+    }
+    let active = true;
+    audioApi
+      .timings(fileId, track.mode)
+      .then((res) => {
+        if (active) setServerTimings(res.timings?.length ? res.timings : null);
+      })
+      .catch(() => {
+        if (active) setServerTimings(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCurrentTrack, fileId, track?.mode]);
+
+  // High-precision sentence index aligned with Kokoro frame timings when available
   const spokenSentences = useMemo(() => {
-    return buildSpokenSentenceIndex(children, muted, activeDuration);
-  }, [children, muted, activeDuration]);
+    const base = buildSpokenSentenceIndex(children, muted, activeDuration);
+    return alignSentencesWithTimings(base, serverTimings);
+  }, [children, muted, activeDuration, serverTimings]);
 
   const [activeSentence, setActiveSentence] = useState<SpokenSentence | null>(null);
 
@@ -1066,6 +1173,7 @@ export function MutableMarkdown({
       onEditSectionAtLine,
       hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
       fileId,
+      canUseAi,
     }),
     [
       muted,
@@ -1082,6 +1190,7 @@ export function MutableMarkdown({
       hasAudio,
       track,
       fileId,
+      canUseAi,
     ],
   );
 

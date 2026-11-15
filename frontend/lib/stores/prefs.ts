@@ -23,6 +23,7 @@ export type LineSpacing = '1.0' | '1.5' | '2.0';
 export type ViewMode = 'grid' | 'list';
 export type MotionPref = 'system' | 'reduced';
 export type ReadingMode = 'standard' | 'bionic' | 'dyslexic';
+export type AppTheme = 'paper' | 'sepia' | 'dark';
 
 export interface Prefs {
   readingSize: ReadingSize;
@@ -36,6 +37,7 @@ export interface Prefs {
   reduceMotion: MotionPref;
   libraryView: ViewMode;
   readingMode: ReadingMode;
+  theme: AppTheme;
 }
 
 const DEFAULTS: Prefs = {
@@ -47,6 +49,7 @@ const DEFAULTS: Prefs = {
   reduceMotion: 'system',
   libraryView: 'grid',
   readingMode: 'standard',
+  theme: 'paper',
 };
 
 const READING_SIZE_REM: Record<ReadingSize, string> = {
@@ -77,6 +80,7 @@ function applyToDom(prefs: Prefs): void {
   const root = document.documentElement;
   root.style.setProperty('--reading-size', READING_SIZE_REM[prefs.readingSize]);
   root.style.setProperty('--reading-leading', prefs.lineSpacing);
+  root.dataset.theme = prefs.theme;
   if (prefs.readingMode === 'dyslexic') {
     root.classList.add('font-dyslexic-active');
   } else {

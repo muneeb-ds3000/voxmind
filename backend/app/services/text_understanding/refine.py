@@ -106,7 +106,11 @@ def refine_text(
     # verify the model is there, then generate. No sequential loader — that is for
     # in-process engines (OCR, TTS), not the local Ollama server.
     ollama_client.require_ready(spec.model)
-    result = ollama_client.generate_text(spec.model, prompt).strip()
+    result = ollama_client.generate_text(
+        spec.model,
+        prompt,
+        num_ctx=ollama_client.recommended_num_ctx(spec.model, len(prompt)),
+    ).strip()
 
     if not result:
         raise ModelUnavailableError(

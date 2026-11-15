@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Bot, Columns2, Copy, Download, Headphones, History, Layers, ListTree, Pencil, Play, RefreshCw, Sparkles, VolumeX } from 'lucide-react';
+import { Bot, Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, RefreshCw, Sparkles, Type, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -19,6 +19,7 @@ import { Chip } from '@/components/ui/Card';
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
 import { FloatingCompanionCopilot } from '@/components/files/FloatingCompanionCopilot';
+import { ConceptMapModal } from '@/components/files/ConceptMapModal';
 import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
 import { ListenChoiceModal } from '@/components/files/ListenChoiceModal';
@@ -52,7 +53,14 @@ import {
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useDocumentOutlineStore, type OutlineItem } from '@/lib/stores/documentOutline';
-import { usePrefs } from '@/lib/stores/prefs';
+import {
+  setPref,
+  usePrefs,
+  type AppTheme,
+  type LineSpacing,
+  type ReadingMode,
+  type ReadingSize,
+} from '@/lib/stores/prefs';
 import { useImageAnalysisSkipped } from '@/lib/stores/skippedImages';
 import { useMutedLines } from '@/lib/hooks/useMutedLines';
 import { cn } from '@/lib/utils/cn';
@@ -126,12 +134,30 @@ export default function FileDetailPage({
   const [imagesSkipped, skipImages] = useImageAnalysisSkipped(fileId);
   const mutedLines = useMutedLines(fileId);
   const { data: audioInfo } = useAudioInfo(fileId);
-  const { defaultMode, autoAnalyzeImages } = usePrefs();
+  const {
+    defaultMode,
+    autoAnalyzeImages,
+    readingMode,
+    readingSize,
+    lineSpacing,
+    theme,
+  } = usePrefs();
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isStudyPackOpen, setIsStudyPackOpen] = useState(false);
+  const [isConceptMapOpen, setIsConceptMapOpen] = useState(false);
   const [isPodcastOpen, setIsPodcastOpen] = useState(false);
   const [isListenChoiceOpen, setIsListenChoiceOpen] = useState(false);
   const [isSplitView, setIsSplitView] = useState(false);
+  const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
+  const displayPopoverRef = useRef<HTMLDivElement>(null);
+  const [jumpToPageRequest, setJumpToPageRequest] = useState<{
+    page: number;
+    seq: number;
+  } | null>(null);
+  const [copilotPrompt, setCopilotPrompt] = useState<string | null>(null);
+  const [weakPodcastTopics, setWeakPodcastTopics] = useState<string[] | undefined>(
+    undefined,
+  );
 
   // Open on the user's preferred mode — but never on a mode this tier can't do.
   const [mode, setMode] = useState<OutputMode>(
@@ -492,23 +518,132 @@ export default function FileDetailPage({
   const clearDocumentOutline = useDocumentOutlineStore((s) => s.clearDocumentOutline);
   const setActiveHeading = useDocumentOutlineStore((s) => s.setActiveHeading);
 
-  const scrollToHeading = useCallback((headingText: string) => {
+  const scrollToHeading = useCallback((headingText: string): boolean => {
     setActiveHeading(headingText);
     const container = document.getElementById('document-reading-card') || document;
     const nodes = container.querySelectorAll('h1, h2, h3, h4, strong');
     const target = headingText.trim().toLowerCase();
+    if (!target) return false;
     for (const node of Array.from(nodes)) {
       const text = (node.textContent || '').trim().toLowerCase();
-      if (text.includes(target) || target.includes(text)) {
+      if (text && (text.includes(target) || target.includes(text))) {
         node.scrollIntoView({ behavior: 'smooth', block: 'center' });
         node.classList.add('transition-colors', 'duration-500', 'bg-blue-wash/70', 'rounded');
         setTimeout(() => {
           node.classList.remove('bg-blue-wash/70');
         }, 1500);
-        return;
+        return true;
       }
     }
+    return false;
   }, [setActiveHeading]);
+
+  const handleCitationJump = useCallback(
+    (cite: string) => {
+      const clean = cite.trim();
+      if (!clean) return;
+
+      const figMatch = clean.match(/(?:diagram|figure|image|visual)\s*#?\s*(\d+)/i);
+      if (figMatch) {
+        if (mode !== 'full_text') {
+          setMode('full_text');
+        }
+        setTimeout(() => {
+          const card =
+            document.getElementById(`diagram-inline-${figMatch[1]}`) ||
+            document.querySelector('[data-visual-card]');
+          if (card) {
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            card.classList.add('ring-2', 'ring-blue', 'transition-all');
+            setTimeout(() => card.classList.remove('ring-2', 'ring-blue'), 1800);
+          }
+        }, mode !== 'full_text' ? 180 : 20);
+        return;
+      }
+
+      const pageMatch = clean.match(/(?:page|slide|p\.?)\s*#?\s*(\d+)/i);
+      let jumpedToPage = false;
+      if (pageMatch) {
+        const pageNum = Number.parseInt(pageMatch[1] ?? '', 10);
+        if (!Number.isNaN(pageNum) && pageNum >= 1) {
+          setIsSplitView(true);
+          setJumpToPageRequest((prev) => ({ page: pageNum, seq: (prev?.seq ?? 0) + 1 }));
+          toast.info(`Jumped Split View to page ${pageNum}.`);
+          jumpedToPage = true;
+        }
+      }
+
+      const headingMatch = clean.match(/(?:heading|section)\s*:\s*([^\]]+)/i);
+      const headingCandidate = (
+        headingMatch?.[1] ?? clean.replace(/^[\[\s]+|[\]\s]+$/g, '')
+      ).trim();
+
+      if (headingCandidate && !/^(?:page|slide|p\.?)\s*#?\s*\d+$/i.test(headingCandidate)) {
+        if (scrollToHeading(headingCandidate)) return;
+        const container = document.getElementById('document-reading-card');
+        if (container) {
+          const target = headingCandidate.toLowerCase();
+          for (const el of Array.from(container.querySelectorAll('p, li, td'))) {
+            const t = (el.textContent || '').trim().toLowerCase();
+            if (t && t.includes(target)) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              el.classList.add('transition-colors', 'duration-500', 'bg-blue-wash/60', 'rounded');
+              setTimeout(() => el.classList.remove('bg-blue-wash/60'), 1600);
+              return;
+            }
+          }
+        }
+      } else if (!jumpedToPage) {
+        const fallback = document.querySelector('[data-visual-card]');
+        fallback?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    },
+    [mode, scrollToHeading],
+  );
+
+  useEffect(() => {
+    if (!displayPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        displayPopoverRef.current &&
+        !displayPopoverRef.current.contains(e.target as Node)
+      ) {
+        setDisplayPopoverOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [displayPopoverOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (isEditingAny) return;
+      if (e.key === 'Escape' && displayPopoverOpen) {
+        setDisplayPopoverOpen(false);
+        return;
+      }
+      if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        setIsSplitView((v) => !v);
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        setIsChatOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isEditingAny, displayPopoverOpen]);
 
   useEffect(() => {
     if (!docStats || !file) {
@@ -758,29 +893,146 @@ export default function FileDetailPage({
 
               {content !== null && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {/* Assistive Reading Mode & Intelligence Actions */}
+                  {/* Group 1: Read & View (Aa Display Popover + Split View) */}
+                  <div className="relative" ref={displayPopoverRef}>
+                    <Button
+                      variant={displayPopoverOpen ? 'primary' : 'secondary'}
+                      size="sm"
+                      leadingIcon={<Type className="size-3.5" aria-hidden="true" />}
+                      onClick={() => setDisplayPopoverOpen((v) => !v)}
+                      title="Reading style, text size, line spacing & color theme"
+                      aria-expanded={displayPopoverOpen}
+                    >
+                      Aa
+                    </Button>
+
+                    {displayPopoverOpen && (
+                      <div className="absolute right-0 top-full z-30 mt-2 w-72 rounded-xl border-[1.5px] border-line bg-card p-3.5 shadow-xl">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-muted">
+                          Reading Display
+                        </p>
+
+                        <div className="mt-2.5 space-y-3 text-xs">
+                          <div>
+                            <p className="mb-1 text-[11px] font-semibold text-ink">Style</p>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { id: 'standard', label: 'Standard' },
+                                  { id: 'bionic', label: 'Bionic' },
+                                  { id: 'dyslexic', label: 'Dyslexic' },
+                                ] as { id: ReadingMode; label: string }[]
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setPref('readingMode', opt.id)}
+                                  className={cn(
+                                    'rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors',
+                                    readingMode === opt.id
+                                      ? 'border-blue bg-blue text-white'
+                                      : 'border-line bg-paper-alt text-ink hover:border-blue/40',
+                                  )}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <p className="mb-1 text-[11px] font-semibold text-ink">Text Size</p>
+                            <div className="grid grid-cols-4 gap-1">
+                              {(['S', 'M', 'L', 'XL'] as ReadingSize[]).map((sz) => (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setPref('readingSize', sz)}
+                                  className={cn(
+                                    'rounded-md border py-1 text-[11px] font-semibold transition-colors',
+                                    readingSize === sz
+                                      ? 'border-blue bg-blue text-white'
+                                      : 'border-line bg-paper-alt text-ink hover:border-blue/40',
+                                  )}
+                                >
+                                  {sz}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <p className="mb-1 text-[11px] font-semibold text-ink">Line Spacing</p>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { id: '1.0', label: 'Compact' },
+                                  { id: '1.5', label: 'Relaxed' },
+                                  { id: '2.0', label: 'Spacious' },
+                                ] as { id: LineSpacing; label: string }[]
+                              ).map((sp) => (
+                                <button
+                                  key={sp.id}
+                                  type="button"
+                                  onClick={() => setPref('lineSpacing', sp.id)}
+                                  className={cn(
+                                    'rounded-md border py-1 text-[11px] font-semibold transition-colors',
+                                    lineSpacing === sp.id
+                                      ? 'border-blue bg-blue text-white'
+                                      : 'border-line bg-paper-alt text-ink hover:border-blue/40',
+                                  )}
+                                >
+                                  {sp.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <p className="mb-1 text-[11px] font-semibold text-ink">Theme</p>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { id: 'paper', label: 'Paper' },
+                                  { id: 'sepia', label: 'Sepia' },
+                                  { id: 'dark', label: 'Night' },
+                                ] as { id: AppTheme; label: string }[]
+                              ).map((th) => (
+                                <button
+                                  key={th.id}
+                                  type="button"
+                                  onClick={() => setPref('theme', th.id)}
+                                  className={cn(
+                                    'inline-flex items-center justify-center gap-1 rounded-md border py-1 text-[11px] font-semibold transition-colors',
+                                    theme === th.id
+                                      ? 'border-blue bg-blue text-white'
+                                      : 'border-line bg-paper-alt text-ink hover:border-blue/40',
+                                  )}
+                                >
+                                  {theme === th.id && <Check className="size-2.5" />}
+                                  {th.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <Button
                     variant={isSplitView ? 'primary' : 'secondary'}
                     size="sm"
                     leadingIcon={<Columns2 className="size-3.5" />}
-                    onClick={() => setIsSplitView(!isSplitView)}
-                    title="Side-by-side view: original document vs extracted text"
+                    onClick={() => setIsSplitView((v) => !v)}
+                    title="Side-by-side original document vs reader (Shortcut: S)"
                   >
-                    {isSplitView ? 'Split View Active' : 'Split View'}
-                  </Button>
-
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leadingIcon={<Layers className="size-3.5 text-sunny-ink" />}
-                    onClick={() => setIsStudyPackOpen(true)}
-                  >
-                    Study Pack
+                    {isSplitView ? 'Split On' : 'Split View'}
                   </Button>
 
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
-                  {/* Play & Listen suite */}
+                  {/* Group 2: Audio Playback & Up Next Queue */}
                   {existingAudio ? (
                     <>
                       <Button
@@ -794,9 +1046,30 @@ export default function FileDetailPage({
                       <Button
                         variant="secondary"
                         size="sm"
+                        leadingIcon={<ListPlus className="size-3.5" aria-hidden="true" />}
+                        onClick={() => {
+                          const added = audio.enqueue({
+                            fileId,
+                            filename: file.original_filename,
+                            mode,
+                            durationSeconds: existingAudio.duration_seconds,
+                          });
+                          toast[added ? 'success' : 'info'](
+                            added
+                              ? `Added “${file.original_filename}” (${mode}) to Up Next.`
+                              : 'Already queued in Up Next.',
+                          );
+                        }}
+                        title="Add this track to your Up Next listening queue"
+                      >
+                        + Queue
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         leadingIcon={<Headphones className="size-4" aria-hidden="true" />}
                         onClick={handleListen}
-                        title="Audio narration & study podcast options"
+                        title="Regenerate narration or create AI study podcast"
                       >
                         Listen
                       </Button>
@@ -815,8 +1088,39 @@ export default function FileDetailPage({
 
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
-                  {/* Editing by hand sits beside asking the model to edit —
-                      two routes to the same outcome, neither hidden. */}
+                  {/* Group 3: Study Intelligence Studio */}
+                  <Button
+                    variant={isChatOpen ? 'primary' : 'secondary'}
+                    size="sm"
+                    leadingIcon={<Bot className="size-3.5 text-blue" aria-hidden="true" />}
+                    onClick={() => setIsChatOpen((v) => !v)}
+                    title="Open Document Copilot Q&A & Refine (Shortcut: C)"
+                  >
+                    Copilot
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Layers className="size-3.5 text-sunny-ink" aria-hidden="true" />}
+                    onClick={() => setIsStudyPackOpen(true)}
+                  >
+                    Study Pack
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Network className="size-3.5 text-blue-ink" aria-hidden="true" />}
+                    onClick={() => setIsConceptMapOpen(true)}
+                    title="Generate interactive Mermaid concept map"
+                  >
+                    Concept Map
+                  </Button>
+
+                  <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+
+                  {/* Group 4: Edit, History & Export */}
                   <Button
                     variant={isEditingAny ? 'secondary' : 'ghost'}
                     size="sm"
@@ -935,6 +1239,7 @@ export default function FileDetailPage({
                   filename={file.original_filename}
                   extractedText={file.extracted_text || ''}
                   fileType={file.file_type}
+                  jumpToPageRequest={jumpToPageRequest}
                 />
               </Card>
             )}
@@ -1056,6 +1361,7 @@ export default function FileDetailPage({
                   <MutableMarkdown
                     fileId={file.id}
                     hasAudio={Boolean(existingAudio || (audio.track && audio.track.fileId === file.id))}
+                    canUseAi={canExplain(tier)}
                     muted={mutedLines.muted}
                     mutedPhrases={mutedLines.mutedPhrases}
                     onToggle={mutedLines.toggle}
@@ -1073,6 +1379,7 @@ export default function FileDetailPage({
               <MutableMarkdown
                 fileId={file.id}
                 hasAudio={Boolean(existingAudio || (audio.track && audio.track.fileId === file.id))}
+                canUseAi={canExplain(tier)}
                 muted={mutedLines.muted}
                 mutedPhrases={mutedLines.mutedPhrases}
                 onToggle={mutedLines.toggle}
@@ -1141,20 +1448,33 @@ export default function FileDetailPage({
           onModeChange={(targetMode) => switchMode(targetMode)}
           busy={busyMode !== null || isTextJobRunning(file)}
           onGenerate={(targetMode) => handleGenerate(targetMode)}
-          onCitationClick={() => {
-            const el =
-              document.getElementById('diagram-inline-1') ||
-              document.querySelector('[data-visual-card]');
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }}
+          initialPrompt={copilotPrompt}
+          onClearInitialPrompt={() => setCopilotPrompt(null)}
+          onCitationClick={handleCitationJump}
         />
 
         <StudyPackModal
           fileId={fileId}
           isOpen={isStudyPackOpen}
           onClose={() => setIsStudyPackOpen(false)}
-          isStale={file.study_pack_stale}
-          onRegenerated={() => void refresh()}
+          onAskCopilot={(question) => {
+            setIsStudyPackOpen(false);
+            setCopilotPrompt(question);
+            setIsChatOpen(true);
+          }}
+          onWeakTopicsPodcast={(topics) => {
+            setIsStudyPackOpen(false);
+            setWeakPodcastTopics(topics);
+            setIsPodcastOpen(true);
+          }}
+        />
+
+        <ConceptMapModal
+          isOpen={isConceptMapOpen}
+          onClose={() => setIsConceptMapOpen(false)}
+          fileId={fileId}
+          filename={file.original_filename}
+          canGenerate={canExplain(tier)}
         />
 
         <VersionHistoryModal
@@ -1169,6 +1489,8 @@ export default function FileDetailPage({
           filename={file.original_filename}
           isOpen={isPodcastOpen}
           onClose={() => setIsPodcastOpen(false)}
+          initialTopics={weakPodcastTopics}
+          onClearInitialTopics={() => setWeakPodcastTopics(undefined)}
         />
 
         <ListenChoiceModal

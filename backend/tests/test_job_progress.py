@@ -114,7 +114,7 @@ def test_multi_chunk_summarize_reports_real_steps(monkeypatch):
 
     seen: list[tuple[int, int]] = []
 
-    def fake_generate(model, prompt, host=None):
+    def fake_generate(model, prompt, host=None, **_kwargs):
         job = job_progress.get(99)
         if job is not None:
             seen.append((job.current, job.total))
@@ -139,7 +139,7 @@ def test_single_chunk_summarize_is_indeterminate_with_timing(monkeypatch):
     monkeypatch.setattr(chunker, "chunk_text", lambda text: ["only one"])
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
-        ollama_client, "generate_text", lambda model, prompt, host=None: "summary"
+        ollama_client, "generate_text", lambda model, prompt, host=None, **_kw: "summary"
     )
 
     summarize.summarize_text("short text", Tier.A, progress_id=101)
@@ -162,7 +162,7 @@ def test_single_chunk_explain_is_indeterminate_with_timing(monkeypatch):
     monkeypatch.setattr(chunker, "chunk_text", lambda text: ["only one"])
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
-        ollama_client, "generate_text", lambda model, prompt, host=None: "plain explanation"
+        ollama_client, "generate_text", lambda model, prompt, host=None, **_kw: "plain explanation"
     )
 
     explain.explain_text("short text", Tier.A, progress_id=102)
@@ -250,7 +250,7 @@ def test_multi_chunk_summarize_stage_and_completion_via_pipeline(monkeypatch):
     monkeypatch.setattr(chunker, "chunk_text", lambda text: ["c1", "c2"])
     monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
     monkeypatch.setattr(
-        ollama_client, "generate_text", lambda model, prompt, host=None: "combined"
+        ollama_client, "generate_text", lambda model, prompt, host=None, **_kw: "combined"
     )
 
     summarize.summarize_text("long text", Tier.A, progress_id=104)

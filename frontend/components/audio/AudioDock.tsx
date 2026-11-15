@@ -1,34 +1,52 @@
 'use client';
 
 /**
- * The persistent audio dock (brief §4.2).
- *
- * Rendered once by the app shell, ABOVE the route tree — see lib/stores/audio
- * for why that placement is load-bearing rather than stylistic. Hidden entirely
- * when nothing is loaded: an empty player chrome is a promise the app isn't
- * keeping.
+ * Sticky global audio dock: persisted resume position, study bookmarks, Up Next
+ * queue, 0.75x-2x speeds (including 1.25x), and clickable document jump.
  */
 
-import { Download, Loader2, Pause, Play, RotateCcw, RotateCw, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import Link from 'next/link';
+import {
+  Bookmark,
+  Download,
+  ListMusic,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  SkipForward,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { SoundWave } from '@/components/ui/Motion';
 import { audioApi } from '@/lib/api/endpoints';
 import { useAudioStore } from '@/lib/stores/audio';
-import { usePrefs } from '@/lib/stores/prefs';
-import { formatDuration } from '@/lib/utils/format';
+import { setPref, usePrefs } from '@/lib/stores/prefs';
+import { cn } from '@/lib/utils/cn';
 import type { OutputMode } from '@/types/api';
 
-const SPEEDS = [0.75, 1, 1.5, 2] as const;
+const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 
-const MODE_LABEL: Record<OutputMode, string> = {
+const MODE_LABELS: Record<OutputMode, string> = {
   full_text: 'Full text',
   summarize: 'Summary',
   explain: 'Explanation',
 };
 
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
 export function AudioDock() {
+  const audioRef = useRef<HTMLAudioElement>(null);
   const {
     track,
     isPlaying,
@@ -38,243 +56,434 @@ export function AudioDock() {
     duration,
     playbackRate,
     seekTarget,
+    queue,
+    bookmarksByTrack,
+    clear,
     setPlaying,
     setProgress,
     setPlaybackRate,
     clearSeekTarget,
-    clear,
+    setError,
+    removeFromQueue,
+    clearQueue,
+    playNext,
+    addBookmark,
+    removeBookmark,
   } = useAudioStore();
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const { playbackSpeed } = usePrefs();
 
-  // Seed the rate from the saved default the first time a track loads, so a
-  // user who prefers 1.5× doesn't reset it on every file.
-  const seededFor = useRef<number | null>(null);
+  const prefs = usePrefs();
+  const [downloading, setDownloading] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+
+  const trackBookmarks = useMemo(() => {
+    if (!track) return [];
+    return bookmarksByTrack[`${track.fileId}:${track.mode}`] ?? [];
+  }, [track, bookmarksByTrack]);
+
+  // Seed playback speed from user preferences on mount.
   useEffect(() => {
-    if (track && seededFor.current !== track.fileId) {
-      seededFor.current = track.fileId;
-      setPlaybackRate(playbackSpeed);
-    }
-  }, [track, playbackSpeed, setPlaybackRate]);
+    setPlaybackRate(prefs.playbackSpeed);
+  }, [prefs.playbackSpeed, setPlaybackRate]);
 
-  // Play/pause is driven by store state rather than by the element, so the
-  // controls stay in sync no matter which screen triggered the change.
+  // Sync object URL + playbackRate into the DOM <audio> element.
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !track) return;
+    el.playbackRate = playbackRate;
+    if (el.src !== track.objectUrl) {
+      el.src = track.objectUrl;
+      el.load();
+    }
     if (isPlaying) {
-      void el.play().catch(() => setPlaying(false));
+      el.play().catch(() => setPlaying(false));
     } else {
       el.pause();
     }
-  }, [isPlaying, track, setPlaying]);
+  }, [track, isPlaying, playbackRate, setPlaying]);
 
+  // Apply external seek requests (bookmark jump, read-along block click, resume).
   useEffect(() => {
     const el = audioRef.current;
-    if (el) el.playbackRate = playbackRate;
-  }, [playbackRate, track]);
+    if (!el || seekTarget === null || !track) return;
+    const applySeek = () => {
+      if (Number.isFinite(seekTarget)) {
+        el.currentTime = Math.max(0, seekTarget);
+      }
+      clearSeekTarget();
+      if (isPlaying && el.paused) {
+        el.play().catch(() => {});
+      }
+    };
+    if (el.readyState >= 1) {
+      applySeek();
+    } else {
+      el.addEventListener('loadedmetadata', applySeek, { once: true });
+      return () => el.removeEventListener('loadedmetadata', applySeek);
+    }
+  }, [seekTarget, track, isPlaying, clearSeekTarget]);
 
-  useEffect(() => {
+  if (!track && !isLoading && !error && queue.length === 0) return null;
+
+  const totalDuration = duration || track?.durationSeconds || 0;
+  const pct = totalDuration > 0 ? Math.min(100, (currentTime / totalDuration) * 100) : 0;
+
+  const seekBy = (deltaSeconds: number) => {
     const el = audioRef.current;
-    if (!el || seekTarget === null) return;
-    el.currentTime = seekTarget;
-    setProgress(seekTarget, duration || el.duration || 0);
-    clearSeekTarget();
-  }, [seekTarget, duration, setProgress, clearSeekTarget]);
-
-  if (!track && !isLoading) return null;
-
-  const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
-
-  const handleSeek = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const el = audioRef.current;
-    if (!el || !duration) return;
-    const next = (Number(event.target.value) / 100) * duration;
-    el.currentTime = next;
-    setProgress(next, duration);
+    if (!el) return;
+    const nextTime = Math.max(0, Math.min(el.duration || totalDuration || 0, el.currentTime + deltaSeconds));
+    el.currentTime = nextTime;
+    setProgress(nextTime, el.duration || totalDuration);
   };
 
-  const skipBy = (deltaSeconds: number) => {
-    const el = audioRef.current;
-    if (!el || !duration) return;
-    const next = Math.max(0, Math.min(duration, el.currentTime + deltaSeconds));
-    el.currentTime = next;
-    setProgress(next, duration);
+  const handleSpeedCycle = () => {
+    const idx = SPEEDS.indexOf(playbackRate as (typeof SPEEDS)[number]);
+    const next = SPEEDS[(idx + 1) % SPEEDS.length] ?? 1;
+    setPlaybackRate(next);
+    setPref('playbackSpeed', next);
   };
 
   const handleDownload = async () => {
-    if (!track) return;
+    if (!track || downloading) return;
+    setDownloading(true);
     try {
       const url = await audioApi.downloadUrl(track.fileId, track.mode);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${track.filename.replace(/\.[^.]+$/, '')} — ${MODE_LABEL[track.mode]}.wav`;
-      anchor.click();
+      const a = document.createElement('a');
+      a.href = url;
+      const base = track.filename.replace(/\.[^.]+$/, '') || 'audio';
+      a.download = `${base} (${MODE_LABELS[track.mode]}).wav`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch {
-      toast.error('Couldn’t download the audio. Try again.');
+      toast.error('Could not download audio.');
+    } finally {
+      setDownloading(false);
     }
   };
 
   return (
     <div
-      className="sticky bottom-0 z-30 border-t-[1.5px] border-line bg-card/95 backdrop-blur"
-      style={{ boxShadow: 'var(--shadow-float)' }}
+      className="fixed bottom-0 left-0 right-0 z-40 border-t border-line bg-paper/95 backdrop-blur-md shadow-lg lg:left-60"
+      role="region"
+      aria-label="Audio playback controls"
     >
-      {track && (
-        <audio
-          ref={audioRef}
-          src={track.objectUrl}
-          onTimeUpdate={(e) =>
-            setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)
-          }
-          onLoadedMetadata={(e) =>
-            setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)
-          }
-          onEnded={() => setPlaying(false)}
-        />
+      <audio
+        ref={audioRef}
+        onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
+        }}
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
+        }}
+        onEnded={() => {
+          void playNext();
+        }}
+        onError={() => {
+          setPlaying(false);
+          setError('Audio stream interrupted. Try reloading playback.');
+        }}
+      />
+
+      {/* Popover: Up Next Queue */}
+      {showQueue && (
+        <div className="mx-auto max-w-5xl border-b border-line bg-paper-alt px-4 py-2.5 text-xs">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="font-semibold text-ink">
+              Up Next Queue ({queue.length})
+            </span>
+            <div className="flex items-center gap-2">
+              {queue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearQueue}
+                  className="text-muted hover:text-coral transition-colors"
+                >
+                  Clear queue
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQueue(false)}
+                className="text-muted hover:text-ink"
+                aria-label="Close queue"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          </div>
+          {queue.length === 0 ? (
+            <p className="text-muted">Queue is empty. Use “+ Queue” inside any document to line up tracks.</p>
+          ) : (
+            <ul className="space-y-1 max-h-32 overflow-y-auto">
+              {queue.map((item, idx) => (
+                <li
+                  key={`${item.fileId}-${item.mode}`}
+                  className="flex items-center justify-between rounded-lg border border-line/60 bg-card px-2.5 py-1.5"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[10px] font-mono text-muted">{idx + 1}.</span>
+                    <span className="truncate font-medium text-ink">{item.filename}</span>
+                    <span className="rounded bg-blue-wash px-1.5 py-0.5 text-[10px] font-medium text-blue-ink">
+                      {MODE_LABELS[item.mode]}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeFromQueue(idx)}
+                    className="p-1 text-muted hover:text-coral"
+                    aria-label={`Remove ${item.filename} from queue`}
+                  >
+                    <Trash2 className="size-3" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
-      <div className="mx-auto flex w-full max-w-app items-center gap-3 px-4 py-3 sm:gap-4 sm:px-6">
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => skipBy(-10)}
-            disabled={isLoading || !track || !duration}
-            aria-label="Rewind 10 seconds"
-            title="Rewind 10s"
-            className="hidden rounded-full p-2 text-muted transition-colors hover:bg-paper-alt hover:text-ink disabled:opacity-40 sm:inline-flex"
-          >
-            <RotateCcw className="size-4" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPlaying(!isPlaying)}
-            disabled={isLoading || !track}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-blue text-white transition-transform duration-[140ms] ease-[var(--ease-spring)] active:scale-95 disabled:opacity-60"
-          >
-            {isLoading ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            ) : isPlaying ? (
-              <Pause className="size-4" aria-hidden="true" />
-            ) : (
-              <Play className="ml-0.5 size-4" aria-hidden="true" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => skipBy(10)}
-            disabled={isLoading || !track || !duration}
-            aria-label="Forward 10 seconds"
-            title="Forward 10s"
-            className="hidden rounded-full p-2 text-muted transition-colors hover:bg-paper-alt hover:text-ink disabled:opacity-40 sm:inline-flex"
-          >
-            <RotateCw className="size-4" aria-hidden="true" />
-          </button>
+      {/* Bookmarks Strip (only shown when current track has saved bookmarks) */}
+      {track && trackBookmarks.length > 0 && (
+        <div className="mx-auto flex max-w-5xl items-center gap-1.5 overflow-x-auto border-b border-line/60 bg-paper-alt/60 px-4 py-1 text-[11px]">
+          <span className="shrink-0 font-semibold text-muted flex items-center gap-1">
+            <Bookmark className="size-3 text-blue" aria-hidden="true" />
+            Marks:
+          </span>
+          {trackBookmarks.map((bm) => (
+            <span
+              key={bm.id}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-card pl-2 pr-1 py-0.5 text-ink"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (audioRef.current) {
+                    audioRef.current.currentTime = bm.time;
+                    setProgress(bm.time, totalDuration);
+                  }
+                }}
+                className="font-medium hover:text-blue transition-colors"
+                title={`Jump to ${formatTime(bm.time)}`}
+              >
+                {bm.label} ({formatTime(bm.time)})
+              </button>
+              <button
+                type="button"
+                onClick={() => removeBookmark(bm.id)}
+                className="rounded-full p-0.5 text-muted hover:text-coral"
+                aria-label={`Remove ${bm.label}`}
+              >
+                <X className="size-2.5" />
+              </button>
+            </span>
+          ))}
         </div>
+      )}
 
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2.5">
-            <SoundWave playing={isPlaying} bars={5} tone="blue" className="h-4 shrink-0" />
-            <p className="truncate text-label font-semibold text-ink">
-              {isLoading ? 'Loading audio…' : track?.filename}
-            </p>
-            {track && (
-              <span className="shrink-0 rounded-full bg-blue-wash px-2 py-0.5 text-caption font-semibold text-blue-ink">
-                {MODE_LABEL[track.mode]}
-              </span>
-            )}
+      <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-2.5">
+        {isLoading ? (
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <Loader2 className="size-4 animate-spin text-blue" />
+            <span>Loading audio…</span>
           </div>
+        ) : error ? (
+          <div className="flex flex-1 items-center justify-between text-xs text-coral">
+            <span>{error}</span>
+            <button type="button" onClick={clear} className="rounded p-1 hover:bg-paper-alt">
+              <X className="size-4" />
+            </button>
+          </div>
+        ) : track ? (
+          <>
+            {/* Controls */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => seekBy(-10)}
+                aria-label="Rewind 10 seconds"
+                title="Rewind 10s (Shortcut: [)"
+                className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+              >
+                <RotateCcw className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlaying(!isPlaying)}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                className="flex size-9 items-center justify-center rounded-full bg-blue text-white shadow-xs hover:brightness-110 transition-all"
+              >
+                {isPlaying ? <Pause className="size-4" /> : <Play className="size-4 translate-x-[1px]" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => seekBy(10)}
+                aria-label="Forward 10 seconds"
+                title="Forward 10s (Shortcut: ])"
+                className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+              >
+                <RotateCw className="size-4" />
+              </button>
+              {queue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void playNext()}
+                  aria-label="Skip to next queued audio"
+                  title="Skip to next in queue"
+                  className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+                >
+                  <SkipForward className="size-4" />
+                </button>
+              )}
+            </div>
 
-          {error ? (
-            <p role="alert" className="text-caption text-coral-ink">
-              {error}
-            </p>
-          ) : (
-            <div className="mt-1 flex items-center gap-2">
-              <span className="shrink-0 text-caption text-muted tabular">
-                {formatDuration(currentTime)}
-              </span>
+            {/* Info & Scrubber */}
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Volume2 className="size-3.5 shrink-0 text-blue" aria-hidden="true" />
+                  <Link
+                    href={`/app/files/${track.fileId}`}
+                    className="truncate font-semibold text-ink hover:text-blue hover:underline"
+                    title="Jump to this document"
+                  >
+                    {track.filename}
+                  </Link>
+                  <span className="shrink-0 rounded-full bg-paper-alt px-2 py-0.5 text-[10px] font-medium text-muted border border-line/70">
+                    {MODE_LABELS[track.mode]}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
+                  {formatTime(currentTime)} / {formatTime(totalDuration)}
+                </span>
+              </div>
+
               <input
                 type="range"
                 min={0}
-                max={100}
-                value={progress}
-                onChange={handleSeek}
-                aria-label="Seek"
-                disabled={!duration}
-                className="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-line accent-blue"
+                max={totalDuration || 1}
+                step={0.25}
+                value={currentTime}
+                aria-label="Audio timeline"
+                onChange={(e) => {
+                  const val = Number.parseFloat(e.target.value);
+                  if (audioRef.current) audioRef.current.currentTime = val;
+                  setProgress(val, totalDuration);
+                }}
+                style={{
+                  background: `linear-gradient(to right, var(--color-blue) ${pct}%, var(--color-line) ${pct}%)`,
+                }}
+                className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-blue"
               />
-              <span className="shrink-0 text-caption text-muted tabular">
-                {formatDuration(duration)}
-              </span>
             </div>
-          )}
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              const i = SPEEDS.indexOf(playbackRate as (typeof SPEEDS)[number]);
-              setPlaybackRate(SPEEDS[(i + 1) % SPEEDS.length] ?? 1);
-            }}
-            aria-label={`Playback speed ${playbackRate}×`}
-            className="hidden rounded-sm px-2 py-1 text-caption font-semibold tabular text-muted transition-colors hover:text-ink sm:block"
-          >
-            {playbackRate}×
-          </button>
-          <button
-            type="button"
-            onClick={handleDownload}
-            disabled={!track}
-            aria-label="Download audio"
-            className="rounded-sm p-2 text-muted transition-colors hover:text-ink disabled:opacity-50"
-          >
-            <Download className="size-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={clear}
-            aria-label="Close player"
-            className="rounded-sm p-2 text-muted transition-colors hover:text-ink"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
-        </div>
+            {/* Utilities */}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={handleSpeedCycle}
+                title="Cycle playback speed"
+                className="rounded-lg border border-line bg-card px-2 py-1 font-mono text-[11px] font-semibold text-ink hover:bg-paper-alt transition-colors"
+              >
+                {playbackRate}×
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  addBookmark();
+                  toast.success(`Saved bookmark at ${formatTime(currentTime)}`);
+                }}
+                title="Bookmark this timestamp"
+                aria-label="Bookmark timestamp"
+                className="flex size-8 items-center justify-center rounded-lg border border-line bg-card text-muted hover:text-blue hover:border-blue/40 transition-colors"
+              >
+                <Bookmark className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowQueue((v) => !v)}
+                title="Show Up Next audio queue"
+                aria-label="Toggle queue"
+                className={cn(
+                  'relative flex size-8 items-center justify-center rounded-lg border transition-colors',
+                  showQueue
+                    ? 'border-blue bg-blue-wash text-blue-ink'
+                    : 'border-line bg-card text-muted hover:text-ink',
+                )}
+              >
+                <ListMusic className="size-3.5" />
+                {queue.length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-blue text-[9px] font-bold text-white">
+                    {queue.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownload()}
+                disabled={downloading}
+                title="Download WAV audio"
+                aria-label="Download WAV"
+                className="hidden sm:flex size-8 items-center justify-center rounded-lg border border-line bg-card text-muted hover:text-ink disabled:opacity-50"
+              >
+                {downloading ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={clear}
+                aria-label="Close player"
+                title="Close audio player"
+                className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   );
 }
 
-export { MODE_LABEL };
-
-/** Keyboard: Space toggles playback when the dock has focus (§14). */
+/**
+ * Global keyboard shortcuts for audio playback (mounted once in the app shell):
+ * - Space: play / pause
+ * - [: seek backward 10s
+ * - ]: seek forward 10s
+ */
 export function useAudioKeyboard() {
-  const { track, isPlaying, setPlaying } = useAudioStore();
-
   useEffect(() => {
-    if (!track) return;
-    const handler = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      // Never steal Space from a field the user is typing in.
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'BUTTON' ||
           target.isContentEditable)
       ) {
         return;
       }
-      if (event.code === 'Space') {
-        event.preventDefault();
-        setPlaying(!isPlaying);
+      const state = useAudioStore.getState();
+      if (!state.track) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        state.setPlaying(!state.isPlaying);
+      } else if (e.key === '[') {
+        e.preventDefault();
+        state.seekTo(Math.max(0, state.currentTime - 10));
+      } else if (e.key === ']') {
+        e.preventDefault();
+        const cap = state.duration || state.track.durationSeconds || state.currentTime + 10;
+        state.seekTo(Math.min(cap, state.currentTime + 10));
       }
     };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [track, isPlaying, setPlaying]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 }

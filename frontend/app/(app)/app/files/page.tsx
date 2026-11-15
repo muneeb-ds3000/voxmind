@@ -1,26 +1,55 @@
 'use client';
 
-import { LayoutGrid, List, Search, Trash2, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import {
+  Bot,
+  Folder,
+  FolderPlus,
+  LayoutGrid,
+  List,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { CollectionChatModal } from '@/components/files/CollectionChatModal';
 import { FileCard, FileRow } from '@/components/files/FileCard';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Modal } from '@/components/ui/Modal';
 import { FadeInView, StaggerGroup, StaggerItem } from '@/components/ui/Motion';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States';
-import { useFiles, useUndoableFileDelete } from '@/lib/hooks/queries';
+import {
+  useAssignCollection,
+  useBulkAssignCollection,
+  useCollections,
+  useCreateCollection,
+  useDeleteCollection,
+  useFiles,
+  useTierValue,
+  useUndoableFileDelete,
+} from '@/lib/hooks/queries';
 import { useDebounce } from '@/lib/hooks/useDebounce';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
-import { useEffect } from 'react';
 import { cn } from '@/lib/utils/cn';
 import { STATUS_LABEL } from '@/lib/utils/format';
-import type { FileRead, ProcessingStatus } from '@/types/api';
+import { canExplain, type FileRead, type ProcessingStatus } from '@/types/api';
 
 type SortKey = 'date' | 'name';
+type CollectionFilter = 'ALL' | 'UNFILED' | number;
 const UNDO_MS = 5000;
+
+const FOLDER_COLORS = [
+  '#2563EB',
+  '#059669',
+  '#D97706',
+  '#7C3AED',
+  '#DC2626',
+  '#0F766E',
+];
 
 const STATUS_FILTERS: (ProcessingStatus | 'ALL')[] = [
   'ALL',
@@ -32,14 +61,28 @@ const STATUS_FILTERS: (ProcessingStatus | 'ALL')[] = [
 
 export default function DocumentsPage() {
   const { data: files, isPending, error, refetch } = useFiles();
+  const { data: collections = [] } = useCollections();
+  const tier = useTierValue();
+  const createCollection = useCreateCollection();
+  const deleteCollection = useDeleteCollection();
+  const assignCollection = useAssignCollection();
+  const bulkAssignCollection = useBulkAssignCollection();
   const { stage } = useUndoableFileDelete();
   const { libraryView } = usePrefs();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProcessingStatus | 'ALL'>('ALL');
+  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('ALL');
   const [sort, setSort] = useState<SortKey>('date');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // Subject Folder creation & cross-doc AI chat states
+  const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderColor, setNewFolderColor] = useState(FOLDER_COLORS[0]);
+  const [folderChatOpen, setFolderChatOpen] = useState(false);
+  const [bulkFolderTarget, setBulkFolderTarget] = useState<string>('');
 
   const debouncedSearch = useDebounce(search, 300);
   const [searchResults, setSearchResults] = useState<FileSearchResult[]>([]);
@@ -68,20 +111,39 @@ export default function DocumentsPage() {
     };
   }, [debouncedSearch]);
 
+  const unfiledCount = useMemo(
+    () => (files ?? []).filter((f) => f.collection_id == null).length,
+    [files],
+  );
+
+  const activeCollection = useMemo(
+    () =>
+      typeof collectionFilter === 'number'
+        ? collections.find((c) => c.id === collectionFilter) ?? null
+        : null,
+    [collections, collectionFilter],
+  );
+
   const visible = useMemo(() => {
     if (!files) return [];
     const term = debouncedSearch.trim().toLowerCase();
     const filtered = files.filter((f) => {
       const matchesSearch = !term || f.original_filename.toLowerCase().includes(term);
       const matchesStatus = statusFilter === 'ALL' || f.status === statusFilter;
-      return matchesSearch && matchesStatus;
+      const matchesCollection =
+        collectionFilter === 'ALL'
+          ? true
+          : collectionFilter === 'UNFILED'
+            ? f.collection_id == null
+            : f.collection_id === collectionFilter;
+      return matchesSearch && matchesStatus && matchesCollection;
     });
     return [...filtered].sort((a, b) =>
       sort === 'name'
         ? a.original_filename.localeCompare(b.original_filename)
         : b.created_at.localeCompare(a.created_at),
     );
-  }, [files, debouncedSearch, statusFilter, sort]);
+  }, [files, debouncedSearch, statusFilter, collectionFilter, sort]);
 
   const selectionMode = selected.size > 0;
   const allVisibleSelected =
@@ -100,6 +162,61 @@ export default function DocumentsPage() {
     setSelected(() => (on ? new Set(visible.map((f) => f.id)) : new Set()));
 
   const selectedFiles = (files ?? []).filter((f) => selected.has(f.id));
+
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    try {
+      const created = await createCollection.mutateAsync({
+        name: trimmed,
+        color: newFolderColor,
+      });
+      toast.success(`Folder “${created.name}” created.`);
+      setNewFolderName('');
+      setIsNewFolderOpen(false);
+      setCollectionFilter(created.id);
+    } catch {
+      toast.error('Could not create folder.');
+    }
+  };
+
+  const handleDeleteFolder = async (colId: number, colName: string) => {
+    try {
+      await deleteCollection.mutateAsync(colId);
+      if (collectionFilter === colId) setCollectionFilter('ALL');
+      toast.success(`Deleted folder “${colName}”. Documents remain in your library.`);
+    } catch {
+      toast.error('Could not delete folder.');
+    }
+  };
+
+  const handleSingleAssign = async (fileId: number, colId: number | null) => {
+    try {
+      await assignCollection.mutateAsync({ fileId, collectionId: colId });
+      toast.success(colId === null ? 'Removed from folder.' : 'Moved to folder.');
+    } catch {
+      toast.error('Failed to assign folder.');
+    }
+  };
+
+  const handleBulkMove = async () => {
+    if (selected.size === 0 || !bulkFolderTarget) return;
+    const colId = bulkFolderTarget === 'unfiled' ? null : Number(bulkFolderTarget);
+    try {
+      await bulkAssignCollection.mutateAsync({
+        fileIds: [...selected],
+        collectionId: colId,
+      });
+      toast.success(
+        `Updated folder for ${selected.size} document${selected.size === 1 ? '' : 's'}.`,
+      );
+      setSelected(new Set());
+      setBulkFolderTarget('');
+    } catch {
+      toast.error('Could not move selected documents.');
+    }
+  };
 
   const runDelete = () => {
     const ids = [...selected];
@@ -136,6 +253,148 @@ export default function DocumentsPage() {
 
   return (
     <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+      {/* Subject Folders Strip */}
+      <FadeInView className="mb-4 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setCollectionFilter('ALL')}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
+            collectionFilter === 'ALL'
+              ? 'border-blue bg-blue text-white'
+              : 'border-line bg-card text-ink hover:border-blue/40',
+          )}
+        >
+          <span>All Documents</span>
+          <span className="opacity-75">({files?.length ?? 0})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCollectionFilter('UNFILED')}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
+            collectionFilter === 'UNFILED'
+              ? 'border-blue bg-blue text-white'
+              : 'border-line bg-card text-muted hover:border-blue/40 hover:text-ink',
+          )}
+        >
+          <span>Unfiled</span>
+          <span className="opacity-75">({unfiledCount})</span>
+        </button>
+
+        {collections.map((col) => {
+          const active = collectionFilter === col.id;
+          const count =
+            col.file_count ??
+            (files ?? []).filter((f) => f.collection_id === col.id).length;
+          return (
+            <div key={col.id} className="inline-flex items-center">
+              <button
+                type="button"
+                onClick={() => setCollectionFilter(col.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
+                  active
+                    ? 'border-ink bg-ink text-paper shadow-xs'
+                    : 'border-line bg-card text-ink hover:border-blue/40',
+                )}
+              >
+                <span
+                  className="size-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: col.color }}
+                />
+                <Folder className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                <span>{col.name}</span>
+                <span className="opacity-70">({count})</span>
+              </button>
+              {active && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteFolder(col.id, col.name)}
+                  title={`Delete folder “${col.name}”`}
+                  aria-label={`Delete folder ${col.name}`}
+                  className="ml-1 rounded-full p-1 text-muted hover:bg-coral-wash hover:text-coral transition-colors"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        <Button
+          size="sm"
+          variant="secondary"
+          leadingIcon={<FolderPlus className="size-3.5" />}
+          onClick={() => setIsNewFolderOpen((v) => !v)}
+          className="h-8 rounded-full px-3 text-xs"
+        >
+          New Folder
+        </Button>
+
+        {activeCollection && (
+          <Button
+            size="sm"
+            variant="primary"
+            leadingIcon={<Bot className="size-3.5" />}
+            onClick={() => setFolderChatOpen(true)}
+            className="ml-auto h-8 rounded-full px-3.5 text-xs"
+          >
+            Ask Folder AI ({activeCollection.name})
+          </Button>
+        )}
+      </FadeInView>
+
+      {isNewFolderOpen && (
+        <form
+          onSubmit={handleCreateFolder}
+          className="mb-5 flex flex-wrap items-center gap-2.5 rounded-xl border border-blue/30 bg-blue-wash/25 p-3"
+        >
+          <input
+            type="text"
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            placeholder="Subject folder name (e.g., Operating Systems, Calculus)…"
+            maxLength={120}
+            autoFocus
+            className="min-w-[220px] flex-1 rounded-lg border border-line bg-card px-3 py-1.5 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none"
+          />
+          <div className="flex items-center gap-1.5" role="group" aria-label="Folder color">
+            {FOLDER_COLORS.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                onClick={() => setNewFolderColor(hex)}
+                aria-label={`Color ${hex}`}
+                className={cn(
+                  'size-5 rounded-full border-2 transition-transform',
+                  newFolderColor === hex ? 'scale-110 border-ink' : 'border-transparent',
+                )}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            loading={createCollection.isPending}
+            disabled={!newFolderName.trim()}
+            leadingIcon={<Plus className="size-3.5" />}
+          >
+            Create
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setIsNewFolderOpen(false)}
+          >
+            Cancel
+          </Button>
+        </form>
+      )}
+
       {/* Toolbar */}
       <FadeInView className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -198,7 +457,7 @@ export default function DocumentsPage() {
 
       {/* Selection bar */}
       {selectionMode && (
-        <div className="mt-4 flex items-center gap-3 rounded-md border-[1.5px] border-blue/25 bg-blue-wash px-4 py-2.5">
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-md border-[1.5px] border-blue/25 bg-blue-wash px-4 py-2.5">
           <Checkbox
             checked={allVisibleSelected}
             indeterminate={someVisibleSelected && !allVisibleSelected}
@@ -208,6 +467,33 @@ export default function DocumentsPage() {
           <span className="flex-1 text-label font-semibold text-blue-ink">
             {selected.size} selected
           </span>
+          {collections.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <select
+                value={bulkFolderTarget}
+                onChange={(e) => setBulkFolderTarget(e.target.value)}
+                aria-label="Choose target folder"
+                className="rounded-md border border-blue/30 bg-card px-2.5 py-1.5 text-xs font-medium text-ink focus:border-blue"
+              >
+                <option value="">Move to folder…</option>
+                <option value="unfiled">Remove from folder (Unfiled)</option>
+                {collections.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!bulkFolderTarget}
+                loading={bulkAssignCollection.isPending}
+                onClick={() => void handleBulkMove()}
+              >
+                Move
+              </Button>
+            </div>
+          )}
           <Button
             size="sm"
             variant="danger"
@@ -275,7 +561,7 @@ export default function DocumentsPage() {
         ) : visible.length === 0 ? (
           <EmptyState
             title="Nothing matches that."
-            description="Try a different search or clear the status filter."
+            description="Try a different search, folder, or status filter."
           />
         ) : libraryView === 'grid' ? (
           <StaggerGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -284,6 +570,8 @@ export default function DocumentsPage() {
                 <FileCard
                   file={file}
                   selected={selected.has(file.id)}
+                  collections={collections}
+                  onAssignCollection={(fId, cId) => void handleSingleAssign(fId, cId)}
                   onSelectChange={
                     selectionMode ? (on) => toggleOne(file.id, on) : undefined
                   }
@@ -298,6 +586,8 @@ export default function DocumentsPage() {
                 <FileRow
                   file={file}
                   selected={selected.has(file.id)}
+                  collections={collections}
+                  onAssignCollection={(fId, cId) => void handleSingleAssign(fId, cId)}
                   onSelectChange={
                     selectionMode ? (on) => toggleOne(file.id, on) : undefined
                   }
@@ -324,6 +614,13 @@ export default function DocumentsPage() {
         files={selectedFiles}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={runDelete}
+      />
+
+      <CollectionChatModal
+        isOpen={folderChatOpen}
+        onClose={() => setFolderChatOpen(false)}
+        collection={activeCollection}
+        canUseAi={canExplain(tier)}
       />
     </div>
   );

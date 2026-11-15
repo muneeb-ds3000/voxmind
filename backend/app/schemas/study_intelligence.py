@@ -38,6 +38,33 @@ class StudyPackRequest(BaseModel):
 class StudyPackResponse(BaseModel):
     flashcards: list[FlashcardItem]
     quiz: list[QuizItem]
+    is_fallback: bool = False
+    progress: dict | None = None
+
+
+class ConceptMapRequest(BaseModel):
+    force: bool = False
+
+
+class StudyPackProgressUpdate(BaseModel):
+    card_index: int | None = None
+    rating: str | None = None  # "again" | "hard" | "good" | "easy"
+    quiz_index: int | None = None
+    selected_index: int | None = None
+    is_correct: bool | None = None
+    reset_progress: bool = False
+
+
+class CodeStudyRequest(BaseModel):
+    code: str
+    language: str | None = None
+    action: str = "explain"  # "explain" | "flowchart"
+
+
+class CodeStudyResponse(BaseModel):
+    action: str
+    explanation: str | None = None
+    mermaid: str | None = None
 
 
 class PodcastDialogueItem(BaseModel):
