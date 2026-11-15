@@ -14,7 +14,7 @@
  * level, and read what they need from context so React updates them in-place.
  */
 
-import { ExternalLink, GitBranch, ImageIcon, Loader2, Pencil, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { ExternalLink, ImageIcon, Pencil, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -38,7 +38,7 @@ const MermaidDiagram = dynamic(
 );
 import { applyBionicReading } from '@/lib/utils/bionicReading';
 import { CodeStudyBlock } from '@/components/files/CodeStudyBlock';
-import { usePrefs, type ReadingMode } from '@/lib/stores/prefs';
+import { usePrefs } from '@/lib/stores/prefs';
 import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
@@ -909,26 +909,34 @@ export function MutableMarkdown({
 
   const isCurrentTrack = Boolean(track && (fileId === undefined || track.fileId === fileId));
   const activeDuration = duration > 0 ? duration : (track?.durationSeconds ?? 0);
-  const [serverTimings, setServerTimings] = useState<AudioTimingSpan[] | null>(null);
+  const timingKey = isCurrentTrack && fileId && track?.mode ? `${fileId}:${track.mode}` : null;
+  const [timingState, setTimingState] = useState<{
+    key: string;
+    timings: AudioTimingSpan[];
+  } | null>(null);
+  const serverTimings = timingState && timingState.key === timingKey ? timingState.timings : null;
 
   useEffect(() => {
-    if (!isCurrentTrack || !fileId || !track?.mode) {
-      setServerTimings(null);
+    if (!timingKey || !fileId || !track?.mode) {
       return;
     }
     let active = true;
     audioApi
       .timings(fileId, track.mode)
       .then((res) => {
-        if (active) setServerTimings(res.timings?.length ? res.timings : null);
+        if (active && res.timings?.length) {
+          setTimingState({ key: timingKey, timings: res.timings });
+        } else if (active) {
+          setTimingState(null);
+        }
       })
       .catch(() => {
-        if (active) setServerTimings(null);
+        if (active) setTimingState(null);
       });
     return () => {
       active = false;
     };
-  }, [isCurrentTrack, fileId, track?.mode]);
+  }, [timingKey, fileId, track?.mode]);
 
   // High-precision sentence index aligned with Kokoro frame timings when available
   const spokenSentences = useMemo(() => {
@@ -936,40 +944,42 @@ export function MutableMarkdown({
     return alignSentencesWithTimings(base, serverTimings);
   }, [children, muted, activeDuration, serverTimings]);
 
-  const [activeSentence, setActiveSentence] = useState<SpokenSentence | null>(null);
-
-  useEffect(() => {
+  const activeSentence = useMemo<SpokenSentence | null>(() => {
     if (!isCurrentTrack || !isPlaying || activeDuration <= 0 || spokenSentences.length === 0) {
-      if (activeSentence !== null) setActiveSentence(null);
-      return;
+      return null;
     }
-
-    const current =
+    return (
       spokenSentences.find(
         (s) => currentTime >= s.startTime && currentTime < s.endTime,
-      ) ?? (currentTime >= activeDuration ? spokenSentences[spokenSentences.length - 1] : null);
+      ) ?? (currentTime >= activeDuration ? spokenSentences[spokenSentences.length - 1] : null)
+    );
+  }, [isCurrentTrack, isPlaying, activeDuration, spokenSentences, currentTime]);
 
-    if (current?.id !== activeSentence?.id) {
-      setActiveSentence(current ?? null);
-      if (current && containerRef.current) {
-        requestAnimationFrame(() => {
-          const mark = containerRef.current?.querySelector<HTMLElement>(
-            '[data-active-sentence="true"]',
-          );
-          if (mark) {
-            mark.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          } else {
-            const blockEl = containerRef.current?.querySelector<HTMLElement>(
-              `[data-start-line="${current.startLine}"]`,
-            );
-            if (blockEl) {
-              blockEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            }
-          }
-        });
-      }
+  const lastScrolledIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeSentence) {
+      lastScrolledIdRef.current = null;
+      return;
     }
-  }, [currentTime, activeDuration, isPlaying, isCurrentTrack, spokenSentences, activeSentence]);
+    if (activeSentence.id === lastScrolledIdRef.current || !containerRef.current) return;
+    lastScrolledIdRef.current = activeSentence.id;
+    const rafId = requestAnimationFrame(() => {
+      const mark = containerRef.current?.querySelector<HTMLElement>(
+        '[data-active-sentence="true"]',
+      );
+      if (mark) {
+        mark.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else {
+        const blockEl = containerRef.current?.querySelector<HTMLElement>(
+          `[data-start-line="${activeSentence.startLine}"]`,
+        );
+        if (blockEl) {
+          blockEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [activeSentence]);
 
   const onSeekToBlock = useCallback(
     (range: BlockRange) => {

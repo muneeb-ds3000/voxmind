@@ -8,11 +8,13 @@
  * Clicking the Companion opens or toggles the floating Ask & Refine Copilot studio.
  */
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Sparkles } from 'lucide-react';
 import { Companion, type CompanionMood } from '@/components/companion/Companion';
 import { cn } from '@/lib/utils/cn';
+
+const subscribeEmpty = () => () => {};
 
 export interface FloatingCompanionCopilotProps {
   isOpen: boolean;
@@ -32,8 +34,18 @@ export function FloatingCompanionCopilot({
   hasRevisions = false,
   className,
 }: FloatingCompanionCopilotProps) {
-  const [pos, setPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [mounted, setMounted] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => {
+    if (typeof window === 'undefined') return { x: 0, y: 0 };
+    return {
+      x: Math.max(16, window.innerWidth - WIDGET_SIZE - 28),
+      y: Math.max(80, window.innerHeight - WIDGET_SIZE - 36),
+    };
+  });
+  const mounted = useSyncExternalStore(
+    subscribeEmpty,
+    () => true,
+    () => false,
+  );
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -45,17 +57,11 @@ export function FloatingCompanionCopilot({
     hasMoved: boolean;
   } | null>(null);
 
-  // Initialize position to bottom-right corner of viewport
+  // Keep position clamped within viewport bounds on resize
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const initialX = Math.max(16, window.innerWidth - WIDGET_SIZE - 28);
-    const initialY = Math.max(80, window.innerHeight - WIDGET_SIZE - 36);
-
-    setPos({ x: initialX, y: initialY });
-    setMounted(true);
-
-    const handleWindowResize = () => {
+    const clampToViewport = () => {
       setPos((prev) => {
         const maxX = Math.max(16, window.innerWidth - WIDGET_SIZE - 16);
         const maxY = Math.max(76, window.innerHeight - WIDGET_SIZE - 16);
@@ -66,8 +72,12 @@ export function FloatingCompanionCopilot({
       });
     };
 
-    window.addEventListener('resize', handleWindowResize);
-    return () => window.removeEventListener('resize', handleWindowResize);
+    const rafId = window.requestAnimationFrame(clampToViewport);
+    window.addEventListener('resize', clampToViewport);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', clampToViewport);
+    };
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {

@@ -85,31 +85,31 @@ export default function DocumentsPage() {
   const [bulkFolderTarget, setBulkFolderTarget] = useState<string>('');
 
   const debouncedSearch = useDebounce(search, 300);
-  const [searchResults, setSearchResults] = useState<FileSearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const trimmedSearch = debouncedSearch.trim();
+  const hasSearchQuery = trimmedSearch.length >= 2;
+  const [searchState, setSearchState] = useState<{
+    query: string;
+    results: FileSearchResult[];
+  }>({ query: '', results: [] });
 
   useEffect(() => {
-    if (!debouncedSearch || debouncedSearch.trim().length < 2) {
-      setSearchResults([]);
-      return;
-    }
+    if (!hasSearchQuery) return;
     let active = true;
-    setIsSearching(true);
     searchApi
-      .search(debouncedSearch.trim())
+      .search(trimmedSearch)
       .then((res) => {
-        if (active) setSearchResults(res);
+        if (active) setSearchState({ query: trimmedSearch, results: res });
       })
       .catch(() => {
-        if (active) setSearchResults([]);
-      })
-      .finally(() => {
-        if (active) setIsSearching(false);
+        if (active) setSearchState({ query: trimmedSearch, results: [] });
       });
     return () => {
       active = false;
     };
-  }, [debouncedSearch]);
+  }, [hasSearchQuery, trimmedSearch]);
+
+  const searchResults =
+    hasSearchQuery && searchState.query === trimmedSearch ? searchState.results : [];
 
   const unfiledCount = useMemo(
     () => (files ?? []).filter((f) => f.collection_id == null).length,

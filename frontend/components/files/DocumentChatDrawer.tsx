@@ -26,18 +26,14 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  FileText,
   GripHorizontal,
   History,
-  Lightbulb,
-  ListOrdered,
   Loader2,
   Maximize2,
   Minimize2,
   RotateCcw,
   Send,
   Sparkles,
-  Table,
   Trash2,
   X,
 } from 'lucide-react';
@@ -206,31 +202,6 @@ export function DocumentChatDrawer({
   const [selectedRefineTarget, setSelectedRefineTarget] =
     useState<RefinableMode>(mode === 'explain' ? 'explain' : 'summarize');
 
-  useEffect(() => {
-    if (isRefinableMode(mode)) {
-      setSelectedRefineTarget(mode);
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    if (isOpen && initialTab === 'refine') {
-      setActiveTab('refine');
-      if (!isRefinableMode(mode)) {
-        onModeChange?.(selectedRefineTarget);
-      }
-    }
-    // Only auto-switch on open transitions; manual tab switches in the reader stay respected.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialTab]);
-
-  useEffect(() => {
-    if (isOpen && initialPrompt && initialPrompt.trim()) {
-      setActiveTab('chat');
-      setChatInput(initialPrompt.trim());
-      onClearInitialPrompt?.();
-    }
-  }, [isOpen, initialPrompt, onClearInitialPrompt]);
-
   // --- Q&A Chat State ---
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -244,10 +215,11 @@ export function DocumentChatDrawer({
   const [isChatLoading, setIsChatLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const nextMsgIdRef = useRef(1);
 
   // --- Refinement State & Hooks ---
   const activeRefineMode = selectedRefineTarget;
-  const { data: thread, isPending: isThreadPending } = useRefinementThread(
+  const { data: thread } = useRefinementThread(
     fileId,
     activeRefineMode,
     isOpen,
@@ -290,22 +262,68 @@ export function DocumentChatDrawer({
     initialPosY: number;
   } | null>(null);
 
+  useEffect(() => {
+    if (!isRefinableMode(mode)) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) setSelectedRefineTarget(mode);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+
+  useEffect(() => {
+    if (!isOpen || initialTab !== 'refine') return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setActiveTab('refine');
+      if (!isRefinableMode(mode)) {
+        onModeChange?.(selectedRefineTarget);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Only auto-switch on open transitions; manual tab switches in the reader stay respected.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (!isOpen || !initialPrompt || !initialPrompt.trim()) return;
+    let cancelled = false;
+    const trimmed = initialPrompt.trim();
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setActiveTab('chat');
+      setChatInput(trimmed);
+      onClearInitialPrompt?.();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, initialPrompt, onClearInitialPrompt]);
+
   // Initial positioning
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const initialWidth = Math.min(DEFAULT_WIDTH, window.innerWidth - 40);
-    const initialHeight = Math.min(DEFAULT_HEIGHT, window.innerHeight - 90);
-    const initialX =
-      window.innerWidth >= 1200
-        ? Math.max(20, window.innerWidth - initialWidth - 40)
-        : Math.max(16, Math.round((window.innerWidth - initialWidth) / 2));
-    const initialY = Math.max(
-      60,
-      Math.min(90, window.innerHeight - initialHeight - 30),
-    );
+    const rafId = window.requestAnimationFrame(() => {
+      const initialWidth = Math.min(DEFAULT_WIDTH, window.innerWidth - 40);
+      const initialHeight = Math.min(DEFAULT_HEIGHT, window.innerHeight - 90);
+      const initialX =
+        window.innerWidth >= 1200
+          ? Math.max(20, window.innerWidth - initialWidth - 40)
+          : Math.max(16, Math.round((window.innerWidth - initialWidth) / 2));
+      const initialY = Math.max(
+        60,
+        Math.min(90, window.innerHeight - initialHeight - 30),
+      );
 
-    setPos({ x: initialX, y: initialY });
-    setSize({ width: initialWidth, height: initialHeight });
+      setPos({ x: initialX, y: initialY });
+      setSize({ width: initialWidth, height: initialHeight });
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, []);
 
   // Auto-scroll chat on new messages
@@ -450,7 +468,7 @@ export function DocumentChatDrawer({
     }
 
     const userMsg: ChatMessage = {
-      id: String(Date.now()),
+      id: `msg-${nextMsgIdRef.current++}`,
       role: 'user',
       content: q,
     };
@@ -467,7 +485,7 @@ export function DocumentChatDrawer({
       const res = await studyApi.chat(fileId, q, history);
 
       const assistantMsg: ChatMessage = {
-        id: String(Date.now() + 1),
+        id: `msg-${nextMsgIdRef.current++}`,
         role: 'assistant',
         content: res.answer,
         citations: res.citations,
@@ -482,7 +500,7 @@ export function DocumentChatDrawer({
       setMessages((prev) => [
         ...prev,
         {
-          id: String(Date.now() + 1),
+          id: `msg-${nextMsgIdRef.current++}`,
           role: 'assistant',
           content: msg,
         },

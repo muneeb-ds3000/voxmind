@@ -72,16 +72,26 @@ export function PipelineStepper({
 
   useEffect(() => {
     if (
-      jobProgress?.done &&
-      typeof jobProgress.elapsed_seconds === 'number' &&
-      jobProgress.elapsed_seconds >= 0
+      !(
+        jobProgress?.done &&
+        typeof jobProgress.elapsed_seconds === 'number' &&
+        jobProgress.elapsed_seconds >= 0
+      )
     ) {
-      setLastFinished({
-        fileId: file.id,
-        stage: jobProgress.stage,
-        elapsed: jobProgress.elapsed_seconds,
-      });
+      return;
     }
+    let cancelled = false;
+    const finished = {
+      fileId: file.id,
+      stage: jobProgress.stage,
+      elapsed: jobProgress.elapsed_seconds,
+    };
+    Promise.resolve().then(() => {
+      if (!cancelled) setLastFinished(finished);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [file.id, jobProgress?.done, jobProgress?.elapsed_seconds, jobProgress?.stage]);
 
   const activeFinished =

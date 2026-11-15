@@ -129,9 +129,14 @@ export function StudyPackModal({
   );
 
   useEffect(() => {
-    if (isOpen) {
-      void fetchStudyPack(false);
-    }
+    if (!isOpen) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) void fetchStudyPack(false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, fileId, fetchStudyPack]);
 
   // Flashcard keyboard shortcuts inside flashcards tab

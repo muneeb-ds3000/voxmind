@@ -156,6 +156,7 @@ class ProcessedContent(Base):
     # lost.
     refinement_turns: Mapped[list["RefinementTurn"]] = relationship(
         "RefinementTurn",
+        back_populates="processed_content",
         cascade="all, delete-orphan",
     )
 

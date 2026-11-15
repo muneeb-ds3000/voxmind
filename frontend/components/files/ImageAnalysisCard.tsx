@@ -15,7 +15,7 @@
  * them; it does not re-derive them.
  */
 
-import { ArrowDown, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 
 import { Companion } from '@/components/companion/Companion';
@@ -61,7 +61,6 @@ export function ImageAnalysisCard({
   onAnalyze,
   onSkip,
   skipped = false,
-  onJumpToImages,
 }: {
   file: FileDetail;
   tier: Tier | null;

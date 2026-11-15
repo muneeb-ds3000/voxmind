@@ -8,9 +8,9 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Bot, Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, RefreshCw, Sparkles, Type, VolumeX } from 'lucide-react';
+import { Bot, Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, Type, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
-import { use, useCallback, useEffect, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
@@ -88,7 +88,6 @@ import {
   type FileStatus,
   type OutputMode,
   type ProcessingStatus,
-  isRefinableMode,
   isTextJobRunning,
   summaryStaleReason,
 } from '@/types/api';
@@ -512,7 +511,10 @@ export default function FileDetailPage({
   };
 
   const content = file ? contentFor(file, mode) : null;
-  const docStats = computeDocStats(content, file?.page_count);
+  const docStats = useMemo(
+    () => computeDocStats(content, file?.page_count),
+    [content, file?.page_count],
+  );
 
   const setDocumentOutline = useDocumentOutlineStore((s) => s.setDocumentOutline);
   const clearDocumentOutline = useDocumentOutlineStore((s) => s.clearDocumentOutline);
@@ -666,7 +668,7 @@ export default function FileDetailPage({
     return () => {
       clearDocumentOutline();
     };
-  }, [file?.id, file?.original_filename, file?.page_count, content, mode, clearDocumentOutline, setDocumentOutline, scrollToHeading]);
+  }, [file, docStats, clearDocumentOutline, setDocumentOutline, scrollToHeading]);
 
   useEffect(() => {
     if (!docStats || docStats.items.length === 0) return;

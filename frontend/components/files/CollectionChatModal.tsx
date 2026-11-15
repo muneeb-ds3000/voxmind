@@ -11,7 +11,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { MarkdownView } from '@/components/files/MarkdownView';
@@ -50,6 +50,7 @@ export function CollectionChatModal({
   const [messages, setMessages] = useState<FolderMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const nextIdRef = useRef(1);
 
   if (!isOpen || !collection) return null;
 
@@ -62,7 +63,7 @@ export function CollectionChatModal({
     }
 
     const userMsg: FolderMessage = {
-      id: `u-${Date.now()}`,
+      id: `u-${nextIdRef.current++}`,
       role: 'user',
       content: q,
     };
@@ -76,7 +77,7 @@ export function CollectionChatModal({
       setMessages((prev) => [
         ...prev,
         {
-          id: `a-${Date.now()}`,
+          id: `a-${nextIdRef.current++}`,
           role: 'assistant',
           content: res.answer,
           citations: res.citations,
@@ -88,7 +89,7 @@ export function CollectionChatModal({
       setMessages((prev) => [
         ...prev,
         {
-          id: `e-${Date.now()}`,
+          id: `e-${nextIdRef.current++}`,
           role: 'assistant',
           content: msg,
         },

@@ -623,11 +623,6 @@ export const isTextJobRunning = (f: Pick<FileDetail, 'status'>): boolean =>
 export const isTerminalStatus = (status: ProcessingStatus): boolean =>
   status === 'EXTRACTED' || status === 'COMPLETED' || status === 'FAILED';
 
-const isStale = (generatedAt: string | null, analyzedAt: string | null): boolean =>
-  generatedAt !== null &&
-  analyzedAt !== null &&
-  new Date(generatedAt).getTime() < new Date(analyzedAt).getTime();
-
 /**
  * The image pass REWRITES `extracted_text`, so an output generated beforehand
  * describes a document the user is no longer looking at. Both stamps are null

@@ -104,8 +104,11 @@ class RefinementTurn(Base):
         server_default=func.now(),
     )
 
-    # --- relationship (forward-only, as above) ---
-    processed_content: Mapped["ProcessedContent"] = relationship("ProcessedContent")
+    # --- relationship ---
+    processed_content: Mapped["ProcessedContent"] = relationship(
+        "ProcessedContent",
+        back_populates="refinement_turns",
+    )
 
     __table_args__ = (
         # Every read is "the thread for this document and mode, in order".

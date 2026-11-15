@@ -19,7 +19,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils/cn';
@@ -51,43 +51,54 @@ export function MermaidDiagram({
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const renderDiagram = useCallback(async () => {
+  useEffect(() => {
+    let cancelled = false;
     const trimmed = code.trim();
     if (!trimmed) {
-      setSvgHtml('');
-      setErrorMsg('No diagram markup provided.');
-      return;
-    }
-
-    try {
-      const mermaidMod = await import('mermaid');
-      const mermaid = mermaidMod.default;
-      const isDark =
-        typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
-
-      mermaid.initialize({
-        startOnLoad: false,
-        theme: isDark ? 'dark' : 'default',
-        securityLevel: 'strict',
-        flowchart: { useMaxWidth: false, htmlLabels: true },
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        setSvgHtml('');
+        setErrorMsg('No diagram markup provided.');
       });
-
-      const renderTargetId = `${domId}-${Date.now()}`;
-      const { svg } = await mermaid.render(renderTargetId, trimmed);
-      setSvgHtml(svg);
-      setErrorMsg(null);
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-    } catch (err) {
-      setSvgHtml('');
-      const msg = err instanceof Error ? err.message : 'Invalid Mermaid syntax.';
-      setErrorMsg(msg);
+      return () => {
+        cancelled = true;
+      };
     }
-  }, [code, domId]);
 
-  useEffect(() => {
-    void renderDiagram();
-  }, [renderDiagram]);
+    (async () => {
+      try {
+        const mermaidMod = await import('mermaid');
+        if (cancelled) return;
+        const mermaid = mermaidMod.default;
+        const isDark =
+          typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: isDark ? 'dark' : 'default',
+          securityLevel: 'strict',
+          flowchart: { useMaxWidth: false, htmlLabels: true },
+        });
+
+        const renderTargetId = `${domId}-${Date.now()}`;
+        const { svg } = await mermaid.render(renderTargetId, trimmed);
+        if (cancelled) return;
+        setSvgHtml(svg);
+        setErrorMsg(null);
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+      } catch (err) {
+        if (cancelled) return;
+        setSvgHtml('');
+        const msg = err instanceof Error ? err.message : 'Invalid Mermaid syntax.';
+        setErrorMsg(msg);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, domId]);
 
   useEffect(() => {
     if (!fullscreen) return;

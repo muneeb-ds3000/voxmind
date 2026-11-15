@@ -1,10 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Check,
   CheckSquare,
-  Clock,
   Download,
   Headphones,
   Loader2,
@@ -13,7 +11,6 @@ import {
   RotateCw,
   Sparkles,
   Square,
-  Users,
   Volume2,
   X,
 } from 'lucide-react';
@@ -145,43 +142,49 @@ export function PodcastModal({
   // Pre-seed custom topics if launched from Quiz Weak-Spot Loop
   useEffect(() => {
     if (!isOpen || !initialTopics || initialTopics.length === 0) return;
-    setDepth('custom');
-    setAvailableHeadings((prev) => {
-      const merged = Array.from(new Set([...initialTopics, ...prev]));
-      return merged;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setDepth('custom');
+      setAvailableHeadings((prev) => Array.from(new Set([...initialTopics, ...prev])));
+      setSelectedTopics(initialTopics);
+      onClearInitialTopics?.();
     });
-    setSelectedTopics(initialTopics);
-    onClearInitialTopics?.();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, initialTopics, onClearInitialTopics]);
 
   // Sync token and load headings
   useEffect(() => {
     if (!isOpen) return;
-    const activeToken = tokenStore.get();
-    setToken(activeToken);
-
-    setLoadingHeadings(true);
-    studyApi
-      .getHeadings(fileId)
-      .then((res) => {
-        if (res?.headings && res.headings.length > 0) {
-          setAvailableHeadings((prev) => {
-            if (prev.length > 0 && selectedTopics.length > 0) {
-              return Array.from(new Set([...prev, ...res.headings]));
-            }
-            return res.headings;
-          });
-          setSelectedTopics((prev) => (prev.length > 0 ? prev : res.headings.slice(0, 5)));
-        } else {
-          setAvailableHeadings((prev) => (prev.length > 0 ? prev : []));
-        }
-      })
-      .catch(() => {
-        /* preserve any weak topics seeded for custom focus */
-      })
-      .finally(() => {
-        setLoadingHeadings(false);
-      });
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      const activeToken = tokenStore.get();
+      setToken(activeToken);
+      setLoadingHeadings(true);
+      studyApi
+        .getHeadings(fileId)
+        .then((res) => {
+          if (cancelled) return;
+          if (res?.headings && res.headings.length > 0) {
+            setAvailableHeadings((prev) => Array.from(new Set([...prev, ...res.headings])));
+            setSelectedTopics((prev) => (prev.length > 0 ? prev : res.headings.slice(0, 5)));
+          } else {
+            setAvailableHeadings((prev) => (prev.length > 0 ? prev : []));
+          }
+        })
+        .catch(() => {
+          /* preserve any weak topics seeded for custom focus */
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingHeadings(false);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fileId, isOpen]);
 
   // Stop audio on close

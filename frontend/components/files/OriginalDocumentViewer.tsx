@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronDown,
@@ -116,36 +116,45 @@ export function OriginalDocumentViewer({
   }, []);
 
   useEffect(() => {
-    const activeToken = tokenStore.get();
-    setToken(activeToken);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      const activeToken = tokenStore.get();
+      setToken(activeToken);
+      setLoadingPages(true);
 
-    setLoadingPages(true);
-    filesApi
-      .pagesInfo(fileId)
-      .then((info) => {
-        if (info.has_preview && info.page_count > 0) {
-          setPageCount(info.page_count);
-          setCurrentPage(0);
-        } else {
-          setPageCount(0);
-        }
-      })
-      .catch(() => {
-        setPageCount(0);
-      })
-      .finally(() => {
-        setLoadingPages(false);
-      });
+      filesApi
+        .pagesInfo(fileId)
+        .then((info) => {
+          if (!active) return;
+          if (info.has_preview && info.page_count > 0) {
+            setPageCount(info.page_count);
+            setCurrentPage(0);
+          } else {
+            setPageCount(0);
+          }
+        })
+        .catch(() => {
+          if (active) setPageCount(0);
+        })
+        .finally(() => {
+          if (active) setLoadingPages(false);
+        });
 
-    // Also fetch raw blob in case needed
-    filesApi
-      .rawBlobUrl(fileId)
-      .then((url) => {
-        setPreviewBlobUrl(url);
-      })
-      .catch(() => {
-        setPreviewBlobUrl(null);
-      });
+      // Also fetch raw blob in case needed
+      filesApi
+        .rawBlobUrl(fileId)
+        .then((url) => {
+          if (active) setPreviewBlobUrl(url);
+        })
+        .catch(() => {
+          if (active) setPreviewBlobUrl(null);
+        });
+    });
+
+    return () => {
+      active = false;
+    };
   }, [fileId]);
 
   useEffect(() => {
@@ -157,22 +166,30 @@ export function OriginalDocumentViewer({
   }, [previewBlobUrl]);
 
   // Helper to load blob on demand if direct URL fails
-  const loadBlobForPage = async (pageIdx: number) => {
-    if (pageBlobUrls[pageIdx]) return;
-    try {
-      const url = await filesApi.pageBlobUrl(fileId, pageIdx);
-      setPageBlobUrls((prev) => ({ ...prev, [pageIdx]: url }));
-    } catch {
-      /* ignore */
-    }
-  };
+  const loadBlobForPage = useCallback(
+    async (pageIdx: number) => {
+      if (blobUrlsRef.current[pageIdx]) return;
+      try {
+        const url = await filesApi.pageBlobUrl(fileId, pageIdx);
+        setPageBlobUrls((prev) => ({ ...prev, [pageIdx]: url }));
+      } catch {
+        /* ignore */
+      }
+    },
+    [fileId],
+  );
 
   // Preload current page blob
   useEffect(() => {
-    if (pageCount > 0 && !pageBlobUrls[currentPage]) {
-      void loadBlobForPage(currentPage);
-    }
-  }, [fileId, currentPage, pageCount]);
+    if (pageCount <= 0) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadBlobForPage(currentPage);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadBlobForPage, currentPage, pageCount]);
 
   // Handle in-document keyword search
   const handleSearch = async (e?: React.FormEvent) => {
@@ -259,16 +276,22 @@ export function OriginalDocumentViewer({
   // External citation jump request (e.g. [Page 4] / [Slide 2] click from Copilot)
   useEffect(() => {
     if (!jumpToPageRequest || pageCount <= 0) return;
-    setDisplayMode('pages');
     const targetIdx = Math.max(0, Math.min(pageCount - 1, jumpToPageRequest.page - 1));
-    setCurrentPage(targetIdx);
-    const timer = window.setTimeout(() => {
-      const el = document.getElementById(`doc-page-${targetIdx}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }, 60);
-    return () => window.clearTimeout(timer);
+    let timer: number | undefined;
+    const rafId = window.requestAnimationFrame(() => {
+      setDisplayMode('pages');
+      setCurrentPage(targetIdx);
+      timer = window.setTimeout(() => {
+        const el = document.getElementById(`doc-page-${targetIdx}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 60);
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [jumpToPageRequest, pageCount]);
 
   // Ctrl + Mouse Wheel zoom when hovering over the document viewer pane

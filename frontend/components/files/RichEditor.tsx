@@ -288,22 +288,28 @@ export function RichEditor({
   const [aiResult, setAiResult] = useState<string | null>(null);
 
   const baselineRef = useRef(initialText);
-  const initialWordsRef = useRef(countWords(initialText));
-  const initialImagesRef = useRef<ParsedImage[]>(
-    embeddedImages?.map((img) => ({ ...img })) ?? [],
+  const [initialWords, setInitialWords] = useState(() => countWords(initialText));
+  const initialImages = useMemo(
+    () => embeddedImages?.map((img) => ({ ...img })) ?? [],
+    [embeddedImages],
   );
   const lastSyncedHtmlRef = useRef<string | null>(null);
   const dirtyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewModeRef = useRef(viewMode);
-  viewModeRef.current = viewMode;
   const imagesStateRef = useRef(imagesState);
-  imagesStateRef.current = imagesState;
 
-  const imagesHaveChanges = useCallback((imgs: ParsedImage[]) => {
-    const orig = initialImagesRef.current;
-    if (imgs.length !== orig.length) return true;
-    return imgs.some((img, i) => img.description.trim() !== orig[i]?.description.trim());
-  }, []);
+  useEffect(() => {
+    viewModeRef.current = viewMode;
+    imagesStateRef.current = imagesState;
+  }, [viewMode, imagesState]);
+
+  const imagesHaveChanges = useCallback(
+    (imgs: ParsedImage[]) => {
+      if (imgs.length !== initialImages.length) return true;
+      return imgs.some((img, i) => img.description.trim() !== initialImages[i]?.description.trim());
+    },
+    [initialImages],
+  );
 
   const evaluateMetrics = useCallback(
     (mdText: string, imgs: ParsedImage[]) => {
@@ -385,18 +391,29 @@ export function RichEditor({
     });
     const canonical = htmlToMarkdown(editor.getHTML());
     baselineRef.current = canonical;
-    initialWordsRef.current = countWords(canonical);
-    setWordCount(initialWordsRef.current);
-    setSourceText(initialText);
+    const nextInitialWords = countWords(canonical);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setInitialWords(nextInitialWords);
+      setWordCount(nextInitialWords);
+      setSourceText(initialText);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [editor, initialHtml, initialText, dirty]);
 
   useEffect(() => {
-    if (!dirty) {
-      const cloned = embeddedImages?.map((img) => ({ ...img })) ?? [];
-      initialImagesRef.current = cloned;
-      setImagesState(cloned);
-    }
-  }, [embeddedImages, dirty]);
+    if (dirty) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) setImagesState(initialImages);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialImages, dirty]);
 
   useEffect(() => {
     return () => {
@@ -433,7 +450,7 @@ export function RichEditor({
   };
 
   const handleResetImage = (index: number) => {
-    const orig = initialImagesRef.current.find((img) => img.index === index);
+    const orig = initialImages.find((img) => img.index === index);
     if (!orig) return;
     handleImageDescriptionChange(index, orig.description);
   };
@@ -683,7 +700,7 @@ export function RichEditor({
     }
   };
 
-  const wordDelta = wordCount - initialWordsRef.current;
+  const wordDelta = wordCount - initialWords;
   const aiPreviewDiff = useMemo(() => {
     if (!selection || aiResult === null) return null;
     return computeTextDiff(selection.text, aiResult);
@@ -1058,7 +1075,7 @@ export function RichEditor({
           {imagesOpen && (
             <div className="mt-2.5 max-h-60 space-y-2.5 overflow-y-auto pr-1">
               {imagesState.map((img) => {
-                const orig = initialImagesRef.current.find(
+                const orig = initialImages.find(
                   (o) => o.index === img.index,
                 );
                 const changed =
