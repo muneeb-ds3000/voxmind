@@ -1128,3 +1128,22 @@ def test_kokoro_hf_offline_scope_toggles_constants_and_restores(monkeypatch):
     with kokoro._hf_offline_scope(True):
         assert hf_constants.HF_HUB_OFFLINE is True
     assert hf_constants.HF_HUB_OFFLINE is False
+
+
+def test_collect_kokoro_chunks_splits_multi_sentence_timings():
+    import numpy as np
+    from app.services.audio.tts import kokoro
+
+    def fake_pipeline(_text: str, voice: str = "af_heart"):
+        # 24,000 samples @ 24,000 Hz = 1.000s total spanning two sentences
+        yield ("First short sentence. Second much longer sentence here.", None, np.ones(24000, dtype=np.float32))
+
+    chunks, timings = kokoro._collect_kokoro_chunks(fake_pipeline, "ignored", "af_heart", 24000)
+    assert len(chunks) == 1
+    assert len(timings) == 2
+    assert timings[0].text == "First short sentence."
+    assert timings[1].text == "Second much longer sentence here."
+    assert timings[0].start_time == 0.0
+    assert timings[0].end_time == timings[1].start_time
+    assert timings[1].end_time == 1.0
+    assert timings[0].end_time < 0.5  # proportional to sentence length

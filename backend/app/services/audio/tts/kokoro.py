@@ -196,6 +196,7 @@ def _collect_kokoro_chunks(
     pipeline: Any, text: str, voice: str, sample_rate: int
 ) -> tuple[list[Any], list[Any]]:
     """Run ``pipeline`` once and capture both host float arrays and span timings."""
+    import re
     import numpy as np
     from app.services.audio.tts.base import ChunkTiming
 
@@ -211,13 +212,39 @@ def _collect_kokoro_chunks(
         duration = float(arr.size) / float(sample_rate)
         span_text = str(graphemes or "").strip()
         if span_text:
-            timings.append(
-                ChunkTiming(
-                    text=span_text,
-                    start_time=round(cursor, 3),
-                    end_time=round(cursor + duration, 3),
+            parts = [
+                p.strip()
+                for p in re.findall(
+                    r'[^.!?]+(?:[.!?]+["\')\]]?(?=\s+|$)|$)', span_text
                 )
-            )
+                if p and p.strip()
+            ]
+            if len(parts) <= 1:
+                timings.append(
+                    ChunkTiming(
+                        text=span_text,
+                        start_time=round(cursor, 3),
+                        end_time=round(cursor + duration, 3),
+                    )
+                )
+            else:
+                weights = [max(6, len(p) + 4) for p in parts]
+                total_w = float(sum(weights))
+                pos = cursor
+                for idx, part in enumerate(parts):
+                    part_end = (
+                        cursor + duration
+                        if idx == len(parts) - 1
+                        else pos + duration * (weights[idx] / total_w)
+                    )
+                    timings.append(
+                        ChunkTiming(
+                            text=part,
+                            start_time=round(pos, 3),
+                            end_time=round(part_end, 3),
+                        )
+                    )
+                    pos = part_end
         cursor += duration
         chunks.append(arr)
     return chunks, timings

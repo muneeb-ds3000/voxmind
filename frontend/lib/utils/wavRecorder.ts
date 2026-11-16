@@ -14,21 +14,50 @@ function downsampleBuffer(
   inputRate: number,
   targetRate = 16000,
 ): Float32Array {
+  if (samples.length === 0) return samples;
+
+  // Boxcar anti-alias averaging when downsampling (e.g. 48 kHz -> 16 kHz)
+  let output: Float32Array;
   if (inputRate === targetRate || inputRate < targetRate) {
-    return samples;
+    output = new Float32Array(samples);
+  } else {
+    const ratio = inputRate / targetRate;
+    const outputLength = Math.max(1, Math.round(samples.length / ratio));
+    output = new Float32Array(outputLength);
+    for (let i = 0; i < outputLength; i += 1) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(samples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let acc = 0;
+      for (let j = start; j < end; j += 1) {
+        acc += samples[j] ?? 0;
+      }
+      output[i] = acc / (end - start);
+    }
   }
-  const ratio = inputRate / targetRate;
-  const outputLength = Math.max(1, Math.round(samples.length / ratio));
-  const result = new Float32Array(outputLength);
-  for (let i = 0; i < outputLength; i += 1) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const s0 = samples[idx] ?? 0;
-    const s1 = samples[Math.min(idx + 1, samples.length - 1)] ?? s0;
-    result[i] = s0 + (s1 - s0) * frac;
+
+  // Remove DC offset and gently normalize quiet mic input without boosting near-silence
+  let mean = 0;
+  for (let i = 0; i < output.length; i += 1) {
+    mean += output[i];
   }
-  return result;
+  mean /= output.length;
+
+  let maxAbs = 0;
+  for (let i = 0; i < output.length; i += 1) {
+    const centered = output[i] - mean;
+    output[i] = centered;
+    const abs = Math.abs(centered);
+    if (abs > maxAbs) maxAbs = abs;
+  }
+
+  if (maxAbs > 0.004 && maxAbs < 0.7) {
+    const gain = Math.min(6, 0.85 / maxAbs);
+    for (let i = 0; i < output.length; i += 1) {
+      output[i] = Math.max(-1, Math.min(1, output[i] * gain));
+    }
+  }
+
+  return output;
 }
 
 function encodeWavPcm16(samples: Float32Array, sampleRate: number): Blob {

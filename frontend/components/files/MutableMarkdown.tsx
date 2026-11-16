@@ -52,332 +52,20 @@ import {
   type ParsedImage,
 } from '@/lib/utils/parseExtractedText';
 
-/** Matches the backend's `normalise`: compare by words, ignore case and spacing. */
-export function narrationKey(line: string): string {
-  return line.trim().split(/\s+/).join(' ').toLowerCase();
-}
+import {
+  alignSentencesWithTimings,
+  buildSpokenSentenceIndex,
+  narrationKey,
+  type SpokenSentence,
+} from '@/lib/utils/readAlongSync';
 
-/** Split a text block into sentences ending with punctuation [.!?] while keeping punctuation. */
-export function splitIntoSentences(text: string): string[] {
-  if (!text) return [];
-  const matches = text.match(/[^.!?]+(?:[.!?]+["')\]]?(?=\s+|$)|$)/g);
-  if (!matches) return [text];
-  return matches.map((s) => s.trim()).filter(Boolean);
-}
-
-export interface SpokenSentence {
-  id: string;
-  type: 'heading' | 'sentence' | 'list_item' | 'code';
-  startLine: number;
-  endLine: number;
-  text: string;
-  cleanText: string;
-  weight: number;
-  startTime: number;
-  endTime: number;
-}
-
-function stripMarkdownSyntax(raw: string): string {
-  return raw
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/`+([^`]*)`+/g, '$1')
-    .replace(/(\*{1,3}|_{1,3})(.+?)\1/g, '$2')
-    .replace(/[*_`\\]/g, '')
-    .trim();
-}
-
-export function buildSpokenSentenceIndex(
-  markdownText: string,
-  muted: Set<string>,
-  duration: number,
-): SpokenSentence[] {
-  if (!markdownText) return [];
-  const lines = markdownText.split('\n');
-  const items: Omit<SpokenSentence, 'startTime' | 'endTime'>[] = [];
-
-  let inCode = false;
-  let codeBuffer: string[] = [];
-  let codeStart = 1;
-
-  let proseBuffer: string[] = [];
-  let proseStart = 1;
-
-  const flushProse = () => {
-    if (!proseBuffer.length) return;
-    const combined = proseBuffer.join(' ').trim();
-    const startL = proseStart;
-    const endL = proseStart + proseBuffer.length - 1;
-    const bufferLines = proseBuffer.slice();
-    proseBuffer = [];
-
-    if (!combined) return;
-    const isMuted = bufferLines.some((l) => muted.has(narrationKey(l)));
-    const sents = splitIntoSentences(combined);
-    sents.forEach((s, idx) => {
-      const plain = stripMarkdownSyntax(s);
-      items.push({
-        id: `prose-${startL}-${endL}-${idx}`,
-        type: 'sentence',
-        startLine: startL,
-        endLine: endL,
-        text: plain,
-        cleanText: narrationKey(plain),
-        weight: isMuted ? 0 : Math.max(15, plain.length + 10),
-      });
-    });
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const rawLine = lines[i];
-    const trimmed = rawLine.trim();
-
-    if (trimmed.startsWith('```')) {
-      flushProse();
-      if (!inCode) {
-        inCode = true;
-        codeStart = lineNum;
-        codeBuffer = [rawLine];
-      } else {
-        inCode = false;
-        codeBuffer.push(rawLine);
-        const codeLines = codeBuffer.slice();
-        codeBuffer = [];
-        const isMuted = codeLines.some((l) => muted.has(narrationKey(l)));
-        items.push({
-          id: `code-${codeStart}-${lineNum}`,
-          type: 'code',
-          startLine: codeStart,
-          endLine: lineNum,
-          text: codeLines.join('\n'),
-          cleanText: '',
-          weight: isMuted ? 0 : 140,
-        });
-      }
-      continue;
-    }
-
-    if (inCode) {
-      codeBuffer.push(rawLine);
-      continue;
-    }
-
-    if (!trimmed) {
-      flushProse();
-      continue;
-    }
-
-    if (trimmed.startsWith('#')) {
-      flushProse();
-      const hText = stripMarkdownSyntax(trimmed.replace(/^#+\s*/, '').trim());
-      if (hText) {
-        const isMuted = muted.has(narrationKey(trimmed)) || muted.has(narrationKey(hText));
-        items.push({
-          id: `heading-${lineNum}`,
-          type: 'heading',
-          startLine: lineNum,
-          endLine: lineNum,
-          text: hText,
-          cleanText: narrationKey(hText),
-          weight: isMuted ? 0 : Math.max(20, hText.length + 16),
-        });
-      }
-      continue;
-    }
-
-    if (/^[-*+]\s+|\d+\.\s+/.test(trimmed)) {
-      flushProse();
-      const liText = trimmed.replace(/^[-*+]\s+|\d+\.\s+/, '').trim();
-      const isMuted = muted.has(narrationKey(trimmed)) || muted.has(narrationKey(liText));
-      const sents = splitIntoSentences(liText);
-      sents.forEach((s, idx) => {
-        const plain = stripMarkdownSyntax(s);
-        items.push({
-          id: `li-${lineNum}-${idx}`,
-          type: 'list_item',
-          startLine: lineNum,
-          endLine: lineNum,
-          text: plain,
-          cleanText: narrationKey(plain),
-          weight: isMuted ? 0 : Math.max(15, plain.length + 12),
-        });
-      });
-      continue;
-    }
-
-    if (proseBuffer.length === 0) {
-      proseStart = lineNum;
-    }
-    proseBuffer.push(trimmed);
-  }
-
-  flushProse();
-
-  const totalWeight = items.reduce((sum, it) => sum + it.weight, 0);
-  let accum = 0;
-  return items.map((it) => {
-    let start = 0;
-    let end = 0;
-    if (totalWeight > 0 && duration > 0 && it.weight > 0) {
-      start = (accum / totalWeight) * duration;
-      accum += it.weight;
-      end = (accum / totalWeight) * duration;
-    }
-    return {
-      ...it,
-      startTime: start,
-      endTime: end,
-    };
-  });
-}
-
-function normalizeTimingText(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function timingSimilarity(sentenceNorm: string, spanNorm: string): number {
-  if (!sentenceNorm || !spanNorm) return 0;
-  if (sentenceNorm === spanNorm) return 1;
-  const wordsA = sentenceNorm.split(/\s+/).filter((w) => w.length > 1);
-  const wordsB = spanNorm.split(/\s+/).filter((w) => w.length > 1);
-  if (wordsA.length === 0 || wordsB.length === 0) return sentenceNorm === spanNorm ? 1 : 0;
-
-  const setB = new Set(wordsB);
-  let shared = 0;
-  for (const w of wordsA) {
-    if (setB.has(w)) shared += 1;
-  }
-  const minLen = Math.min(wordsA.length, wordsB.length);
-  const maxLen = Math.max(wordsA.length, wordsB.length);
-  const jaccard = shared / maxLen;
-  const ratio = maxLen / Math.max(1, minLen);
-  const smallerCov = shared / Math.max(1, minLen);
-
-  // Prevent short headings (e.g. 3 words) from hijacking long sentences (>= 10 words).
-  if (ratio <= 2.2 && smallerCov >= 0.72 && shared >= 3) {
-    return Math.max(jaccard, 0.72);
-  }
-  if (sentenceNorm.length >= 16 && spanNorm.length >= 16 && ratio <= 2.0) {
-    if (spanNorm.startsWith(sentenceNorm.slice(0, 24)) || sentenceNorm.startsWith(spanNorm.slice(0, 24))) {
-      return Math.max(jaccard, 0.75);
-    }
-  }
-  return jaccard;
-}
-
-function alignSentencesWithTimings(
-  sentences: SpokenSentence[],
-  timings: AudioTimingSpan[] | null,
-): SpokenSentence[] {
-  if (!timings || timings.length === 0 || sentences.length === 0) return sentences;
-
-  const normSpans = timings.map((t) => ({
-    ...t,
-    norm: normalizeTimingText(t.text),
-  }));
-
-  const matched: Array<{ startTime: number; endTime: number } | null> = sentences.map(() => null);
-  let cursor = 0;
-  let matchCount = 0;
-
-  for (let idx = 0; idx < sentences.length; idx += 1) {
-    const sent = sentences[idx];
-    const clean = normalizeTimingText(sent.cleanText);
-    if (!clean || sent.weight === 0) continue;
-
-    const limit = Math.min(normSpans.length, cursor + 12);
-    let bestIdx = -1;
-    let bestScore = 0;
-
-    for (let j = cursor; j < limit; j += 1) {
-      const span = normSpans[j];
-      if (!span || !span.norm) continue;
-      const score = timingSimilarity(clean, span.norm);
-      if (score >= 0.55 && score > bestScore) {
-        bestScore = score;
-        bestIdx = j;
-        if (score >= 0.95) break;
-      }
-    }
-
-    if (bestIdx !== -1) {
-      const span = normSpans[bestIdx];
-      let endT = span.end;
-      let nextCursor = bestIdx + 1;
-      // Merge consecutive short Kokoro chunks belonging to this same sentence
-      while (nextCursor < Math.min(normSpans.length, bestIdx + 6)) {
-        const sub = normSpans[nextCursor];
-        if (!sub || !sub.norm || sub.norm.length < 4) break;
-        if (clean.includes(sub.norm) || timingSimilarity(sub.norm, clean) >= 0.45 && sub.norm.length <= clean.length) {
-          endT = Math.max(endT, sub.end);
-          nextCursor += 1;
-        } else {
-          break;
-        }
-      }
-      matched[idx] = { startTime: span.start, endTime: Math.max(span.start, endT) };
-      cursor = nextCursor;
-      matchCount += 1;
-    }
-  }
-
-  if (matchCount === 0) return sentences;
-
-  const totalDuration = Math.max(
-    sentences[sentences.length - 1]?.endTime ?? 0,
-    normSpans[normSpans.length - 1]?.end ?? 0,
-  );
-
-  // Fill unmatched intervals monotonically between matched neighbors so skipped
-  // headings or muted lines never retain stale global linear overlapping ranges.
-  const out = sentences.map((sent) => ({ ...sent, startTime: 0, endTime: 0 }));
-  for (let i = 0; i < matched.length; i += 1) {
-    const m = matched[i];
-    if (m) {
-      out[i].startTime = m.startTime;
-      out[i].endTime = m.endTime;
-    }
-  }
-
-  let i = 0;
-  while (i < out.length) {
-    if (matched[i]) {
-      i += 1;
-      continue;
-    }
-    const gapStartIdx = i;
-    while (i < out.length && !matched[i]) i += 1;
-    const gapEndIdx = i; // first matched after gap (or out.length)
-
-    const leftEnd = gapStartIdx > 0 ? out[gapStartIdx - 1].endTime : 0;
-    const rightStart = gapEndIdx < out.length ? out[gapEndIdx].startTime : totalDuration;
-    const available = Math.max(0, rightStart - leftEnd);
-    if (available <= 0.15) continue;
-
-    let gapWeight = 0;
-    for (let k = gapStartIdx; k < gapEndIdx; k += 1) {
-      if (sentences[k].type !== 'heading' && sentences[k].weight > 0) {
-        gapWeight += sentences[k].weight;
-      }
-    }
-    if (gapWeight <= 0) continue;
-
-    let pos = leftEnd;
-    for (let k = gapStartIdx; k < gapEndIdx; k += 1) {
-      if (sentences[k].type === 'heading' || sentences[k].weight <= 0) continue;
-      const slice = (sentences[k].weight / gapWeight) * available;
-      out[k].startTime = pos;
-      pos += slice;
-      out[k].endTime = pos;
-    }
-  }
-
-  return out;
-}
+export {
+  alignSentencesWithTimings,
+  buildSpokenSentenceIndex,
+  narrationKey,
+  splitIntoSentences,
+  type SpokenSentence,
+} from '@/lib/utils/readAlongSync';
 
 interface BlockRange {
   id: string;
@@ -1061,9 +749,15 @@ export function MutableMarkdown({
 
   // High-precision sentence index aligned with Kokoro frame timings when available
   const spokenSentences = useMemo(() => {
-    const base = buildSpokenSentenceIndex(children, muted, activeDuration);
+    const base = buildSpokenSentenceIndex(
+      children,
+      muted,
+      activeDuration,
+      images,
+      canUseAi,
+    );
     return alignSentencesWithTimings(base, serverTimings);
-  }, [children, muted, activeDuration, serverTimings]);
+  }, [children, muted, activeDuration, images, canUseAi, serverTimings]);
 
   const activeSentence = useMemo<SpokenSentence | null>(() => {
     if (!isCurrentTrack || !isPlaying || activeDuration <= 0 || spokenSentences.length === 0) {

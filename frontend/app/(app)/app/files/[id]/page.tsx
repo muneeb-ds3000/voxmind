@@ -152,11 +152,6 @@ export default function FileDetailPage({
   const [isSplitView, setIsSplitView] = useState(false);
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const displayPopoverRef = useRef<HTMLDivElement>(null);
-  const [jumpToPageRequest, setJumpToPageRequest] = useState<{
-    page?: number;
-    query?: string;
-    seq: number;
-  } | null>(null);
   const [copilotPrompt, setCopilotPrompt] = useState<string | null>(null);
 
   // Open on the user's preferred mode — but never on a mode this tier can't do.
@@ -572,22 +567,42 @@ export default function FileDetailPage({
       const clean = cite.trim();
       if (!clean) return;
 
+      const needsModeSwitch = mode !== 'full_text';
+      if (needsModeSwitch) {
+        setMode('full_text');
+      }
+      const delayMs = needsModeSwitch ? 200 : 60;
+
+      const highlightAndScroll = (el: HTMLElement) => {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add(
+          'transition-all',
+          'duration-500',
+          'bg-blue-wash/75',
+          'ring-2',
+          'ring-blue/35',
+          'rounded-md',
+        );
+        window.setTimeout(() => {
+          el.classList.remove(
+            'bg-blue-wash/75',
+            'ring-2',
+            'ring-blue/35',
+            'rounded-md',
+          );
+        }, 2800);
+      };
+
       const figMatch = clean.match(/(?:diagram|figure|image|visual)\s*#?\s*(\d+)/i);
       if (figMatch) {
-        if (mode !== 'full_text') {
-          setMode('full_text');
-        }
-        setIsSplitView(true);
-        setTimeout(() => {
+        window.setTimeout(() => {
           const card =
             document.getElementById(`diagram-inline-${figMatch[1]}`) ||
             document.querySelector('[data-visual-card]');
-          if (card) {
-            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            card.classList.add('ring-2', 'ring-blue', 'transition-all');
-            setTimeout(() => card.classList.remove('ring-2', 'ring-blue'), 2400);
+          if (card instanceof HTMLElement) {
+            highlightAndScroll(card);
           }
-        }, mode !== 'full_text' ? 180 : 60);
+        }, delayMs);
         return;
       }
 
@@ -597,7 +612,10 @@ export default function FileDetailPage({
 
       const headingMatch = clean.match(/(?:heading|section)\s*:\s*([^\]]+)/i);
       const headingCandidate = (
-        headingMatch?.[1] ?? clean.replace(/^[\[\s]+|[\]\s]+$/g, '')
+        headingMatch?.[1] ??
+        clean
+          .replace(/^[\[\s]+|[\]\s]+$/g, '')
+          .replace(/\s*\(?(?:page|slide|p\.?)\s*#?\s*\d+\)?$/i, '')
       ).trim();
 
       const searchTerm =
@@ -605,40 +623,58 @@ export default function FileDetailPage({
           ? headingCandidate
           : undefined;
 
-      // Always open Split View cleanly on citation jump and let OriginalDocumentViewer
-      // highlight & locate matching text/pages in the original document alongside the reader.
-      setIsSplitView(true);
-      setJumpToPageRequest((prev) => ({
-        page: explicitPage,
-        query: searchTerm,
-        seq: (prev?.seq ?? 0) + 1,
-      }));
-
       window.setTimeout(() => {
         if (searchTerm) {
           if (scrollToHeading(searchTerm)) return;
           const container = document.getElementById('document-reading-card');
           if (container) {
             const target = searchTerm.toLowerCase();
-            for (const el of Array.from(container.querySelectorAll('[data-mutable-block], p, li, td'))) {
+            const candidates = Array.from(
+              container.querySelectorAll('[data-mutable-block], p, li, td'),
+            );
+            for (const el of candidates) {
               const t = (el.textContent || '').trim().toLowerCase();
-              if (t && t.includes(target)) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                el.classList.add('transition-all', 'duration-500', 'bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
-                window.setTimeout(() => {
-                  el.classList.remove('bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
-                }, 2800);
+              if (t && t.includes(target) && el instanceof HTMLElement) {
+                highlightAndScroll(el);
+                return;
+              }
+            }
+
+            // Fallback: word-overlap match inside extracted full text
+            const words = target
+              .replace(/[^a-z0-9\s]/g, ' ')
+              .split(/\s+/)
+              .filter((w) => w.length >= 3);
+            if (words.length >= 2) {
+              let bestEl: HTMLElement | null = null;
+              let bestScore = 0;
+              for (const el of candidates) {
+                if (!(el instanceof HTMLElement)) continue;
+                const t = (el.textContent || '').trim().toLowerCase();
+                if (!t) continue;
+                const hits = words.filter((w) => t.includes(w)).length;
+                const score = hits / words.length;
+                if (hits >= 2 && score > bestScore) {
+                  bestScore = score;
+                  bestEl = el;
+                }
+              }
+              if (bestEl) {
+                highlightAndScroll(bestEl);
                 return;
               }
             }
           }
+          toast.info(`Switched to Full Text to locate "${searchTerm}".`);
         } else if (explicitPage !== undefined) {
-          toast.info(`Opened Split View at page ${explicitPage}.`);
+          toast.info(`Showing extracted Full Text (citation refers to page ${explicitPage}).`);
         } else {
           const fallback = document.querySelector('[data-visual-card]');
-          fallback?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if (fallback instanceof HTMLElement) {
+            highlightAndScroll(fallback);
+          }
         }
-      }, 90);
+      }, delayMs);
     },
     [mode, scrollToHeading],
   );
@@ -1258,7 +1294,7 @@ export default function FileDetailPage({
                   filename={file.original_filename}
                   extractedText={file.extracted_text || ''}
                   fileType={file.file_type}
-                  jumpToPageRequest={jumpToPageRequest}
+                  jumpToPageRequest={null}
                 />
               </Card>
             )}
