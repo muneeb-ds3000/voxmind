@@ -8,18 +8,24 @@ PowerShell without leaving the local machine.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import logging
 import subprocess
 import sys
 import tempfile
+import threading
 import wave
 from pathlib import Path
+from typing import Any
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+_WHISPER_LOCK = threading.Lock()
+_WHISPER_CACHE: dict[str, Any] = {}
 
 
 class SpeechToTextUnavailableError(RuntimeError):
@@ -41,22 +47,98 @@ def _validate_wav_bytes(wav_bytes: bytes) -> tuple[int, float]:
         ) from exc
 
 
-def _transcribe_with_faster_whisper(wav_path: Path) -> str | None:
-    """Use local cached faster-whisper weights if available, never downloading."""
-    try:
+def _wav_bytes_to_float32_16k(wav_bytes: bytes) -> Any:
+    """Decode uncompressed PCM WAV bytes directly into 16 kHz mono float32 numpy samples.
+
+    Decoding with stdlib ``wave`` + ``numpy`` avoids ``faster_whisper.decode_audio``
+    calling ``av.open(..., metadata_errors="ignore")``, which breaks on PyAV >= 19.
+    """
+    import numpy as np
+
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        sample_rate = wf.getframerate()
+        raw_frames = wf.readframes(wf.getnframes())
+
+    if sampwidth == 1:
+        pcm = (np.frombuffer(raw_frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif sampwidth == 2:
+        pcm = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float32) / 32768.0
+    elif sampwidth == 4:
+        pcm = np.frombuffer(raw_frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"Unsupported WAV sample width: {sampwidth} bytes")
+
+    if channels > 1:
+        pcm = pcm.reshape(-1, channels).mean(axis=1)
+
+    if sample_rate != 16000 and pcm.size > 0:
+        target_len = max(1, int(round(pcm.size * (16000.0 / float(sample_rate)))))
+        pcm = np.interp(
+            np.linspace(0.0, float(pcm.size - 1), target_len),
+            np.arange(pcm.size, dtype=np.float64),
+            pcm,
+        ).astype(np.float32)
+
+    return pcm
+
+
+def _resolve_local_whisper_target() -> str | None:
+    """Return local directory path or cached HF repo id if offline Whisper weights exist."""
+    model_root = (Path(settings.MODELS_DIR) / "whisper").resolve()
+    if (model_root / "model.bin").is_file():
+        return str(model_root)
+
+    # Check if base.en was separately cached under MODELS_DIR/hf without hitting network.
+    hf_repo_dir = (
+        Path(settings.MODELS_DIR) / "hf" / "hub" / "models--Systran--faster-whisper-base.en"
+    ).resolve()
+    if hf_repo_dir.exists() and any(hf_repo_dir.rglob("model.bin")):
+        return "base.en"
+    return None
+
+
+def _get_whisper_model(model_id: str) -> Any:
+    """Load and cache the CTranslate2 INT8 Whisper model for low-latency queries."""
+    with _WHISPER_LOCK:
+        cached = _WHISPER_CACHE.get(model_id)
+        if cached is not None:
+            return cached
         from faster_whisper import WhisperModel  # type: ignore[import-not-found]
-    except ImportError:
+
+        model = WhisperModel(
+            model_id,
+            device="cpu",
+            compute_type="int8",
+            local_files_only=True,
+        )
+        _WHISPER_CACHE[model_id] = model
+        return model
+
+
+def _transcribe_with_faster_whisper(wav_bytes: bytes) -> str | None:
+    """Use staged offline faster-whisper weights if available, never downloading."""
+    if importlib.util.find_spec("faster_whisper") is None:
         return None
 
-    model_root = Path(settings.MODELS_DIR) / "whisper"
-    model_id = str(model_root) if model_root.exists() else "base.en"
+    model_id = _resolve_local_whisper_target()
+    if model_id is None:
+        return None
+
     try:
-        model = WhisperModel(model_id, device="cpu", compute_type="int8", local_files_only=True)
-        segments, _ = model.transcribe(str(wav_path), beam_size=1, vad_filter=True)
+        audio = _wav_bytes_to_float32_16k(wav_bytes)
+        model = _get_whisper_model(model_id)
+        segments, _ = model.transcribe(
+            audio,
+            language="en",
+            beam_size=2,
+            vad_filter=True,
+        )
         text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
         return text
     except Exception as exc:
-        logger.debug("Offline faster-whisper skipped/unavailable: %s", exc)
+        logger.warning("Offline faster-whisper transcription failed cleanly; falling back: %s", exc)
         return None
 
 
@@ -178,14 +260,15 @@ def transcribe_wav_bytes(wav_bytes: bytes) -> tuple[str, str]:
     if duration > 120.0:
         raise SpeechToTextUnavailableError("Voice query must be under 2 minutes.")
 
+    whisper_text = _transcribe_with_faster_whisper(wav_bytes)
+    if whisper_text is not None:
+        return whisper_text, "faster-whisper-local"
+
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         tmp.write(wav_bytes)
         tmp_path = Path(tmp.name)
 
     try:
-        whisper_text = _transcribe_with_faster_whisper(tmp_path)
-        if whisper_text is not None:
-            return whisper_text, "faster-whisper-local"
         win_text = _transcribe_with_windows_speech(tmp_path)
         return win_text, "windows-speech-offline"
     finally:
@@ -195,9 +278,10 @@ def transcribe_wav_bytes(wav_bytes: bytes) -> tuple[str, str]:
 def active_stt_engine_label() -> str:
     """Report which offline speech-to-text backend is available on this host."""
     try:
-        import importlib.util
-
-        if importlib.util.find_spec("faster_whisper") is not None:
+        if (
+            importlib.util.find_spec("faster_whisper") is not None
+            and _resolve_local_whisper_target() is not None
+        ):
             return "faster-whisper-local"
     except Exception:
         pass

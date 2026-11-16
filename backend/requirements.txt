@@ -95,3 +95,7 @@ numpy>=1.24                  # REQUIRED by sumy's LexRank/TextRank (both raise w
 # --- Tests ---
 pytest>=8.0
 httpx>=0.27                  # FastAPI TestClient transport
+
+# --- Offline Speech-to-Text (Copilot Voice Q&A) ------------------------------
+# Uses CTranslate2 INT8 local weights in `./models/whisper` (`local_files_only=True`).
+faster-whisper>=1.0          # falls back to built-in Windows System.Speech if absent
