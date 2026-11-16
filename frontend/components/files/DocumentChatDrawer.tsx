@@ -55,6 +55,10 @@ import {
 } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 import {
+  appendDictatedTranscript,
+  stripLastDictatedTranscript,
+} from '@/lib/utils/micTranscript';
+import {
   canExplain,
   isRefinableMode,
   type OutputMode,
@@ -216,6 +220,7 @@ export function DocumentChatDrawer({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const nextMsgIdRef = useRef(1);
+  const lastDictatedRef = useRef<string | null>(null);
 
   // --- Refinement State & Hooks ---
   const activeRefineMode = selectedRefineTarget;
@@ -475,6 +480,7 @@ export function DocumentChatDrawer({
 
     setMessages((prev) => [...prev, userMsg]);
     setChatInput('');
+    lastDictatedRef.current = null;
     setIsChatLoading(true);
 
     try {
@@ -518,6 +524,7 @@ export function DocumentChatDrawer({
   };
 
   const handleResetChat = () => {
+    lastDictatedRef.current = null;
     setMessages([
       {
         id: 'init',
@@ -817,11 +824,19 @@ export function DocumentChatDrawer({
                 />
                 <OfflineMicButton
                   disabled={isChatLoading || !chatAvailable}
-                  onTranscript={(transcript) =>
+                  onStartRecording={() => {
+                    const prevDictated = lastDictatedRef.current;
+                    if (!prevDictated) return;
+                    lastDictatedRef.current = null;
                     setChatInput((prev) =>
-                      prev.trim() ? `${prev.trim()} ${transcript}` : transcript,
-                    )
-                  }
+                      stripLastDictatedTranscript(prev, prevDictated),
+                    );
+                  }}
+                  onTranscript={(transcript) => {
+                    const clean = transcript.trim();
+                    lastDictatedRef.current = clean || null;
+                    setChatInput((prev) => appendDictatedTranscript(prev, clean));
+                  }}
                 />
                 <Button
                   type="submit"

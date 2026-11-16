@@ -11,10 +11,15 @@ import { startWavRecording, type WavRecorderSession } from '@/lib/utils/wavRecor
 
 interface OfflineMicButtonProps {
   disabled?: boolean;
+  onStartRecording?: () => void;
   onTranscript: (text: string) => void;
 }
 
-export function OfflineMicButton({ disabled = false, onTranscript }: OfflineMicButtonProps) {
+export function OfflineMicButton({
+  disabled = false,
+  onStartRecording,
+  onTranscript,
+}: OfflineMicButtonProps) {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const sessionRef = useRef<WavRecorderSession | null>(null);
@@ -34,6 +39,7 @@ export function OfflineMicButton({ disabled = false, onTranscript }: OfflineMicB
         const session = await startWavRecording();
         sessionRef.current = session;
         setRecording(true);
+        onStartRecording?.();
         toast.info('Recording offline voice query… click Stop when done.');
       } catch (err) {
         const msg =
