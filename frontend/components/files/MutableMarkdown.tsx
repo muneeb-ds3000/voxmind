@@ -16,7 +16,9 @@
 
 import { ExternalLink, ImageIcon, Pencil, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import {
+  cloneElement,
   createContext,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -43,7 +45,7 @@ import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
 import { audioApi, filesApi } from '@/lib/api/endpoints';
-import type { AudioTimingSpan } from '@/types/api';
+import type { AudioTimingSpan, OutputMode } from '@/types/api';
 import {
   computeInlineImagePlacements,
   splitImageText,
@@ -75,6 +77,15 @@ export interface SpokenSentence {
   endTime: number;
 }
 
+function stripMarkdownSyntax(raw: string): string {
+  return raw
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(/(\*{1,3}|_{1,3})(.+?)\1/g, '$2')
+    .replace(/[*_`\\]/g, '')
+    .trim();
+}
+
 export function buildSpokenSentenceIndex(
   markdownText: string,
   muted: Set<string>,
@@ -103,14 +114,15 @@ export function buildSpokenSentenceIndex(
     const isMuted = bufferLines.some((l) => muted.has(narrationKey(l)));
     const sents = splitIntoSentences(combined);
     sents.forEach((s, idx) => {
+      const plain = stripMarkdownSyntax(s);
       items.push({
         id: `prose-${startL}-${endL}-${idx}`,
         type: 'sentence',
         startLine: startL,
         endLine: endL,
-        text: s,
-        cleanText: narrationKey(s),
-        weight: isMuted ? 0 : Math.max(15, s.length + 10),
+        text: plain,
+        cleanText: narrationKey(plain),
+        weight: isMuted ? 0 : Math.max(15, plain.length + 10),
       });
     });
   };
@@ -139,7 +151,6 @@ export function buildSpokenSentenceIndex(
           endLine: lineNum,
           text: codeLines.join('\n'),
           cleanText: '',
-          // Scaled to realistic 1-2 sentence spoken summary length (~140 chars)
           weight: isMuted ? 0 : 140,
         });
       }
@@ -158,7 +169,7 @@ export function buildSpokenSentenceIndex(
 
     if (trimmed.startsWith('#')) {
       flushProse();
-      const hText = trimmed.replace(/^#+\s*/, '').trim();
+      const hText = stripMarkdownSyntax(trimmed.replace(/^#+\s*/, '').trim());
       if (hText) {
         const isMuted = muted.has(narrationKey(trimmed)) || muted.has(narrationKey(hText));
         items.push({
@@ -180,14 +191,15 @@ export function buildSpokenSentenceIndex(
       const isMuted = muted.has(narrationKey(trimmed)) || muted.has(narrationKey(liText));
       const sents = splitIntoSentences(liText);
       sents.forEach((s, idx) => {
+        const plain = stripMarkdownSyntax(s);
         items.push({
           id: `li-${lineNum}-${idx}`,
           type: 'list_item',
           startLine: lineNum,
           endLine: lineNum,
-          text: s,
-          cleanText: narrationKey(s),
-          weight: isMuted ? 0 : Math.max(15, s.length + 12),
+          text: plain,
+          cleanText: narrationKey(plain),
+          weight: isMuted ? 0 : Math.max(15, plain.length + 12),
         });
       });
       continue;
@@ -227,6 +239,36 @@ function normalizeTimingText(raw: string): string {
     .trim();
 }
 
+function timingSimilarity(sentenceNorm: string, spanNorm: string): number {
+  if (!sentenceNorm || !spanNorm) return 0;
+  if (sentenceNorm === spanNorm) return 1;
+  const wordsA = sentenceNorm.split(/\s+/).filter((w) => w.length > 1);
+  const wordsB = spanNorm.split(/\s+/).filter((w) => w.length > 1);
+  if (wordsA.length === 0 || wordsB.length === 0) return sentenceNorm === spanNorm ? 1 : 0;
+
+  const setB = new Set(wordsB);
+  let shared = 0;
+  for (const w of wordsA) {
+    if (setB.has(w)) shared += 1;
+  }
+  const minLen = Math.min(wordsA.length, wordsB.length);
+  const maxLen = Math.max(wordsA.length, wordsB.length);
+  const jaccard = shared / maxLen;
+  const ratio = maxLen / Math.max(1, minLen);
+  const smallerCov = shared / Math.max(1, minLen);
+
+  // Prevent short headings (e.g. 3 words) from hijacking long sentences (>= 10 words).
+  if (ratio <= 2.2 && smallerCov >= 0.72 && shared >= 3) {
+    return Math.max(jaccard, 0.72);
+  }
+  if (sentenceNorm.length >= 16 && spanNorm.length >= 16 && ratio <= 2.0) {
+    if (spanNorm.startsWith(sentenceNorm.slice(0, 24)) || sentenceNorm.startsWith(spanNorm.slice(0, 24))) {
+      return Math.max(jaccard, 0.75);
+    }
+  }
+  return jaccard;
+}
+
 function alignSentencesWithTimings(
   sentences: SpokenSentence[],
   timings: AudioTimingSpan[] | null,
@@ -238,49 +280,103 @@ function alignSentencesWithTimings(
     norm: normalizeTimingText(t.text),
   }));
 
+  const matched: Array<{ startTime: number; endTime: number } | null> = sentences.map(() => null);
   let cursor = 0;
-  return sentences.map((sent) => {
+  let matchCount = 0;
+
+  for (let idx = 0; idx < sentences.length; idx += 1) {
+    const sent = sentences[idx];
     const clean = normalizeTimingText(sent.cleanText);
-    if (!clean) return sent;
+    if (!clean || sent.weight === 0) continue;
 
-    // Look ahead within a small window to find matching Kokoro chunk timing
-    const limit = Math.min(normSpans.length, cursor + 8);
-    let matchedStart: number | null = null;
-    let matchedEnd: number | null = null;
+    const limit = Math.min(normSpans.length, cursor + 12);
+    let bestIdx = -1;
+    let bestScore = 0;
 
-    for (let i = cursor; i < limit; i += 1) {
-      const span = normSpans[i];
+    for (let j = cursor; j < limit; j += 1) {
+      const span = normSpans[j];
       if (!span || !span.norm) continue;
-      const head = clean.slice(0, 24);
-      const spanHead = span.norm.slice(0, 24);
-      if (
-        span.norm === clean ||
-        span.norm.includes(head) ||
-        (spanHead.length >= 6 && clean.includes(spanHead))
-      ) {
-        matchedStart = span.start;
-        matchedEnd = span.end;
-        // Extend end if sentence spans multiple short synthesis chunks
-        let j = i + 1;
-        while (
-          j < limit &&
-          normSpans[j] &&
-          normSpans[j].norm.length >= 6 &&
-          clean.includes(normSpans[j].norm.slice(0, 20))
-        ) {
-          matchedEnd = normSpans[j].end;
-          j += 1;
-        }
-        cursor = j;
-        break;
+      const score = timingSimilarity(clean, span.norm);
+      if (score >= 0.55 && score > bestScore) {
+        bestScore = score;
+        bestIdx = j;
+        if (score >= 0.95) break;
       }
     }
 
-    if (matchedStart !== null && matchedEnd !== null && matchedEnd > matchedStart) {
-      return { ...sent, startTime: matchedStart, endTime: matchedEnd };
+    if (bestIdx !== -1) {
+      const span = normSpans[bestIdx];
+      let endT = span.end;
+      let nextCursor = bestIdx + 1;
+      // Merge consecutive short Kokoro chunks belonging to this same sentence
+      while (nextCursor < Math.min(normSpans.length, bestIdx + 6)) {
+        const sub = normSpans[nextCursor];
+        if (!sub || !sub.norm || sub.norm.length < 4) break;
+        if (clean.includes(sub.norm) || timingSimilarity(sub.norm, clean) >= 0.45 && sub.norm.length <= clean.length) {
+          endT = Math.max(endT, sub.end);
+          nextCursor += 1;
+        } else {
+          break;
+        }
+      }
+      matched[idx] = { startTime: span.start, endTime: Math.max(span.start, endT) };
+      cursor = nextCursor;
+      matchCount += 1;
     }
-    return sent;
-  });
+  }
+
+  if (matchCount === 0) return sentences;
+
+  const totalDuration = Math.max(
+    sentences[sentences.length - 1]?.endTime ?? 0,
+    normSpans[normSpans.length - 1]?.end ?? 0,
+  );
+
+  // Fill unmatched intervals monotonically between matched neighbors so skipped
+  // headings or muted lines never retain stale global linear overlapping ranges.
+  const out = sentences.map((sent) => ({ ...sent, startTime: 0, endTime: 0 }));
+  for (let i = 0; i < matched.length; i += 1) {
+    const m = matched[i];
+    if (m) {
+      out[i].startTime = m.startTime;
+      out[i].endTime = m.endTime;
+    }
+  }
+
+  let i = 0;
+  while (i < out.length) {
+    if (matched[i]) {
+      i += 1;
+      continue;
+    }
+    const gapStartIdx = i;
+    while (i < out.length && !matched[i]) i += 1;
+    const gapEndIdx = i; // first matched after gap (or out.length)
+
+    const leftEnd = gapStartIdx > 0 ? out[gapStartIdx - 1].endTime : 0;
+    const rightStart = gapEndIdx < out.length ? out[gapEndIdx].startTime : totalDuration;
+    const available = Math.max(0, rightStart - leftEnd);
+    if (available <= 0.15) continue;
+
+    let gapWeight = 0;
+    for (let k = gapStartIdx; k < gapEndIdx; k += 1) {
+      if (sentences[k].type !== 'heading' && sentences[k].weight > 0) {
+        gapWeight += sentences[k].weight;
+      }
+    }
+    if (gapWeight <= 0) continue;
+
+    let pos = leftEnd;
+    for (let k = gapStartIdx; k < gapEndIdx; k += 1) {
+      if (sentences[k].type === 'heading' || sentences[k].weight <= 0) continue;
+      const slice = (sentences[k].weight / gapWeight) * available;
+      out[k].startTime = pos;
+      pos += slice;
+      out[k].endTime = pos;
+    }
+  }
+
+  return out;
 }
 
 interface BlockRange {
@@ -441,7 +537,7 @@ function renderWithMutedPhrasesAndHighlight(
               <span key={idx}>
                 <mark
                   data-active-sentence="true"
-                  className="rounded-xs bg-amber-200/90 px-1 py-0.5 font-normal text-ink decoration-clone transition-all duration-150 dark:bg-amber-400/35"
+                  className="rounded-xs font-normal transition-all duration-150"
                 >
                   {renderWithMutedPhrases(chunk.sentence, mutedPhrases, onTogglePhrase)}
                 </mark>
@@ -479,6 +575,24 @@ function renderWithMutedPhrasesAndHighlight(
         )}
       </span>
     ));
+  }
+
+  if (isValidElement<{ children?: ReactNode }>(children)) {
+    if (children.type === 'button' || children.type === 'mark') return children;
+    const childKids = children.props?.children;
+    if (childKids !== undefined) {
+      return cloneElement(
+        children,
+        undefined,
+        renderWithMutedPhrasesAndHighlight(
+          childKids,
+          mutedPhrases,
+          onTogglePhrase,
+          activeSentenceClean,
+          isBlockActive,
+        ),
+      );
+    }
   }
 
   return children;
@@ -833,9 +947,9 @@ const COMPONENTS = {
   ),
   em: ({ children }: { children?: ReactNode }) => <em className="italic">{children}</em>,
   pre: mutable((k) => (
-    <pre className="mt-3 overflow-x-auto rounded-lg border border-line bg-paper-alt/80 p-3.5 font-mono text-xs leading-relaxed text-ink shadow-sm">
+    <div className="mt-3 rounded-lg border border-line bg-paper-alt/80 p-3.5 text-xs leading-relaxed text-ink shadow-sm whitespace-normal">
       {k}
-    </pre>
+    </div>
   )),
   code: ({ className, children }: { className?: string; children?: ReactNode }) => {
     const isBlock = Boolean(className) || (typeof children === 'string' && children.includes('\n'));
@@ -883,6 +997,7 @@ export function MutableMarkdown({
   onTogglePhrase,
   images,
   fileId,
+  activeMode,
   hasAudio = false,
   canUseAi = true,
   onEditSectionAtLine,
@@ -897,6 +1012,8 @@ export function MutableMarkdown({
   /** Optional parsed embedded images to display inline where diagrams appear. */
   images?: ParsedImage[];
   fileId?: number;
+  /** Current document tab mode, used to scope audio read-along highlighting. */
+  activeMode?: OutputMode;
   hasAudio?: boolean;
   /** Whether Tier A/B AI study actions (code explain/flowchart) are enabled. */
   canUseAi?: boolean;
@@ -907,7 +1024,11 @@ export function MutableMarkdown({
   const { readingMode } = usePrefs();
   const { track, isPlaying, currentTime, duration, seekTo, setPlaying } = useAudioStore();
 
-  const isCurrentTrack = Boolean(track && (fileId === undefined || track.fileId === fileId));
+  const isCurrentTrack = Boolean(
+    track &&
+      (fileId === undefined || track.fileId === fileId) &&
+      (!activeMode || track.mode === activeMode),
+  );
   const activeDuration = duration > 0 ? duration : (track?.durationSeconds ?? 0);
   const timingKey = isCurrentTrack && fileId && track?.mode ? `${fileId}:${track.mode}` : null;
   const [timingState, setTimingState] = useState<{
@@ -983,7 +1104,11 @@ export function MutableMarkdown({
 
   const onSeekToBlock = useCallback(
     (range: BlockRange) => {
-      if (track && (fileId === undefined || track.fileId === fileId)) {
+      if (
+        track &&
+        (fileId === undefined || track.fileId === fileId) &&
+        (!activeMode || track.mode === activeMode)
+      ) {
         const target = spokenSentences.find(
           (s) => s.startLine >= range.startLine || s.endLine >= range.startLine,
         );
@@ -1013,7 +1138,7 @@ export function MutableMarkdown({
 
       toast.info('Click "Listen" in the top bar to generate full audio narration for this document.');
     },
-    [track, fileId, spokenSentences, seekTo, isPlaying, setPlaying, muted],
+    [track, fileId, activeMode, spokenSentences, seekTo, isPlaying, setPlaying, muted],
   );
 
   const lastClickedLineRef = useRef<number | null>(null);

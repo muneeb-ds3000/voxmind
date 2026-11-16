@@ -164,285 +164,287 @@ export function AudioDock() {
 
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-40 border-t border-line bg-paper/95 backdrop-blur-md shadow-lg lg:left-60"
+      className="pointer-events-none fixed bottom-4 left-4 right-4 z-40 flex justify-center lg:left-64"
       role="region"
       aria-label="Audio playback controls"
     >
-      <audio
-        ref={audioRef}
-        onTimeUpdate={(e) => {
-          const el = e.currentTarget;
-          setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
-        }}
-        onLoadedMetadata={(e) => {
-          const el = e.currentTarget;
-          setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
-        }}
-        onEnded={() => {
-          void playNext();
-        }}
-        onError={() => {
-          setPlaying(false);
-          setError('Audio stream interrupted. Try reloading playback.');
-        }}
-      />
+      <div className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border-[1.5px] border-line bg-paper/95 backdrop-blur-md shadow-[var(--shadow-float)]">
+        <audio
+          ref={audioRef}
+          onTimeUpdate={(e) => {
+            const el = e.currentTarget;
+            setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
+          }}
+          onLoadedMetadata={(e) => {
+            const el = e.currentTarget;
+            setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
+          }}
+          onEnded={() => {
+            void playNext();
+          }}
+          onError={() => {
+            setPlaying(false);
+            setError('Audio stream interrupted. Try reloading playback.');
+          }}
+        />
 
-      {/* Popover: Up Next Queue */}
-      {showQueue && (
-        <div className="mx-auto max-w-5xl border-b border-line bg-paper-alt px-4 py-2.5 text-xs">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="font-semibold text-ink">
-              Up Next Queue ({queue.length})
-            </span>
-            <div className="flex items-center gap-2">
-              {queue.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearQueue}
-                  className="text-muted hover:text-coral transition-colors"
-                >
-                  Clear queue
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowQueue(false)}
-                className="text-muted hover:text-ink"
-                aria-label="Close queue"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-          </div>
-          {queue.length === 0 ? (
-            <p className="text-muted">Queue is empty. Use “+ Queue” inside any document to line up tracks.</p>
-          ) : (
-            <ul className="space-y-1 max-h-32 overflow-y-auto">
-              {queue.map((item, idx) => (
-                <li
-                  key={`${item.fileId}-${item.mode}`}
-                  className="flex items-center justify-between rounded-lg border border-line/60 bg-card px-2.5 py-1.5"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[10px] font-mono text-muted">{idx + 1}.</span>
-                    <span className="truncate font-medium text-ink">{item.filename}</span>
-                    <span className="rounded bg-blue-wash px-1.5 py-0.5 text-[10px] font-medium text-blue-ink">
-                      {MODE_LABELS[item.mode]}
-                    </span>
-                  </div>
+        {/* Popover: Up Next Queue */}
+        {showQueue && (
+          <div className="border-b border-line bg-paper-alt px-4 py-2.5 text-xs">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-semibold text-ink">
+                Up Next Queue ({queue.length})
+              </span>
+              <div className="flex items-center gap-2">
+                {queue.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => removeFromQueue(idx)}
-                    className="p-1 text-muted hover:text-coral"
-                    aria-label={`Remove ${item.filename} from queue`}
+                    onClick={clearQueue}
+                    className="text-muted hover:text-coral transition-colors"
                   >
-                    <Trash2 className="size-3" />
+                    Clear queue
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {/* Bookmarks Strip (only shown when current track has saved bookmarks) */}
-      {track && trackBookmarks.length > 0 && (
-        <div className="mx-auto flex max-w-5xl items-center gap-1.5 overflow-x-auto border-b border-line/60 bg-paper-alt/60 px-4 py-1 text-[11px]">
-          <span className="shrink-0 font-semibold text-muted flex items-center gap-1">
-            <Bookmark className="size-3 text-blue" aria-hidden="true" />
-            Marks:
-          </span>
-          {trackBookmarks.map((bm) => (
-            <span
-              key={bm.id}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-card pl-2 pr-1 py-0.5 text-ink"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (audioRef.current) {
-                    audioRef.current.currentTime = bm.time;
-                    setProgress(bm.time, totalDuration);
-                  }
-                }}
-                className="font-medium hover:text-blue transition-colors"
-                title={`Jump to ${formatTime(bm.time)}`}
-              >
-                {bm.label} ({formatTime(bm.time)})
-              </button>
-              <button
-                type="button"
-                onClick={() => removeBookmark(bm.id)}
-                className="rounded-full p-0.5 text-muted hover:text-coral"
-                aria-label={`Remove ${bm.label}`}
-              >
-                <X className="size-2.5" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-2.5">
-        {isLoading ? (
-          <div className="flex items-center gap-2 text-xs text-muted">
-            <Loader2 className="size-4 animate-spin text-blue" />
-            <span>Loading audio…</span>
-          </div>
-        ) : error ? (
-          <div className="flex flex-1 items-center justify-between text-xs text-coral">
-            <span>{error}</span>
-            <button type="button" onClick={clear} className="rounded p-1 hover:bg-paper-alt">
-              <X className="size-4" />
-            </button>
-          </div>
-        ) : track ? (
-          <>
-            {/* Controls */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => seekBy(-10)}
-                aria-label="Rewind 10 seconds"
-                title="Rewind 10s (Shortcut: [)"
-                className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
-              >
-                <RotateCcw className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setPlaying(!isPlaying)}
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-                title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-                className="flex size-9 items-center justify-center rounded-full bg-blue text-white shadow-xs hover:brightness-110 transition-all"
-              >
-                {isPlaying ? <Pause className="size-4" /> : <Play className="size-4 translate-x-[1px]" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => seekBy(10)}
-                aria-label="Forward 10 seconds"
-                title="Forward 10s (Shortcut: ])"
-                className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
-              >
-                <RotateCw className="size-4" />
-              </button>
-              {queue.length > 0 && (
+                )}
                 <button
                   type="button"
-                  onClick={() => void playNext()}
-                  aria-label="Skip to next queued audio"
-                  title="Skip to next in queue"
-                  className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+                  onClick={() => setShowQueue(false)}
+                  className="text-muted hover:text-ink"
+                  aria-label="Close queue"
                 >
-                  <SkipForward className="size-4" />
+                  <X className="size-3.5" />
                 </button>
-              )}
-            </div>
-
-            {/* Info & Scrubber */}
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Volume2 className="size-3.5 shrink-0 text-blue" aria-hidden="true" />
-                  <Link
-                    href={`/app/files/${track.fileId}`}
-                    className="truncate font-semibold text-ink hover:text-blue hover:underline"
-                    title="Jump to this document"
-                  >
-                    {track.filename}
-                  </Link>
-                  <span className="shrink-0 rounded-full bg-paper-alt px-2 py-0.5 text-[10px] font-medium text-muted border border-line/70">
-                    {MODE_LABELS[track.mode]}
-                  </span>
-                </div>
-                <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
-                  {formatTime(currentTime)} / {formatTime(totalDuration)}
-                </span>
               </div>
-
-              <input
-                type="range"
-                min={0}
-                max={totalDuration || 1}
-                step={0.25}
-                value={currentTime}
-                aria-label="Audio timeline"
-                onChange={(e) => {
-                  const val = Number.parseFloat(e.target.value);
-                  if (audioRef.current) audioRef.current.currentTime = val;
-                  setProgress(val, totalDuration);
-                }}
-                style={{
-                  background: `linear-gradient(to right, var(--color-blue) ${pct}%, var(--color-line) ${pct}%)`,
-                }}
-                className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-blue"
-              />
             </div>
+            {queue.length === 0 ? (
+              <p className="text-muted">Queue is empty. Use “+ Queue” inside any document to line up tracks.</p>
+            ) : (
+              <ul className="space-y-1 max-h-32 overflow-y-auto">
+                {queue.map((item, idx) => (
+                  <li
+                    key={`${item.fileId}-${item.mode}`}
+                    className="flex items-center justify-between rounded-lg border border-line/60 bg-card px-2.5 py-1.5"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[10px] font-mono text-muted">{idx + 1}.</span>
+                      <span className="truncate font-medium text-ink">{item.filename}</span>
+                      <span className="rounded bg-blue-wash px-1.5 py-0.5 text-[10px] font-medium text-blue-ink">
+                        {MODE_LABELS[item.mode]}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeFromQueue(idx)}
+                      className="p-1 text-muted hover:text-coral"
+                      aria-label={`Remove ${item.filename} from queue`}
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
-            {/* Utilities */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={handleSpeedCycle}
-                title="Cycle playback speed"
-                className="rounded-lg border border-line bg-card px-2 py-1 font-mono text-[11px] font-semibold text-ink hover:bg-paper-alt transition-colors"
+        {/* Bookmarks Strip (only shown when current track has saved bookmarks) */}
+        {track && trackBookmarks.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto border-b border-line/60 bg-paper-alt/60 px-4 py-1 text-[11px]">
+            <span className="shrink-0 font-semibold text-muted flex items-center gap-1">
+              <Bookmark className="size-3 text-blue" aria-hidden="true" />
+              Marks:
+            </span>
+            {trackBookmarks.map((bm) => (
+              <span
+                key={bm.id}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-card pl-2 pr-1 py-0.5 text-ink"
               >
-                {playbackRate}×
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  addBookmark();
-                  toast.success(`Saved bookmark at ${formatTime(currentTime)}`);
-                }}
-                title="Bookmark this timestamp"
-                aria-label="Bookmark timestamp"
-                className="flex size-8 items-center justify-center rounded-lg border border-line bg-card text-muted hover:text-blue hover:border-blue/40 transition-colors"
-              >
-                <Bookmark className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowQueue((v) => !v)}
-                title="Show Up Next audio queue"
-                aria-label="Toggle queue"
-                className={cn(
-                  'relative flex size-8 items-center justify-center rounded-lg border transition-colors',
-                  showQueue
-                    ? 'border-blue bg-blue-wash text-blue-ink'
-                    : 'border-line bg-card text-muted hover:text-ink',
-                )}
-              >
-                <ListMusic className="size-3.5" />
-                {queue.length > 0 && (
-                  <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-blue text-[9px] font-bold text-white">
-                    {queue.length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDownload()}
-                disabled={downloading}
-                title="Download WAV audio"
-                aria-label="Download WAV"
-                className="hidden sm:flex size-8 items-center justify-center rounded-lg border border-line bg-card text-muted hover:text-ink disabled:opacity-50"
-              >
-                {downloading ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={clear}
-                aria-label="Close player"
-                title="Close audio player"
-                className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
-              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (audioRef.current) {
+                      audioRef.current.currentTime = bm.time;
+                      setProgress(bm.time, totalDuration);
+                    }
+                  }}
+                  className="font-medium hover:text-blue transition-colors"
+                  title={`Jump to ${formatTime(bm.time)}`}
+                >
+                  {bm.label} ({formatTime(bm.time)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeBookmark(bm.id)}
+                  className="rounded-full p-0.5 text-muted hover:text-coral"
+                  aria-label={`Remove ${bm.label}`}
+                >
+                  <X className="size-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center gap-3 px-4 py-2.5">
+          {isLoading ? (
+            <div className="flex items-center gap-2 text-xs text-muted">
+              <Loader2 className="size-4 animate-spin text-blue" />
+              <span>Loading audio…</span>
+            </div>
+          ) : error ? (
+            <div className="flex flex-1 items-center justify-between text-xs text-coral">
+              <span>{error}</span>
+              <button type="button" onClick={clear} className="rounded p-1 hover:bg-paper-alt">
                 <X className="size-4" />
               </button>
             </div>
-          </>
-        ) : null}
+          ) : track ? (
+            <>
+              {/* Controls */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => seekBy(-10)}
+                  aria-label="Rewind 10 seconds"
+                  title="Rewind 10s (Shortcut: [)"
+                  className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+                >
+                  <RotateCcw className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlaying(!isPlaying)}
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                  className="flex size-9 items-center justify-center rounded-full bg-blue text-white shadow-xs hover:brightness-110 transition-all"
+                >
+                  {isPlaying ? <Pause className="size-4" /> : <Play className="size-4 translate-x-[1px]" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => seekBy(10)}
+                  aria-label="Forward 10 seconds"
+                  title="Forward 10s (Shortcut: ])"
+                  className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+                >
+                  <RotateCw className="size-4" />
+                </button>
+                {queue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void playNext()}
+                    aria-label="Skip to next queued audio"
+                    title="Skip to next in queue"
+                    className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+                  >
+                    <SkipForward className="size-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Info & Scrubber */}
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Volume2 className="size-3.5 shrink-0 text-blue" aria-hidden="true" />
+                    <Link
+                      href={`/app/files/${track.fileId}`}
+                      className="truncate font-semibold text-ink hover:text-blue hover:underline"
+                      title="Jump to this document"
+                    >
+                      {track.filename}
+                    </Link>
+                    <span className="shrink-0 rounded-full bg-paper-alt px-2 py-0.5 text-[10px] font-medium text-muted border border-line/70">
+                      {MODE_LABELS[track.mode]}
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
+                    {formatTime(currentTime)} / {formatTime(totalDuration)}
+                  </span>
+                </div>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={totalDuration || 1}
+                  step={0.25}
+                  value={currentTime}
+                  aria-label="Audio timeline"
+                  onChange={(e) => {
+                    const val = Number.parseFloat(e.target.value);
+                    if (audioRef.current) audioRef.current.currentTime = val;
+                    setProgress(val, totalDuration);
+                  }}
+                  style={{
+                    background: `linear-gradient(to right, var(--blue) ${pct}%, var(--line) ${pct}%)`,
+                  }}
+                  className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-blue"
+                />
+              </div>
+
+              {/* Utilities */}
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSpeedCycle}
+                  title="Cycle playback speed"
+                  className="rounded-lg border border-line bg-card px-2 py-1 font-mono text-[11px] font-semibold text-ink hover:bg-paper-alt transition-colors"
+                >
+                  {playbackRate}×
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    addBookmark();
+                    toast.success(`Saved bookmark at ${formatTime(currentTime)}`);
+                  }}
+                  title="Bookmark this timestamp"
+                  aria-label="Bookmark timestamp"
+                  className="flex size-8 items-center justify-center rounded-lg border border-line bg-card text-muted hover:text-blue hover:border-blue/40 transition-colors"
+                >
+                  <Bookmark className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowQueue((v) => !v)}
+                  title="Show Up Next audio queue"
+                  aria-label="Toggle queue"
+                  className={cn(
+                    'relative flex size-8 items-center justify-center rounded-lg border transition-colors',
+                    showQueue
+                      ? 'border-blue bg-blue-wash text-blue-ink'
+                      : 'border-line bg-card text-muted hover:text-ink',
+                  )}
+                >
+                  <ListMusic className="size-3.5" />
+                  {queue.length > 0 && (
+                    <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-blue text-[9px] font-bold text-white">
+                      {queue.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownload()}
+                  disabled={downloading}
+                  title="Download WAV audio"
+                  aria-label="Download WAV"
+                  className="hidden sm:flex size-8 items-center justify-center rounded-lg border border-line bg-card text-muted hover:text-ink disabled:opacity-50"
+                >
+                  {downloading ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={clear}
+                  aria-label="Close player"
+                  title="Close audio player"
+                  className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-paper-alt hover:text-ink transition-colors"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
       </div>
     </div>
   );

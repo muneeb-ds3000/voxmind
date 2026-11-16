@@ -32,7 +32,7 @@ interface OriginalDocumentViewerProps {
   filename: string;
   extractedText: string;
   fileType?: string | null;
-  jumpToPageRequest?: { page: number; seq: number } | null;
+  jumpToPageRequest?: { page?: number; query?: string; seq: number } | null;
 }
 
 interface SlideItem {
@@ -273,12 +273,18 @@ export function OriginalDocumentViewer({
     return filesApi.pageImageUrl(fileId, pageIdx, token);
   };
 
-  // External citation jump request (e.g. [Page 4] / [Slide 2] click from Copilot)
+  // External citation jump request (e.g. [Page 4] / [Slide 2] / [Heading: ...] click from Copilot)
   useEffect(() => {
     if (!jumpToPageRequest || pageCount <= 0) return;
-    const targetIdx = Math.max(0, Math.min(pageCount - 1, jumpToPageRequest.page - 1));
+    let cancelled = false;
     let timer: number | undefined;
-    const rafId = window.requestAnimationFrame(() => {
+    const explicitPage =
+      typeof jumpToPageRequest.page === 'number' && jumpToPageRequest.page >= 1
+        ? Math.max(0, Math.min(pageCount - 1, jumpToPageRequest.page - 1))
+        : null;
+    const rawQuery = jumpToPageRequest.query?.trim();
+
+    const scrollToTargetPage = (targetIdx: number) => {
       setDisplayMode('pages');
       setCurrentPage(targetIdx);
       timer = window.setTimeout(() => {
@@ -286,13 +292,57 @@ export function OriginalDocumentViewer({
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
-      }, 60);
+      }, 80);
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      if (explicitPage !== null) {
+        scrollToTargetPage(explicitPage);
+      }
+      if (!rawQuery) return;
+
+      void (async () => {
+        try {
+          let results = await filesApi.searchPages(fileId, rawQuery);
+          if (results.length === 0) {
+            // Fall back to strongest multi-character words from heading if exact phrase differs in PDF
+            const keywords = rawQuery
+              .replace(/[^\w\s-]/g, ' ')
+              .split(/\s+/)
+              .filter((w) => w.length >= 4)
+              .slice(0, 3);
+            for (const kw of keywords) {
+              const partial = await filesApi.searchPages(fileId, kw);
+              if (partial.length > 0) {
+                results = partial;
+                break;
+              }
+            }
+          }
+          if (cancelled) return;
+          if (results.length > 0) {
+            setSearchQuery(rawQuery);
+            setSearchResults(results);
+            setCurrentMatchIdx(0);
+            setIsSearchOpen(true);
+            scrollToTargetPage(explicitPage ?? results[0].page_index);
+          } else if (explicitPage === null) {
+            scrollToTargetPage(0);
+          }
+        } catch {
+          if (!cancelled && explicitPage !== null) {
+            scrollToTargetPage(explicitPage);
+          }
+        }
+      })();
     });
+
     return () => {
+      cancelled = true;
       window.cancelAnimationFrame(rafId);
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [jumpToPageRequest, pageCount]);
+  }, [fileId, jumpToPageRequest, pageCount]);
 
   // Ctrl + Mouse Wheel zoom when hovering over the document viewer pane
   useEffect(() => {

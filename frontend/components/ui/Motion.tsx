@@ -79,10 +79,12 @@ export function StaggerGroup({
   children,
   className,
   stagger = 0.065,
+  scrollReveal = true,
 }: {
   children: React.ReactNode;
   className?: string;
   stagger?: number;
+  scrollReveal?: boolean;
 }) {
   const disabled = useMotionDisabled();
 
@@ -94,8 +96,9 @@ export function StaggerGroup({
     <motion.div
       className={className}
       initial="hidden"
-      whileInView="visible"
-      viewport={{ once: true, amount: 0.1 }}
+      {...(scrollReveal
+        ? { whileInView: 'visible', viewport: { once: true, amount: 0.1 } }
+        : { animate: 'visible' })}
       variants={{
         hidden: {},
         visible: {

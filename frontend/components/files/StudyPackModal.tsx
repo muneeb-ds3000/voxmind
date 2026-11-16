@@ -6,10 +6,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Download,
   FileText,
   Filter,
-  Headphones,
   HelpCircle,
   Loader2,
   MessageSquare,
@@ -34,7 +32,6 @@ interface StudyPackModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAskCopilot?: (question: string) => void;
-  onWeakTopicsPodcast?: (topics: string[]) => void;
 }
 
 type Rating = 'again' | 'hard' | 'good' | 'easy';
@@ -44,7 +41,6 @@ export function StudyPackModal({
   isOpen,
   onClose,
   onAskCopilot,
-  onWeakTopicsPodcast,
 }: StudyPackModalProps) {
   const [activeTab, setActiveTab] = useState<'flashcards' | 'quiz'>('flashcards');
   const [loading, setLoading] = useState(false);
@@ -66,7 +62,7 @@ export function StudyPackModal({
 
   // Quiz state
   const [weakOnly, setWeakOnly] = useState(false);
-  const [exporting, setExporting] = useState<'anki' | 'markdown' | null>(null);
+  const [exporting, setExporting] = useState<'markdown' | null>(null);
 
   // Live backend progress polling while generating / loading study pack
   useEffect(() => {
@@ -75,7 +71,15 @@ export function StudyPackModal({
     const poll = async () => {
       try {
         const st = await filesApi.status(fileId);
-        if (!cancelled) setLiveProgress(st.progress);
+        const prog = st.progress;
+        if (
+          !cancelled &&
+          prog &&
+          !prog.done &&
+          (prog.stage.toLowerCase().includes('study') || prog.stage.toLowerCase().includes('flashcard'))
+        ) {
+          setLiveProgress(prog);
+        }
       } catch {
         /* ignore transient poll error */
       }
@@ -220,21 +224,18 @@ export function StudyPackModal({
     }
   };
 
-  const handleExport = async (format: 'anki' | 'markdown') => {
-    setExporting(format);
+  const handleExport = async () => {
+    setExporting('markdown');
     try {
-      const url = await studyApi.studyPackExportUrl(fileId, format);
+      const url = await studyApi.studyPackExportUrl(fileId);
       const a = document.createElement('a');
       a.href = url;
-      a.download =
-        format === 'anki'
-          ? `study-pack-${fileId}-anki.txt`
-          : `study-pack-${fileId}.md`;
+      a.download = `study-pack-${fileId}.md`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success(format === 'anki' ? 'Exported Anki deck (.txt)' : 'Exported Markdown sheet (.md)');
+      toast.success('Exported Markdown sheet (.md)');
     } catch {
       toast.error('Export unavailable until Study Pack has cards or questions.');
     } finally {
@@ -285,21 +286,32 @@ export function StudyPackModal({
         className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-alt px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-blue/10 text-blue">
-              <Sparkles className="size-4" />
+        {/* Header with top-right pinned Close button */}
+        <div className="border-b border-line bg-paper-alt px-5 py-3.5 space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-8 items-center justify-center rounded-lg bg-blue/10 text-blue shrink-0">
+                <Sparkles className="size-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-ink">AI Study Pack &amp; Retention Deck</h2>
+                <p className="text-[11px] text-muted">
+                  SM-2 spaced-repetition flashcards &amp; adaptive weakness loop
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-sm font-semibold text-ink">AI Study Pack &amp; Retention Deck</h2>
-              <p className="text-[11px] text-muted">
-                SM-2 spaced-repetition flashcards &amp; adaptive weakness loop
-              </p>
-            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Study Pack"
+              className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-paper hover:text-ink transition-colors"
+            >
+              <X className="size-4" />
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Count selectors */}
             <div className="flex items-center gap-1 rounded-lg border border-line bg-card px-2 py-1 text-[11px] font-medium text-ink">
               <span className="text-muted">Cards:</span>
@@ -331,48 +343,30 @@ export function StudyPackModal({
               </select>
             </div>
 
-            {data && !data.is_fallback && (cards.length > 0 || (data.quiz?.length ?? 0) > 0) && (
-              <>
+            <div className="flex flex-wrap items-center gap-2">
+              {data && !data.is_fallback && (cards.length > 0 || (data.quiz?.length ?? 0) > 0) && (
                 <Button
                   variant="secondary"
                   size="sm"
                   disabled={exporting !== null}
-                  onClick={() => void handleExport('anki')}
-                  leadingIcon={<Download className="size-3.5" />}
-                  title="Download Anki-compatible TSV deck (.txt)"
-                >
-                  Anki
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={exporting !== null}
-                  onClick={() => void handleExport('markdown')}
+                  onClick={() => void handleExport()}
                   leadingIcon={<FileText className="size-3.5" />}
                   title="Download Markdown revision sheet"
                 >
                   .md
                 </Button>
-              </>
-            )}
+              )}
 
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={loading}
-              onClick={() => void fetchStudyPack(true)}
-              leadingIcon={<RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />}
-            >
-              Regenerate
-            </Button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Study Pack"
-              className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-ink transition-colors"
-            >
-              <X className="size-4" />
-            </button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={loading}
+                onClick={() => void fetchStudyPack(true)}
+                leadingIcon={<RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />}
+              >
+                Regenerate
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -506,24 +500,45 @@ export function StudyPackModal({
                   </div>
                 </div>
 
-                {/* Flip Card */}
+                {/* 3D Flip Card */}
                 <div
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setIsFlipped((v) => !v)}
-                  className={cn(
-                    'relative flex h-64 w-full max-w-lg cursor-pointer flex-col items-center justify-center rounded-2xl border-[1.5px] p-6 text-center shadow-sm transition-all duration-200 select-none',
-                    isFlipped
-                      ? 'border-blue/40 bg-blue-wash/30 text-ink'
-                      : 'border-line bg-paper-alt/80 text-ink hover:border-blue/40',
-                  )}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      setIsFlipped((v) => !v);
+                    }
+                  }}
+                  aria-label={isFlipped ? 'Flashcard answer, click to show question' : 'Flashcard question, click to reveal answer'}
+                  className="flashcard-perspective h-64 w-full max-w-lg cursor-pointer select-none focus:outline-none"
                 >
-                  <span className="absolute top-3 left-4 text-[10px] font-bold uppercase tracking-wider text-muted">
-                    {isFlipped ? 'Answer' : 'Question / Prompt'}
-                  </span>
-                  <p className="text-base font-medium leading-relaxed">{isFlipped ? currentCard.back : currentCard.front}</p>
-                  <span className="absolute bottom-3 flex items-center gap-1 text-[11px] text-muted">
-                    <RotateCw className="size-3" />
-                    Click or press Space to flip
-                  </span>
+                  <div className="flashcard-inner" data-flipped={isFlipped ? 'true' : 'false'}>
+                    {/* Front: Question */}
+                    <div className="flashcard-face flex flex-col items-center justify-center rounded-2xl border-[1.5px] border-line bg-paper-alt/90 p-6 text-center text-ink shadow-sm hover:border-blue/40">
+                      <span className="absolute top-3 left-4 text-[10px] font-bold uppercase tracking-wider text-muted">
+                        Question / Prompt
+                      </span>
+                      <p className="text-base font-medium leading-relaxed">{currentCard.front}</p>
+                      <span className="absolute bottom-3 flex items-center gap-1 text-[11px] text-muted">
+                        <RotateCw className="size-3" />
+                        Click or press Space to flip
+                      </span>
+                    </div>
+
+                    {/* Back: Answer */}
+                    <div className="flashcard-face flashcard-back flex flex-col items-center justify-center rounded-2xl border-[1.5px] border-blue/45 bg-blue-wash/45 p-6 text-center text-ink shadow-sm">
+                      <span className="absolute top-3 left-4 text-[10px] font-bold uppercase tracking-wider text-blue-ink">
+                        Answer
+                      </span>
+                      <p className="text-base font-medium leading-relaxed">{currentCard.back}</p>
+                      <span className="absolute bottom-3 flex items-center gap-1 text-[11px] text-muted">
+                        <RotateCw className="size-3" />
+                        Click or press Space to flip back
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 {/* SM-2 Mastery Rating Buttons */}
@@ -587,7 +602,7 @@ export function StudyPackModal({
             )
           ) : data && activeTab === 'quiz' ? (
             <div className="space-y-6">
-              {/* Weak-Spot Readiness Banner (4.1 Loop) */}
+              {/* Weak-Spot Readiness Banner */}
               {quizStats.missedIndices.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-ink/30 bg-amber-wash/40 p-3.5">
                   <div className="text-xs">
@@ -596,23 +611,10 @@ export function StudyPackModal({
                       {quizStats.missedIndices.length > 1 ? 's' : ''} need reinforcement
                     </p>
                     <p className="text-muted">
-                      Launch a targeted podcast or ask Copilot to clarify missed questions.
+                      Ask Copilot to clarify missed questions with simple examples.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {onWeakTopicsPodcast && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        leadingIcon={<Headphones className="size-3.5 text-blue" />}
-                        onClick={() => {
-                          onWeakTopicsPodcast(quizStats.weakTopics.slice(0, 5));
-                          onClose();
-                        }}
-                      >
-                        2-Min Weak-Topics Podcast
-                      </Button>
-                    )}
                     {onAskCopilot && (
                       <Button
                         size="sm"
@@ -663,15 +665,20 @@ export function StudyPackModal({
                           <button
                             key={optIdx}
                             type="button"
-                            onClick={() => void handleQuizChoice(idx, optIdx, q.correct_index)}
+                            disabled={isSubmitted}
+                            onClick={() => {
+                              if (isSubmitted) return;
+                              void handleQuizChoice(idx, optIdx, q.correct_index);
+                            }}
                             className={cn(
                               'flex items-center gap-2 rounded-lg border p-2.5 text-left text-xs transition-all',
+                              isSubmitted ? 'cursor-default' : 'cursor-pointer',
                               isSubmitted
                                 ? isOptionCorrect
                                   ? 'border-mint bg-mint-wash/50 text-ink font-semibold'
                                   : selected
                                     ? 'border-coral bg-coral-wash/50 text-coral font-semibold'
-                                    : 'border-line bg-card text-muted'
+                                    : 'border-line bg-card text-muted opacity-75'
                                 : selected
                                   ? 'border-blue bg-blue-wash text-blue-ink font-medium ring-1 ring-blue/40'
                                   : 'border-line bg-card text-ink hover:bg-paper-alt',

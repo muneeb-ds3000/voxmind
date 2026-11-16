@@ -9,15 +9,12 @@
  * live state needs a persistent, always-visible home that isn't a nav list.
  */
 
-import Link from 'next/link';
-import { Keyboard, Menu, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Keyboard, Menu, Moon, Sun } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { ProfileMenu } from '@/components/layout/ProfileMenu';
 import { TierBadge } from '@/components/layout/TierBadge';
-import { useSystemTelemetry } from '@/lib/hooks/queries';
 import { setPref, usePrefs, type AppTheme } from '@/lib/stores/prefs';
-import { cn } from '@/lib/utils/cn';
 
 const TITLES: { match: (path: string) => boolean; title: string }[] = [
   { match: (p) => p === '/app', title: 'Home' },
@@ -38,7 +35,6 @@ export function Navbar({
   const pathname = usePathname() ?? '';
   const title = TITLES.find((entry) => entry.match(pathname))?.title ?? 'VoxMind';
   const prefs = usePrefs();
-  const { data: telemetry } = useSystemTelemetry(30_000);
 
   const cycleTheme = () => {
     const order: AppTheme[] = ['paper', 'sepia', 'dark'];
@@ -66,20 +62,6 @@ export function Navbar({
       </h1>
 
       <div className="flex items-center gap-2 sm:gap-2.5">
-        <Link
-          href="/app/system"
-          title="100% Local Offline AI · Zero Cloud Calls · View Live Telemetry"
-          className={cn(
-            'hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
-            telemetry && !telemetry.ollama.reachable && telemetry.tier !== 'C'
-              ? 'border-amber-ink/25 bg-amber-wash/50 text-amber-ink'
-              : 'border-mint/30 bg-mint-wash/55 text-ink hover:bg-mint-wash',
-          )}
-        >
-          <ShieldCheck className="size-3.5 text-mint shrink-0" aria-hidden="true" />
-          <span>100% Local · Zero Cloud</span>
-        </Link>
-
         <button
           type="button"
           onClick={cycleTheme}

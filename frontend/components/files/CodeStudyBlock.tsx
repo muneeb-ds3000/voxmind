@@ -122,10 +122,14 @@ export function CodeStudyBlock({
         )}
       </div>
 
-      <code className="block font-mono text-xs">{children}</code>
+      <div className="overflow-x-auto rounded-md border border-line/60 bg-paper/75 px-3 py-2">
+        <pre className="m-0 whitespace-pre font-mono text-xs leading-relaxed text-ink">
+          <code>{children}</code>
+        </pre>
+      </div>
 
       {errorMsg && (
-        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-coral/30 bg-coral-wash/35 px-3 py-2 text-xs text-coral">
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-coral/30 bg-coral-wash/35 px-3 py-2 text-xs text-coral whitespace-normal break-words">
           <span className="flex items-center gap-1.5">
             <AlertCircle className="size-3.5 shrink-0" />
             <span>{errorMsg}</span>
@@ -142,7 +146,7 @@ export function CodeStudyBlock({
       )}
 
       {result && (
-        <div className="mt-2.5 rounded-xl border border-blue/25 bg-card p-3.5 shadow-2xs space-y-2.5 font-sans">
+        <div className="mt-2.5 max-w-full overflow-x-hidden rounded-xl border border-blue/25 bg-card p-3.5 shadow-2xs space-y-2.5 font-sans whitespace-normal break-words">
           <div className="flex items-center justify-between border-b border-line pb-2 text-xs">
             <span className="font-semibold text-blue-ink flex items-center gap-1.5">
               {result.action === 'flowchart' ? (
@@ -168,7 +172,7 @@ export function CodeStudyBlock({
           </div>
 
           {result.action === 'explain' && result.explanation && (
-            <div className="text-xs leading-relaxed text-ink">
+            <div className="min-w-0 max-w-full text-xs leading-relaxed text-ink whitespace-normal break-words [&_pre]:overflow-x-auto [&_pre]:whitespace-pre">
               <MarkdownView>{result.explanation}</MarkdownView>
             </div>
           )}

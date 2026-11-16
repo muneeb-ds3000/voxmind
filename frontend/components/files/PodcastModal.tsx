@@ -126,7 +126,15 @@ export function PodcastModal({
     const poll = async () => {
       try {
         const st = await filesApi.status(fileId);
-        if (!cancelled) setLiveProgress(st.progress);
+        const prog = st.progress;
+        if (
+          !cancelled &&
+          prog &&
+          !prog.done &&
+          (prog.stage.toLowerCase().includes('podcast') || prog.stage.toLowerCase().includes('synthesiz'))
+        ) {
+          setLiveProgress(prog);
+        }
       } catch {
         /* ignore transient poll error */
       }

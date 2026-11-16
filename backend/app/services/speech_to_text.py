@@ -64,25 +64,53 @@ _WIN_SPEECH_PS = r"""
 param([string]$WavPath)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
-$cultures = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
-if (-not $cultures -or $cultures.Count -eq 0) {
-    Write-Output (@{ ok = $false; error = "No offline Windows speech recognizer installed." } | ConvertTo-Json -Compress)
-    exit 0
-}
-$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine($cultures[0].Culture)
-try {
-    $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
-    $rec.SetInputToWaveFile($WavPath)
-    $parts = New-Object System.Collections.Generic.List[string]
-    while ($true) {
-        $res = $rec.Recognize()
-        if ($null -eq $res) { break }
-        if ($res.Text) { $parts.Add($res.Text) }
+Add-Type -ReferencedAssemblies @("System.Speech", "System.Core") -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Speech.Recognition;
+using System.Threading;
+
+public static class VoxMindOfflineStt {
+    public static string TranscribeFile(string wavPath) {
+        var recognizers = SpeechRecognitionEngine.InstalledRecognizers();
+        if (recognizers == null || recognizers.Count == 0) {
+            throw new InvalidOperationException("No offline Windows speech recognizer installed.");
+        }
+        using (var rec = new SpeechRecognitionEngine(recognizers[0].Culture))
+        using (var done = new ManualResetEvent(false)) {
+            var parts = new List<string>();
+            Exception asyncErr = null;
+            rec.LoadGrammar(new DictationGrammar());
+            rec.SpeechRecognized += (s, e) => {
+                if (e.Result != null && !string.IsNullOrWhiteSpace(e.Result.Text)) {
+                    lock (parts) { parts.Add(e.Result.Text.Trim()); }
+                }
+            };
+            rec.RecognizeCompleted += (s, e) => {
+                if (e.Error != null) asyncErr = e.Error;
+                done.Set();
+            };
+            rec.SetInputToWaveFile(wavPath);
+            rec.RecognizeAsync(RecognizeMode.Multiple);
+            done.WaitOne(18000);
+            try { rec.RecognizeAsyncCancel(); } catch { }
+            try { rec.SetInputToNull(); } catch { }
+            if (asyncErr != null) throw asyncErr;
+            return string.Join(" ", parts).Trim();
+        }
     }
-    $joined = ($parts -join " ").Trim()
-    Write-Output (@{ ok = $true; text = $joined } | ConvertTo-Json -Compress)
-} finally {
-    $rec.Dispose()
+}
+"@
+try {
+    $cultures = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
+    if (-not $cultures -or $cultures.Count -eq 0) {
+        Write-Output (@{ ok = $false; error = "No offline Windows speech recognizer installed." } | ConvertTo-Json -Compress)
+        exit 0
+    }
+    $text = [VoxMindOfflineStt]::TranscribeFile($WavPath)
+    Write-Output (@{ ok = $true; text = $text } | ConvertTo-Json -Compress)
+} catch {
+    Write-Output (@{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress)
 }
 """
 

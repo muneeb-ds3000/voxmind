@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Bot, Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, Type, VolumeX } from 'lucide-react';
+import { Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, Type, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -62,6 +62,7 @@ import {
   type ReadingSize,
 } from '@/lib/stores/prefs';
 import { useImageAnalysisSkipped } from '@/lib/stores/skippedImages';
+import { useDismissedWarning } from '@/lib/stores/dismissedWarnings';
 import { useMutedLines } from '@/lib/hooks/useMutedLines';
 import { cn } from '@/lib/utils/cn';
 import {
@@ -126,7 +127,9 @@ export default function FileDetailPage({
   const fileId = Number(id);
   const queryClient = useQueryClient();
   const tier = useTierValue();
-  const audio = useAudioStore();
+  const track = useAudioStore((s) => s.track);
+  const loadAudio = useAudioStore((s) => s.load);
+  const enqueueAudio = useAudioStore((s) => s.enqueue);
 
   const { data: file, isPending, error } = useFileDetail(fileId);
   const jobProgress = useJobProgress(fileId);
@@ -150,13 +153,11 @@ export default function FileDetailPage({
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const displayPopoverRef = useRef<HTMLDivElement>(null);
   const [jumpToPageRequest, setJumpToPageRequest] = useState<{
-    page: number;
+    page?: number;
+    query?: string;
     seq: number;
   } | null>(null);
   const [copilotPrompt, setCopilotPrompt] = useState<string | null>(null);
-  const [weakPodcastTopics, setWeakPodcastTopics] = useState<string[] | undefined>(
-    undefined,
-  );
 
   // Open on the user's preferred mode — but never on a mode this tier can't do.
   const [mode, setMode] = useState<OutputMode>(
@@ -187,9 +188,31 @@ export default function FileDetailPage({
   const [unsavedEdits, setUnsavedEdits] = useState(false);
   // What to do once the reader has said the work can go.
   const [discardThen, setDiscardThen] = useState<(() => void) | null>(null);
-  // Signature of stale notices dismissed by the user so they stay hidden across
-  // tab switches, while reappearing cleanly if a newer edit creates new staleness.
-  const [dismissedWarnings, setDismissedWarnings] = useState<Record<string, string>>({});
+  // Persisted per-file dismissal for stale notices so closed banners stay hidden
+  // across document revisits unless a newer edit creates a new mismatch signature.
+  const preContent = file ? contentFor(file, mode) : null;
+  const preStaleReason =
+    file && mode === 'summarize'
+      ? summaryStaleReason(file)
+      : file && mode === 'explain'
+        ? explanationStaleReason(file)
+        : null;
+  const staleNoticeSig = file
+    ? `${file.updated_at ?? ''}:${file.extracted_text?.length ?? 0}:${preStaleReason ?? ''}`
+    : '';
+  const audioStaleSig = file
+    ? `${file.updated_at ?? ''}:${preContent?.length ?? 0}:${existingAudio?.duration_seconds ?? ''}`
+    : '';
+  const [staleDismissed, dismissStale] = useDismissedWarning(
+    fileId,
+    `stale:${mode}`,
+    staleNoticeSig,
+  );
+  const [audioStaleDismissed, dismissAudioStale] = useDismissedWarning(
+    fileId,
+    `audio:${mode}`,
+    audioStaleSig,
+  );
 
   const isEditingAny = editing || editingSection !== null;
   const rewriteSelectionMutation = useRewriteSelection(fileId);
@@ -307,7 +330,7 @@ export default function FileDetailPage({
       if (!info) return;
       queryClient.setQueryData(queryKeys.audioInfo(fileId), info);
       if (info.available) {
-        await audio.load({
+        await loadAudio({
           fileId,
           filename: file.original_filename,
           mode,
@@ -319,16 +342,6 @@ export default function FileDetailPage({
     // alone, or switching tabs would replay a completion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file?.status]);
-
-  // The dock belongs to the mode whose audio it is playing. Leaving it up while
-  // the user reads a different mode implies that mode has audio when it may
-  // not, so a track from another mode (or file) is dismissed on switch.
-  useEffect(() => {
-    const track = audio.track;
-    if (track && (track.fileId !== fileId || track.mode !== mode)) {
-      audio.clear();
-    }
-  }, [mode, fileId, audio]);
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.file(fileId) });
@@ -476,7 +489,7 @@ export default function FileDetailPage({
   /** Play audio this mode already has — no regeneration. */
   const handlePlay = async () => {
     if (!file || !existingAudio) return;
-    await audio.load({
+    await loadAudio({
       fileId,
       filename: file.original_filename,
       mode,
@@ -529,11 +542,25 @@ export default function FileDetailPage({
     for (const node of Array.from(nodes)) {
       const text = (node.textContent || '').trim().toLowerCase();
       if (text && (text.includes(target) || target.includes(text))) {
-        node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        node.classList.add('transition-colors', 'duration-500', 'bg-blue-wash/70', 'rounded');
-        setTimeout(() => {
-          node.classList.remove('bg-blue-wash/70');
-        }, 1500);
+        const block = (node.closest('[data-mutable-block]') as HTMLElement | null) || (node as HTMLElement);
+        block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const highlighted: HTMLElement[] = [block];
+        // Also highlight up to 2 body blocks directly below the matched heading
+        let sib = block.nextElementSibling as HTMLElement | null;
+        let count = 0;
+        while (sib && count < 2 && !sib.querySelector('h1, h2, h3, h4')) {
+          highlighted.push(sib);
+          sib = sib.nextElementSibling as HTMLElement | null;
+          count += 1;
+        }
+        highlighted.forEach((el) => {
+          el.classList.add('transition-all', 'duration-500', 'bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
+        });
+        window.setTimeout(() => {
+          highlighted.forEach((el) => {
+            el.classList.remove('bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
+          });
+        }, 2800);
         return true;
       }
     }
@@ -550,6 +577,7 @@ export default function FileDetailPage({
         if (mode !== 'full_text') {
           setMode('full_text');
         }
+        setIsSplitView(true);
         setTimeout(() => {
           const card =
             document.getElementById(`diagram-inline-${figMatch[1]}`) ||
@@ -557,48 +585,60 @@ export default function FileDetailPage({
           if (card) {
             card.scrollIntoView({ behavior: 'smooth', block: 'center' });
             card.classList.add('ring-2', 'ring-blue', 'transition-all');
-            setTimeout(() => card.classList.remove('ring-2', 'ring-blue'), 1800);
+            setTimeout(() => card.classList.remove('ring-2', 'ring-blue'), 2400);
           }
-        }, mode !== 'full_text' ? 180 : 20);
+        }, mode !== 'full_text' ? 180 : 60);
         return;
       }
 
       const pageMatch = clean.match(/(?:page|slide|p\.?)\s*#?\s*(\d+)/i);
-      let jumpedToPage = false;
-      if (pageMatch) {
-        const pageNum = Number.parseInt(pageMatch[1] ?? '', 10);
-        if (!Number.isNaN(pageNum) && pageNum >= 1) {
-          setIsSplitView(true);
-          setJumpToPageRequest((prev) => ({ page: pageNum, seq: (prev?.seq ?? 0) + 1 }));
-          toast.info(`Jumped Split View to page ${pageNum}.`);
-          jumpedToPage = true;
-        }
-      }
+      const parsedPage = pageMatch ? Number.parseInt(pageMatch[1] ?? '', 10) : NaN;
+      const explicitPage = !Number.isNaN(parsedPage) && parsedPage >= 1 ? parsedPage : undefined;
 
       const headingMatch = clean.match(/(?:heading|section)\s*:\s*([^\]]+)/i);
       const headingCandidate = (
         headingMatch?.[1] ?? clean.replace(/^[\[\s]+|[\]\s]+$/g, '')
       ).trim();
 
-      if (headingCandidate && !/^(?:page|slide|p\.?)\s*#?\s*\d+$/i.test(headingCandidate)) {
-        if (scrollToHeading(headingCandidate)) return;
-        const container = document.getElementById('document-reading-card');
-        if (container) {
-          const target = headingCandidate.toLowerCase();
-          for (const el of Array.from(container.querySelectorAll('p, li, td'))) {
-            const t = (el.textContent || '').trim().toLowerCase();
-            if (t && t.includes(target)) {
-              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              el.classList.add('transition-colors', 'duration-500', 'bg-blue-wash/60', 'rounded');
-              setTimeout(() => el.classList.remove('bg-blue-wash/60'), 1600);
-              return;
+      const searchTerm =
+        headingCandidate && !/^(?:page|slide|p\.?)\s*#?\s*\d+$/i.test(headingCandidate)
+          ? headingCandidate
+          : undefined;
+
+      // Always open Split View cleanly on citation jump and let OriginalDocumentViewer
+      // highlight & locate matching text/pages in the original document alongside the reader.
+      setIsSplitView(true);
+      setJumpToPageRequest((prev) => ({
+        page: explicitPage,
+        query: searchTerm,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+
+      window.setTimeout(() => {
+        if (searchTerm) {
+          if (scrollToHeading(searchTerm)) return;
+          const container = document.getElementById('document-reading-card');
+          if (container) {
+            const target = searchTerm.toLowerCase();
+            for (const el of Array.from(container.querySelectorAll('[data-mutable-block], p, li, td'))) {
+              const t = (el.textContent || '').trim().toLowerCase();
+              if (t && t.includes(target)) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                el.classList.add('transition-all', 'duration-500', 'bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
+                window.setTimeout(() => {
+                  el.classList.remove('bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
+                }, 2800);
+                return;
+              }
             }
           }
+        } else if (explicitPage !== undefined) {
+          toast.info(`Opened Split View at page ${explicitPage}.`);
+        } else {
+          const fallback = document.querySelector('[data-visual-card]');
+          fallback?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
-      } else if (!jumpedToPage) {
-        const fallback = document.querySelector('[data-visual-card]');
-        fallback?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      }, 90);
     },
     [mode, scrollToHeading],
   );
@@ -737,11 +777,8 @@ export default function FileDetailPage({
   const isAudioStale = Boolean(
     existingAudio && file.audio_stale_modes?.includes(mode),
   );
-  const staleNoticeSig = `${file.updated_at ?? ''}:${file.extracted_text?.length ?? 0}:${staleReason ?? ''}`;
-  const audioStaleSig = `${file.updated_at ?? ''}:${content?.length ?? 0}:${existingAudio?.duration_seconds ?? ''}`;
-  const showStaleBanner = stale && dismissedWarnings[`stale:${mode}`] !== staleNoticeSig;
-  const showAudioStaleBanner =
-    isAudioStale && dismissedWarnings[`audio:${mode}`] !== audioStaleSig;
+  const showStaleBanner = stale && !staleDismissed;
+  const showAudioStaleBanner = isAudioStale && !audioStaleDismissed;
 
   return (
     <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
@@ -1050,7 +1087,7 @@ export default function FileDetailPage({
                         size="sm"
                         leadingIcon={<ListPlus className="size-3.5" aria-hidden="true" />}
                         onClick={() => {
-                          const added = audio.enqueue({
+                          const added = enqueueAudio({
                             fileId,
                             filename: file.original_filename,
                             mode,
@@ -1091,16 +1128,6 @@ export default function FileDetailPage({
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
                   {/* Group 3: Study Intelligence Studio */}
-                  <Button
-                    variant={isChatOpen ? 'primary' : 'secondary'}
-                    size="sm"
-                    leadingIcon={<Bot className="size-3.5 text-blue" aria-hidden="true" />}
-                    onClick={() => setIsChatOpen((v) => !v)}
-                    title="Open Document Copilot Q&A & Refine (Shortcut: C)"
-                  >
-                    Copilot
-                  </Button>
-
                   <Button
                     variant="secondary"
                     size="sm"
@@ -1198,24 +1225,14 @@ export default function FileDetailPage({
                 reason={staleReason}
                 regenerating={busyMode === mode}
                 onRegenerate={() => handleGenerate(mode)}
-                onDismiss={() =>
-                  setDismissedWarnings((prev) => ({
-                    ...prev,
-                    [`stale:${mode}`]: staleNoticeSig,
-                  }))
-                }
+                onDismiss={dismissStale}
               />
             )}
             {showAudioStaleBanner && (
               <AudioStaleWarning
                 regenerating={busyMode === mode}
                 onRegenerate={() => void handleRegenerate()}
-                onDismiss={() =>
-                  setDismissedWarnings((prev) => ({
-                    ...prev,
-                    [`audio:${mode}`]: audioStaleSig,
-                  }))
-                }
+                onDismiss={dismissAudioStale}
               />
             )}
           </div>
@@ -1362,7 +1379,11 @@ export default function FileDetailPage({
                 renderBody={(body, images) => (
                   <MutableMarkdown
                     fileId={file.id}
-                    hasAudio={Boolean(existingAudio || (audio.track && audio.track.fileId === file.id))}
+                    activeMode={mode}
+                    hasAudio={Boolean(
+                      existingAudio ||
+                        (track && track.fileId === file.id && track.mode === mode),
+                    )}
                     canUseAi={canExplain(tier)}
                     muted={mutedLines.muted}
                     mutedPhrases={mutedLines.mutedPhrases}
@@ -1380,7 +1401,11 @@ export default function FileDetailPage({
               // headings and bullets; render that structure with narration muting.
               <MutableMarkdown
                 fileId={file.id}
-                hasAudio={Boolean(existingAudio || (audio.track && audio.track.fileId === file.id))}
+                activeMode={mode}
+                hasAudio={Boolean(
+                  existingAudio ||
+                    (track && track.fileId === file.id && track.mode === mode),
+                )}
                 canUseAi={canExplain(tier)}
                 muted={mutedLines.muted}
                 mutedPhrases={mutedLines.mutedPhrases}
@@ -1435,7 +1460,7 @@ export default function FileDetailPage({
           mood={
             busyMode !== null || textJobRunning || imagePassRunning
               ? 'thinking'
-              : existingAudio && audio.track && audio.track.fileId === file.id
+              : existingAudio && track && track.fileId === file.id
               ? 'listening'
               : 'idle'
           }
@@ -1464,11 +1489,6 @@ export default function FileDetailPage({
             setCopilotPrompt(question);
             setIsChatOpen(true);
           }}
-          onWeakTopicsPodcast={(topics) => {
-            setIsStudyPackOpen(false);
-            setWeakPodcastTopics(topics);
-            setIsPodcastOpen(true);
-          }}
         />
 
         <ConceptMapModal
@@ -1491,8 +1511,6 @@ export default function FileDetailPage({
           filename={file.original_filename}
           isOpen={isPodcastOpen}
           onClose={() => setIsPodcastOpen(false)}
-          initialTopics={weakPodcastTopics}
-          onClearInitialTopics={() => setWeakPodcastTopics(undefined)}
         />
 
         <ListenChoiceModal

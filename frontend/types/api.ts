@@ -478,42 +478,6 @@ export interface CodeStudyResponse {
   mermaid: string | null;
 }
 
-export interface SystemTelemetry {
-  offline_mode: boolean;
-  cloud_calls_made: number;
-  tier: Tier;
-  usable_gpu: boolean;
-  cpu_cores: number | null;
-  cpu_percent: number;
-  ram: {
-    total_gb: number;
-    used_gb: number;
-    percent: number;
-  };
-  gpu: {
-    present: boolean;
-    usable: boolean;
-    name: string | null;
-    vram_total_mb: number | null;
-    vram_used_mb: number | null;
-    vram_free_mb: number | null;
-  };
-  ollama: {
-    reachable: boolean;
-    host: string;
-    active_model: string;
-    dynamic_num_ctx: boolean;
-    installed_models: string[];
-    running_models: { name: string; size_bytes: number; size_vram_bytes: number }[];
-  };
-  tts: {
-    configured_kokoro_device: string;
-    cached_pipelines: string[];
-    resident_engines: string[];
-  };
-  stt_engine: string;
-}
-
 export interface TranscribeResponse {
   text: string;
   engine: string;

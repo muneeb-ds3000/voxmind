@@ -47,7 +47,6 @@ import type {
   SignupResponse,
   StudyPackProgress,
   StudyPackProgressUpdate,
-  SystemTelemetry,
   Tier,
   TierInfo,
   Token,
@@ -384,8 +383,6 @@ export const systemApi = {
   /** Removes other tiers' weights after a switch. */
   cleanup: () => api.post<{ detail: string }>('/api/system/setup/cleanup'),
 
-  telemetry: () => api.get<SystemTelemetry>('/api/system/telemetry'),
-
   transcribe: (audioBlob: Blob) => {
     const form = new FormData();
     form.append('file', audioBlob, 'query.wav');
@@ -569,8 +566,8 @@ export const studyApi = {
   saveStudyPackProgress: (fileId: number, payload: StudyPackProgressUpdate) =>
     api.put<StudyPackProgress>(`/api/files/${fileId}/study-pack/progress`, payload),
 
-  studyPackExportUrl: (fileId: number, format: 'anki' | 'markdown') =>
-    api.blobUrl(`/api/files/${fileId}/study-pack/export?format=${format}`),
+  studyPackExportUrl: (fileId: number) =>
+    api.blobUrl(`/api/files/${fileId}/study-pack/export?format=markdown`),
 
   generatePodcast: (fileId: number, options?: PodcastRequest) =>
     api.post<PodcastResponse>(`/api/files/${fileId}/podcast`, options ?? { depth: 'quick', duo: 'bella_michael' }),

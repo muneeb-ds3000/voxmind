@@ -62,7 +62,6 @@ export const queryKeys = {
   audioInfo: (id: number) => ['files', id, 'audio', 'info'] as const,
   history: (params: Record<string, unknown>) => ['history', params] as const,
   collections: ['collections'] as const,
-  telemetry: ['system', 'telemetry'] as const,
 };
 
 /**
@@ -667,14 +666,5 @@ export function useBulkAssignCollection() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
       void queryClient.invalidateQueries({ queryKey: queryKeys.files });
     },
-  });
-}
-
-export function useSystemTelemetry(refetchIntervalMs: number | false = 15_000) {
-  return useQuery({
-    queryKey: queryKeys.telemetry,
-    queryFn: systemApi.telemetry,
-    refetchInterval: refetchIntervalMs,
-    staleTime: 5_000,
   });
 }

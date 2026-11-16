@@ -63,7 +63,15 @@ export function ConceptMapModal({
     const poll = async () => {
       try {
         const st = await filesApi.status(fileId);
-        if (!cancelled) setLiveProgress(st.progress);
+        const prog = st.progress;
+        if (
+          !cancelled &&
+          prog &&
+          !prog.done &&
+          (prog.stage.toLowerCase().includes('concept') || prog.stage.toLowerCase().includes('mermaid'))
+        ) {
+          setLiveProgress(prog);
+        }
       } catch {
         /* ignore transient polling errors */
       }

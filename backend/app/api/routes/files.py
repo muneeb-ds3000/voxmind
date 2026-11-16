@@ -1387,10 +1387,12 @@ def _load_labels_dict(pc: ProcessedContent) -> dict:
 
 
 def _can_track_study_progress(pc: ProcessedContent) -> bool:
-    return (
-        pc.status in (ProcessingStatus.EXTRACTED, ProcessingStatus.COMPLETED)
-        and job_progress.get(pc.id) is None
-    )
+    if pc.status not in (ProcessingStatus.EXTRACTED, ProcessingStatus.COMPLETED):
+        return False
+    cur = job_progress.get(pc.id)
+    # Only skip tracking when another job is *currently* in flight; finished
+    # entries from an earlier audio/summary run must be replaced cleanly.
+    return cur is None or cur.done
 
 
 def _compute_sm2_card_state(prev: dict | None, rating: str) -> dict:
@@ -1609,14 +1611,14 @@ def update_study_pack_progress(
 
 @router.get(
     "/{file_id}/study-pack/export",
-    summary="Download cached study flashcards as Anki TSV or Markdown revision notes",
+    summary="Download cached study flashcards and quiz as Markdown revision notes",
     response_class=Response,
 )
 def export_study_pack(
     file_id: int,
     current_user: CurrentUser,
     db: DbSession,
-    format: str = Query("anki", pattern="^(anki|markdown)$"),
+    format: str = Query("markdown", pattern="^markdown$"),
 ) -> Response:
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
@@ -1634,42 +1636,28 @@ def export_study_pack(
     cards = pack.get("flashcards") or []
     quiz = pack.get("quiz") or []
 
-    if format == "anki":
-        def _clean_cell(val: str) -> str:
-            return " ".join(str(val or "").replace("\t", " ").splitlines()).strip()
-
-        rows = ["#separator:tab", "#html:false"]
-        for c in cards:
-            front = _clean_cell(c.get("front", ""))
-            back = _clean_cell(c.get("back", ""))
-            tag = _clean_cell(c.get("tag", "")) or "voxmind"
-            rows.append(f"{front}\t{back}\t{tag.replace(' ', '_')}")
-        content = "\n".join(rows) + "\n"
-        fname = f"{stem}_anki_cards.txt"
-        media_type = "text/plain; charset=utf-8"
-    else:
-        lines = [f"# Study Pack — {stem}", "", "## Flashcards", ""]
-        for i, c in enumerate(cards, 1):
-            tag = c.get("tag") or "Concept"
-            lines.append(f"### {i}. [{tag}] {c.get('front', '')}")
-            lines.append(f"{c.get('back', '')}")
+    lines = [f"# Study Pack — {stem}", "", "## Flashcards", ""]
+    for i, c in enumerate(cards, 1):
+        tag = c.get("tag") or "Concept"
+        lines.append(f"### {i}. [{tag}] {c.get('front', '')}")
+        lines.append(f"{c.get('back', '')}")
+        lines.append("")
+    if quiz:
+        lines.extend(["## Self-Test Quiz", ""])
+        for i, q in enumerate(quiz, 1):
+            lines.append(f"**Q{i}. {q.get('question', '')}**")
+            opts = q.get("options") or []
+            for idx, opt in enumerate(opts):
+                marker = " (Answer)" if idx == q.get("correct_index") else ""
+                lines.append(f"- {chr(65 + idx)}. {opt}{marker}")
+            if q.get("explanation"):
+                lines.append(f"  > Explanation: {q['explanation']}")
             lines.append("")
-        if quiz:
-            lines.extend(["## Self-Test Quiz", ""])
-            for i, q in enumerate(quiz, 1):
-                lines.append(f"**Q{i}. {q.get('question', '')}**")
-                opts = q.get("options") or []
-                for idx, opt in enumerate(opts):
-                    marker = " (Answer)" if idx == q.get("correct_index") else ""
-                    lines.append(f"- {chr(65 + idx)}. {opt}{marker}")
-                if q.get("explanation"):
-                    lines.append(f"  > Explanation: {q['explanation']}")
-                lines.append("")
-        content = "\n".join(lines)
-        fname = f"{stem}_study_pack.md"
-        media_type = "text/markdown; charset=utf-8"
+    content = "\n".join(lines)
+    fname = f"{stem}_study_pack.md"
+    media_type = "text/markdown; charset=utf-8"
 
-    safe_ascii = "".join(ch for ch in fname if ch.isascii() and (ch.isalnum() or ch in "._- ")) or "study_pack.txt"
+    safe_ascii = "".join(ch for ch in fname if ch.isascii() and (ch.isalnum() or ch in "._- ")) or "study_pack.md"
     return Response(
         content=content.encode("utf-8"),
         media_type=media_type,

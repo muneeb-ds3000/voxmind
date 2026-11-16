@@ -504,44 +504,97 @@
 :root[data-theme='sepia'],
 [data-theme='sepia'] {
   color-scheme: light;
-  --color-paper: #F7F1E3;
-  --color-paper-alt: #EFE6D3;
-  --color-card: #FAF5EA;
-  --color-ink: #2C241B;
-  --color-muted: #6C5F51;
-  --color-line: #DED2BC;
-  --color-blue: #2563EB;
-  --color-blue-wash: #E6ECF8;
-  --color-blue-ink: #1E40AF;
-  --color-mint-wash: #E2F1E8;
-  --color-amber-wash: #F8E8C8;
-  --color-amber-ink: #8A4B08;
+  --paper: #F4ECD8;
+  --card: #FAF4E6;
+  --paper-alt: #EAE0CA;
+  --line: #D8CBB2;
+  --ink: #2C241B;
+  --muted: #6C5F51;
+  --blue: #2563EB;
+  --blue-ink: #1E40AF;
+  --blue-wash: #E5EAF4;
+  --mint: #43AA7F;
+  --mint-ink: #1F7A53;
+  --mint-wash: #E2EFE6;
+  --sunny-wash: #F7E8C6;
+  --amber-ink: #8A4B08;
+  --coral-wash: #F9E3DF;
+  --coral-ink: #C53D4D;
+  --shadow-card: 0 10px 30px rgba(44, 36, 27, 0.06);
+  --shadow-float: 0 16px 40px rgba(44, 36, 27, 0.14);
   --table-rule-color: #CBBBA0;
 }
 
 :root[data-theme='dark'],
 [data-theme='dark'] {
   color-scheme: dark;
-  --color-paper: #0F141B;
-  --color-paper-alt: #171E28;
-  --color-card: #1C2430;
-  --color-ink: #E8EDF4;
-  --color-muted: #98A5B8;
-  --color-line: #2C3748;
-  --color-blue: #60A5FA;
-  --color-blue-wash: #1A2B45;
-  --color-blue-ink: #93C5FD;
-  --color-mint: #34D399;
-  --color-mint-wash: #143329;
-  --color-sunny: #FBBF24;
-  --color-amber-wash: #382B14;
-  --color-amber-ink: #FCD34D;
-  --color-coral: #F87171;
-  --color-coral-wash: #3D1A1F;
+  --paper: #0F141B;
+  --card: #1C2430;
+  --paper-alt: #171E28;
+  --line: #2C3748;
+  --ink: #E8EDF4;
+  --muted: #98A5B8;
+  --blue: #60A5FA;
+  --blue-ink: #93C5FD;
+  --blue-wash: #1A2B45;
+  --mint: #34D399;
+  --mint-ink: #6EE7B7;
+  --mint-wash: #143329;
+  --sunny: #FBBF24;
+  --sunny-wash: #382B14;
+  --amber-ink: #FCD34D;
+  --coral: #F87171;
+  --coral-ink: #FCA5A5;
+  --coral-wash: #3D1A1F;
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.55);
   --table-rule-color: #364357;
 }
 
-[data-theme='dark'] mark[data-active-sentence='true'] {
-  background-color: rgb(251 191 36 / 0.28);
-  color: #FEF3C7;
+mark[data-active-sentence='true'] {
+  background-color: #FEF08A;
+  color: #1E1B18 !important;
+  border-bottom: 2px solid #D97706;
+  padding: 0.05rem 0.25rem;
+  border-radius: 4px;
+}
+
+:root[data-theme='sepia'] mark[data-active-sentence='true'] {
+  background-color: #FDE047;
+  color: #2C241B !important;
+  border-bottom: 2px solid #B45309;
+}
+
+:root[data-theme='dark'] mark[data-active-sentence='true'] {
+  background-color: rgba(251, 191, 36, 0.28);
+  color: #FEF3C7 !important;
+  border-bottom: 2px solid #FBBF24;
+}
+
+/* --- 3D Flashcard Flip Animation --- */
+.flashcard-perspective {
+  perspective: 1200px;
+}
+
+.flashcard-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.flashcard-inner[data-flipped='true'] {
+  transform: rotateY(180deg);
+}
+
+.flashcard-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flashcard-back {
+  transform: rotateY(180deg);
 }

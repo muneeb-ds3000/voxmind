@@ -51,6 +51,9 @@ export function MermaidDiagram({
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const fullscreenViewportRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     let cancelled = false;
     const trimmed = code.trim();
@@ -70,14 +73,67 @@ export function MermaidDiagram({
         const mermaidMod = await import('mermaid');
         if (cancelled) return;
         const mermaid = mermaidMod.default;
-        const isDark =
-          typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+        const themeMode =
+          typeof document !== 'undefined' ? document.documentElement.dataset.theme : 'paper';
+        const isDark = themeMode === 'dark';
+        const isSepia = themeMode === 'sepia';
 
         mermaid.initialize({
           startOnLoad: false,
-          theme: isDark ? 'dark' : 'default',
+          theme: 'base',
           securityLevel: 'strict',
-          flowchart: { useMaxWidth: false, htmlLabels: true },
+          flowchart: {
+            useMaxWidth: false,
+            htmlLabels: false,
+            curve: 'basis',
+            nodeSpacing: 44,
+            rankSpacing: 52,
+            padding: 14,
+          },
+          themeVariables: isDark
+            ? {
+                background: '#171E28',
+                primaryColor: '#1E293B',
+                primaryBorderColor: '#60A5FA',
+                primaryTextColor: '#E8EDF4',
+                secondaryColor: '#1A2B45',
+                secondaryBorderColor: '#93C5FD',
+                secondaryTextColor: '#E8EDF4',
+                lineColor: '#94A3B8',
+                edgeLabelBackground: '#1C2430',
+                tertiaryColor: '#1C2430',
+                fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+                fontSize: '13px',
+              }
+            : isSepia
+              ? {
+                  background: '#FAF4E6',
+                  primaryColor: '#EFE6D3',
+                  primaryBorderColor: '#2563EB',
+                  primaryTextColor: '#2C241B',
+                  secondaryColor: '#E5EAF4',
+                  secondaryBorderColor: '#1E40AF',
+                  secondaryTextColor: '#2C241B',
+                  lineColor: '#6C5F51',
+                  edgeLabelBackground: '#FAF4E6',
+                  tertiaryColor: '#FAF4E6',
+                  fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+                  fontSize: '13px',
+                }
+              : {
+                  background: '#FFFFFF',
+                  primaryColor: '#EEF5FF',
+                  primaryBorderColor: '#2563EB',
+                  primaryTextColor: '#1E293B',
+                  secondaryColor: '#F8FAFC',
+                  secondaryBorderColor: '#64748B',
+                  secondaryTextColor: '#1E293B',
+                  lineColor: '#475569',
+                  edgeLabelBackground: '#FFFFFF',
+                  tertiaryColor: '#F8FAFC',
+                  fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+                  fontSize: '13px',
+                },
         });
 
         const renderTargetId = `${domId}-${Date.now()}`;
@@ -99,6 +155,28 @@ export function MermaidDiagram({
       cancelled = true;
     };
   }, [code, domId]);
+
+  useEffect(() => {
+    const attach = (el: HTMLDivElement | null) => {
+      if (!el) return undefined;
+      const onWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const rawDelta = -e.deltaY;
+        if (rawDelta === 0) return;
+        const step = Math.abs(rawDelta) >= 40 ? (rawDelta > 0 ? 0.14 : -0.14) : rawDelta * 0.0025;
+        setZoom((z) => Math.min(2.8, Math.max(0.35, Number((z + step).toFixed(2)))));
+      };
+      el.addEventListener('wheel', onWheel, { passive: false });
+      return () => el.removeEventListener('wheel', onWheel);
+    };
+    const cleanupNormal = attach(viewportRef.current);
+    const cleanupFull = fullscreen ? attach(fullscreenViewportRef.current) : undefined;
+    return () => {
+      cleanupNormal?.();
+      cleanupFull?.();
+    };
+  }, [fullscreen, svgHtml, showSource, errorMsg]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -135,24 +213,35 @@ export function MermaidDiagram({
 
   const handleDownloadPng = () => {
     if (!svgHtml) return;
-    const svgBlob = new Blob([svgHtml], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(svgBlob);
+    // Parse dimensions and encode as UTF-8 data URI (never taints canvas when htmlLabels=false)
+    const vbMatch = svgHtml.match(/viewBox=["'][\d.\s-]+?\s+([\d.]+)\s+([\d.]+)["']/i);
+    const wMatch = svgHtml.match(/\bwidth=["']([\d.]+)(?:px)?["']/i);
+    const hMatch = svgHtml.match(/\bheight=["']([\d.]+)(?:px)?["']/i);
+    const fallbackW = vbMatch ? Math.ceil(Number.parseFloat(vbMatch[1])) : 900;
+    const fallbackH = vbMatch ? Math.ceil(Number.parseFloat(vbMatch[2])) : 650;
+    const intrinsicW = Math.max(400, Math.round(wMatch ? Number.parseFloat(wMatch[1]) : fallbackW));
+    const intrinsicH = Math.max(300, Math.round(hMatch ? Number.parseFloat(hMatch[1]) : fallbackH));
+
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgHtml)}`;
     const img = new window.Image();
     img.onload = () => {
-      const scale = 2;
-      const w = Math.max(400, img.width || 800);
-      const h = Math.max(300, img.height || 600);
-      const canvas = document.createElement('canvas');
-      canvas.width = w * scale;
-      canvas.height = h * scale;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
+      try {
+        const scale = 2;
+        const w = Math.max(intrinsicW, img.naturalWidth || img.width || intrinsicW);
+        const h = Math.max(intrinsicH, img.naturalHeight || img.height || intrinsicH);
+        const canvas = document.createElement('canvas');
+        canvas.width = w * scale;
+        canvas.height = h * scale;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          toast.error('Canvas context unavailable for PNG export.');
+          return;
+        }
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.scale(scale, scale);
         ctx.drawImage(img, 0, 0, w, h);
         canvas.toBlob((pngBlob) => {
-          URL.revokeObjectURL(url);
           if (!pngBlob) {
             toast.error('Could not export PNG image.');
             return;
@@ -166,15 +255,14 @@ export function MermaidDiagram({
           document.body.removeChild(a);
           URL.revokeObjectURL(pngUrl);
         }, 'image/png');
-      } else {
-        URL.revokeObjectURL(url);
+      } catch {
+        toast.error('PNG export is blocked by browser security for this diagram; try SVG export.');
       }
     };
     img.onerror = () => {
-      URL.revokeObjectURL(url);
       toast.error('Failed to rasterize SVG into PNG.');
     };
-    img.src = url;
+    img.src = dataUrl;
   };
 
   const onMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -337,6 +425,7 @@ export function MermaidDiagram({
         </div>
       ) : (
         <div
+          ref={inFullscreen ? fullscreenViewportRef : viewportRef}
           onMouseDown={onMouseDown}
           onMouseMove={onMouseMove}
           onMouseUp={stopDrag}
@@ -356,7 +445,7 @@ export function MermaidDiagram({
             dangerouslySetInnerHTML={{ __html: svgHtml }}
           />
           <span className="pointer-events-none absolute bottom-2 right-3 rounded bg-paper/80 px-2 py-0.5 text-[10px] text-muted">
-            Drag to pan · Use toolbar to zoom
+            Drag to pan · Ctrl+Scroll to zoom
           </span>
         </div>
       )}

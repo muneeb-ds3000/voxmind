@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -525,7 +526,7 @@ export default function DocumentsPage() {
           </div>
           <div className="grid gap-2.5 sm:grid-cols-2">
             {searchResults.map((res) => (
-              <a
+              <Link
                 key={`${res.file_id}-${res.matched_field}`}
                 href={`/app/files/${res.file_id}`}
                 className="rounded-lg border border-line bg-card p-3 transition hover:border-blue hover:shadow-xs"
@@ -537,7 +538,7 @@ export default function DocumentsPage() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-muted line-clamp-2">{res.snippet}</p>
-              </a>
+              </Link>
             ))}
           </div>
         </div>
@@ -564,7 +565,11 @@ export default function DocumentsPage() {
             description="Try a different search, folder, or status filter."
           />
         ) : libraryView === 'grid' ? (
-          <StaggerGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <StaggerGroup
+            key={`grid-${collectionFilter}-${statusFilter}-${sort}-${visible.map((f) => f.id).join(',')}`}
+            scrollReveal={false}
+            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+          >
             {visible.map((file) => (
               <StaggerItem key={file.id}>
                 <FileCard
@@ -580,7 +585,11 @@ export default function DocumentsPage() {
             ))}
           </StaggerGroup>
         ) : (
-          <StaggerGroup className="space-y-2.5">
+          <StaggerGroup
+            key={`list-${collectionFilter}-${statusFilter}-${sort}-${visible.map((f) => f.id).join(',')}`}
+            scrollReveal={false}
+            className="space-y-2.5"
+          >
             {visible.map((file) => (
               <StaggerItem key={file.id}>
                 <FileRow

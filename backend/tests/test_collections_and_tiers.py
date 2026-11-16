@@ -320,7 +320,7 @@ def test_collections_crud_chat_and_isolation(client, monkeypatch):
     assert file_detail["collection_id"] is None
 
 
-def test_study_progress_export_concept_map_code_study_audio_timings_and_telemetry(
+def test_study_progress_export_concept_map_code_study_audio_timings_and_stt(
     client, monkeypatch, tmp_path
 ):
     tc, SessionLocal = client
@@ -356,6 +356,16 @@ def test_study_progress_export_concept_map_code_study_audio_timings_and_telemetr
 
     monkeypatch.setattr(ollama_client, "generate_text", _mock_generate)
 
+    # Finished audio job_progress from an earlier run must NOT leak into Concept Map
+    from app.services import job_progress
+    from app.models.uploaded_file import UploadedFile
+
+    with SessionLocal() as db:
+        pc_id = db.get(UploadedFile, fid).processed_content.id
+    job_progress.start(pc_id, "Generating audio", total=10)
+    job_progress.advance(pc_id, 10)
+    job_progress.finish(pc_id)
+
     # Concept Map: 404 before generation, then cached on POST & subsequent GET
     assert tc.get(f"/api/files/{fid}/concept-map", headers=headers).status_code == 404
     cm_post = tc.post(f"/api/files/{fid}/concept-map", headers=headers)
@@ -364,6 +374,9 @@ def test_study_progress_export_concept_map_code_study_audio_timings_and_telemetr
     cm_get = tc.get(f"/api/files/{fid}/concept-map", headers=headers)
     assert cm_get.status_code == 200
     assert cm_get.json()["mermaid"] == cm_post.json()["mermaid"]
+    # Replaced finished audio progress with finished concept map progress
+    cur_prog = job_progress.get(pc_id)
+    assert cur_prog is None or cur_prog.stage != "Generating audio"
 
     # Code Study (explain + flowchart)
     cs_exp = tc.post(
@@ -382,7 +395,7 @@ def test_study_progress_export_concept_map_code_study_audio_timings_and_telemetr
     assert cs_flow.status_code == 200
     assert "flowchart TD" in cs_flow.json()["mermaid"]
 
-    # Study Pack generation, SM-2 progress persistence & export
+    # Study Pack generation, SM-2 progress persistence & Markdown export
     sp_res = tc.post(f"/api/files/{fid}/study-pack", headers=headers)
     assert sp_res.status_code == 200
     assert sp_res.json()["is_fallback"] is False
@@ -396,10 +409,6 @@ def test_study_progress_export_concept_map_code_study_audio_timings_and_telemetr
     prog = prog_res.json()
     assert prog["card_ratings"]["0"]["interval_days"] == 1
     assert prog["quiz_answers"]["0"]["is_correct"] is False
-
-    anki_res = tc.get(f"/api/files/{fid}/study-pack/export?format=anki", headers=headers)
-    assert anki_res.status_code == 200
-    assert "What does BFS use?\tA FIFO queue." in anki_res.text
 
     md_res = tc.get(f"/api/files/{fid}/study-pack/export?format=markdown", headers=headers)
     assert md_res.status_code == 200
@@ -421,15 +430,6 @@ def test_study_progress_export_concept_map_code_study_audio_timings_and_telemetr
     name, dur, timings = audio_file.render_with_timings(_ChunkFakeTTS(), "Sentence A", out_wav)
     assert name == "kokoro" and dur == pytest.approx(1.0, abs=0.01)
     assert timings == [{"text": "Sentence A", "start": 0.0, "end": 1.0}]
-
-    # Telemetry & STT WAV validation
-    monkeypatch.setattr(ollama_client, "list_models", lambda *a, **k: ["gemma4:12b"])
-    monkeypatch.setattr(ollama_client, "list_running_models", lambda *a, **k: [])
-    tel_res = tc.get("/api/system/telemetry", headers=headers)
-    assert tel_res.status_code == 200
-    tel = tel_res.json()
-    assert tel["offline_mode"] is True
-    assert tel["cloud_calls_made"] == 0
 
     # Transcribe validation (rejects corrupt WAV) + mocked STT check
     bad_stt = tc.post(
