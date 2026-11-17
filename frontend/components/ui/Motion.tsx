@@ -169,19 +169,73 @@ export function SpotlightCard({
   tone?: Tone;
   interactive?: boolean;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const glowRef = useRef<HTMLDivElement>(null);
+  const targetRef = useRef({ x: 0, y: 0 });
+  const currentRef = useRef({ x: 0, y: 0 });
+  const activeRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
   const disabled = useMotionDisabled();
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleTick = () => {
+    if (rafRef.current !== null || typeof window === 'undefined') return;
+    const tick = () => {
+      rafRef.current = null;
+      const glow = glowRef.current;
+      if (!glow) return;
+
+      const dx = targetRef.current.x - currentRef.current.x;
+      const dy = targetRef.current.y - currentRef.current.y;
+      currentRef.current.x += dx * 0.22;
+      currentRef.current.y += dy * 0.22;
+
+      glow.style.background = `radial-gradient(360px circle at ${currentRef.current.x.toFixed(1)}px ${currentRef.current.y.toFixed(1)}px, ${SPOTLIGHT_COLOR[tone]}, transparent 70%)`;
+      glow.style.opacity = activeRef.current ? '1' : '0';
+
+      if (activeRef.current || Math.hypot(dx, dy) > 0.5) {
+        rafRef.current = window.requestAnimationFrame(tick);
+      }
+    };
+    rafRef.current = window.requestAnimationFrame(tick);
+  };
 
   return (
     <div
-      ref={ref}
-      onMouseMove={(e) => {
-        if (disabled || !ref.current) return;
-        const rect = ref.current.getBoundingClientRect();
-        setPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      ref={cardRef}
+      onMouseEnter={(e) => {
+        if (disabled || !cardRef.current) return;
+        const rect = cardRef.current.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        targetRef.current = { x, y };
+        currentRef.current = { x, y };
+        activeRef.current = true;
+        scheduleTick();
       }}
-      onMouseLeave={() => setPos(null)}
+      onMouseMove={(e) => {
+        if (disabled || !cardRef.current) return;
+        const rect = cardRef.current.getBoundingClientRect();
+        targetRef.current = {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        };
+        activeRef.current = true;
+        scheduleTick();
+      }}
+      onMouseLeave={() => {
+        activeRef.current = false;
+        if (glowRef.current) {
+          glowRef.current.style.opacity = '0';
+        }
+      }}
       className={cn(
         'group relative overflow-hidden rounded-lg border-[1.5px] border-line bg-card shadow-card',
         interactive &&
@@ -190,13 +244,11 @@ export function SpotlightCard({
       )}
       {...props}
     >
-      {pos && !disabled && (
+      {!disabled && (
         <div
+          ref={glowRef}
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-px transition-opacity duration-300"
-          style={{
-            background: `radial-gradient(360px circle at ${pos.x}px ${pos.y}px, ${SPOTLIGHT_COLOR[tone]}, transparent 70%)`,
-          }}
+          className="pointer-events-none absolute -inset-px opacity-0 transition-opacity duration-300"
         />
       )}
       <div className="relative">{children}</div>

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { CtaButton } from '@/components/marketing/CtaButton';
+import { KineticHeadline } from '@/components/ui/KineticText';
 import {
   FadeInView,
   SpotlightCard,
@@ -27,9 +28,10 @@ export default function AboutPage() {
     <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
       <header className="grid items-start gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:gap-12">
         <FadeInView>
-          <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
-            A reading buddy that stays on your computer.
-          </h1>
+          <KineticHeadline
+            lines={['A reading buddy that', 'stays on your computer.']}
+            className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink"
+          />
           <p className="mt-4 max-w-[62ch] text-reading text-muted">
             VoxMind takes the documents and images you already have and turns them
             into something you can listen to — a full read-aloud, a short summary,

@@ -4,6 +4,7 @@ import { Check, Minus } from 'lucide-react';
 import { CtaButton } from '@/components/marketing/CtaButton';
 import { HowItWorksStepper } from '@/components/marketing/HowItWorksStepper';
 import { Card, Chip } from '@/components/ui/Card';
+import { KineticHeadline } from '@/components/ui/KineticText';
 import {
   FadeInView,
   SpotlightCard,
@@ -34,9 +35,10 @@ export default function ServicesPage() {
     <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
       <header className="grid items-start gap-8 lg:grid-cols-[1.2fr_0.8fr] lg:gap-12">
         <FadeInView>
-          <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
-            What VoxMind does — and what it doesn&rsquo;t.
-          </h1>
+          <KineticHeadline
+            lines={['What VoxMind does —', 'and what it doesn\u2019t.']}
+            className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink"
+          />
           <p className="mt-4 max-w-[62ch] text-reading text-muted">
             Everything here runs on your own computer. This page is deliberately
             honest about the limits, because the right expectations matter more

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Clock, Shield } from 'lucide-react';
 
 import { ContactForm } from '@/components/marketing/ContactForm';
+import { KineticHeadline } from '@/components/ui/KineticText';
 import { FadeInView, SpotlightCard } from '@/components/ui/Motion';
 
 export const metadata: Metadata = {
@@ -13,9 +14,10 @@ export default function ContactPage() {
   return (
     <div className="mx-auto max-w-public px-6 py-14 sm:px-10 lg:px-14">
       <FadeInView className="max-w-3xl">
-        <h1 className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink">
-          Get in touch
-        </h1>
+        <KineticHeadline
+          lines={['Get in touch']}
+          className="font-display text-hero font-extrabold leading-[1.05] tracking-[-0.02em] text-ink"
+        />
         <p className="mt-4 text-reading text-muted">
           Questions about VoxMind, the project, or how it works? Send us a note.
         </p>

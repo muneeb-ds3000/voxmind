@@ -23,7 +23,13 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useMotionDisabled } from '@/components/ui/Motion';
 import { audioApi } from '@/lib/api/endpoints';
+import {
+  ensureAudioAnalyser,
+  notifyAudioPlaybackState,
+  subscribeAudioEnergy,
+} from '@/lib/audio/analyserBridge';
 import { useAudioStore } from '@/lib/stores/audio';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
@@ -85,18 +91,21 @@ export function AudioDock() {
     setPlaybackRate(prefs.playbackSpeed);
   }, [prefs.playbackSpeed, setPlaybackRate]);
 
-  // Sync object URL + playbackRate into the DOM <audio> element.
+  // Sync object URL + playbackRate into the DOM <audio> element and wire Web Audio analyser.
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !track) return;
+    ensureAudioAnalyser(el);
     el.playbackRate = playbackRate;
     if (el.src !== track.objectUrl) {
       el.src = track.objectUrl;
       el.load();
     }
     if (isPlaying) {
+      notifyAudioPlaybackState(el, true);
       el.play().catch(() => setPlaying(false));
     } else {
+      notifyAudioPlaybackState(el, false);
       el.pause();
     }
   }, [track, isPlaying, playbackRate, setPlaying]);
@@ -171,6 +180,8 @@ export function AudioDock() {
       <div className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border-[1.5px] border-line bg-paper/95 backdrop-blur-md shadow-[var(--shadow-float)]">
         <audio
           ref={audioRef}
+          onPlay={(e) => notifyAudioPlaybackState(e.currentTarget, true)}
+          onPause={(e) => notifyAudioPlaybackState(e.currentTarget, false)}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
             setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
@@ -179,7 +190,8 @@ export function AudioDock() {
             const el = e.currentTarget;
             setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
           }}
-          onEnded={() => {
+          onEnded={(e) => {
+            notifyAudioPlaybackState(e.currentTarget, false);
             void playNext();
           }}
           onError={() => {
@@ -345,7 +357,7 @@ export function AudioDock() {
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Volume2 className="size-3.5 shrink-0 text-blue" aria-hidden="true" />
+                    <LiveDockSpectrum playing={isPlaying} />
                     <Link
                       href={`/app/files/${track.fileId}`}
                       className="truncate font-semibold text-ink hover:text-blue hover:underline"
@@ -447,6 +459,50 @@ export function AudioDock() {
         </div>
       </div>
     </div>
+  );
+}
+
+const SPECTRUM_BAR_COUNT = 7;
+
+function LiveDockSpectrum({ playing }: { playing: boolean }) {
+  const disabled = useMotionDisabled();
+  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
+
+  useEffect(() => {
+    if (disabled) return;
+    return subscribeAudioEnergy((frame) => {
+      for (let i = 0; i < SPECTRUM_BAR_COUNT; i++) {
+        const bar = barRefs.current[i];
+        if (!bar) continue;
+        const val = frame.active ? (frame.bands[i] ?? 0) : 0;
+        const scale = 0.22 + val * 0.78;
+        bar.style.transform = `scaleY(${scale.toFixed(3)})`;
+        bar.style.opacity = frame.active ? '1' : '0.45';
+      }
+    });
+  }, [disabled]);
+
+  if (disabled) {
+    return <Volume2 className="size-3.5 shrink-0 text-blue" aria-hidden="true" />;
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex h-3.5 shrink-0 items-end gap-[2px]"
+      title={playing ? 'Live voice frequency spectrum' : 'Audio paused'}
+    >
+      {Array.from({ length: SPECTRUM_BAR_COUNT }).map((_, i) => (
+        <span
+          key={i}
+          ref={(el) => {
+            barRefs.current[i] = el;
+          }}
+          className="h-full w-[2.5px] origin-bottom rounded-full bg-blue transition-opacity duration-150"
+          style={{ transform: 'scaleY(0.24)', opacity: playing ? 1 : 0.45 }}
+        />
+      ))}
+    </span>
   );
 }
 

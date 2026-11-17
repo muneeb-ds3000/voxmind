@@ -5,15 +5,18 @@ import { Companion } from '@/components/companion/Companion';
 import { CtaButton } from '@/components/marketing/CtaButton';
 import { FeatureCarousel } from '@/components/marketing/FeatureCarousel';
 import { HowItWorksStepper } from '@/components/marketing/HowItWorksStepper';
+import { MagneticWrap } from '@/components/marketing/MagneticWrap';
 import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Card';
+import { KineticHeadline } from '@/components/ui/KineticText';
 import {
   FadeInView,
-  LivePipelineShowcase,
   SpotlightCard,
   StaggerGroup,
   StaggerItem,
 } from '@/components/ui/Motion';
+import { HeroXRayShowcase } from '@/components/visuals/HeroXRayShowcase';
+import { PaperInkBackdrop } from '@/components/visuals/PaperInkBackdrop';
 
 export const metadata: Metadata = {
   // Absolute so the root layout's "%s · VoxMind" template doesn't double-brand.
@@ -25,33 +28,46 @@ export const metadata: Metadata = {
 export default function LandingPage() {
   return (
     <>
-      {/* Section 1 — Hero */}
-      <section className="mx-auto max-w-public px-6 pb-8 pt-12 sm:px-10 sm:pt-16 lg:px-14">
-        <div className="grid items-center gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-12">
-          <FadeInView>
-            <span className="inline-flex items-center gap-2 rounded-full bg-blue-wash px-3.5 py-1.5 text-caption font-semibold text-blue-ink">
-              ✦ 100% Local-first · Private on your device
-            </span>
-            <h1 className="mt-4 font-display text-[2.125rem] font-extrabold leading-[1.05] tracking-[-0.02em] text-ink sm:text-hero">
-              Meet VoxMind — your reading buddy.
-            </h1>
-            <p className="mt-4 max-w-[60ch] text-reading text-muted">
-              Drop in any document or image and VoxMind reads it, summarizes it,
-              or explains it out loud — right here on your computer.
-            </p>
-            <div className="mt-7 flex flex-wrap gap-3">
-              <CtaButton size="lg">Try it out</CtaButton>
-              <Link href="#how-it-works">
-                <Button size="lg" variant="secondary">
-                  See how it works
-                </Button>
-              </Link>
-            </div>
-          </FadeInView>
+      {/* Section 1 — Living Paper-Ink Hero + Interactive X-Ray Stage */}
+      <section className="relative overflow-x-clip pb-10 pt-12 sm:pt-16">
+        <PaperInkBackdrop />
+        <div className="mx-auto max-w-public px-6 sm:px-10 lg:px-14">
+          <div className="grid items-center gap-10 lg:grid-cols-[1.06fr_0.94fr] lg:gap-12">
+            <div className="min-w-0">
+              <FadeInView y={10}>
+                <span className="inline-flex items-center gap-2 rounded-full border border-blue/20 bg-blue-wash/90 px-3.5 py-1.5 text-caption font-semibold text-blue-ink backdrop-blur-xs">
+                  ✦ 100% Local-first · Private on your device
+                </span>
+              </FadeInView>
 
-          <FadeInView delay={0.1}>
-            <LivePipelineShowcase />
-          </FadeInView>
+              <KineticHeadline
+                lines={['Meet VoxMind —', 'your reading buddy.']}
+                className="mt-4 font-display text-[2.125rem] font-extrabold leading-[1.05] tracking-[-0.02em] text-ink sm:text-hero"
+                delay={0.05}
+              />
+
+              <FadeInView delay={0.18} y={14}>
+                <p className="mt-4 max-w-[60ch] text-reading text-muted">
+                  Drop in any document or image and VoxMind reads it, summarizes it,
+                  or explains it out loud — right here on your computer.
+                </p>
+                <div className="mt-7 flex flex-wrap gap-3">
+                  <CtaButton size="lg">Try it out</CtaButton>
+                  <MagneticWrap strength={0.24} maxOffset={8}>
+                    <Link href="#how-it-works">
+                      <Button size="lg" variant="secondary">
+                        See how it works
+                      </Button>
+                    </Link>
+                  </MagneticWrap>
+                </div>
+              </FadeInView>
+            </div>
+
+            <FadeInView delay={0.14} y={18} className="min-w-0 w-full">
+              <HeroXRayShowcase />
+            </FadeInView>
+          </div>
         </div>
       </section>
 
@@ -65,32 +81,41 @@ export default function LandingPage() {
         </section>
       </FadeInView>
 
-      {/* Section 3 — How it works */}
+      {/* Section 3 — How it works (Pinned desktop scroll-storytelling) */}
       <section
         id="how-it-works"
         className="mx-auto max-w-public scroll-mt-20 px-6 py-16 sm:px-10 lg:px-14"
         aria-labelledby="how-heading"
       >
         <FadeInView className="max-w-3xl">
-          <h2 id="how-heading" className="font-display text-h1 font-bold text-ink">
-            How it works
-          </h2>
+          <KineticHeadline
+            as="h2"
+            lines={['How it works']}
+            scrollTrigger
+            className="font-display text-h1 font-bold text-ink"
+          />
           <p className="mt-2 text-body text-muted">
             Five steps from a file to spoken audio. Step three only runs when
             there are pictures to describe and your computer can do it.
           </p>
         </FadeInView>
         <div className="mt-8">
-          <HowItWorksStepper />
+          <HowItWorksStepper variant="pinned" />
         </div>
       </section>
 
-      {/* Section 4 — Tier preview */}
-      <section className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14" aria-labelledby="tiers-heading">
+      {/* Section 4 — Tier preview with reactive hover telemetry swaps */}
+      <section
+        className="mx-auto max-w-public px-6 py-16 sm:px-10 lg:px-14"
+        aria-labelledby="tiers-heading"
+      >
         <FadeInView className="max-w-3xl">
-          <h2 id="tiers-heading" className="font-display text-h1 font-bold text-ink">
-            Fits your computer
-          </h2>
+          <KineticHeadline
+            as="h2"
+            lines={['Fits your computer']}
+            scrollTrigger
+            className="font-display text-h1 font-bold text-ink"
+          />
           <p className="mt-2 text-body text-muted">
             VoxMind picks the right setup for your hardware on first run. Here&rsquo;s
             what each unlocks.
@@ -103,6 +128,7 @@ export default function LandingPage() {
               name="High-end"
               tone="mint"
               points={['Everything, at full quality', 'Rich image descriptions', 'A premium voice']}
+              hoverSwap="CUDA GPU · Full LLM reasoning + VLM image narration + neural TTS"
             />
           </StaggerItem>
           <StaggerItem>
@@ -111,6 +137,7 @@ export default function LandingPage() {
               name="Mid-range"
               tone="blue"
               points={['Summarize and explain', 'Image descriptions', 'A pleasant neural voice']}
+              hoverSwap="Balanced CPU/GPU · Fast 3B summarizer + Moondream vision + neural TTS"
               highlight
             />
           </StaggerItem>
@@ -120,6 +147,7 @@ export default function LandingPage() {
               name="Lightweight"
               tone="amber"
               points={['Reads text aloud and summarizes', 'Reads text inside images (OCR)', 'No explanations or image descriptions']}
+              hoverSwap="CPU friendly · Deterministic study cues + RapidOCR + local voice"
             />
           </StaggerItem>
         </StaggerGroup>
@@ -165,12 +193,14 @@ function TierPreviewCard({
   name,
   tone,
   points,
+  hoverSwap,
   highlight,
 }: {
   tier: string;
   name: string;
   tone: 'mint' | 'blue' | 'amber';
   points: string[];
+  hoverSwap: string;
   highlight?: boolean;
 }) {
   const badge: Record<'mint' | 'blue' | 'amber', string> = {
@@ -192,16 +222,29 @@ function TierPreviewCard({
         </div>
         {highlight && <Chip tone="blue" className="ml-auto">Most common</Chip>}
       </div>
-      <ul className="mt-4 space-y-2">
-        {points.map((point) => (
-          <li key={point} className="flex gap-2 text-body text-muted">
-            <span aria-hidden="true" className="text-blue-ink">
-              •
-            </span>
-            {point}
-          </li>
-        ))}
-      </ul>
+      <div className="relative mt-4 min-h-[6.25rem]">
+        <ul className="space-y-2 transition-all duration-300 ease-[var(--ease-out)] group-hover:opacity-0 group-hover:-translate-y-1.5">
+          {points.map((point) => (
+            <li key={point} className="flex gap-2 text-body text-muted">
+              <span aria-hidden="true" className="text-blue-ink">
+                •
+              </span>
+              {point}
+            </li>
+          ))}
+        </ul>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center opacity-0 translate-y-2 transition-all duration-300 ease-[var(--ease-out)] group-hover:opacity-100 group-hover:translate-y-0"
+        >
+          <div className="w-full rounded-lg border border-line bg-paper-alt p-3.5">
+            <p className="font-mono text-[11px] font-bold uppercase tracking-wide text-blue-ink">
+              Runtime profile
+            </p>
+            <p className="mt-1 text-body font-medium text-ink">{hoverSwap}</p>
+          </div>
+        </div>
+      </div>
     </SpotlightCard>
   );
 }

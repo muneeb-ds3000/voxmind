@@ -11,15 +11,16 @@
  *     cartoon face during a password reset undercuts the trust those screens
  *     need. That restraint is the point, not an oversight.
  *
- * It is `aria-hidden` throughout: its state is always ALSO conveyed in adjacent
- * text, so announcing it would just repeat that in a form nobody can act on.
- *
- * Under reduced motion every animation stops and mood is carried by colour and
- * eye shape alone — which is why no mood depends on movement to be legible.
+ * Layer 5 upgrades:
+ *   - Zero-rerender pointer eye tracking (`sm`..`xl` on fine pointers)
+ *   - Live Web Audio `AnalyserNode` halo & breathing reactivity when
+ *     `mood === 'listening'` (or driven by optional `audioEnergy` prop for demos)
  */
 
 import { motion, useReducedMotion } from 'motion/react';
+import { useEffect, useRef } from 'react';
 
+import { subscribeAudioEnergy } from '@/lib/audio/analyserBridge';
 import { cn } from '@/lib/utils/cn';
 
 export type CompanionMood =
@@ -56,16 +57,145 @@ interface CompanionProps {
   mood?: CompanionMood;
   size?: CompanionSize;
   className?: string;
+  /** Optional normalized audio loudness [0..1] override for showcase previews. */
+  audioEnergy?: number;
 }
 
 export function Companion({
   mood = 'idle',
   size = 'md',
   className,
+  audioEnergy,
 }: CompanionProps) {
   const reduceMotion = useReducedMotion();
   const px = SIZE_PX[size];
   const fill = BODY_FILL[mood];
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const haloRef = useRef<SVGCircleElement>(null);
+  const bodyRef = useRef<SVGCircleElement>(null);
+  const eyeTrackRef = useRef<SVGGElement>(null);
+
+  // Subtle pointer eye-tracking (zero React re-renders via RAF lerp)
+  useEffect(() => {
+    if (
+      reduceMotion ||
+      size === 'xs' ||
+      mood === 'resting' ||
+      mood === 'happy' ||
+      mood === 'reading' ||
+      typeof window === 'undefined'
+    ) {
+      if (eyeTrackRef.current) {
+        eyeTrackRef.current.removeAttribute('transform');
+      }
+      return;
+    }
+    if (!window.matchMedia('(pointer: fine)').matches) return;
+
+    const target = { x: 0, y: 0 };
+    const current = { x: 0, y: 0 };
+    let rafId: number | null = null;
+
+    const tick = () => {
+      rafId = null;
+      const g = eyeTrackRef.current;
+      if (!g) return;
+      const dx = target.x - current.x;
+      const dy = target.y - current.y;
+      current.x += dx * 0.14;
+      current.y += dy * 0.14;
+      g.setAttribute(
+        'transform',
+        `translate(${current.x.toFixed(2)}, ${current.y.toFixed(2)})`,
+      );
+      if (Math.hypot(dx, dy) > 0.04) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const schedule = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const onMove = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const vx = e.clientX - cx;
+      const vy = e.clientY - cy;
+      const dist = Math.hypot(vx, vy);
+      const maxPull = 3.1;
+      const factor = dist > 1 ? Math.min(1, dist / 260) : 0;
+      target.x = dist > 1 ? (vx / dist) * maxPull * factor : 0;
+      target.y = dist > 1 ? (vy / dist) * maxPull * factor : 0;
+      schedule();
+    };
+
+    const onLeave = () => {
+      target.x = 0;
+      target.y = 0;
+      schedule();
+    };
+
+    window.addEventListener('mousemove', onMove, { passive: true });
+    document.documentElement.addEventListener('mouseleave', onLeave);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('mousemove', onMove);
+      document.documentElement.removeEventListener('mouseleave', onLeave);
+    };
+  }, [reduceMotion, size, mood]);
+
+  // Apply explicit demo energy prop (e.g. HeroXRayShowcase Stage 05)
+  useEffect(() => {
+    if (audioEnergy === undefined || reduceMotion) return;
+    const clamped = Math.max(0, Math.min(1, audioEnergy));
+    if (haloRef.current) {
+      haloRef.current.setAttribute('r', (44 + clamped * 6).toFixed(2));
+      haloRef.current.setAttribute('opacity', (0.14 + clamped * 0.24).toFixed(3));
+    }
+    if (bodyRef.current) {
+      const scale = 1 + clamped * 0.06;
+      bodyRef.current.style.transform = `scale(${scale.toFixed(3)})`;
+    }
+  }, [audioEnergy, reduceMotion]);
+
+  // Live Web Audio AnalyserNode pulse when `mood === 'listening'` in app
+  useEffect(() => {
+    if (reduceMotion || mood !== 'listening' || audioEnergy !== undefined) {
+      if (audioEnergy === undefined) {
+        if (haloRef.current) {
+          haloRef.current.setAttribute('r', '46');
+          haloRef.current.setAttribute('opacity', '0.14');
+        }
+        if (bodyRef.current) {
+          bodyRef.current.style.transform = '';
+        }
+      }
+      return;
+    }
+
+    return subscribeAudioEnergy((frame) => {
+      if (haloRef.current) {
+        const radius = frame.active ? 44 + frame.energy * 6.5 : 46;
+        const opacity = frame.active ? 0.15 + frame.energy * 0.26 : 0.14;
+        haloRef.current.setAttribute('r', radius.toFixed(2));
+        haloRef.current.setAttribute('opacity', opacity.toFixed(3));
+      }
+      if (bodyRef.current) {
+        const scale = frame.active ? 1 + frame.energy * 0.065 : 1;
+        bodyRef.current.style.transform = frame.active
+          ? `scale(${scale.toFixed(3)})`
+          : '';
+      }
+    });
+  }, [reduceMotion, mood, audioEnergy]);
 
   // The float loop. Disabled under reduced motion; also skipped at xs, where a
   // 32px orb bobbing in the nav is noise rather than personality.
@@ -83,12 +213,15 @@ export function Companion({
 
   return (
     <div
+      ref={rootRef}
       aria-hidden="true"
       className={cn('relative shrink-0 select-none', className)}
       style={{ width: px, height: px }}
     >
       {/* Thinking: three sunny dots bobbing above the orb. */}
-      {mood === 'thinking' && <ThinkingDots size={px} reduceMotion={!!reduceMotion} />}
+      {mood === 'thinking' && (
+        <ThinkingDots size={px} reduceMotion={!!reduceMotion} />
+      )}
 
       <motion.svg
         viewBox="0 0 100 100"
@@ -98,25 +231,28 @@ export function Companion({
         {...float}
       >
         {/* Soft halo — the only glow in the system, and only on the orb. */}
-        <circle cx="50" cy="52" r="46" fill={fill} opacity={0.14} />
+        <circle ref={haloRef} cx="50" cy="52" r="46" fill={fill} opacity={0.14} />
         <motion.circle
+          ref={bodyRef}
           cx="50"
           cy="50"
           r="38"
           fill={fill}
           animate={
-            mood === 'listening' && !reduceMotion
-              ? { scale: [1, 1.045, 1] }
+            mood === 'listening' && !reduceMotion && audioEnergy === undefined
+              ? { scale: [1, 1.03, 1] }
               : { scale: 1 }
           }
           transition={
-            mood === 'listening' && !reduceMotion
-              ? { duration: 1.1, repeat: Infinity, ease: 'easeInOut' }
-              : { duration: 0.3 }
+            mood === 'listening' && !reduceMotion && audioEnergy === undefined
+              ? { duration: 1.4, repeat: Infinity, ease: 'easeInOut' }
+              : { duration: 0.25 }
           }
           style={{ transformOrigin: '50px 50px' }}
         />
-        <Eyes mood={mood} reduceMotion={!!reduceMotion} />
+        <g ref={eyeTrackRef}>
+          <Eyes mood={mood} reduceMotion={!!reduceMotion} />
+        </g>
       </motion.svg>
     </div>
   );

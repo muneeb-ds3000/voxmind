@@ -15,6 +15,7 @@
 
 import Link from 'next/link';
 
+import { MagneticWrap } from '@/components/marketing/MagneticWrap';
 import { Button, type ButtonProps } from '@/components/ui/Button';
 import { useAuthStore } from '@/lib/stores/auth';
 
@@ -26,8 +27,10 @@ export function CtaButton({
   const href = ready && isAuthenticated ? '/app' : '/signup';
 
   return (
-    <Link href={href}>
-      <Button {...buttonProps}>{children}</Button>
-    </Link>
+    <MagneticWrap>
+      <Link href={href}>
+        <Button {...buttonProps}>{children}</Button>
+      </Link>
+    </MagneticWrap>
   );
 }

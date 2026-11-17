@@ -25,6 +25,7 @@ const SLIDES = [
     badge: '13 supported formats',
     title: 'Reads what you give it',
     lines: ['PDFs, Word, PowerPoint, EPUB, Markdown — or a photo of a page.', 'Even scanned documents, read with OCR.'],
+    hoverDetail: 'Layout parser fences code blocks, preserves tables, and runs RapidOCR on scans.',
   },
   {
     icon: Wand2,
@@ -32,6 +33,7 @@ const SLIDES = [
     badge: 'Summarize · Explain · Refine',
     title: 'Understands it',
     lines: ['Summarize down to the key points, or explain it in plain language.', 'It describes the pictures inside your documents, too.'],
+    hoverDetail: 'Local LLM + VLM pass generates study summaries & diagram captions offline.',
   },
   {
     icon: Volume2,
@@ -39,6 +41,7 @@ const SLIDES = [
     badge: 'Neural TTS + Per-line mute',
     title: 'Says it out loud',
     lines: ['Natural spoken audio you can play back or download.', 'Full text, a summary, or an explanation — your choice.'],
+    hoverDetail: 'Highlight any phrase to mute audio-only while keeping raw exports intact.',
   },
   {
     icon: Sparkles,
@@ -46,6 +49,7 @@ const SLIDES = [
     badge: 'Tier A · Tier B · Tier C',
     title: 'Adapts to your computer',
     lines: ['Runs the right models for your hardware, from high-end to budget.', 'It figures this out for you on first run.'],
+    hoverDetail: 'CUDA GPU acceleration on Tier A; lightweight deterministic mode on Tier C.',
   },
   {
     icon: Lock,
@@ -53,6 +57,7 @@ const SLIDES = [
     badge: '100% local document pipeline',
     title: 'Keeps it private',
     lines: ['Your documents are processed on your own computer.', 'Nothing you upload leaves the device.'],
+    hoverDetail: 'Zero cloud document uploads — files, audio & Copilot chats stay local.',
   },
 ];
 
@@ -145,11 +150,24 @@ export function FeatureCarousel() {
                   <h3 className="mt-4 font-display text-h2 font-bold text-ink">
                     {slide.title}
                   </h3>
-                  {slide.lines.map((line) => (
-                    <p key={line} className="mt-2 text-body text-muted">
-                      {line}
-                    </p>
-                  ))}
+                  <div className="relative mt-2 min-h-[5.5rem]">
+                    <div className="transition-all duration-300 ease-[var(--ease-out)] group-hover:opacity-0 group-hover:-translate-y-1.5">
+                      {slide.lines.map((line) => (
+                        <p key={line} className="mt-1.5 first:mt-0 text-body text-muted">
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 flex items-center opacity-0 translate-y-2 transition-all duration-300 ease-[var(--ease-out)] group-hover:opacity-100 group-hover:translate-y-0"
+                    >
+                      <p className="rounded-md border border-line bg-paper-alt px-3.5 py-2.5 text-caption font-medium text-ink">
+                        <span className="mr-1.5 font-bold text-blue-ink">Inside VoxMind →</span>
+                        {slide.hoverDetail}
+                      </p>
+                    </div>
+                  </div>
                 </SpotlightCard>
               </div>
             );

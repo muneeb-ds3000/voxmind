@@ -156,6 +156,20 @@
     scroll-behavior: smooth;
   }
 
+  /* Prevent native CSS smooth-scroll from double-interpolating while Lenis is
+     driving scroll frames on public pages. Uses overflow: clip to preserve
+     sticky positioning. */
+  html.lenis,
+  html.lenis body {
+    height: auto;
+  }
+  .lenis.lenis-smooth {
+    scroll-behavior: auto !important;
+  }
+  .lenis.lenis-stopped {
+    overflow: clip;
+  }
+
   body {
     background: var(--paper);
     color: var(--ink);
