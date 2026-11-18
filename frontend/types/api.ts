@@ -182,6 +182,27 @@ export interface FileDetail extends FileRead {
   updated_at: string | null;
 }
 
+/** Pre-analysis thumbnail & smart-filter metadata for one extracted image. */
+export interface EmbeddedImageInfo {
+  index: number;
+  name: string;
+  url: string;
+  width: number | null;
+  height: number | null;
+  size_bytes: number;
+  is_duplicate: boolean;
+  is_likely_decorative: boolean;
+  filter_reason: string | null;
+  default_selected: boolean;
+}
+
+export interface EmbeddedImagesListResponse {
+  file_id: number;
+  total: number;
+  suggested_count: number;
+  images: EmbeddedImageInfo[];
+}
+
 /** GET /api/files/{id}/status — status and error ONLY. There is no progress field. */
 /**
  * Step progress for a running job (backend §5.14).

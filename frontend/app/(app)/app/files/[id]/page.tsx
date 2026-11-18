@@ -341,11 +341,15 @@ export default function FileDetailPage({
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.file(fileId) });
 
-  const handleAnalyze = async () => {
+  const handleAnalyze = async (selectedImages?: number[]) => {
     if (!file) return;
+    const picked =
+      Array.isArray(selectedImages) && selectedImages.length > 0
+        ? selectedImages
+        : undefined;
     job.start();
     try {
-      await filesApi.process(fileId);
+      await filesApi.process(fileId, picked);
       await refresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
@@ -893,7 +897,10 @@ export default function FileDetailPage({
           file={file}
           tier={tier}
           isRunning={job.isRunning}
-          onAnalyze={handleAnalyze}
+          jobProgress={jobProgress}
+          onAnalyze={(selected) => {
+            void handleAnalyze(selected);
+          }}
           onSkip={skipImages}
           skipped={imagesSkipped}
           onJumpToImages={() => {
@@ -910,7 +917,7 @@ export default function FileDetailPage({
           className="mt-8"
           title="We couldn’t process this file"
           description={file.error_message ?? undefined}
-          action={<Button onClick={handleAnalyze}>Try again</Button>}
+          action={<Button onClick={() => void handleAnalyze()}>Try again</Button>}
         />
       ) : isEmptyResult(file) ? (
         // extraction_method === 'NONE': the sentinel is a STATUS, not content.
@@ -1254,7 +1261,11 @@ export default function FileDetailPage({
           </div>
 
           <div className="mt-4 space-y-3">
-            <ProvenanceBadge file={file} tier={tier} onAnalyze={handleAnalyze} />
+            <ProvenanceBadge
+              file={file}
+              tier={tier}
+              onAnalyze={() => void handleAnalyze()}
+            />
             {showStaleBanner && staleReason && (
               <StaleWarning
                 kind={mode === 'summarize' ? 'summary' : 'explanation'}

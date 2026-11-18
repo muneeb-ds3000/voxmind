@@ -139,3 +139,61 @@ def test_should_describe_embedded_false_cases():
     assert not description.should_describe_embedded(**{**base, "embedded_image_count": 0})
     assert not description.should_describe_embedded(**{**base, "category": FileCategory.IMAGE})
     assert not description.should_describe_embedded(**{**base, "tier": Tier.C})
+
+
+def test_inspect_embedded_images_classifies_duplicates_gifs_and_icons(tmp_path):
+    import io
+    from PIL import Image
+
+    embedded = tmp_path / "embedded"
+    embedded.mkdir()
+
+    def _save(name: str, size: tuple[int, int], color: tuple[int, int, int], fmt: str):
+        buf = io.BytesIO()
+        Image.new("RGB", size, color).save(buf, format=fmt)
+        (embedded / name).write_bytes(buf.getvalue())
+
+    _save("img_1.png", (640, 480), (10, 20, 30), "PNG")    # diagram -> keep
+    _save("img_2.png", (640, 480), (10, 20, 30), "PNG")    # duplicate of img_1
+    _save("img_3.gif", (220, 220), (40, 50, 60), "GIF")    # sticker GIF -> skip
+    _save("img_4.png", (680, 30), (70, 80, 90), "PNG")     # banner/divider -> skip
+
+    items = description.inspect_embedded_images(embedded)
+    assert [i["index"] for i in items] == [1, 2, 3, 4]
+    assert items[0]["default_selected"] is True
+    assert items[1]["is_duplicate"] is True and items[1]["default_selected"] is False
+    assert items[2]["filter_reason"] == "GIF graphic" and items[2]["default_selected"] is False
+    assert items[3]["filter_reason"] == "Banner / divider" and items[3]["default_selected"] is False
+
+
+def test_describe_embedded_images_respects_selected_indices(monkeypatch, tmp_path):
+    embedded = tmp_path / "embedded"
+    embedded.mkdir()
+    for n in (1, 2, 3):
+        (embedded / f"img_{n}.png").write_bytes(b"x")
+
+    seen: list[str] = []
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ollama_client,
+        "generate_with_image",
+        lambda model, prompt, path, host=None: seen.append(Path(path).name) or f"Desc {Path(path).name}",
+    )
+
+    out = description.describe_embedded_images(embedded, Tier.A, selected_indices=[2])
+    assert seen == ["img_2.png"]
+    assert out == ["", "Desc img_2.png", ""]
+    assert description.build_embedded_appendix(out) == "[Embedded image 2: Desc img_2.png]"
+
+
+def test_read_vision_bytes_converts_gif_to_png(tmp_path):
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (120, 40, 200)).save(buf, format="GIF")
+    gif_path = tmp_path / "sticker.gif"
+    gif_path.write_bytes(buf.getvalue())
+
+    out = ollama_client._read_vision_bytes(gif_path)
+    assert out[:8] == b"\x89PNG\r\n\x1a\n"

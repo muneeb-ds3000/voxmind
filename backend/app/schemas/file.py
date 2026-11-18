@@ -210,3 +210,33 @@ class ContentEdit(BaseModel):
     # Generous but bounded. Extracted text of a long PDF is legitimately large;
     # an unbounded field is a way to fill the disk one request at a time.
     text: str = Field(..., min_length=1, max_length=1_000_000)
+
+
+class EmbeddedImageItem(BaseModel):
+    """Pre-analysis preview item for an extracted embedded visual."""
+
+    index: int
+    name: str
+    url: str
+    width: int | None = None
+    height: int | None = None
+    size_bytes: int
+    is_duplicate: bool = False
+    is_likely_decorative: bool = False
+    filter_reason: str | None = None
+    default_selected: bool = True
+
+
+class EmbeddedImagesListResponse(BaseModel):
+    """All extracted embedded images for a file plus smart filter counts."""
+
+    file_id: int
+    total: int
+    suggested_count: int
+    images: list[EmbeddedImageItem]
+
+
+class ProcessFileRequest(BaseModel):
+    """Optional subset of 1-based embedded image indices to analyze."""
+
+    selected_images: list[int] | None = None

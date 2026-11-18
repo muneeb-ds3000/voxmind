@@ -448,3 +448,78 @@ def test_system_tier_respects_override(client: TestClient, monkeypatch):
     body = client.get("/api/system/tier", headers=auth).json()
     assert body["tier"] == "B"
     assert body["overridden"] is True
+
+
+def test_list_embedded_images_and_selective_process(client: TestClient, monkeypatch):
+    import io
+    from pathlib import Path
+    from PIL import Image
+    from app.services import storage
+
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "withimg.pdf", _pdf_with_image_bytes()).json()["id"]
+    uid = client.get("/api/auth/me", headers=auth).json()["id"]
+    emb_dir = storage.embedded_dir(uid, fid)
+    emb_dir.mkdir(parents=True, exist_ok=True)
+    # Remove any prior image written by fixture and seed controlled img_1..3
+    for old in emb_dir.glob("img_*"):
+        old.unlink()
+
+    def _make_img(size, color):
+        buf = io.BytesIO()
+        Image.new("RGB", size, color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    img1 = _make_img((40, 40), (255, 0, 0))       # tiny decorative icon
+    img2 = _make_img((640, 480), (0, 128, 255))   # genuine large visual
+    (emb_dir / "img_1.png").write_bytes(img1)
+    (emb_dir / "img_2.png").write_bytes(img2)
+    (emb_dir / "img_3.png").write_bytes(img2)     # exact duplicate of img_2
+
+    listed = client.get(f"/api/files/{fid}/embedded", headers=auth)
+    assert listed.status_code == 200
+    payload = listed.json()
+    assert payload["total"] == 3
+    assert payload["suggested_count"] == 1
+    assert payload["images"][0]["is_likely_decorative"] is True
+    assert payload["images"][0]["default_selected"] is False
+    assert payload["images"][1]["default_selected"] is True
+    assert payload["images"][2]["is_duplicate"] is True
+    assert payload["images"][2]["default_selected"] is False
+
+    # Empty selection is rejected without flipping embedded_images_described
+    empty_resp = client.post(
+        f"/api/files/{fid}/process",
+        json={"selected_images": []},
+        headers=auth,
+    )
+    assert empty_resp.status_code == 400
+
+    # Non-existent index selection is rejected cleanly
+    missing_resp = client.post(
+        f"/api/files/{fid}/process",
+        json={"selected_images": [99]},
+        headers=auth,
+    )
+    assert missing_resp.status_code == 400
+
+    called_paths = []
+    monkeypatch.setattr(
+        description,
+        "describe_image",
+        lambda path, tier: called_paths.append(Path(path).name) or f"Analyzed {Path(path).name}",
+    )
+
+    ok_resp = client.post(
+        f"/api/files/{fid}/process",
+        json={"selected_images": [2]},
+        headers=auth,
+    )
+    assert ok_resp.status_code == 200
+    assert called_paths == ["img_2.png"]
+
+    detail = _detail(client, auth, fid)
+    assert detail["embedded_images_described"] is True
+    assert "[Embedded image 2: Analyzed img_2.png]" in detail["extracted_text"]
+    assert "[Embedded image 1:" not in detail["extracted_text"]
+    assert "[Embedded image 3:" not in detail["extracted_text"]

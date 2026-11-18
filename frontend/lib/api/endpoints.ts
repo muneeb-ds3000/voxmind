@@ -29,6 +29,7 @@ import type {
   ContactCreate,
   DocumentCollection,
   DownloadProgress,
+  EmbeddedImagesListResponse,
   FileDetail,
   FileRead,
   FileStatus,
@@ -209,7 +210,16 @@ export const filesApi = {
    * embedded-image path this is user-initiated, and MUST NOT be called on
    * Tier C — the backend returns 400 there, by design.
    */
-  process: (id: number) => api.post<FileDetail>(`/api/files/${id}/process`),
+  process: (id: number, selectedImages?: number[]) =>
+    selectedImages && selectedImages.length > 0
+      ? api.post<FileDetail>(`/api/files/${id}/process`, {
+          selected_images: selectedImages,
+        })
+      : api.post<FileDetail>(`/api/files/${id}/process`),
+
+  /** Preview metadata & smart-filter hints for extracted embedded visuals. */
+  embeddedImages: (id: number) =>
+    api.get<EmbeddedImagesListResponse>(`/api/files/${id}/embedded`),
 
   /** All tiers. 409 if a job is running or the file isn't ready. */
   summarize: (id: number, options?: SummarizeOptions) =>

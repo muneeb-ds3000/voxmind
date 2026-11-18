@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils/cn';
+import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
   formatElapsed,
   getCompletionLabel,
@@ -223,9 +224,16 @@ export function PipelineStepper({
           >
             <ImageIcon className="size-3.5 text-blue-ink" />
             <span>
-              {file.embedded_images_described || file.image_analysis_completed_at
-                ? `${file.embedded_image_count} Visuals Mapped`
-                : `${file.embedded_image_count} Visuals Pending`}
+              {(() => {
+                if (!(file.embedded_images_described || file.image_analysis_completed_at)) {
+                  return `${file.embedded_image_count} Visuals Pending`;
+                }
+                const analyzedCount = parseExtractedText(file.extracted_text).images.length;
+                if (analyzedCount > 0 && analyzedCount < file.embedded_image_count) {
+                  return `${analyzedCount} of ${file.embedded_image_count} Visuals Mapped`;
+                }
+                return `${file.embedded_image_count} Visuals Mapped`;
+              })()}
             </span>
             <span className="text-[10px] text-muted transition-transform group-hover:translate-y-0.5">
               ↓

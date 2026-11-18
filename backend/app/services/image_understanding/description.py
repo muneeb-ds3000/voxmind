@@ -22,12 +22,15 @@ mockable ``ollama_client`` seam, so tests run without a live server.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from pathlib import Path
+from typing import Any, Iterable
 
 from app.core.tiers.tier import Tier
 from app.models.enums import FileCategory
+from app.services import job_progress
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
 
@@ -70,15 +73,113 @@ def describe_image(image_path: str | Path, tier: Tier) -> str:
     return _strip_preamble(raw)
 
 
-def describe_embedded_images(embedded_dir: str | Path, tier: Tier) -> list[str]:
-    """Describe every embedded image in ``embedded_dir``, in page order (§3.3).
+def _image_index(path: Path) -> int:
+    try:
+        return int(path.stem.split("_", 1)[1])
+    except (IndexError, ValueError):
+        return 0
 
-    Returns one description per image. On Tier C (no image model) returns an empty
-    list — the orchestrator still marks the pass done, just with no descriptions.
+
+def _classify_embedded_image(
+    path: Path, seen_hashes: set[str]
+) -> dict[str, Any]:
+    """Extract metadata and zero-cost decorative/duplicate hints for one file."""
+    data = path.read_bytes()
+    size_bytes = len(data)
+    digest = hashlib.sha256(data).hexdigest()
+    is_duplicate = digest in seen_hashes
+    seen_hashes.add(digest)
+
+    width: int | None = None
+    height: int | None = None
+    is_animated = False
+    try:
+        import io
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as im:
+            width, height = im.size
+            is_animated = bool(getattr(im, "is_animated", False))
+    except Exception:
+        pass
+
+    ext = path.suffix.lower()
+    filter_reason: str | None = None
+    is_likely_decorative = False
+
+    if is_duplicate:
+        filter_reason = "Duplicate"
+    elif ext == ".gif":
+        is_likely_decorative = True
+        filter_reason = "Animated GIF" if is_animated else "GIF graphic"
+    elif width is not None and height is not None and width > 0 and height > 0:
+        min_dim = min(width, height)
+        max_dim = max(width, height)
+        aspect = max_dim / float(min_dim)
+        if min_dim < 72 or (aspect >= 5.5 and min_dim < 100):
+            is_likely_decorative = True
+            filter_reason = "Banner / divider"
+        elif max_dim <= 136 and size_bytes < 6000:
+            is_likely_decorative = True
+            filter_reason = "Small icon"
+
+    idx = _image_index(path)
+    return {
+        "index": idx,
+        "name": path.name,
+        "width": width,
+        "height": height,
+        "size_bytes": size_bytes,
+        "is_duplicate": is_duplicate,
+        "is_likely_decorative": is_likely_decorative,
+        "filter_reason": filter_reason,
+        "default_selected": not is_duplicate and not is_likely_decorative,
+    }
+
+
+def inspect_embedded_images(embedded_dir: str | Path) -> list[dict[str, Any]]:
+    """Return ordered metadata and smart-filter flags for pre-analysis preview."""
+    seen_hashes: set[str] = set()
+    return [
+        _classify_embedded_image(path, seen_hashes)
+        for path in _ordered_embedded_images(embedded_dir)
+    ]
+
+
+def describe_embedded_images(
+    embedded_dir: str | Path,
+    tier: Tier,
+    selected_indices: Iterable[int] | None = None,
+    progress_id: int | None = None,
+) -> list[str]:
+    """Describe embedded images in ``embedded_dir``, in page order (§3.3).
+
+    When ``selected_indices`` is provided, only images whose numeric index matches
+    are sent to the Vision LLM; skipped slots stay ``""`` so ``build_embedded_appendix``
+    preserves exact 1-based ``img_N`` numbering without running wasted inference.
     """
     if tier not in (Tier.A, Tier.B):
         return []
-    return [describe_image(path, tier) for path in _ordered_embedded_images(embedded_dir)]
+
+    paths = _ordered_embedded_images(embedded_dir)
+    selected_set = set(selected_indices) if selected_indices is not None else None
+    target_count = (
+        len(paths)
+        if selected_set is None
+        else sum(1 for p in paths if _image_index(p) in selected_set)
+    )
+    if progress_id is not None and target_count > 0:
+        job_progress.configure(progress_id, "Analyzing images", total=target_count)
+
+    results: list[str] = []
+    for path in paths:
+        if selected_set is not None and _image_index(path) not in selected_set:
+            results.append("")
+            continue
+        results.append(describe_image(path, tier))
+        if progress_id is not None and target_count > 0:
+            job_progress.advance(progress_id)
+    return results
 
 
 def build_embedded_appendix(descriptions: list[str]) -> str:
@@ -127,10 +228,4 @@ def _ordered_embedded_images(embedded_dir: str | Path) -> list[Path]:
     if not directory.exists():
         return []
 
-    def _index(path: Path) -> int:
-        try:
-            return int(path.stem.split("_", 1)[1])
-        except (IndexError, ValueError):
-            return 0
-
-    return sorted(directory.glob("img_*"), key=_index)
+    return sorted(directory.glob("img_*"), key=_image_index)

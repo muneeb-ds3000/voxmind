@@ -268,6 +268,24 @@ def _delta_of(piece: Any) -> str:
     return getattr(piece, "response", "") or ""
 
 
+def _read_vision_bytes(image_path: str | Path) -> bytes:
+    """Read image bytes, normalizing GIF/non-standard formats to PNG in memory."""
+    path = Path(image_path)
+    raw = path.read_bytes()
+    if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+        return raw
+    try:
+        import io
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as img:
+            out = io.BytesIO()
+            img.convert("RGB").save(out, format="PNG")
+            return out.getvalue()
+    except Exception:
+        return raw
+
+
 def generate_with_image(
     model: str,
     prompt: str,
@@ -281,7 +299,7 @@ def generate_with_image(
     The image bytes are base64-encoded — Gemma's multimodal input format.
     """
     _evict_kokoro_cuda_if_needed(model)
-    data = Path(image_path).read_bytes()
+    data = _read_vision_bytes(image_path)
     encoded = base64.b64encode(data).decode("ascii")
     resp = _get_client(host).generate(
         model=model,

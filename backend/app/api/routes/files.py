@@ -19,10 +19,11 @@ from urllib.parse import quote
 from pydantic import BaseModel
 from fastapi import (
     APIRouter,
-    Query,
     BackgroundTasks,
+    Body,
     File,
     HTTPException,
+    Query,
     Response,
     UploadFile,
     status,
@@ -43,10 +44,13 @@ from app.models.uploaded_file import UploadedFile
 from app.schemas.collection import FileCollectionAssign
 from app.schemas.file import (
     ContentEdit,
+    EmbeddedImageItem,
+    EmbeddedImagesListResponse,
     FileDetail,
     FileRead,
     FileStatus,
     JobProgressRead,
+    ProcessFileRequest,
 )
 from app.schemas.study_intelligence import (
     CodeStudyRequest,
@@ -87,6 +91,7 @@ from app.services.extraction.detector import (
     UnsupportedFileTypeError,
 )
 from app.services.extraction.pipeline import run_extraction
+from app.services.image_understanding import description as image_description
 from app.services.image_understanding.pipeline import process_file
 from app.services.models.errors import ModelUnavailableError
 from app.services.text_understanding import refine as refine_service
@@ -456,6 +461,38 @@ def get_raw_file(
 
 
 @router.get(
+    "/{file_id}/embedded",
+    summary="List extracted embedded images and decorative/duplicate hints",
+    response_model=EmbeddedImagesListResponse,
+)
+def list_embedded_images(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> EmbeddedImagesListResponse:
+    """List extracted visuals stored for ``file_id`` before running OCR/VLM."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    embed_dir = storage.embedded_dir(current_user.id, file_id)
+    raw_items = image_description.inspect_embedded_images(embed_dir)
+    items = [
+        EmbeddedImageItem(
+            url=f"/api/files/{file_id}/embedded/{item['name']}",
+            **item,
+        )
+        for item in raw_items
+    ]
+    return EmbeddedImagesListResponse(
+        file_id=file_id,
+        total=len(items),
+        suggested_count=sum(1 for it in items if it.default_selected),
+        images=items,
+    )
+
+
+@router.get(
     "/{file_id}/embedded/{image_name}",
     summary="Serve an extracted embedded diagram or slide image",
     response_class=FileResponse,
@@ -491,6 +528,7 @@ def get_embedded_image(
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
         ".webp": "image/webp",
+        ".gif": "image/gif",
         ".svg": "image/svg+xml",
     }
     media_type = media_types.get(ext, "image/png")
@@ -804,14 +842,13 @@ def process_file_endpoint(
     current_user: CurrentUser,
     db: DbSession,
     background_tasks: BackgroundTasks,
+    payload: ProcessFileRequest | None = Body(default=None),
 ) -> FileDetail:
     """Schedule OCR / image processing for the caller's file (Image Understanding).
 
     Valid when the record is ``PENDING_OCR`` (a standalone image or scanned PDF),
-    or a ``DOCUMENT`` with embedded images not yet described. Runs ``process_file``
-    as a BackgroundTask on the same engine this request is bound to and returns
-    the record immediately. ``404`` if not owned; ``400`` for the embedded-image
-    pass on Tier C; ``409`` if not processable.
+    or a ``DOCUMENT`` with embedded images not yet described. Optionally accepts
+    ``{"selected_images": [1, 4, ...]}`` to describe only user-selected visuals.
     """
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
@@ -842,7 +879,39 @@ def process_file_endpoint(
             ),
         )
 
-    background_tasks.add_task(process_file, db.get_bind(), pc.id)
+    selected_images: list[int] | None = None
+    if payload is not None and payload.selected_images is not None:
+        selected_images = sorted({int(i) for i in payload.selected_images if i > 0})
+        if len(selected_images) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Select at least one image to analyze.",
+            )
+        embed_dir = storage.embedded_dir(current_user.id, file_id)
+        available = {
+            item["index"]
+            for item in image_description.inspect_embedded_images(embed_dir)
+        }
+        valid_selected = [idx for idx in selected_images if idx in available]
+        if available and not valid_selected:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="None of the selected images match extracted visuals for this file.",
+            )
+        selected_images = valid_selected or selected_images
+
+    is_document_pass = pc.status is not ProcessingStatus.PENDING_OCR
+    job_progress.start(
+        pc.id,
+        "Analyzing images" if is_document_pass else "Reading pages",
+        total=len(selected_images) if (is_document_pass and selected_images) else 1,
+    )
+    background_tasks.add_task(
+        process_file,
+        db.get_bind(),
+        pc.id,
+        selected_images=selected_images,
+    )
     return _file_detail(db, uf)
 
 

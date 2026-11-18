@@ -60,6 +60,7 @@ export const queryKeys = {
   refinement: (id: number, mode: string) => ['files', id, 'refine', mode] as const,
   versions: (id: number, mode: string) => ['files', id, 'versions', mode] as const,
   fileStatus: (id: number) => ['files', id, 'status'] as const,
+  embeddedImages: (id: number) => ['files', id, 'embedded'] as const,
   audioInfo: (id: number) => ['files', id, 'audio', 'info'] as const,
   history: (params: Record<string, unknown>) => ['history', params] as const,
   collections: ['collections'] as const,
@@ -115,6 +116,16 @@ export function useTier() {
 /** Convenience: the tier letter alone, or null while it loads. */
 export function useTierValue(): Tier | null {
   return useTier().data?.tier ?? null;
+}
+
+/** Pre-analysis metadata & decorative hints for extracted embedded images. */
+export function useEmbeddedImages(id: number, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.embeddedImages(id),
+    queryFn: () => filesApi.embeddedImages(id),
+    enabled: Boolean(id) && enabled,
+    staleTime: 60 * 1000,
+  });
 }
 
 /**

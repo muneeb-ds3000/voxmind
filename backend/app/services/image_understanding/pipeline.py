@@ -27,6 +27,7 @@ drive the whole pipeline end-to-end without the real model stack.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import shutil
 from pathlib import Path
@@ -40,7 +41,7 @@ from app.crud import file as file_crud
 from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
-from app.services import storage
+from app.services import job_progress, storage
 from app.services.image_understanding import description
 from app.services.models.errors import ModelUnavailableError
 from app.services.ocr import ocr_service, quality
@@ -58,7 +59,12 @@ _GENERIC_FAILURE = (
 )
 
 
-def process_file(engine: Engine, processed_content_id: int) -> None:
+def process_file(
+    engine: Engine,
+    processed_content_id: int,
+    *,
+    selected_images: list[int] | None = None,
+) -> None:
     """BackgroundTask entrypoint: process one file and record the outcome."""
     with Session(bind=engine, expire_on_commit=False) as db:
         pc = file_crud.get_processed_content(db, processed_content_id)
@@ -67,9 +73,16 @@ def process_file(engine: Engine, processed_content_id: int) -> None:
         uf = pc.uploaded_file
 
         file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
+        job_progress.ensure_started(
+            pc.id,
+            "Analyzing images"
+            if uf.category is FileCategory.DOCUMENT
+            else "Reading pages",
+        )
         try:
             tier = get_active_tier().tier
-            _route(db, uf, pc, tier)
+            _route(db, uf, pc, tier, selected_images=selected_images)
+            job_progress.finish(pc.id)
         except ModelUnavailableError as exc:
             # These messages are already short + actionable (what to install/start).
             logger.exception(
@@ -78,6 +91,7 @@ def process_file(engine: Engine, processed_content_id: int) -> None:
                 uf.category,
             )
             file_crud.mark_failed(db, pc, str(exc))
+            job_progress.discard_if_unfinished(pc.id)
         except Exception:  # noqa: BLE001 - sanitize everything else, never re-raise
             logger.exception(
                 "Processing failed for uploaded_file_id=%s (%s)",
@@ -85,10 +99,16 @@ def process_file(engine: Engine, processed_content_id: int) -> None:
                 uf.category,
             )
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
+            job_progress.discard_if_unfinished(pc.id)
 
 
 def _route(
-    db: Session, uf: UploadedFile, pc: ProcessedContent, tier: Tier
+    db: Session,
+    uf: UploadedFile,
+    pc: ProcessedContent,
+    tier: Tier,
+    *,
+    selected_images: list[int] | None = None,
 ) -> None:
     """Dispatch by category and drive the terminal status."""
     if uf.category is FileCategory.IMAGE:
@@ -96,7 +116,7 @@ def _route(
     elif uf.category is FileCategory.SCANNED_PDF:
         _process_scanned_pdf(db, uf, pc, tier)
     elif uf.category is FileCategory.DOCUMENT:
-        _process_embedded_images(db, uf, pc, tier)
+        _process_embedded_images(db, uf, pc, tier, selected_images=selected_images)
     else:  # pragma: no cover - FileCategory is exhaustive
         raise ValueError(f"Unroutable category: {uf.category!r}")
 
@@ -148,7 +168,12 @@ def _process_scanned_pdf(
 
 
 def _process_embedded_images(
-    db: Session, uf: UploadedFile, pc: ProcessedContent, tier: Tier
+    db: Session,
+    uf: UploadedFile,
+    pc: ProcessedContent,
+    tier: Tier,
+    *,
+    selected_images: list[int] | None = None,
 ) -> None:
     """Describe a document's embedded images and fold them into its text once."""
     if description.should_describe_embedded(
@@ -158,7 +183,17 @@ def _process_embedded_images(
         tier=tier,
     ):
         embedded_dir = storage.embedded_dir(uf.user_id, uf.id)
-        descriptions = description.describe_embedded_images(embedded_dir, tier)
+        sig = inspect.signature(description.describe_embedded_images)
+        kwargs: dict[str, object] = {}
+        if "selected_indices" in sig.parameters:
+            kwargs["selected_indices"] = selected_images
+        if "progress_id" in sig.parameters:
+            kwargs["progress_id"] = pc.id
+        descriptions = description.describe_embedded_images(
+            embedded_dir,
+            tier,
+            **kwargs,
+        )
         new_text = description.append_embedded_descriptions(
             pc.extracted_text, descriptions
         )
