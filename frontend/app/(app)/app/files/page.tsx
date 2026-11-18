@@ -75,8 +75,9 @@ export default function DocumentsPage() {
   const [statusFilter, setStatusFilter] = useState<ProcessingStatus | 'ALL'>('ALL');
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('ALL');
   const [sort, setSort] = useState<SortKey>('date');
+  const [isSelecting, setIsSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleteTargetIds, setDeleteTargetIds] = useState<number[] | null>(null);
 
   // Subject Folder creation & cross-doc AI chat states
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
@@ -146,7 +147,7 @@ export default function DocumentsPage() {
     );
   }, [files, debouncedSearch, statusFilter, collectionFilter, sort]);
 
-  const selectionMode = selected.size > 0;
+  const selectionMode = isSelecting || selected.size > 0;
   const allVisibleSelected =
     visible.length > 0 && visible.every((f) => selected.has(f.id));
   const someVisibleSelected = visible.some((f) => selected.has(f.id));
@@ -162,7 +163,13 @@ export default function DocumentsPage() {
   const toggleAll = (on: boolean) =>
     setSelected(() => (on ? new Set(visible.map((f) => f.id)) : new Set()));
 
-  const selectedFiles = (files ?? []).filter((f) => selected.has(f.id));
+  const deleteModalFiles = useMemo(
+    () =>
+      deleteTargetIds
+        ? (files ?? []).filter((f) => deleteTargetIds.includes(f.id))
+        : [],
+    [deleteTargetIds, files],
+  );
 
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,6 +220,7 @@ export default function DocumentsPage() {
         `Updated folder for ${selected.size} document${selected.size === 1 ? '' : 's'}.`,
       );
       setSelected(new Set());
+      setIsSelecting(false);
       setBulkFolderTarget('');
     } catch {
       toast.error('Could not move selected documents.');
@@ -220,10 +228,16 @@ export default function DocumentsPage() {
   };
 
   const runDelete = () => {
-    const ids = [...selected];
-    const names = selectedFiles.map((f) => f.original_filename);
-    setConfirmOpen(false);
-    setSelected(new Set());
+    const ids = deleteTargetIds ?? [];
+    if (ids.length === 0) return;
+    const names = deleteModalFiles.map((f) => f.original_filename);
+    setDeleteTargetIds(null);
+    const remaining = new Set(selected);
+    ids.forEach((id) => remaining.delete(id));
+    setSelected(remaining);
+    if (remaining.size === 0) {
+      setIsSelecting(false);
+    }
 
     // Deferred delete: the row leaves the list now, the network call fires when
     // the undo window closes. See useUndoableFileDelete for why.
@@ -453,6 +467,24 @@ export default function DocumentsPage() {
               <List className="size-4" aria-hidden="true" />
             </ViewToggle>
           </div>
+
+          {visible.length > 0 && (
+            <Button
+              size="sm"
+              variant={selectionMode ? 'primary' : 'secondary'}
+              onClick={() => {
+                if (selectionMode) {
+                  setSelected(new Set());
+                  setIsSelecting(false);
+                } else {
+                  setIsSelecting(true);
+                }
+              }}
+              className="h-10 shrink-0 px-3"
+            >
+              {selectionMode ? 'Done' : 'Select'}
+            </Button>
+          )}
         </div>
       </FadeInView>
 
@@ -487,7 +519,7 @@ export default function DocumentsPage() {
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={!bulkFolderTarget}
+                disabled={selected.size === 0 || !bulkFolderTarget}
                 loading={bulkAssignCollection.isPending}
                 onClick={() => void handleBulkMove()}
               >
@@ -498,14 +530,18 @@ export default function DocumentsPage() {
           <Button
             size="sm"
             variant="danger"
+            disabled={selected.size === 0}
             leadingIcon={<Trash2 className="size-3.5" aria-hidden="true" />}
-            onClick={() => setConfirmOpen(true)}
+            onClick={() => setDeleteTargetIds([...selected])}
           >
             Delete
           </Button>
           <button
             type="button"
-            onClick={() => setSelected(new Set())}
+            onClick={() => {
+              setSelected(new Set());
+              setIsSelecting(false);
+            }}
             aria-label="Clear selection"
             className="rounded-sm p-1.5 text-blue-ink hover:text-ink"
           >
@@ -577,6 +613,7 @@ export default function DocumentsPage() {
                   selected={selected.has(file.id)}
                   collections={collections}
                   onAssignCollection={(fId, cId) => void handleSingleAssign(fId, cId)}
+                  onDelete={(f) => setDeleteTargetIds([f.id])}
                   onSelectChange={
                     selectionMode ? (on) => toggleOne(file.id, on) : undefined
                   }
@@ -597,6 +634,7 @@ export default function DocumentsPage() {
                   selected={selected.has(file.id)}
                   collections={collections}
                   onAssignCollection={(fId, cId) => void handleSingleAssign(fId, cId)}
+                  onDelete={(f) => setDeleteTargetIds([f.id])}
                   onSelectChange={
                     selectionMode ? (on) => toggleOne(file.id, on) : undefined
                   }
@@ -605,23 +643,12 @@ export default function DocumentsPage() {
             ))}
           </StaggerGroup>
         )}
-
-        {/* When not already selecting, a long-press-free way in: a hint row. */}
-        {!selectionMode && visible.length > 0 && (
-          <button
-            type="button"
-            onClick={() => visible[0] && toggleOne(visible[0].id, true)}
-            className="mt-4 rounded-sm text-caption font-semibold text-blue-ink underline-offset-2 hover:underline"
-          >
-            Select documents
-          </button>
-        )}
       </div>
 
       <DeleteModal
-        open={confirmOpen}
-        files={selectedFiles}
-        onCancel={() => setConfirmOpen(false)}
+        open={deleteTargetIds !== null && deleteModalFiles.length > 0}
+        files={deleteModalFiles}
+        onCancel={() => setDeleteTargetIds(null)}
         onConfirm={runDelete}
       />
 

@@ -34,6 +34,7 @@ import {
   systemApi,
   userApi,
 } from '@/lib/api/endpoints';
+import { useAudioStore } from '@/lib/stores/audio';
 import {
   isTerminalStatus,
   type CollectionCreate,
@@ -358,6 +359,11 @@ export function useUndoableFileDelete() {
         // than leaving the cache lying about what still exists.
         const results = await Promise.allSettled(ids.map((id) => filesApi.remove(id)));
         void queryClient.invalidateQueries({ queryKey: ['history'] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
+        const audio = useAudioStore.getState();
+        if (audio.track && ids.includes(audio.track.fileId)) {
+          audio.clear();
+        }
         if (results.some((r) => r.status === 'rejected')) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.files });
           return false;

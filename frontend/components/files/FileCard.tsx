@@ -9,7 +9,7 @@
  * multi-select and open never fight each other.
  */
 
-import { Folder } from 'lucide-react';
+import { Folder, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 
 import { FileTypeIcon } from '@/components/files/FileTypeIcon';
@@ -43,6 +43,7 @@ interface FileItemProps {
   onSelectChange?: (selected: boolean) => void;
   collections?: DocumentCollection[];
   onAssignCollection?: (fileId: number, collectionId: number | null) => void;
+  onDelete?: (file: FileRead) => void;
 }
 
 export function FileCard({
@@ -51,6 +52,7 @@ export function FileCard({
   onSelectChange,
   collections,
   onAssignCollection,
+  onDelete,
 }: FileItemProps) {
   const selectable = onSelectChange !== undefined;
   const folder = collections?.find((c) => c.id === file.collection_id) ?? null;
@@ -63,7 +65,7 @@ export function FileCard({
         selected && 'border-blue ring-2 ring-blue/20',
       )}
     >
-      <div className="flex items-start justify-between gap-2">
+      <div className={cn('flex items-start justify-between gap-2', onDelete && !selectable && 'pr-8')}>
         <span className="flex size-10 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
           <FileTypeIcon fileType={file.file_type} category={file.category} />
         </span>
@@ -99,9 +101,19 @@ export function FileCard({
         </div>
       )}
 
-      <p className={cn('mt-auto pt-3 text-caption text-muted', onAssignCollection && !selectable && collections?.length ? 'pr-24' : '')}>
-        {formatRelative(file.created_at)}
-      </p>
+      <div
+        className={cn(
+          'mt-auto flex items-center justify-between gap-2 pt-3 text-caption text-muted',
+          onAssignCollection && !selectable && collections?.length ? 'pr-28' : '',
+        )}
+      >
+        <span>{formatRelative(file.created_at)}</span>
+        {!selectable && (
+          <span className="font-semibold text-blue-ink opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+            Open in Studio →
+          </span>
+        )}
+      </div>
       {selectable && (
         <div className="pt-2">
           <StatusChip status={file.status} />
@@ -128,6 +140,21 @@ export function FileCard({
       <Link href={`/app/files/${file.id}`} className="block h-full rounded-lg">
         {body}
       </Link>
+      {onDelete && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onDelete(file);
+          }}
+          aria-label={`Remove ${file.original_filename}`}
+          title="Remove document"
+          className="absolute right-3.5 top-4.5 z-10 flex size-7 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-coral/30 hover:bg-coral-wash hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral"
+        >
+          <Trash2 className="size-3.5" aria-hidden="true" />
+        </button>
+      )}
       {onAssignCollection && collections && collections.length > 0 && (
         <select
           value={file.collection_id ?? ''}
@@ -139,7 +166,7 @@ export function FileCard({
           title="Move to subject folder"
           className="absolute bottom-4 right-4 z-10 max-w-[104px] truncate rounded-md border border-line bg-paper-alt px-1.5 py-0.5 text-[10px] font-medium text-muted hover:border-blue hover:text-ink focus:border-blue focus:outline-none"
         >
-          <option value="">No folder</option>
+          <option value="">{file.collection_id != null ? 'Remove from folder' : 'No folder'}</option>
           {collections.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -157,11 +184,12 @@ export function FileRow({
   onSelectChange,
   collections,
   onAssignCollection,
+  onDelete,
 }: FileItemProps) {
   const selectable = onSelectChange !== undefined;
   const folder = collections?.find((c) => c.id === file.collection_id) ?? null;
 
-  const inner = (
+  return (
     <SpotlightCard
       tone={file.status === 'COMPLETED' ? 'mint' : file.status === 'FAILED' ? 'coral' : 'blue'}
       className={cn(
@@ -169,7 +197,7 @@ export function FileRow({
         selected && 'border-blue ring-2 ring-blue/20',
       )}
     >
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3 sm:gap-4">
         {selectable && (
           <Checkbox
             checked={Boolean(selected)}
@@ -177,77 +205,81 @@ export function FileRow({
             aria-label={`Select ${file.original_filename}`}
           />
         )}
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
-          <FileTypeIcon fileType={file.file_type} category={file.category} className="size-4.5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="truncate font-display text-h3 font-bold text-ink">
-              {file.original_filename}
-            </p>
-            {folder && (
-              <span
-                className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
-                style={{
-                  borderColor: `${folder.color}45`,
-                  backgroundColor: `${folder.color}14`,
-                  color: folder.color,
-                }}
-              >
-                <Folder className="size-2.5 shrink-0" aria-hidden="true" />
-                {folder.name}
-              </span>
-            )}
+        <Link
+          href={`/app/files/${file.id}`}
+          onClick={
+            selectable
+              ? (e) => {
+                  e.preventDefault();
+                  onSelectChange(!selected);
+                }
+              : undefined
+          }
+          className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4 rounded-md focus-visible:outline-none"
+        >
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
+            <FileTypeIcon fileType={file.file_type} category={file.category} className="size-4.5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <p className="truncate font-display text-h3 font-bold text-ink">
+                {file.original_filename}
+              </p>
+              {folder && (
+                <span
+                  className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                  style={{
+                    borderColor: `${folder.color}45`,
+                    backgroundColor: `${folder.color}14`,
+                    color: folder.color,
+                  }}
+                >
+                  <Folder className="size-2.5 shrink-0" aria-hidden="true" />
+                  {folder.name}
+                </span>
+              )}
+            </div>
+            <p className="truncate text-caption text-muted">{metaLine(file)}</p>
           </div>
-          <p className="truncate text-caption text-muted">{metaLine(file)}</p>
+          <span className="hidden shrink-0 text-caption text-muted sm:block">
+            {formatRelative(file.created_at)}
+          </span>
+        </Link>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {!selectable && onAssignCollection && collections && collections.length > 0 && (
+            <select
+              value={file.collection_id ?? ''}
+              onChange={(e) => {
+                const raw = e.target.value;
+                onAssignCollection(file.id, raw === '' ? null : Number(raw));
+              }}
+              aria-label={`Assign ${file.original_filename} to folder`}
+              title="Move to subject folder"
+              className="w-[104px] truncate rounded-md border border-line bg-paper-alt px-1.5 py-1 text-[10px] font-medium text-muted hover:border-blue hover:text-ink focus:border-blue focus:outline-none"
+            >
+              <option value="">{file.collection_id != null ? 'Remove from folder' : 'No folder'}</option>
+              {collections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <StatusChip status={file.status} />
+          {!selectable && onDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(file)}
+              aria-label={`Remove ${file.original_filename}`}
+              title="Remove document"
+              className="flex size-7 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-coral/30 hover:bg-coral-wash hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral"
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
-        <span className="hidden shrink-0 text-caption text-muted sm:block">
-          {formatRelative(file.created_at)}
-        </span>
-        {onAssignCollection && !selectable && collections && collections.length > 0 && (
-          <span className="w-[108px] shrink-0" aria-hidden="true" />
-        )}
-        <StatusChip status={file.status} />
       </div>
     </SpotlightCard>
-  );
-
-  if (selectable) {
-    return (
-      <button
-        type="button"
-        onClick={() => onSelectChange(!selected)}
-        className="block w-full rounded-lg text-left"
-        aria-pressed={selected}
-      >
-        {inner}
-      </button>
-    );
-  }
-  return (
-    <div className="relative">
-      <Link href={`/app/files/${file.id}`} className="block rounded-lg">
-        {inner}
-      </Link>
-      {onAssignCollection && collections && collections.length > 0 && (
-        <select
-          value={file.collection_id ?? ''}
-          onChange={(e) => {
-            const raw = e.target.value;
-            onAssignCollection(file.id, raw === '' ? null : Number(raw));
-          }}
-          aria-label={`Assign ${file.original_filename} to folder`}
-          title="Move to subject folder"
-          className="absolute right-28 top-1/2 z-10 w-[104px] -translate-y-1/2 truncate rounded-md border border-line bg-paper-alt px-1.5 py-1 text-[10px] font-medium text-muted hover:border-blue hover:text-ink focus:border-blue focus:outline-none"
-        >
-          <option value="">No folder</option>
-          {collections.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      )}
-    </div>
   );
 }
