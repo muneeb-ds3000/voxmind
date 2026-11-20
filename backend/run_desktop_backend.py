@@ -18,6 +18,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.core.desktop_bootstrap import (  # noqa: E402
     configure_desktop_environment,
     run_database_migrations,
+    seed_bundled_nltk_data,
 )
 
 
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cpu:
         os.environ["GPU_OVERRIDE"] = "off"
 
+    seed_bundled_nltk_data(BACKEND_ROOT, Path(os.environ["NLTK_DATA_DIR"]))
     run_database_migrations(BACKEND_ROOT)
 
     import uvicorn  # noqa: E402

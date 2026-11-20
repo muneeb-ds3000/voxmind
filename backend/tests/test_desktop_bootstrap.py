@@ -193,3 +193,44 @@ def test_download_nltk_punkt_populates_configured_nltk_dir(monkeypatch, tmp_path
     assert nltk_dir.is_dir()
     # Keep SQLAlchemy inspect imported cleanly without unused lint noise
     assert inspect is not None
+
+
+def test_seed_bundled_nltk_data_copies_and_skips_when_present(tmp_path):
+    backend_root = tmp_path / "backend"
+    for rel in ("tokenizers/punkt/PY3/english.pickle", "tokenizers/punkt_tab/english/collocations.tab"):
+        target = backend_root / "bundled_nltk" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("seeded", encoding="utf-8")
+
+    nltk_dir = tmp_path / "appdata" / "models" / "nltk"
+    assert desktop_bootstrap.seed_bundled_nltk_data(backend_root, nltk_dir) is True
+    assert (nltk_dir / "tokenizers" / "punkt" / "PY3" / "english.pickle").is_file()
+    assert (nltk_dir / "tokenizers" / "punkt_tab" / "english" / "collocations.tab").is_file()
+
+    # Subsequent calls skip overwriting when both directories are present
+    (nltk_dir / "tokenizers" / "punkt_tab" / "english" / "collocations.tab").write_text(
+        "user-kept", encoding="utf-8"
+    )
+    assert desktop_bootstrap.seed_bundled_nltk_data(backend_root, nltk_dir) is False
+    assert (
+        nltk_dir / "tokenizers" / "punkt_tab" / "english" / "collocations.tab"
+    ).read_text(encoding="utf-8") == "user-kept"
+
+    # Missing bundled_nltk returns False gracefully
+    assert desktop_bootstrap.seed_bundled_nltk_data(tmp_path / "no-bundle", nltk_dir) is False
+
+
+def test_kokoro_resolve_effective_device_falls_back_on_cpu_torch(monkeypatch):
+    import sys
+    import types
+    from app.services.audio.tts.kokoro import _resolve_effective_device
+
+    fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    assert _resolve_effective_device("cuda") == "cpu"
+    assert _resolve_effective_device("cpu") == "cpu"
+    assert _resolve_effective_device(None) is None
+
+    fake_cuda_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: True))
+    monkeypatch.setitem(sys.modules, "torch", fake_cuda_torch)
+    assert _resolve_effective_device("cuda") == "cuda"

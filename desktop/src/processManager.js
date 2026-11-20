@@ -55,6 +55,75 @@ function killProcessTree(child) {
   }, 800);
 }
 
+function buildBackendEnv(baseEnv = process.env, paths = {}) {
+  const env = {
+    ...baseEnv,
+    PYTHONUNBUFFERED: '1',
+    PYTHONUTF8: '1',
+  };
+
+  if (paths.mode === 'packaged') {
+    for (const key of Object.keys(env)) {
+      const upper = key.toUpperCase();
+      if (
+        upper === 'PYTHONHOME' ||
+        upper === 'PYTHONPATH' ||
+        upper === 'VIRTUAL_ENV' ||
+        upper === 'CONDA_PREFIX' ||
+        upper === 'PIP_REQUIRE_VIRTUALENV'
+      ) {
+        delete env[key];
+      }
+    }
+    env.PYTHONNOUSERSITE = '1';
+  }
+
+  if (paths.ollamaBin) {
+    env.VOXMIND_OLLAMA_BIN = paths.ollamaBin;
+    const ollamaDir = path.dirname(paths.ollamaBin);
+    const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+    const currentPath = env[pathKey] || '';
+    const segments = currentPath.split(path.delimiter).filter(Boolean);
+    const alreadyFirst =
+      segments.length > 0 &&
+      path.resolve(segments[0]).toLowerCase() === path.resolve(ollamaDir).toLowerCase();
+    if (!alreadyFirst) {
+      env[pathKey] = [ollamaDir, ...segments].join(path.delimiter);
+    }
+  }
+
+  return env;
+}
+
+function buildOllamaEnv(
+  baseEnv = process.env,
+  { ollamaHost, ollamaBundled = false, ollamaBin = null, dataDir = null } = {},
+) {
+  const env = {
+    ...baseEnv,
+    OLLAMA_HOST: ollamaHost,
+  };
+
+  if (ollamaBundled && dataDir) {
+    const modelsDir = path.join(dataDir, 'ollama-models');
+    fs.mkdirSync(modelsDir, { recursive: true });
+    env.OLLAMA_MODELS = modelsDir;
+
+    if (ollamaBin && !baseEnv.OLLAMA_VULKAN) {
+      const ollamaLibDir = path.join(path.dirname(ollamaBin), 'lib', 'ollama');
+      const hasVulkan = fs.existsSync(path.join(ollamaLibDir, 'vulkan'));
+      const hasCuda =
+        fs.existsSync(path.join(ollamaLibDir, 'cuda_v12')) ||
+        fs.existsSync(path.join(ollamaLibDir, 'cuda_v13'));
+      if (hasVulkan && !hasCuda) {
+        env.OLLAMA_VULKAN = '1';
+      }
+    }
+  }
+
+  return env;
+}
+
 class ProcessManager {
   constructor(options = {}) {
     this.options = options;
@@ -118,8 +187,49 @@ class ProcessManager {
   }
 
   async _ensureOllama(paths, onProgress, usedPorts) {
-    if (this.options.skipOllama || this.options.smokeTest) {
+    if (this.options.skipOllama || (this.options.smokeTest && !this.options.verifyOllama)) {
       return 'http://127.0.0.1:11434';
+    }
+
+    if (this.options.verifyOllama) {
+      if (!paths.ollamaBin || !fs.existsSync(paths.ollamaBin)) {
+        throw new Error(
+          `Bundled Ollama binary missing under ${paths.ollamaBin || 'resources/ollama'}.`,
+        );
+      }
+
+      onProgress?.('Verifying bundled Ollama engine…');
+      const ollamaPort = await findFreePort(0, '127.0.0.1', usedPorts);
+      usedPorts.add(ollamaPort);
+      const ollamaHost = `127.0.0.1:${ollamaPort}`;
+      const origin = `http://${ollamaHost}`;
+
+      const env = buildOllamaEnv(process.env, {
+        ollamaHost,
+        ollamaBundled: Boolean(paths.ollamaBundled),
+        ollamaBin: paths.ollamaBin,
+        dataDir: this.dataDir,
+      });
+
+      const ollamaEntry = this._spawnLogged({
+        name: 'ollama',
+        command: paths.ollamaBin,
+        args: ['serve'],
+        cwd: path.dirname(paths.ollamaBin),
+        env,
+      });
+
+      await waitForHttp(`${origin}/api/tags`, {
+        timeoutMs: 25000,
+        pollMs: 250,
+        abortCheck: () => {
+          if (!ollamaEntry.exited) return null;
+          const tail = ollamaEntry.recentLines.slice(-8).join('\n');
+          return `Ollama process exited (code ${ollamaEntry.exitCode}).\n${tail}`;
+        },
+      });
+      this.ollamaBundled = Boolean(paths.ollamaBundled);
+      return origin;
     }
 
     const defaultOrigin = 'http://127.0.0.1:11434';
@@ -138,12 +248,12 @@ class ProcessManager {
     const ollamaHost = `127.0.0.1:${ollamaPort}`;
     const origin = `http://${ollamaHost}`;
 
-    const env = { ...process.env, OLLAMA_HOST: ollamaHost };
-    if (paths.ollamaBundled) {
-      const modelsDir = path.join(this.dataDir, 'ollama-models');
-      fs.mkdirSync(modelsDir, { recursive: true });
-      env.OLLAMA_MODELS = modelsDir;
-    }
+    const env = buildOllamaEnv(process.env, {
+      ollamaHost,
+      ollamaBundled: Boolean(paths.ollamaBundled),
+      ollamaBin: paths.ollamaBin,
+      dataDir: this.dataDir,
+    });
 
     this._spawnLogged({
       name: 'ollama',
@@ -158,6 +268,7 @@ class ProcessManager {
     } catch {
       /* Ollama continues initializing asynchronously; backend handles unreachable gracefully */
     }
+    this.ollamaBundled = Boolean(paths.ollamaBundled);
     return origin;
   }
 
@@ -224,7 +335,7 @@ class ProcessManager {
       command: paths.backendPython,
       args: backendArgs,
       cwd: paths.backendDir,
-      env: { ...process.env, PYTHONUNBUFFERED: '1' },
+      env: buildBackendEnv(process.env, paths),
     });
 
     await waitForHttp(`${this.apiOrigin}/health`, {
@@ -299,6 +410,8 @@ class ProcessManager {
       apiOrigin: this.apiOrigin,
       uiOrigin: this.uiOrigin,
       ollamaOrigin: this.ollamaOrigin,
+      ollamaBundled: Boolean(paths.ollamaBundled),
+      ollamaBin: paths.ollamaBin || null,
       dataDir: this.dataDir,
       logsDir: this.logsDir,
     };
@@ -325,4 +438,6 @@ module.exports = {
   ProcessManager,
   resolveDataDir,
   killProcessTree,
+  buildBackendEnv,
+  buildOllamaEnv,
 };

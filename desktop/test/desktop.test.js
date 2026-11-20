@@ -9,7 +9,7 @@ const { describe, it } = require('node:test');
 
 const { findFreePort, isPortFree } = require('../src/ports');
 const { resolveRuntimePaths, syncStandaloneAssets } = require('../src/runtimePaths');
-const { ProcessManager, resolveDataDir } = require('../src/processManager');
+const { ProcessManager, resolveDataDir, buildBackendEnv, buildOllamaEnv } = require('../src/processManager');
 
 describe('ports helper', () => {
   it('reuses a free preferred port and falls back when preferred port is occupied', async () => {
@@ -122,6 +122,63 @@ describe('ProcessManager', () => {
       assert.equal(entry.exited, true);
     } finally {
       fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('buildBackendEnv isolates packaged Python and exposes bundled Ollama', () => {
+    const baseEnv = {
+      Path: 'C:\\Windows\\System32',
+      PYTHONHOME: 'C:\\BadPython',
+      PYTHONPATH: 'C:\\BadPython\\Lib',
+      VIRTUAL_ENV: 'C:\\BadVenv',
+    };
+    const ollamaBin = path.join('C:', 'VoxMind', 'resources', 'ollama', 'ollama.exe');
+    const env = buildBackendEnv(baseEnv, {
+      mode: 'packaged',
+      ollamaBin,
+    });
+
+    assert.equal(env.PYTHONUNBUFFERED, '1');
+    assert.equal(env.PYTHONUTF8, '1');
+    assert.equal(env.PYTHONNOUSERSITE, '1');
+    assert.equal(env.PYTHONHOME, undefined);
+    assert.equal(env.PYTHONPATH, undefined);
+    assert.equal(env.VIRTUAL_ENV, undefined);
+    assert.equal(env.VOXMIND_OLLAMA_BIN, ollamaBin);
+    assert.ok(env.Path.startsWith(path.dirname(ollamaBin) + path.delimiter));
+    assert.equal(env.PATH, undefined);
+  });
+
+  it('buildOllamaEnv configures OLLAMA_MODELS and enables Vulkan when CUDA folders are absent', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-ol-env-'));
+    try {
+      const dataDir = path.join(tmpRoot, 'data');
+      const ollamaDir = path.join(tmpRoot, 'ollama');
+      const ollamaBin = path.join(ollamaDir, 'ollama.exe');
+      fs.mkdirSync(path.join(ollamaDir, 'lib', 'ollama', 'vulkan'), { recursive: true });
+      fs.writeFileSync(ollamaBin, 'stub');
+
+      const vulkanEnv = buildOllamaEnv({}, {
+        ollamaHost: '127.0.0.1:11500',
+        ollamaBundled: true,
+        ollamaBin,
+        dataDir,
+      });
+      assert.equal(vulkanEnv.OLLAMA_HOST, '127.0.0.1:11500');
+      assert.equal(vulkanEnv.OLLAMA_MODELS, path.join(dataDir, 'ollama-models'));
+      assert.equal(vulkanEnv.OLLAMA_VULKAN, '1');
+      assert.ok(fs.existsSync(vulkanEnv.OLLAMA_MODELS));
+
+      fs.mkdirSync(path.join(ollamaDir, 'lib', 'ollama', 'cuda_v12'), { recursive: true });
+      const cudaEnv = buildOllamaEnv({}, {
+        ollamaHost: '127.0.0.1:11501',
+        ollamaBundled: true,
+        ollamaBin,
+        dataDir,
+      });
+      assert.equal(cudaEnv.OLLAMA_VULKAN, undefined);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });

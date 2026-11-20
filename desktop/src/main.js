@@ -15,13 +15,16 @@ function parseCliFlags(argv) {
   let cpu = false;
   let devMode = false;
   let smokeTest = false;
+  let verifyOllama = false;
   let dataDir = null;
+  let smokeResultFile = null;
 
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '--dev') devMode = true;
     else if (a === '--cpu') cpu = true;
     else if (a === '--smoke-test') smokeTest = true;
+    else if (a === '--verify-ollama') verifyOllama = true;
     else if (a.startsWith('--tier=')) tier = a.slice('--tier='.length).toUpperCase();
     else if (a === '--tier' && args[i + 1]) {
       tier = args[i + 1].toUpperCase();
@@ -30,11 +33,16 @@ function parseCliFlags(argv) {
     else if (a === '--data-dir' && args[i + 1]) {
       dataDir = args[i + 1];
       i += 1;
+    } else if (a.startsWith('--smoke-result-file=')) {
+      smokeResultFile = a.slice('--smoke-result-file='.length);
+    } else if (a === '--smoke-result-file' && args[i + 1]) {
+      smokeResultFile = args[i + 1];
+      i += 1;
     }
   }
 
   if (tier && !['A', 'B', 'C'].includes(tier)) tier = null;
-  return { tier, cpu, devMode, smokeTest, dataDir };
+  return { tier, cpu, devMode, smokeTest, verifyOllama, dataDir, smokeResultFile };
 }
 
 const cli = parseCliFlags(process.argv);
@@ -262,6 +270,20 @@ async function runSmokeTest(runtime) {
     throw new Error(`Unexpected health check result: ${JSON.stringify(probe)}`);
   }
 
+  if (cli.verifyOllama) {
+    const ollamaRes = await fetch(`${runtime.ollamaOrigin}/api/tags`);
+    if (ollamaRes.status !== 200) {
+      throw new Error(`Bundled Ollama health check failed with status ${ollamaRes.status}`);
+    }
+    probe.ollamaStatus = ollamaRes.status;
+    probe.ollamaOrigin = runtime.ollamaOrigin;
+    probe.ollamaBundled = Boolean(runtime.ollamaBundled);
+  }
+
+  if (cli.smokeResultFile) {
+    fs.mkdirSync(path.dirname(cli.smokeResultFile), { recursive: true });
+    fs.writeFileSync(cli.smokeResultFile, JSON.stringify(probe, null, 2), 'utf8');
+  }
   console.log('ELECTRON_SMOKE_TEST_PASSED', JSON.stringify(probe));
 }
 
@@ -269,7 +291,7 @@ app.whenReady().then(async () => {
   registerIpc();
 
   let smokeDir = null;
-  if (cli.smokeTest) {
+  if (cli.smokeTest && !cli.dataDir) {
     smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-smoke-'));
   }
 
@@ -283,11 +305,12 @@ app.whenReady().then(async () => {
     isPackaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
     repoRoot,
-    dataDir: smokeDir || cli.dataDir,
+    dataDir: cli.dataDir || smokeDir,
     tier: cli.tier,
     cpu: cli.cpu,
     devMode: cli.devMode,
     smokeTest: cli.smokeTest,
+    verifyOllama: cli.verifyOllama,
   });
 
   try {

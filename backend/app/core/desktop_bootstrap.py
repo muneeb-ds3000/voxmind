@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -124,6 +125,22 @@ def configure_desktop_environment(
         os.environ["VOXMIND_OLLAMA_BIN"] = ollama_bin.strip()
 
     return resolved
+
+
+def seed_bundled_nltk_data(backend_root: Path, nltk_dir: Path) -> bool:
+    """Copy pre-staged NLTK tokenizer data into the user's AppData NLTK directory."""
+    bundled_dir = backend_root / "bundled_nltk"
+    if not bundled_dir.is_dir():
+        return False
+
+    if (nltk_dir / "tokenizers" / "punkt_tab").exists() and (
+        nltk_dir / "tokenizers" / "punkt"
+    ).exists():
+        return False
+
+    nltk_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(bundled_dir, nltk_dir, dirs_exist_ok=True)
+    return True
 
 
 def run_database_migrations(

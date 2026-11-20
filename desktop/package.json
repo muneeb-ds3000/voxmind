@@ -11,7 +11,8 @@
     "test": "node --test test/*.test.js",
     "icons": "../backend/.venv/Scripts/python.exe scripts/generate_icons.py",
     "pack:win": "electron-builder --win --dir",
-    "dist:win": "electron-builder --win nsis"
+    "dist:win": "electron-builder --win nsis",
+    "build:win": "powershell -ExecutionPolicy Bypass -File ../scripts/build_desktop.ps1"
   },
   "devDependencies": {
     "electron": "^35.0.0",
@@ -20,6 +21,10 @@
   "build": {
     "appId": "com.voxmind.desktop",
     "productName": "VoxMind",
+    "compression": "normal",
+    "asarUnpack": [
+      "assets/**/*"
+    ],
     "directories": {
       "output": "dist",
       "buildResources": "assets"
@@ -46,12 +51,20 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "VoxMind"
+      "shortcutName": "VoxMind",
+      "artifactName": "VoxMind-Setup-${version}-${arch}.${ext}"
     },
     "extraResources": [
       {
         "from": "resources/frontend",
         "to": "frontend"
+      },
+      {
+        "from": "resources/frontend/node_modules",
+        "to": "frontend/node_modules",
+        "filter": [
+          "**/*"
+        ]
       },
       {
         "from": "resources/backend",

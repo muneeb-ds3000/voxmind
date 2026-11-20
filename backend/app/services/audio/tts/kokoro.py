@@ -129,7 +129,8 @@ class KokoroEngine:
     def _load(self) -> Any:
         if self._pipeline is not None:
             return self._pipeline
-        cache_key = f"{self._lang_code}:{self._device}"
+        effective_device = _resolve_effective_device(self._device)
+        cache_key = f"{self._lang_code}:{effective_device}"
         if cache_key in _PIPELINE_CACHE:
             self._pipeline = _PIPELINE_CACHE[cache_key]
             return self._pipeline
@@ -140,7 +141,7 @@ class KokoroEngine:
                 self._pipeline = KPipeline(
                     lang_code=self._lang_code,
                     repo_id=MODEL_REPO,
-                    device=self._device,
+                    device=effective_device,
                 )
                 _PIPELINE_CACHE[cache_key] = self._pipeline
         except ImportError as exc:
@@ -163,7 +164,7 @@ class KokoroEngine:
                     self._pipeline = KPipeline(
                         lang_code=self._lang_code,
                         repo_id=MODEL_REPO,
-                        device=self._device,
+                        device=effective_device,
                     )
                     _PIPELINE_CACHE[cache_key] = self._pipeline
             except Exception as exc:  # noqa: BLE001 - missing/corrupt model weights
@@ -172,6 +173,19 @@ class KokoroEngine:
                     "once at setup into the local models directory."
                 ) from exc
         return self._pipeline
+
+
+def _resolve_effective_device(requested_device: str | None) -> str | None:
+    """Fall back to CPU if ``cuda`` was requested on a CPU-only PyTorch build."""
+    if requested_device == "cuda":
+        try:
+            import torch
+
+            if not torch.cuda.is_available():
+                return "cpu"
+        except Exception:  # noqa: BLE001
+            return "cpu"
+    return requested_device
 
 
 def _concat_float_to_pcm(chunks: list[Any]) -> bytes:
