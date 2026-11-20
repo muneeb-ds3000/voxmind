@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import shutil
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -109,7 +111,14 @@ def _artifact_present(art: Artifact) -> bool:
         if art.kind is ArtifactKind.PIP:
             return _pip_present(art.identifier)
         if art.kind is ArtifactKind.SYSTEM:
-            return shutil.which(art.identifier) is not None
+            if shutil.which(art.identifier) is not None:
+                return True
+            if art.identifier == "ollama":
+                explicit_bin = os.environ.get("VOXMIND_OLLAMA_BIN", "").strip()
+                if explicit_bin and Path(explicit_bin).is_file():
+                    return True
+                return ollama_client.is_server_reachable()
+            return False
     except Exception:  # noqa: BLE001 - any probe failure means "not present"
         logger.debug("Presence check failed for %s", art.name, exc_info=True)
     return False
@@ -138,7 +147,11 @@ def _weights_present(art: Artifact) -> bool:
     the engine will ask when it loads.
     """
     if art.kind is ArtifactKind.HF and not art.local_files:
-        return _hf_cached(art)
+        if _hf_cached(art):
+            return True
+        if art.name == "whisper-base-en":
+            return (Path(settings.MODELS_DIR) / "whisper" / "model.bin").is_file()
+        return False
     d = _weights_dir(art)
     return d.is_dir() and any(d.iterdir())
 
@@ -267,9 +280,31 @@ def run_download() -> None:
                 prog.status = "failed"
                 prog.error = _sanitize(exc)
                 logger.warning("Download failed for %s", art.name, exc_info=True)
+        if (
+            state.tier == Tier.C.value
+            and not nltk_punkt_present()
+            and "pytest" not in sys.modules
+        ):
+            try:
+                download_nltk_punkt()
+            except Exception:  # noqa: BLE001 - extractive fallback still surfaces hint if offline
+                logger.warning("Optional NLTK punkt download failed", exc_info=True)
     finally:
         state.running = False
         state.finished_at = datetime.now(timezone.utc).isoformat()
+
+
+def download_nltk_punkt() -> None:
+    """Download ``punkt`` and ``punkt_tab`` into ``NLTK_DATA_DIR`` for Tier C ``sumy``."""
+    import nltk
+
+    dest = Path(settings.NLTK_DATA_DIR).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_str = str(dest)
+    if dest_str not in nltk.data.path:
+        nltk.data.path.insert(0, dest_str)
+    for pkg in ("punkt", "punkt_tab"):
+        nltk.download(pkg, download_dir=dest_str, quiet=True)
 
 
 def _sanitize(exc: Exception) -> str:

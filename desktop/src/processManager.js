@@ -1,0 +1,328 @@
+'use strict';
+
+const { execFileSync, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { findFreePort, isHttpReachable, waitForHttp } = require('./ports');
+const { resolveRuntimePaths, syncStandaloneAssets } = require('./runtimePaths');
+
+function resolveDataDir(overrideDir = null) {
+  if (overrideDir && String(overrideDir).trim()) {
+    return path.resolve(String(overrideDir).trim());
+  }
+  if (process.env.VOXMIND_DATA_DIR && process.env.VOXMIND_DATA_DIR.trim()) {
+    return path.resolve(process.env.VOXMIND_DATA_DIR.trim());
+  }
+  if (process.platform === 'win32') {
+    const base =
+      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(base, 'VoxMind');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'VoxMind');
+  }
+  const xdg =
+    process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(xdg, 'voxmind');
+}
+
+function killProcessTree(child) {
+  if (!child || child.exitCode !== null || child.killed) return;
+  if (process.platform === 'win32' && child.pid) {
+    try {
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        timeout: 5000,
+      });
+      return;
+    } catch {
+      /* fallback below */
+    }
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    /* ignore */
+  }
+  setTimeout(() => {
+    try {
+      if (child.exitCode === null) child.kill('SIGKILL');
+    } catch {
+      /* ignore */
+    }
+  }, 800);
+}
+
+class ProcessManager {
+  constructor(options = {}) {
+    this.options = options;
+    this.dataDir = resolveDataDir(options.dataDir || null);
+    this.logsDir = path.join(this.dataDir, 'logs');
+    this.managed = [];
+    this.logStreams = [];
+    this.stopped = false;
+    this.apiOrigin = null;
+    this.uiOrigin = null;
+    this.ollamaOrigin = null;
+  }
+
+  _spawnLogged({ name, command, args = [], cwd, env }) {
+    fs.mkdirSync(this.logsDir, { recursive: true });
+    const logPath = path.join(this.logsDir, `${name}.log`);
+    const stream = fs.createWriteStream(logPath, { flags: 'a' });
+    this.logStreams.push(stream);
+    stream.write(`\n--- [${new Date().toISOString()}] spawning ${command} ${args.join(' ')} ---\n`);
+
+    const recentLines = [];
+    const entry = {
+      name,
+      child: null,
+      exited: false,
+      exitCode: null,
+      signal: null,
+      recentLines,
+    };
+
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    entry.child = child;
+
+    const recordChunk = (buf) => {
+      const text = buf.toString('utf8');
+      stream.write(text);
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        recentLines.push(trimmed);
+        if (recentLines.length > 25) recentLines.shift();
+      }
+    };
+
+    child.stdout?.on('data', recordChunk);
+    child.stderr?.on('data', recordChunk);
+    child.on('exit', (code, signal) => {
+      entry.exited = true;
+      entry.exitCode = code;
+      entry.signal = signal;
+      stream.write(`\n--- [${new Date().toISOString()}] ${name} exited (code=${code}, signal=${signal}) ---\n`);
+    });
+
+    this.managed.push(entry);
+    return entry;
+  }
+
+  async _ensureOllama(paths, onProgress, usedPorts) {
+    if (this.options.skipOllama || this.options.smokeTest) {
+      return 'http://127.0.0.1:11434';
+    }
+
+    const defaultOrigin = 'http://127.0.0.1:11434';
+    if (await isHttpReachable(`${defaultOrigin}/api/tags`, 1200)) {
+      return defaultOrigin;
+    }
+
+    if (!paths.ollamaBin || !fs.existsSync(paths.ollamaBin)) {
+      // App still boots (Document reading, OCR, Tier C summarize, TTS all work).
+      return defaultOrigin;
+    }
+
+    onProgress?.('Starting local Ollama engine…');
+    const ollamaPort = await findFreePort(11434, '127.0.0.1', usedPorts);
+    usedPorts.add(ollamaPort);
+    const ollamaHost = `127.0.0.1:${ollamaPort}`;
+    const origin = `http://${ollamaHost}`;
+
+    const env = { ...process.env, OLLAMA_HOST: ollamaHost };
+    if (paths.ollamaBundled) {
+      const modelsDir = path.join(this.dataDir, 'ollama-models');
+      fs.mkdirSync(modelsDir, { recursive: true });
+      env.OLLAMA_MODELS = modelsDir;
+    }
+
+    this._spawnLogged({
+      name: 'ollama',
+      command: paths.ollamaBin,
+      args: ['serve'],
+      cwd: path.dirname(paths.ollamaBin),
+      env,
+    });
+
+    try {
+      await waitForHttp(`${origin}/api/tags`, { timeoutMs: 12000, pollMs: 250 });
+    } catch {
+      /* Ollama continues initializing asynchronously; backend handles unreachable gracefully */
+    }
+    return origin;
+  }
+
+  async startAll({ onProgress } = {}) {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    fs.mkdirSync(this.logsDir, { recursive: true });
+
+    const paths = resolveRuntimePaths({
+      isPackaged: Boolean(this.options.isPackaged),
+      resourcesPath: this.options.resourcesPath || '',
+      repoRoot: this.options.repoRoot,
+      env: process.env,
+    });
+
+    const usedPorts = new Set();
+    this.ollamaOrigin = await this._ensureOllama(paths, onProgress, usedPorts);
+
+    const apiPreferred = this.options.smokeTest ? 0 : 8000;
+    const uiPreferred = this.options.smokeTest ? 0 : 3000;
+
+    const apiPort = await findFreePort(apiPreferred, '127.0.0.1', usedPorts);
+    usedPorts.add(apiPort);
+    const uiPort = await findFreePort(uiPreferred, '127.0.0.1', usedPorts);
+    usedPorts.add(uiPort);
+
+    this.apiOrigin = `http://127.0.0.1:${apiPort}`;
+    this.uiOrigin = `http://127.0.0.1:${uiPort}`;
+
+    if (!paths.backendPython || !fs.existsSync(paths.backendPython)) {
+      throw new Error(
+        `Bundled Python runtime not found cleanly (checked under ${paths.backendDir}).`,
+      );
+    }
+    if (!fs.existsSync(paths.backendRunner)) {
+      throw new Error(`Desktop backend runner missing: ${paths.backendRunner}`);
+    }
+
+    onProgress?.('Preparing local database & AI backend…');
+    const backendArgs = [
+      paths.backendRunner,
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(apiPort),
+      '--frontend-origin',
+      this.uiOrigin,
+      '--data-dir',
+      this.dataDir,
+      '--ollama-host',
+      this.ollamaOrigin,
+    ];
+    if (paths.ollamaBin) {
+      backendArgs.push('--ollama-bin', paths.ollamaBin);
+    }
+    if (this.options.tier) {
+      backendArgs.push('--tier', String(this.options.tier));
+    }
+    if (this.options.cpu) {
+      backendArgs.push('--cpu');
+    }
+
+    const backendEntry = this._spawnLogged({
+      name: 'backend',
+      command: paths.backendPython,
+      args: backendArgs,
+      cwd: paths.backendDir,
+      env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    });
+
+    await waitForHttp(`${this.apiOrigin}/health`, {
+      timeoutMs: 60000,
+      pollMs: 250,
+      abortCheck: () => {
+        if (!backendEntry.exited) return null;
+        const tail = backendEntry.recentLines.slice(-8).join('\n');
+        return `Backend process exited (code ${backendEntry.exitCode}).\n${tail}`;
+      },
+    });
+
+    onProgress?.('Starting VoxMind desktop workspace…');
+    let frontendEntry;
+    if (this.options.devMode) {
+      const npmExe =
+        process.platform === 'win32'
+          ? 'cmd.exe'
+          : 'npm';
+      const npmArgs =
+        process.platform === 'win32'
+          ? ['/c', 'npm.cmd', 'run', 'dev', '--', '--port', String(uiPort), '--hostname', '127.0.0.1']
+          : ['run', 'dev', '--', '--port', String(uiPort), '--hostname', '127.0.0.1'];
+      frontendEntry = this._spawnLogged({
+        name: 'frontend',
+        command: npmExe,
+        args: npmArgs,
+        cwd: paths.frontendDir,
+        env: {
+          ...process.env,
+          PORT: String(uiPort),
+          NEXT_PUBLIC_API_BASE_URL: this.apiOrigin,
+        },
+      });
+    } else {
+      if (!fs.existsSync(paths.frontendServer)) {
+        throw new Error(
+          `Compiled Next.js standalone server missing at ${paths.frontendServer}. Run "npm run build" inside frontend/ first.`,
+        );
+      }
+      if (paths.mode === 'repo') {
+        syncStandaloneAssets(paths.frontendDir);
+      }
+      const nodeExec = this.options.nodeExecutable || process.execPath;
+      frontendEntry = this._spawnLogged({
+        name: 'frontend',
+        command: nodeExec,
+        args: [paths.frontendServer],
+        cwd: path.dirname(paths.frontendServer),
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: '1',
+          NODE_ENV: 'production',
+          PORT: String(uiPort),
+          HOSTNAME: '127.0.0.1',
+          NEXT_PUBLIC_API_BASE_URL: this.apiOrigin,
+        },
+      });
+    }
+
+    await waitForHttp(`${this.uiOrigin}/login`, {
+      timeoutMs: 45000,
+      pollMs: 250,
+      abortCheck: () => {
+        if (!frontendEntry.exited) return null;
+        const tail = frontendEntry.recentLines.slice(-8).join('\n');
+        return `Frontend server exited (code ${frontendEntry.exitCode}).\n${tail}`;
+      },
+    });
+
+    return {
+      apiOrigin: this.apiOrigin,
+      uiOrigin: this.uiOrigin,
+      ollamaOrigin: this.ollamaOrigin,
+      dataDir: this.dataDir,
+      logsDir: this.logsDir,
+    };
+  }
+
+  stopAll() {
+    if (this.stopped) return;
+    this.stopped = true;
+    for (let i = this.managed.length - 1; i >= 0; i -= 1) {
+      killProcessTree(this.managed[i].child);
+    }
+    for (const stream of this.logStreams) {
+      try {
+        stream.end();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.logStreams = [];
+  }
+}
+
+module.exports = {
+  ProcessManager,
+  resolveDataDir,
+  killProcessTree,
+};

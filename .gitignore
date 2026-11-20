@@ -40,6 +40,9 @@ htmlcov/
 node_modules/
 .next/
 out/
+desktop/node_modules/
+desktop/dist/
+desktop/resources/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

@@ -144,6 +144,14 @@ _KOKORO_SPACY = Artifact(
     approx_size_mb=0,
     install_hint="python -m spacy download en_core_web_sm",
 )
+_WHISPER_MODEL = Artifact(
+    name="whisper-base-en",
+    label="Whisper Base.en — offline voice microphone",
+    task="STT",
+    kind=ArtifactKind.HF,
+    identifier="Systran/faster-whisper-base.en",
+    approx_size_mb=145,
+)
 
 
 # The manifest. Each tier lists its downloadable weights first, then the pip/system
@@ -159,6 +167,7 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
             approx_size_mb=8000,
         ),
         _KOKORO_MODEL,
+        _WHISPER_MODEL,
         _RAPIDOCR_PIP,
         _OLLAMA_PIP,
         _OLLAMA_SYSTEM,
@@ -175,6 +184,7 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
             approx_size_mb=3300,
         ),
         _KOKORO_MODEL,
+        _WHISPER_MODEL,
         _RAPIDOCR_PIP,
         _OLLAMA_PIP,
         _OLLAMA_SYSTEM,
@@ -188,6 +198,7 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
         # measured), so it is viable without a GPU — which is the whole reason
         # a single engine is possible.
         _KOKORO_MODEL,
+        _WHISPER_MODEL,
         _RAPIDOCR_PIP,
         _KOKORO_PIP,
         _KOKORO_SPACY,

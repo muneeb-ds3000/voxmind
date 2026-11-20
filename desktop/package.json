@@ -1,0 +1,70 @@
+{
+  "name": "voxmind-desktop",
+  "version": "1.0.0",
+  "description": "VoxMind — Standalone Desktop Local AI Reading & Study Studio",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "start:dev": "electron . --dev",
+    "smoke-test": "electron . --smoke-test",
+    "test": "node --test test/*.test.js",
+    "icons": "../backend/.venv/Scripts/python.exe scripts/generate_icons.py",
+    "pack:win": "electron-builder --win --dir",
+    "dist:win": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.voxmind.desktop",
+    "productName": "VoxMind",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "package.json",
+      "src/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "VoxMind"
+    },
+    "extraResources": [
+      {
+        "from": "resources/frontend",
+        "to": "frontend"
+      },
+      {
+        "from": "resources/backend",
+        "to": "backend"
+      },
+      {
+        "from": "resources/python",
+        "to": "python"
+      },
+      {
+        "from": "resources/ollama",
+        "to": "ollama"
+      }
+    ]
+  }
+}

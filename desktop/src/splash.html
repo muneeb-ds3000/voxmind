@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+    />
+    <title>VoxMind — Starting</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        background: transparent;
+        color: #2a2a32;
+        user-select: none;
+      }
+      .shell {
+        width: 100%;
+        height: 100%;
+        background: #fffdf7;
+        border: 1.5px solid #e7e0d4;
+        border-radius: 20px;
+        box-shadow: 0 18px 44px rgba(42, 42, 50, 0.14);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 28px 30px 24px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .logo {
+        width: 44px;
+        height: 44px;
+        flex-shrink: 0;
+      }
+      .title {
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        margin: 0;
+      }
+      .subtitle {
+        font-size: 12.5px;
+        color: #7a7a85;
+        margin: 3px 0 0;
+      }
+      .status-area {
+        margin: 14px 0 8px;
+      }
+      .stage-text {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: #2a2a32;
+        margin: 0 0 10px;
+      }
+      .bar-track {
+        width: 100%;
+        height: 7px;
+        border-radius: 999px;
+        background: #efeae0;
+        overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%;
+        width: 42%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #63c89b, #4d96ff);
+        animation: slide 1.5s ease-in-out infinite;
+      }
+      .bar-track.error .bar-fill {
+        width: 100%;
+        background: #d6455b;
+        animation: none;
+      }
+      @keyframes slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(260%);
+        }
+      }
+      .error-box {
+        display: none;
+        margin-top: 10px;
+        padding: 9px 11px;
+        border-radius: 10px;
+        background: #ffefef;
+        border: 1px solid #f7c2c2;
+        color: #d6455b;
+        font-size: 12px;
+        line-height: 1.4;
+        max-height: 72px;
+        overflow-y: auto;
+        user-select: text;
+      }
+      .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: #7a7a85;
+      }
+      .actions {
+        display: none;
+        gap: 8px;
+      }
+      .btn {
+        border: 1px solid #d9d2c5;
+        background: #ffffff;
+        color: #2a2a32;
+        font-size: 12px;
+        font-weight: 600;
+        border-radius: 8px;
+        padding: 6px 12px;
+        cursor: pointer;
+      }
+      .btn.primary {
+        background: #2a2a32;
+        color: #fffdf7;
+        border-color: #2a2a32;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 76 76" aria-hidden="true">
+          <defs>
+            <linearGradient id="splashWave" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#63C89B" />
+              <stop offset="100%" stop-color="#4D96FF" />
+            </linearGradient>
+          </defs>
+          <g transform="translate(2, 6)">
+            <circle cx="3" cy="32" r="3" fill="url(#splashWave)" />
+            <rect x="15" y="21" width="6" height="22" rx="3" fill="url(#splashWave)" />
+            <rect x="25" y="11" width="6" height="42" rx="3" fill="url(#splashWave)" />
+            <rect x="35" y="3" width="6" height="58" rx="3" fill="url(#splashWave)" />
+            <rect x="45" y="13" width="6" height="38" rx="3" fill="url(#splashWave)" />
+            <rect x="55" y="22" width="6" height="20" rx="3" fill="url(#splashWave)" />
+            <circle cx="69" cy="32" r="3" fill="url(#splashWave)" />
+          </g>
+        </svg>
+        <div>
+          <h1 class="title">VoxMind</h1>
+          <p class="subtitle">Local-first reading, study notes &amp; neural speech</p>
+        </div>
+      </div>
+
+      <div class="status-area">
+        <p id="stage" class="stage-text">Starting local AI workspace…</p>
+        <div id="track" class="bar-track">
+          <div class="bar-fill"></div>
+        </div>
+        <div id="err" class="error-box"></div>
+      </div>
+
+      <div class="footer">
+        <span id="badge">100% On-Device · Private</span>
+        <div id="actions" class="actions">
+          <button type="button" class="btn" id="openLogsBtn">Open Logs</button>
+          <button type="button" class="btn primary" id="quitBtn">Quit</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const stageEl = document.getElementById('stage');
+      const trackEl = document.getElementById('track');
+      const errEl = document.getElementById('err');
+      const badgeEl = document.getElementById('badge');
+      const actionsEl = document.getElementById('actions');
+
+      if (window.voxmindSplash) {
+        window.voxmindSplash.onStatus((payload) => {
+          if (!payload) return;
+          if (payload.message) stageEl.textContent = payload.message;
+          if (payload.error) {
+            trackEl.classList.add('error');
+            errEl.style.display = 'block';
+            errEl.textContent = payload.error;
+            badgeEl.style.display = 'none';
+            actionsEl.style.display = 'flex';
+          }
+        });
+      }
+
+      document.getElementById('openLogsBtn').addEventListener('click', () => {
+        window.voxmindSplash?.openLogs();
+      });
+      document.getElementById('quitBtn').addEventListener('click', () => {
+        window.voxmindSplash?.quit();
+      });
+    </script>
+  </body>
+</html>

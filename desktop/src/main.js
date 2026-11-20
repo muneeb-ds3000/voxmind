@@ -1,0 +1,327 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { URL } = require('node:url');
+
+const { app, BrowserWindow, Menu, Tray, ipcMain, shell } = require('electron');
+
+const { ProcessManager } = require('./processManager');
+
+function parseCliFlags(argv) {
+  const args = argv.slice(app.isPackaged ? 1 : 2);
+  let tier = null;
+  let cpu = false;
+  let devMode = false;
+  let smokeTest = false;
+  let dataDir = null;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--dev') devMode = true;
+    else if (a === '--cpu') cpu = true;
+    else if (a === '--smoke-test') smokeTest = true;
+    else if (a.startsWith('--tier=')) tier = a.slice('--tier='.length).toUpperCase();
+    else if (a === '--tier' && args[i + 1]) {
+      tier = args[i + 1].toUpperCase();
+      i += 1;
+    } else if (a.startsWith('--data-dir=')) dataDir = a.slice('--data-dir='.length);
+    else if (a === '--data-dir' && args[i + 1]) {
+      dataDir = args[i + 1];
+      i += 1;
+    }
+  }
+
+  if (tier && !['A', 'B', 'C'].includes(tier)) tier = null;
+  return { tier, cpu, devMode, smokeTest, dataDir };
+}
+
+const cli = parseCliFlags(process.argv);
+
+let splashWindow = null;
+let mainWindow = null;
+let tray = null;
+let manager = null;
+
+if (!cli.smokeTest) {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+  } else {
+    app.on('second-instance', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
+  }
+}
+
+function sendSplashStatus(message, error = null) {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.webContents.send('splash:status', { message, error });
+  }
+}
+
+function createSplashWindow() {
+  splashWindow = new BrowserWindow({
+    width: 460,
+    height: 300,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    show: !cli.smokeTest,
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'splashPreload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  splashWindow.loadFile(path.join(__dirname, 'splash.html'));
+}
+
+function isLocalOrigin(urlString, allowedOrigins) {
+  try {
+    const parsed = new URL(urlString);
+    return allowedOrigins.some((orig) => parsed.origin === orig);
+  } catch {
+    return false;
+  }
+}
+
+function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 960,
+    minHeight: 620,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#FFFDF7',
+    title: 'VoxMind',
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      additionalArguments: [
+        `--voxmind-api-url=${apiOrigin}`,
+        `--voxmind-version=${app.getVersion()}`,
+      ],
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isLocalOrigin(url, [uiOrigin, apiOrigin])) {
+      return { action: 'allow' };
+    }
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  if (showWindow) {
+    mainWindow.once('ready-to-show', () => {
+      if (splashWindow && !splashWindow.isDestroyed()) {
+        splashWindow.close();
+        splashWindow = null;
+      }
+      mainWindow.maximize();
+      mainWindow.show();
+      mainWindow.focus();
+    });
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  return mainWindow;
+}
+
+function setupTray() {
+  const trayIcon = path.join(__dirname, '..', 'assets', 'tray.png');
+  if (!fs.existsSync(trayIcon)) return;
+
+  tray = new Tray(trayIcon);
+  tray.setToolTip('VoxMind — Local AI Studio');
+  const menu = Menu.buildFromTemplate([
+    {
+      label: 'Open VoxMind',
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Open Data Folder',
+      click: () => {
+        if (manager) void shell.openPath(manager.dataDir);
+      },
+    },
+    {
+      label: 'Open Logs',
+      click: () => {
+        if (manager) void shell.openPath(manager.logsDir);
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit VoxMind',
+      click: () => app.quit(),
+    },
+  ]);
+  tray.setContextMenu(menu);
+  tray.on('click', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
+function registerIpc() {
+  ipcMain.handle('desktop:openExternal', async (_event, url) => {
+    if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+      await shell.openExternal(url);
+    }
+  });
+  ipcMain.handle('desktop:openDataFolder', async () => {
+    if (manager) await shell.openPath(manager.dataDir);
+  });
+  ipcMain.handle('desktop:openLogsFolder', async () => {
+    if (manager) await shell.openPath(manager.logsDir);
+  });
+  ipcMain.on('desktop:quit', () => {
+    app.quit();
+  });
+}
+
+function shutdownServices() {
+  if (manager) {
+    manager.stopAll();
+  }
+}
+
+app.on('before-quit', shutdownServices);
+app.on('will-quit', shutdownServices);
+process.on('SIGINT', () => {
+  shutdownServices();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  shutdownServices();
+  process.exit(0);
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});
+
+async function runSmokeTest(runtime) {
+  const win = createMainWindow({
+    uiOrigin: runtime.uiOrigin,
+    apiOrigin: runtime.apiOrigin,
+    showWindow: false,
+  });
+
+  await win.loadURL(`${runtime.uiOrigin}/login`);
+  const probe = await win.webContents.executeJavaScript(`
+    (async () => {
+      const bridge = window.voxmindDesktop;
+      const healthRes = await fetch(bridge.apiBaseUrl + '/health');
+      const healthJson = await healthRes.json();
+      return {
+        isDesktop: Boolean(bridge && bridge.isDesktop),
+        apiBaseUrl: bridge ? bridge.apiBaseUrl : null,
+        healthStatus: healthRes.status,
+        healthBody: healthJson,
+        title: document.title,
+      };
+    })();
+  `);
+
+  if (!probe.isDesktop) {
+    throw new Error('window.voxmindDesktop bridge missing in Electron renderer');
+  }
+  if (probe.apiBaseUrl !== runtime.apiOrigin) {
+    throw new Error(`Expected apiBaseUrl=${runtime.apiOrigin}, got ${probe.apiBaseUrl}`);
+  }
+  if (probe.healthStatus !== 200 || probe.healthBody?.status !== 'ok') {
+    throw new Error(`Unexpected health check result: ${JSON.stringify(probe)}`);
+  }
+
+  console.log('ELECTRON_SMOKE_TEST_PASSED', JSON.stringify(probe));
+}
+
+app.whenReady().then(async () => {
+  registerIpc();
+
+  let smokeDir = null;
+  if (cli.smokeTest) {
+    smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-smoke-'));
+  }
+
+  if (!cli.smokeTest) {
+    createSplashWindow();
+    setupTray();
+  }
+
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  manager = new ProcessManager({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    repoRoot,
+    dataDir: smokeDir || cli.dataDir,
+    tier: cli.tier,
+    cpu: cli.cpu,
+    devMode: cli.devMode,
+    smokeTest: cli.smokeTest,
+  });
+
+  try {
+    const runtime = await manager.startAll({
+      onProgress: (msg) => sendSplashStatus(msg),
+    });
+
+    if (cli.smokeTest) {
+      await runSmokeTest(runtime);
+      shutdownServices();
+      if (smokeDir) {
+        fs.rmSync(smokeDir, { recursive: true, force: true });
+      }
+      app.exit(0);
+      return;
+    }
+
+    const win = createMainWindow({
+      uiOrigin: runtime.uiOrigin,
+      apiOrigin: runtime.apiOrigin,
+      showWindow: true,
+    });
+    await win.loadURL(runtime.uiOrigin);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[VoxMind Desktop Startup Error]', msg);
+    if (cli.smokeTest) {
+      shutdownServices();
+      if (smokeDir) {
+        fs.rmSync(smokeDir, { recursive: true, force: true });
+      }
+      app.exit(1);
+      return;
+    }
+    sendSplashStatus('VoxMind could not start local services.', msg);
+  }
+});

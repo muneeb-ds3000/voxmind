@@ -455,12 +455,19 @@ function DownloadStep({
   onStart: () => void;
   onFinish: () => void;
 }) {
+  const queryClient = useQueryClient();
   const progress = useDownloadProgress(started);
   const data = progress.data;
 
   const artifacts = data?.artifacts ?? [];
   const weights = artifacts.filter((a) => a.status !== 'skipped' || true);
   const allDone = data?.finished ?? false;
+
+  useEffect(() => {
+    if (!allDone) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.tier });
+  }, [allDone, queryClient]);
 
   return (
     <div>

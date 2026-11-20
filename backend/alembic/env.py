@@ -29,8 +29,11 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Inject the runtime database URL from settings.
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Inject the runtime database URL (programmatic desktop bootstrap takes precedence over cached settings).
+config.set_main_option(
+    "sqlalchemy.url",
+    config.attributes.get("sqlalchemy_url") or settings.DATABASE_URL,
+)
 
 target_metadata = Base.metadata
 

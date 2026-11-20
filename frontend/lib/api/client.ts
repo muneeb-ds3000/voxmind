@@ -14,10 +14,19 @@
  * route, so parsing prose is not an option.
  */
 
+import {
+  resolveApiBaseUrl,
+  type VoxMindDesktopBridge,
+} from '@/lib/utils/apiBaseUrl';
 import type { ApiErrorCode } from '@/types/errors';
 
-const BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, '') ?? 'http://localhost:8000';
+export function getApiBaseUrl(): string {
+  const desktopBridge =
+    typeof window !== 'undefined'
+      ? (window as Window & { voxmindDesktop?: VoxMindDesktopBridge }).voxmindDesktop
+      : undefined;
+  return resolveApiBaseUrl(desktopBridge, process.env.NEXT_PUBLIC_API_BASE_URL);
+}
 
 export const TOKEN_STORAGE_KEY = 'voxmind.token';
 /**
@@ -152,7 +161,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   let response: Response;
   try {
-    response = await fetch(`${BASE_URL}${path}`, { ...init, headers, body: payload });
+    response = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers, body: payload });
   } catch {
     // fetch only rejects on a genuine transport failure, so this is always
     // "couldn't reach the server" — never a 4xx/5xx.
@@ -284,7 +293,7 @@ export const api = {
       const form = new FormData();
       form.append('file', file);
 
-      xhr.open('POST', `${BASE_URL}${path}`);
+      xhr.open('POST', `${getApiBaseUrl()}${path}`);
       const token = tokenStore.get();
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
 
@@ -353,7 +362,7 @@ export const api = {
     const token = tokenStore.get();
     if (token) headers.set('Authorization', `Bearer ${token}`);
 
-    const response = await fetch(`${BASE_URL}${path}`, { headers, signal });
+    const response = await fetch(`${getApiBaseUrl()}${path}`, { headers, signal });
     if (!response.ok || !response.body) throw await toApiError(response);
 
     const reader = response.body.getReader();
@@ -399,7 +408,7 @@ export const api = {
 
     let response: Response;
     try {
-      response = await fetch(`${BASE_URL}${path}`, { ...init, headers });
+      response = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
     } catch {
       throw new ApiError({ status: 0, message: NETWORK_MESSAGE, isNetworkError: true });
     }
@@ -408,5 +417,5 @@ export const api = {
   },
 
   /** Absolute URL for a path — used where a full URL is genuinely needed. */
-  url: (path: string) => `${BASE_URL}${path}`,
+  url: (path: string) => `${getApiBaseUrl()}${path}`,
 };
