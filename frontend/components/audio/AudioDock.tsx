@@ -6,11 +6,13 @@
  */
 
 import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   Bookmark,
   Download,
   ListMusic,
   Loader2,
+  LocateFixed,
   Pause,
   Play,
   RotateCcw,
@@ -33,7 +35,11 @@ import {
 import { useAudioStore } from '@/lib/stores/audio';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
-import type { OutputMode } from '@/types/api';
+import {
+  computeKaraokeWordIndex,
+  findActiveTimingSpan,
+} from '@/lib/utils/readAlongSync';
+import type { AudioTimingSpan, OutputMode } from '@/types/api';
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -53,6 +59,8 @@ function formatTime(seconds: number): string {
 
 export function AudioDock() {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const router = useRouter();
+  const pathname = usePathname();
   const {
     track,
     isPlaying,
@@ -64,12 +72,14 @@ export function AudioDock() {
     seekTarget,
     queue,
     bookmarksByTrack,
+    activeSentence: storeActiveSentence,
     clear,
     setPlaying,
     setProgress,
     setPlaybackRate,
     clearSeekTarget,
     setError,
+    requestJumpToActive,
     removeFromQueue,
     clearQueue,
     playNext,
@@ -80,6 +90,81 @@ export function AudioDock() {
   const prefs = usePrefs();
   const [downloading, setDownloading] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
+  const [timingState, setTimingState] = useState<{
+    key: string;
+    timings: AudioTimingSpan[];
+  } | null>(null);
+
+  const trackKey = track ? `${track.fileId}:${track.mode}` : null;
+
+  // Load sentence timings so the live ticker works on any screen, not only inside the reader.
+  useEffect(() => {
+    if (!track || !trackKey) return;
+    let active = true;
+    audioApi
+      .timings(track.fileId, track.mode)
+      .then((res) => {
+        if (!active) return;
+        if (res.timings?.length) {
+          setTimingState({ key: trackKey, timings: res.timings });
+        } else {
+          setTimingState(null);
+        }
+      })
+      .catch(() => {
+        if (active) setTimingState(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [track, trackKey]);
+
+  const dockTimings =
+    timingState && trackKey && timingState.key === trackKey
+      ? timingState.timings
+      : null;
+
+  const liveSentence = useMemo(() => {
+    if (!track) return null;
+    if (
+      storeActiveSentence &&
+      storeActiveSentence.fileId === track.fileId &&
+      storeActiveSentence.mode === track.mode &&
+      storeActiveSentence.text.trim()
+    ) {
+      return storeActiveSentence;
+    }
+    const fallbackSpan = findActiveTimingSpan(dockTimings, currentTime);
+    if (!fallbackSpan || !fallbackSpan.text.trim()) return null;
+    return {
+      fileId: track.fileId,
+      mode: track.mode,
+      text: fallbackSpan.text.trim(),
+      startTime: fallbackSpan.start,
+      endTime: fallbackSpan.end,
+    };
+  }, [track, storeActiveSentence, dockTimings, currentTime]);
+
+  const tickerWords = useMemo(() => {
+    if (!liveSentence?.text) return null;
+    const words = liveSentence.text.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return null;
+    const activeIdx = computeKaraokeWordIndex(
+      liveSentence.text,
+      currentTime,
+      liveSentence.startTime,
+      liveSentence.endTime,
+    );
+    const windowStart =
+      words.length > 14
+        ? Math.max(0, Math.min(words.length - 14, activeIdx - 4))
+        : 0;
+    return {
+      words: words.slice(windowStart),
+      offset: windowStart,
+      activeIdx,
+    };
+  }, [liveSentence, currentTime]);
 
   const trackBookmarks = useMemo(() => {
     if (!track) return [];
@@ -177,7 +262,7 @@ export function AudioDock() {
       role="region"
       aria-label="Audio playback controls"
     >
-      <div className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border-[1.5px] border-line bg-paper/95 backdrop-blur-md shadow-[var(--shadow-float)]">
+      <div className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border-[1.5px] border-blue/20 bg-paper/85 backdrop-blur-xl shadow-[0_14px_40px_-10px_rgba(37,99,235,0.18)]">
         <audio
           ref={audioRef}
           onPlay={(e) => notifyAudioPlaybackState(e.currentTarget, true)}
@@ -293,6 +378,63 @@ export function AudioDock() {
                 </button>
               </span>
             ))}
+          </div>
+        )}
+
+        {/* Live Sentence Karaoke Ticker + Jump to Active Sentence */}
+        {track && tickerWords && (
+          <div className="flex items-center justify-between gap-3 border-b border-line/65 bg-blue-wash/35 px-4 py-1.5 text-xs">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span
+                className={cn(
+                  'size-2 shrink-0 rounded-full',
+                  isPlaying ? 'bg-blue animate-pulse' : 'bg-muted/55',
+                )}
+                aria-hidden="true"
+              />
+              <p className="min-w-0 flex-1 truncate text-[12px] leading-snug">
+                {tickerWords.offset > 0 && (
+                  <span className="mr-1 text-muted">…</span>
+                )}
+                {tickerWords.words.map((word, idx) => {
+                  const globalIdx = tickerWords.offset + idx;
+                  const isCurrent = globalIdx === tickerWords.activeIdx;
+                  const isSpoken = globalIdx < tickerWords.activeIdx;
+                  return (
+                    <span key={`${globalIdx}-${word}`}>
+                      <span
+                        className={cn(
+                          'transition-colors duration-100',
+                          isCurrent
+                            ? 'rounded bg-blue-wash px-1 py-0.5 font-semibold text-blue-ink'
+                            : isSpoken
+                              ? 'text-ink/85'
+                              : 'text-muted',
+                        )}
+                      >
+                        {word}
+                      </span>
+                      {idx < tickerWords.words.length - 1 ? ' ' : ''}
+                    </span>
+                  );
+                })}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                requestJumpToActive();
+                const targetPath = `/app/files/${track.fileId}`;
+                if (pathname !== targetPath) {
+                  router.push(targetPath);
+                }
+              }}
+              title="Scroll directly to the currently spoken sentence in this document"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-blue/35 bg-card/90 px-2.5 py-0.5 text-[11px] font-semibold text-blue-ink shadow-2xs transition-colors hover:border-blue hover:bg-blue-wash"
+            >
+              <LocateFixed className="size-3" aria-hidden="true" />
+              Jump to line
+            </button>
           </div>
         )}
 

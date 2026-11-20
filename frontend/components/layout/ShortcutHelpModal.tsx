@@ -33,6 +33,7 @@ const SHORTCUT_GROUPS: Array<{
   {
     title: 'Original Source & Global',
     items: [
+      { keys: ['Ctrl', 'K'], label: 'Open quick document & command switcher' },
       { keys: ['←', '→'], label: 'Previous / Next page in Flip Reader view' },
       { keys: ['Ctrl', 'Wheel'], label: 'Zoom in / out inside Original Viewer' },
       { keys: ['?'], label: 'Toggle this Keyboard Shortcuts guide' },

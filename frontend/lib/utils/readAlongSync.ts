@@ -406,3 +406,50 @@ export function alignSentencesWithTimings(
 
   return out;
 }
+
+/**
+ * Returns the 0-based active word index within `text` based on elapsed playback
+ * across `[startTime, endTime]`, clamped to `[0, words.length - 1]`.
+ */
+export function computeKaraokeWordIndex(
+  text: string,
+  currentTime: number,
+  startTime: number,
+  endTime: number,
+): number {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return -1;
+  const dur = Math.max(0.05, endTime - startTime);
+  const progress = Math.max(0, Math.min(0.9999, (currentTime - startTime) / dur));
+  return Math.min(words.length - 1, Math.max(0, Math.floor(progress * words.length)));
+}
+
+/**
+ * Finds the active timing span for `currentTime`, expanding any multi-sentence
+ * timing chunks so the floating AudioDock ticker works cleanly outside the reader page.
+ */
+export function findActiveTimingSpan(
+  timings: AudioTimingSpan[] | null | undefined,
+  currentTime: number,
+): AudioTimingSpan | null {
+  if (!timings || timings.length === 0) return null;
+  const spans = expandMultiSentenceTimings(timings);
+  if (spans.length === 0) return null;
+
+  const exact = spans.find(
+    (span) => currentTime >= span.start && currentTime < span.end,
+  );
+  if (exact) return exact;
+
+  if (currentTime >= spans[spans.length - 1]!.end) {
+    return spans[spans.length - 1]!;
+  }
+
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    if (currentTime >= spans[i]!.start) {
+      return spans[i]!;
+    }
+  }
+
+  return spans[0] ?? null;
+}

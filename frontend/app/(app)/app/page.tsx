@@ -11,8 +11,10 @@ import { Companion } from '@/components/companion/Companion';
 import { DropZone } from '@/components/files/DropZone';
 import { FileTypeIcon } from '@/components/files/FileTypeIcon';
 import { StatusChip } from '@/components/files/StatusChip';
+import { MagneticWrap } from '@/components/marketing/MagneticWrap';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { KineticHeadline } from '@/components/ui/KineticText';
 import {
   FadeInView,
   SpotlightCard,
@@ -20,6 +22,7 @@ import {
   StaggerItem,
 } from '@/components/ui/Motion';
 import { EmptyState, ProgressBar, Skeleton } from '@/components/ui/States';
+import { PaperInkBackdrop } from '@/components/visuals/PaperInkBackdrop';
 import { ApiError } from '@/lib/api/client';
 import { filesApi } from '@/lib/api/endpoints';
 import { queryKeys, useFiles, useTier } from '@/lib/hooks/queries';
@@ -50,6 +53,7 @@ export default function AppHomePage() {
   const [loadingSample, setLoadingSample] = useState(false);
 
   const recent = files?.slice(0, 6) ?? [];
+  const latestDoc = recent[0] ?? null;
   const firstRun = !isPending && (files?.length ?? 0) === 0;
   const totalDocs = files?.length ?? 0;
   const readyDocs = (files ?? []).filter(
@@ -131,33 +135,40 @@ export default function AppHomePage() {
     <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
       {/* Bento Workspace Pulse Header */}
       <FadeInView className="grid gap-4 lg:grid-cols-[1.25fr_0.75fr]">
-        <SpotlightCard tone="blue" className="flex flex-col justify-between gap-5 p-6 sm:flex-row sm:items-center sm:p-7">
-          <div className="flex items-center gap-4">
-            <Companion
-              mood={queue.some((q) => q.status === 'uploading') ? 'thinking' : 'happy'}
-              size="md"
-            />
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-wash px-3 py-1 text-caption font-semibold text-blue-ink">
-                ✦ Local-first reading workspace
-              </span>
-              <h2 className="mt-2 font-display text-h1 font-bold text-ink">
-                {user?.name ? `Hi, ${user.name.split(' ')[0]}.` : 'Hi.'}
-              </h2>
-              <p className="text-body text-muted">{greeting}</p>
+        <SpotlightCard tone="blue" className="relative overflow-hidden p-6 sm:p-7">
+          <PaperInkBackdrop className="z-0 opacity-85" showFloatingFormats={false} />
+          <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-4">
+              <Companion
+                mood={queue.some((q) => q.status === 'uploading') ? 'thinking' : 'happy'}
+                size="md"
+              />
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-wash/90 px-3 py-1 text-caption font-semibold text-blue-ink backdrop-blur-xs">
+                  ✦ Local-first reading workspace
+                </span>
+                <KineticHeadline
+                  as="h2"
+                  lines={[user?.name ? `Hi, ${user.name.split(' ')[0]}.` : 'Hi.']}
+                  className="mt-2 font-display text-h1 font-bold text-ink"
+                />
+                <p className="text-body text-muted">{greeting}</p>
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={loadingSample}
-              leadingIcon={<Sparkles className="size-4 text-blue-ink" aria-hidden="true" />}
-              onClick={() => void handleLoadSample()}
-            >
-              Try sample document
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+              <MagneticWrap strength={0.22} maxOffset={8}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={loadingSample}
+                  leadingIcon={<Sparkles className="size-4 text-blue-ink" aria-hidden="true" />}
+                  onClick={() => void handleLoadSample()}
+                >
+                  Try sample document
+                </Button>
+              </MagneticWrap>
+            </div>
           </div>
         </SpotlightCard>
 
@@ -199,6 +210,45 @@ export default function AppHomePage() {
           </Link>
         </div>
       </FadeInView>
+
+      {latestDoc && (
+        <FadeInView delay={0.04} className="mt-4">
+          <SpotlightCard
+            tone={latestDoc.status === 'COMPLETED' ? 'mint' : 'blue'}
+            className="flex flex-col items-start justify-between gap-4 bg-paper-alt/80 px-5 py-4 sm:flex-row sm:items-center"
+          >
+            <div className="flex min-w-0 items-center gap-3.5">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-blue-ink">
+                <FileTypeIcon fileType={latestDoc.file_type} category={latestDoc.category} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-ink">
+                  Continue reading
+                </p>
+                <p className="truncate font-display text-h3 font-bold text-ink">
+                  {latestDoc.original_filename}
+                </p>
+                <p className="truncate text-caption text-muted">
+                  {[
+                    formatFileType(latestDoc.file_type),
+                    formatPageCount(latestDoc.page_count),
+                    formatRelative(latestDoc.created_at),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+            </div>
+            <MagneticWrap strength={0.22} maxOffset={8} className="shrink-0">
+              <Link href={`/app/files/${latestDoc.id}`}>
+                <Button size="sm" trailingIcon={<ArrowRight className="size-3.5" aria-hidden="true" />}>
+                  Resume
+                </Button>
+              </Link>
+            </MagneticWrap>
+          </SpotlightCard>
+        </FadeInView>
+      )}
 
       <FadeInView delay={0.06} className="mt-6">
         <DropZone onFiles={handleFiles} />

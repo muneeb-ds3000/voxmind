@@ -1,7 +1,8 @@
 'use client';
 
 /**
- * Ambient WebGL2 Paper-Ink fluid backdrop for the `(public)` hero.
+ * Ambient WebGL2 Paper-Ink fluid backdrop + randomized full-screen
+ * cursor-reactive custom format artwork.
  *
  * Uses zero-dependency WebGL2 (`lib/webgl/fluidInkShader.ts`), caps DPR at 1.5,
  * pauses automatically via IntersectionObserver and `visibilitychange`, and
@@ -24,9 +25,252 @@ interface TrailImpulse {
   age: number;
 }
 
-export function PaperInkBackdrop({ className }: { className?: string }) {
+interface FloatingIconSpec {
+  id: string;
+  src: string;
+  xPct: number;
+  yPct: number;
+  sizePx: number;
+  depth: number;
+  phase: number;
+  freqX: number;
+  freqY: number;
+  baseRotate: number;
+  baseOpacity: number;
+  softBlur?: boolean;
+}
+
+/**
+ * 16 scattered custom gradient-tinted PNG icons covering outer, mid, and inner
+ * zones across the full canvas so distribution looks organic rather than a ring.
+ */
+const FLOATING_ICONS: readonly FloatingIconSpec[] = [
+  {
+    id: 'pdf-1',
+    src: '/icons/floating/pdf.png',
+    xPct: 7,
+    yPct: 14,
+    sizePx: 44,
+    depth: 1.15,
+    phase: 0.3,
+    freqX: 0.42,
+    freqY: 0.65,
+    baseRotate: -12,
+    baseOpacity: 0.36,
+  },
+  {
+    id: 'docx-1',
+    src: '/icons/floating/docx.png',
+    xPct: 19,
+    yPct: 26,
+    sizePx: 42,
+    depth: 0.95,
+    phase: 1.4,
+    freqX: 0.38,
+    freqY: 0.56,
+    baseRotate: 9,
+    baseOpacity: 0.32,
+  },
+  {
+    id: 'wave-1',
+    src: '/icons/floating/wave.png',
+    xPct: 31,
+    yPct: 12,
+    sizePx: 48,
+    depth: 0.75,
+    phase: 2.2,
+    freqX: 0.51,
+    freqY: 0.44,
+    baseRotate: -5,
+    baseOpacity: 0.25,
+    softBlur: true,
+  },
+  {
+    id: 'ocr-1',
+    src: '/icons/floating/ocr.png',
+    xPct: 12,
+    yPct: 46,
+    sizePx: 38,
+    depth: 1.1,
+    phase: 3.1,
+    freqX: 0.47,
+    freqY: 0.72,
+    baseRotate: 14,
+    baseOpacity: 0.34,
+  },
+  {
+    id: 'pptx-1',
+    src: '/icons/floating/pptx.png',
+    xPct: 24,
+    yPct: 62,
+    sizePx: 46,
+    depth: 0.85,
+    phase: 4.0,
+    freqX: 0.35,
+    freqY: 0.61,
+    baseRotate: -15,
+    baseOpacity: 0.28,
+    softBlur: true,
+  },
+  {
+    id: 'speaker-1',
+    src: '/icons/floating/speaker.png',
+    xPct: 8,
+    yPct: 78,
+    sizePx: 36,
+    depth: 1.2,
+    phase: 0.8,
+    freqX: 0.44,
+    freqY: 0.69,
+    baseRotate: 11,
+    baseOpacity: 0.36,
+  },
+  {
+    id: 'txt-1',
+    src: '/icons/floating/txt.png',
+    xPct: 28,
+    yPct: 86,
+    sizePx: 40,
+    depth: 0.9,
+    phase: 5.2,
+    freqX: 0.39,
+    freqY: 0.58,
+    baseRotate: -8,
+    baseOpacity: 0.3,
+  },
+  {
+    id: 'pdf-2',
+    src: '/icons/floating/pdf.png',
+    xPct: 44,
+    yPct: 16,
+    sizePx: 32,
+    depth: 0.68,
+    phase: 1.9,
+    freqX: 0.49,
+    freqY: 0.52,
+    baseRotate: 16,
+    baseOpacity: 0.22,
+    softBlur: true,
+  },
+  {
+    id: 'txt-2',
+    src: '/icons/floating/txt.png',
+    xPct: 61,
+    yPct: 13,
+    sizePx: 36,
+    depth: 0.8,
+    phase: 2.8,
+    freqX: 0.41,
+    freqY: 0.63,
+    baseRotate: -11,
+    baseOpacity: 0.26,
+    softBlur: true,
+  },
+  {
+    id: 'pptx-2',
+    src: '/icons/floating/pptx.png',
+    xPct: 76,
+    yPct: 22,
+    sizePx: 44,
+    depth: 1.05,
+    phase: 3.7,
+    freqX: 0.46,
+    freqY: 0.55,
+    baseRotate: 7,
+    baseOpacity: 0.34,
+  },
+  {
+    id: 'docx-2',
+    src: '/icons/floating/docx.png',
+    xPct: 91,
+    yPct: 15,
+    sizePx: 50,
+    depth: 1.25,
+    phase: 4.5,
+    freqX: 0.36,
+    freqY: 0.67,
+    baseRotate: -16,
+    baseOpacity: 0.36,
+  },
+  {
+    id: 'speaker-2',
+    src: '/icons/floating/speaker.png',
+    xPct: 69,
+    yPct: 44,
+    sizePx: 34,
+    depth: 0.72,
+    phase: 0.6,
+    freqX: 0.52,
+    freqY: 0.48,
+    baseRotate: 12,
+    baseOpacity: 0.24,
+    softBlur: true,
+  },
+  {
+    id: 'ocr-2',
+    src: '/icons/floating/ocr.png',
+    xPct: 87,
+    yPct: 52,
+    sizePx: 44,
+    depth: 1.15,
+    phase: 2.5,
+    freqX: 0.43,
+    freqY: 0.62,
+    baseRotate: -9,
+    baseOpacity: 0.35,
+  },
+  {
+    id: 'pdf-3',
+    src: '/icons/floating/pdf.png',
+    xPct: 73,
+    yPct: 74,
+    sizePx: 38,
+    depth: 0.92,
+    phase: 4.8,
+    freqX: 0.48,
+    freqY: 0.59,
+    baseRotate: 15,
+    baseOpacity: 0.31,
+  },
+  {
+    id: 'wave-2',
+    src: '/icons/floating/wave.png',
+    xPct: 90,
+    yPct: 82,
+    sizePx: 52,
+    depth: 1.22,
+    phase: 1.1,
+    freqX: 0.37,
+    freqY: 0.71,
+    baseRotate: -6,
+    baseOpacity: 0.36,
+  },
+  {
+    id: 'docx-3',
+    src: '/icons/floating/docx.png',
+    xPct: 54,
+    yPct: 88,
+    sizePx: 34,
+    depth: 0.7,
+    phase: 3.4,
+    freqX: 0.45,
+    freqY: 0.54,
+    baseRotate: 18,
+    baseOpacity: 0.23,
+    softBlur: true,
+  },
+];
+
+export function PaperInkBackdrop({
+  className,
+  showFloatingFormats = true,
+}: {
+  className?: string;
+  showFloatingFormats?: boolean;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const iconRefs = useRef<Array<HTMLDivElement | null>>([]);
   const disabled = useMotionDisabled();
   const [fallbackMode, setFallbackMode] = useState(false);
 
@@ -43,32 +287,43 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
       stencil: false,
       powerPreference: 'low-power',
     });
-    if (!gl) {
-      const raf = window.requestAnimationFrame(() => setFallbackMode(true));
-      return () => window.cancelAnimationFrame(raf);
+
+    let program: WebGLProgram | null = null;
+    let buffer: WebGLBuffer | null = null;
+    let posLoc = -1;
+    let resLoc: WebGLUniformLocation | null = null;
+    let timeLoc: WebGLUniformLocation | null = null;
+    let mouseLoc: WebGLUniformLocation | null = null;
+    let velLoc: WebGLUniformLocation | null = null;
+    let trailsLoc: WebGLUniformLocation | null = null;
+
+    if (gl) {
+      program = createPaperInkProgram(gl);
+      if (program) {
+        buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(
+          gl.ARRAY_BUFFER,
+          new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+          gl.STATIC_DRAW,
+        );
+        posLoc = gl.getAttribLocation(program, 'aPosition');
+        resLoc = gl.getUniformLocation(program, 'uResolution');
+        timeLoc = gl.getUniformLocation(program, 'uTime');
+        mouseLoc = gl.getUniformLocation(program, 'uMouse');
+        velLoc = gl.getUniformLocation(program, 'uVelocity');
+        trailsLoc = gl.getUniformLocation(program, 'uTrails[0]');
+      }
     }
 
-    const program = createPaperInkProgram(gl);
-    if (!program) {
-      const raf = window.requestAnimationFrame(() => setFallbackMode(true));
-      return () => window.cancelAnimationFrame(raf);
+    if (!gl || !program) {
+      const rafFallback = window.requestAnimationFrame(() =>
+        setFallbackMode(true),
+      );
+      if (!showFloatingFormats) {
+        return () => window.cancelAnimationFrame(rafFallback);
+      }
     }
-
-    // Full-screen triangle strip quad (-1..1)
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
-      gl.STATIC_DRAW,
-    );
-
-    const posLoc = gl.getAttribLocation(program, 'aPosition');
-    const resLoc = gl.getUniformLocation(program, 'uResolution');
-    const timeLoc = gl.getUniformLocation(program, 'uTime');
-    const mouseLoc = gl.getUniformLocation(program, 'uMouse');
-    const velLoc = gl.getUniformLocation(program, 'uVelocity');
-    const trailsLoc = gl.getUniformLocation(program, 'uTrails[0]');
 
     const trails: TrailImpulse[] = Array.from({ length: TRAIL_SLOTS }, () => ({
       x: 0.5,
@@ -82,10 +337,24 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
     const pointerTarget = { x: 0.65, y: 0.45 };
     const pointerCurrent = { x: 0.65, y: 0.45 };
     const pointerPrev = { x: 0.65, y: 0.45 };
+    const pointerClient = { x: -9999, y: -9999, active: false };
     const velocity = { x: 0, y: 0 };
     let lastTrailDrop = 0;
 
+    // Client-side per-mount jitter + physics state (avoids SSR hydration mismatch)
+    const iconState = FLOATING_ICONS.map((spec) => ({
+      jitterXPct: (Math.random() - 0.5) * 4.5,
+      jitterYPct: (Math.random() - 0.5) * 4.5,
+      jitterRot: (Math.random() - 0.5) * 14,
+      ox: 0,
+      oy: 0,
+      rot: spec.baseRotate,
+      scale: 1,
+      opacity: spec.baseOpacity,
+    }));
+
     const syncSize = () => {
+      if (!gl || !program) return;
       const rect = container.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const width = Math.max(1, Math.floor(rect.width * dpr));
@@ -116,6 +385,15 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
     const onPointerMove = (e: MouseEvent) => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+
+      pointerClient.x = e.clientX - rect.left;
+      pointerClient.y = e.clientY - rect.top;
+      pointerClient.active =
+        pointerClient.x >= -40 &&
+        pointerClient.x <= rect.width + 40 &&
+        pointerClient.y >= -40 &&
+        pointerClient.y <= rect.height + 40;
+
       const nx = (e.clientX - rect.left) / rect.width;
       const ny = 1.0 - (e.clientY - rect.top) / rect.height;
       if (nx < -0.1 || nx > 1.1 || ny < -0.1 || ny > 1.1) return;
@@ -139,7 +417,13 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
         trailIndex = (trailIndex + 1) % TRAIL_SLOTS;
       }
     };
+
+    const onPointerLeave = () => {
+      pointerClient.active = false;
+    };
+
     window.addEventListener('mousemove', onPointerMove, { passive: true });
+    document.documentElement.addEventListener('mouseleave', onPointerLeave);
 
     let rafId: number | null = null;
     let lastTimestamp = performance.now();
@@ -153,7 +437,6 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
       lastTimestamp = now;
       elapsed += dt;
 
-      // Smooth damped pointer & velocity
       pointerPrev.x = pointerCurrent.x;
       pointerPrev.y = pointerCurrent.y;
       pointerCurrent.x += (pointerTarget.x - pointerCurrent.x) * 0.12;
@@ -161,31 +444,93 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
       velocity.x = velocity.x * 0.85 + (pointerCurrent.x - pointerPrev.x) * 6.0;
       velocity.y = velocity.y * 0.85 + (pointerCurrent.y - pointerPrev.y) * 6.0;
 
-      for (let i = 0; i < TRAIL_SLOTS; i++) {
-        const tr = trails[i];
-        if (tr.age < 1) {
-          tr.age = Math.min(1, tr.age + dt * 0.85);
+      if (gl && program) {
+        for (let i = 0; i < TRAIL_SLOTS; i++) {
+          const tr = trails[i];
+          if (tr.age < 1) {
+            tr.age = Math.min(1, tr.age + dt * 0.85);
+          }
+          trailBuffer[i * 4] = tr.x;
+          trailBuffer[i * 4 + 1] = tr.y;
+          trailBuffer[i * 4 + 2] = tr.strength;
+          trailBuffer[i * 4 + 3] = tr.age;
         }
-        trailBuffer[i * 4] = tr.x;
-        trailBuffer[i * 4 + 1] = tr.y;
-        trailBuffer[i * 4 + 2] = tr.strength;
-        trailBuffer[i * 4 + 3] = tr.age;
+
+        gl.useProgram(program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.enableVertexAttribArray(posLoc);
+        gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+        gl.uniform2f(resLoc, canvas.width, canvas.height);
+        gl.uniform1f(timeLoc, elapsed);
+        gl.uniform2f(mouseLoc, pointerCurrent.x, pointerCurrent.y);
+        gl.uniform2f(velLoc, velocity.x, velocity.y);
+        if (trailsLoc) {
+          gl.uniform4fv(trailsLoc, trailBuffer);
+        }
+
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
 
-      gl.useProgram(program);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+      // Randomized Lissajous drift + cursor fluid-wake repulsion for floating icons
+      if (showFloatingFormats) {
+        const rect = container.getBoundingClientRect();
+        const w = Math.max(1, rect.width);
+        const h = Math.max(1, rect.height);
+        const radiusPx = 260;
 
-      gl.uniform2f(resLoc, canvas.width, canvas.height);
-      gl.uniform1f(timeLoc, elapsed);
-      gl.uniform2f(mouseLoc, pointerCurrent.x, pointerCurrent.y);
-      gl.uniform2f(velLoc, velocity.x, velocity.y);
-      if (trailsLoc) {
-        gl.uniform4fv(trailsLoc, trailBuffer);
+        for (let i = 0; i < FLOATING_ICONS.length; i++) {
+          const el = iconRefs.current[i];
+          const spec = FLOATING_ICONS[i];
+          const st = iconState[i];
+          if (!el || !spec || !st) continue;
+
+          const anchorX = ((spec.xPct + st.jitterXPct) / 100) * w;
+          const anchorY = ((spec.yPct + st.jitterYPct) / 100) * h;
+
+          // Gentle organic 2D Lissajous wander
+          const driftX =
+            Math.cos(elapsed * spec.freqX + spec.phase) * 16 * spec.depth;
+          const driftY =
+            Math.sin(elapsed * spec.freqY + spec.phase * 1.3) * 18 * spec.depth;
+
+          let targetOx = driftX + (st.jitterXPct / 100) * w;
+          let targetOy = driftY + (st.jitterYPct / 100) * h;
+          let targetRot =
+            spec.baseRotate +
+            st.jitterRot +
+            Math.sin(elapsed * 0.65 + spec.phase) * 5.0;
+          let targetScale = 1;
+          let targetOpacity = spec.baseOpacity;
+
+          if (pointerClient.active) {
+            const dx = anchorX + driftX - pointerClient.x;
+            const dy = anchorY + driftY - pointerClient.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < radiusPx) {
+              const force = Math.pow(1 - dist / radiusPx, 1.45);
+              const inv = dist > 1 ? 1 / dist : 0;
+              targetOx +=
+                dx * inv * force * 52 * spec.depth + velocity.x * force * 30;
+              targetOy +=
+                dy * inv * force * 52 * spec.depth - velocity.y * force * 30;
+              targetRot += (velocity.x * 22 + dx * inv * 12) * force;
+              targetScale = 1 + force * 0.24;
+              targetOpacity = Math.min(0.84, spec.baseOpacity + force * 0.5);
+            }
+          }
+
+          st.ox += (targetOx - st.ox) * 0.11;
+          st.oy += (targetOy - st.oy) * 0.11;
+          st.rot += (targetRot - st.rot) * 0.11;
+          st.scale += (targetScale - st.scale) * 0.12;
+          st.opacity += (targetOpacity - st.opacity) * 0.12;
+
+          el.style.transform = `translate3d(calc(-50% + ${st.ox.toFixed(1)}px), calc(-50% + ${st.oy.toFixed(1)}px), 0) scale(${st.scale.toFixed(3)}) rotate(${st.rot.toFixed(2)}deg)`;
+          el.style.opacity = st.opacity.toFixed(3);
+        }
       }
 
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       scheduleFrame();
     };
 
@@ -211,19 +556,24 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener('mousemove', onPointerMove);
+      document.documentElement.removeEventListener('mouseleave', onPointerLeave);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
-      if (buffer) gl.deleteBuffer(buffer);
-      gl.deleteProgram(program);
+      if (gl && buffer) gl.deleteBuffer(buffer);
+      if (gl && program) gl.deleteProgram(program);
     };
-  }, [disabled]);
+  }, [disabled, showFloatingFormats]);
 
   return (
     <div
       ref={containerRef}
       aria-hidden="true"
-      className={cn('pointer-events-none absolute inset-0 -z-10 overflow-hidden', className)}
+      className={cn(
+        'pointer-events-none absolute inset-0 overflow-hidden',
+        !className?.includes('z-') && '-z-10',
+        className,
+      )}
     >
       {!disabled && !fallbackMode ? (
         <canvas ref={canvasRef} className="block h-full w-full" />
@@ -236,6 +586,38 @@ export function PaperInkBackdrop({ className }: { className?: string }) {
           }}
         />
       )}
+
+      {/* Randomized scattered custom gradient-tinted document & audio artwork */}
+      {showFloatingFormats && (
+        <div className="absolute inset-0 hidden sm:block">
+          {FLOATING_ICONS.map((item, idx) => (
+            <div
+              key={item.id}
+              ref={(el) => {
+                iconRefs.current[idx] = el;
+              }}
+              style={{
+                left: `${item.xPct}%`,
+                top: `${item.yPct}%`,
+                width: item.sizePx,
+                height: item.sizePx,
+                backgroundImage: `url(${item.src})`,
+                backgroundSize: 'contain',
+                backgroundRepeat: 'no-repeat',
+                backgroundPosition: 'center',
+                transform: `translate3d(-50%, -50%, 0) rotate(${item.baseRotate}deg)`,
+                opacity: disabled ? 0.18 : item.baseOpacity,
+                filter: 'drop-shadow(0 6px 14px rgba(42, 42, 50, 0.08))',
+              }}
+              className={cn(
+                'absolute select-none will-change-transform',
+                item.softBlur && 'blur-[0.6px]',
+              )}
+            />
+          ))}
+        </div>
+      )}
+
       {/* Bottom feather so the fluid paper melts invisibly into #FFFDF7 */}
       <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent to-paper" />
     </div>

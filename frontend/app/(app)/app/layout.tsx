@@ -5,7 +5,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { AudioDock, useAudioKeyboard } from '@/components/audio/AudioDock';
-import { Companion } from '@/components/companion/Companion';
+import { BootSplash } from '@/components/layout/BootSplash';
+import { CommandPaletteModal } from '@/components/layout/CommandPaletteModal';
 import { Navbar } from '@/components/layout/Navbar';
 import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -34,9 +35,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   useAudioKeyboard();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -59,16 +66,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     if (!isAuthenticated) {
-      // The landing page, not /login — and this is load-bearing, not cosmetic.
-      // Signing out flips `isAuthenticated`, so this effect fires and would
-      // race whatever the sign-out handler navigated to; sending both to the
-      // same place removes the race outright.
-      //
-      // The two cases that genuinely want /login are already covered upstream
-      // and never reach here: proxy.ts bounces token-less deep links with a
-      // `next=` param, and the global 401 handler sends expired sessions to
-      // /login?expired=1.
-      router.replace('/');
+      // Route signed-out desktop sessions straight to the profile switcher /
+      // login studio rather than bouncing through a marketing root.
+      router.replace('/login');
       return;
     }
     if (user && !user.is_verified) {
@@ -79,14 +79,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }, [ready, isAuthenticated, user, router]);
 
   // Wait for the session probe before rendering either way: showing the shell
-  // and then yanking it away is worse than a beat of nothing.
+  // and then yanking it away is worse than a beat of boot splash.
   if (!ready || !isAuthenticated) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center">
-        <Companion mood="idle" size="md" />
-        <span className="sr-only">Loading</span>
-      </div>
-    );
+    return <BootSplash />;
   }
 
   // The first-run wizard is full-screen with no chrome (§9.7) — it provides its
@@ -135,6 +130,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <Navbar
           onOpenSidebar={() => setDrawerOpen(true)}
           onOpenShortcuts={() => setShortcutsOpen(true)}
+          onOpenCommandPalette={() => setCommandOpen(true)}
         />
 
         <main id="main" className="flex-1">
@@ -166,6 +162,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </main>
 
         <AudioDock />
+        <CommandPaletteModal
+          open={commandOpen}
+          onClose={() => setCommandOpen(false)}
+        />
         <ShortcutHelpModal
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}

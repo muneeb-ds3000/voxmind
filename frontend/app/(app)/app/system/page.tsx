@@ -14,6 +14,7 @@ import {
 import Link from 'next/link';
 
 import { Companion } from '@/components/companion/Companion';
+import { HowItWorksStepper } from '@/components/marketing/HowItWorksStepper';
 import { Button } from '@/components/ui/Button';
 import { Card, Chip } from '@/components/ui/Card';
 import { FadeInView, SpotlightCard, StaggerGroup, StaggerItem } from '@/components/ui/Motion';
@@ -22,6 +23,9 @@ import { systemApi } from '@/lib/api/endpoints';
 import { queryKeys, useTier } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 import type { ArtifactReadiness, Tier } from '@/types/api';
+
+const SUPPORTED_DOC_FORMATS = ['PDF', 'DOCX', 'TXT', 'EPUB', 'PPTX', 'DOC / PPT', 'RTF', 'Markdown'];
+const SUPPORTED_IMAGE_FORMATS = ['JPG / JPEG', 'PNG', 'TIFF', 'HEIC / HEIF', 'WebP'];
 
 /** Plain-language tier names and the companion's honest, never-apologetic voice. */
 const TIER_COPY: Record<Tier, { name: string; line: string; mood: 'happy' | 'idle' | 'resting' }> = {
@@ -210,6 +214,42 @@ export default function SystemPage() {
             <ModelArtifactRow key={artifact.name} artifact={artifact} />
           ))
         )}
+      </div>
+
+      {/* Pipeline & supported formats (migrated from public Services view) */}
+      <h3 className="mt-10 font-display text-h2 font-bold text-ink">
+        Processing pipeline
+      </h3>
+      <p className="mt-1 text-body text-muted">
+        Five local stages from input file to spoken audio. Step 3 runs only when embedded images are present and supported by your tier.
+      </p>
+      <div className="mt-4">
+        <HowItWorksStepper variant="grid" />
+      </div>
+
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        <SpotlightCard tone="blue" className="p-5">
+          <h4 className="font-display text-h3 font-bold text-ink">Supported documents</h4>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {SUPPORTED_DOC_FORMATS.map((fmt) => (
+              <Chip key={fmt} tone="blue">
+                {fmt}
+              </Chip>
+            ))}
+          </div>
+          <p className="mt-3 text-caption text-muted">Up to 50 MB per file.</p>
+        </SpotlightCard>
+        <SpotlightCard tone="mint" className="p-5">
+          <h4 className="font-display text-h3 font-bold text-ink">Supported images + OCR</h4>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {SUPPORTED_IMAGE_FORMATS.map((fmt) => (
+              <Chip key={fmt} tone="mint">
+                {fmt}
+              </Chip>
+            ))}
+          </div>
+          <p className="mt-3 text-caption text-muted">Extracted locally with RapidOCR &amp; optional Vision.</p>
+        </SpotlightCard>
       </div>
 
       {/* Actions */}

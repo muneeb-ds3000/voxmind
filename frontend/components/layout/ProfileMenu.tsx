@@ -168,9 +168,9 @@ export function ProfileMenu() {
                   // the cache. The 401 path already does this; an intentional
                   // sign-out has the same requirement and was missing it.
                   queryClient.clear();
-                  // The landing page, not /login: signing out is leaving the
-                  // app, not being asked to authenticate again.
-                  router.replace('/');
+                  // Route signed-out desktop sessions straight to the profile
+                  // switcher / login studio.
+                  router.replace('/login');
                 }}
                 className={cn(
                   'flex w-full items-center gap-3 px-4 py-2.5 text-body',
@@ -178,7 +178,7 @@ export function ProfileMenu() {
                 )}
               >
                 <LogOut className="size-4" aria-hidden="true" />
-                Log out
+                Switch profile / Sign out
               </button>
             </div>
           </motion.div>

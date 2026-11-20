@@ -13,6 +13,7 @@ import { create } from 'zustand';
 
 import { authApi } from '@/lib/api/endpoints';
 import { tokenStore } from '@/lib/api/client';
+import { saveLocalProfile } from '@/lib/stores/localProfiles';
 import type { UserRead } from '@/types/api';
 
 interface AuthState {
@@ -38,6 +39,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   async signIn(token) {
     tokenStore.set(token);
     const user = await authApi.me();
+    saveLocalProfile(user);
     set({ user, isAuthenticated: true, ready: true });
     return user;
   },
@@ -64,6 +66,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // logged-out state, not a session that just ended under the user — firing
       // the global 401 path here would bounce them with a misleading toast.
       const user = await authApi.me({ skipUnauthorizedHandler: true });
+      saveLocalProfile(user);
       set({ user, isAuthenticated: true, ready: true });
     } catch {
       tokenStore.clear();
@@ -72,6 +75,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setUser(user) {
+    saveLocalProfile(user);
     set({ user });
   },
 }));

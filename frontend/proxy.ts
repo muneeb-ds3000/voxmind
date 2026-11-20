@@ -25,6 +25,22 @@ export function proxy(request: NextRequest) {
 
   const isAppRoute = pathname === '/app' || pathname.startsWith('/app/');
   const isAuthRoute = AUTH_ROUTES.has(pathname);
+  const isLegacyPublicRoute =
+    pathname === '/about' || pathname === '/services' || pathname === '/contact';
+
+  if (pathname === '/') {
+    const url = request.nextUrl.clone();
+    url.pathname = hasToken ? '/app' : '/login';
+    url.search = '';
+    return NextResponse.redirect(url);
+  }
+
+  if (isLegacyPublicRoute) {
+    const url = request.nextUrl.clone();
+    url.pathname = hasToken ? '/app/system' : '/login';
+    url.search = '';
+    return NextResponse.redirect(url);
+  }
 
   if (isAppRoute && !hasToken) {
     const url = request.nextUrl.clone();

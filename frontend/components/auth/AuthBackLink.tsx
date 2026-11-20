@@ -36,7 +36,7 @@ export function AuthBackLink() {
         const cameFromThisSite =
           from !== '' && new URL(from).origin === window.location.origin;
         if (cameFromThisSite) router.back();
-        else router.push('/');
+        else router.push('/login');
       }}
       className="inline-flex items-center gap-1.5 rounded-md border-[1.5px] border-line bg-card px-3.5 py-2 text-body font-medium text-muted transition-colors hover:bg-paper-alt hover:text-ink"
     >

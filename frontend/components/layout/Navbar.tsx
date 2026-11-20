@@ -9,7 +9,7 @@
  * live state needs a persistent, always-visible home that isn't a nav list.
  */
 
-import { Keyboard, Menu, Moon, Sun } from 'lucide-react';
+import { Keyboard, Menu, Moon, Search, Sun } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { ProfileMenu } from '@/components/layout/ProfileMenu';
@@ -28,9 +28,11 @@ const TITLES: { match: (path: string) => boolean; title: string }[] = [
 export function Navbar({
   onOpenSidebar,
   onOpenShortcuts,
+  onOpenCommandPalette,
 }: {
   onOpenSidebar: () => void;
   onOpenShortcuts?: () => void;
+  onOpenCommandPalette?: () => void;
 }) {
   const pathname = usePathname() ?? '';
   const title = TITLES.find((entry) => entry.match(pathname))?.title ?? 'VoxMind';
@@ -62,6 +64,22 @@ export function Navbar({
       </h1>
 
       <div className="flex items-center gap-2 sm:gap-2.5">
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            title="Quick document switcher (Ctrl+K)"
+            aria-label="Search documents"
+            className="inline-flex items-center gap-2 rounded-lg border border-line bg-card px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-blue/45 hover:text-ink"
+          >
+            <Search className="size-3.5 text-blue-ink" aria-hidden="true" />
+            <span className="hidden md:inline">Search documents…</span>
+            <kbd className="hidden rounded border border-line bg-paper-alt px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted sm:inline">
+              Ctrl K
+            </kbd>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={cycleTheme}

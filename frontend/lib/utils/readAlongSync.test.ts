@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   alignSentencesWithTimings,
   buildSpokenSentenceIndex,
+  computeKaraokeWordIndex,
   expandMultiSentenceTimings,
+  findActiveTimingSpan,
 } from './readAlongSync';
 
 describe('readAlongSync', () => {
@@ -77,5 +79,28 @@ describe('readAlongSync', () => {
     expect(aligned[1]!.startTime).toBeCloseTo(aligned[0]!.endTime, 2);
     expect(aligned[2]!.startTime).toBeCloseTo(aligned[1]!.endTime, 2);
     expect(aligned[3]!.endTime).toBeCloseTo(20, 2);
+  });
+
+  it('computes active karaoke word index proportionally and clamps bounds', () => {
+    const sentence = 'One two three four';
+    expect(computeKaraokeWordIndex(sentence, 10, 10, 14)).toBe(0);
+    expect(computeKaraokeWordIndex(sentence, 11.2, 10, 14)).toBe(1);
+    expect(computeKaraokeWordIndex(sentence, 12.6, 10, 14)).toBe(2);
+    expect(computeKaraokeWordIndex(sentence, 15, 10, 14)).toBe(3);
+    expect(computeKaraokeWordIndex('', 1, 0, 2)).toBe(-1);
+  });
+
+  it('finds the active expanded timing span for AudioDock playback ticker', () => {
+    const spans = [
+      { text: 'First sentence. Second longer sentence follows here.', start: 0, end: 10 },
+      { text: 'Third sentence.', start: 10, end: 15 },
+    ];
+    expect(findActiveTimingSpan(spans, 0.5)?.text).toBe('First sentence.');
+    expect(findActiveTimingSpan(spans, 7)?.text).toBe(
+      'Second longer sentence follows here.',
+    );
+    expect(findActiveTimingSpan(spans, 12.2)?.text).toBe('Third sentence.');
+    expect(findActiveTimingSpan(spans, 20)?.text).toBe('Third sentence.');
+    expect(findActiveTimingSpan([], 1)).toBeNull();
   });
 });

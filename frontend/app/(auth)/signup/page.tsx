@@ -1,7 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Check, X } from 'lucide-react';
+import { ArrowLeft, Check, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/Card';
 import { Input, PasswordField } from '@/components/ui/Input';
 import { ApiError } from '@/lib/api/client';
 import { authApi } from '@/lib/api/endpoints';
+import { useAuthStore } from '@/lib/stores/auth';
 import { cn } from '@/lib/utils/cn';
 import { signupSchema, type SignupValues } from '@/lib/validation/auth';
 
@@ -26,6 +27,7 @@ export default function SignupPage() {
 function SignupForm() {
   const router = useRouter();
   const params = useSearchParams();
+  const signIn = useAuthStore((s) => s.signIn);
   const [formError, setFormError] = useState<string | null>(null);
   const [emailTaken, setEmailTaken] = useState(false);
 
@@ -57,13 +59,14 @@ function SignupForm() {
         password: values.password,
       });
 
-      // Signup issues NO token (§7.0 Q9). Where we go next depends entirely on
-      // whether the backend is running with OTP on.
+      // Signup issues NO token (§7.0 Q9). When OTP is disabled (desktop mode),
+      // immediately sign the newly created local profile straight into /app.
       if (result.otp_required) {
         router.push(`/verify-email?email=${encodeURIComponent(result.email)}`);
       } else {
-        // Demo fallback: the account is already verified and usable.
-        router.push('/login?verified=1');
+        const token = await authApi.login(values.email, values.password);
+        await signIn(token.access_token);
+        router.replace('/app');
       }
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -77,10 +80,18 @@ function SignupForm() {
   };
 
   return (
-    <Card className="p-7 sm:p-10">
-      <h1 className="font-display text-h1 font-bold text-ink">Create your account</h1>
+    <Card className="mx-auto w-full max-w-[480px] p-7 sm:p-10">
+      <Link
+        href="/login"
+        className="mb-5 inline-flex items-center gap-1.5 rounded-full border border-line bg-paper-alt px-3 py-1 text-caption font-semibold text-muted transition-colors hover:border-blue/40 hover:text-ink"
+      >
+        <ArrowLeft className="size-3.5" aria-hidden="true" />
+        Back to overview slides
+      </Link>
+
+      <h1 className="font-display text-h1 font-bold text-ink">Create your profile</h1>
       <p className="mt-1.5 text-body text-muted">
-        We&rsquo;ll send a code to confirm your email address.
+        Create a local workspace profile on this computer.
       </p>
 
       <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
@@ -138,7 +149,7 @@ function SignupForm() {
             className="rounded-md border-[1.5px] border-coral/30 bg-coral-wash px-3.5 py-2.5 text-caption font-medium text-coral-ink"
           >
             An account with this email already exists.{' '}
-            <Link href="/login" className="font-bold underline underline-offset-2">
+            <Link href="/login?form=1" className="font-bold underline underline-offset-2">
               Log in instead
             </Link>
           </p>
@@ -161,7 +172,7 @@ function SignupForm() {
       <p className="mt-6 text-center text-caption text-muted">
         Already have an account?{' '}
         <Link
-          href="/login"
+          href="/login?form=1"
           className="rounded-sm font-semibold text-blue-ink underline-offset-2 hover:underline"
         >
           Log in

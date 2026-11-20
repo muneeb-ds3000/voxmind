@@ -41,7 +41,7 @@ export function PublicCursor() {
           ease: 'power2.out',
         });
         if (labelRef.current) {
-          labelRef.current.textContent = 'X-RAY';
+          labelRef.current.textContent = 'INSPECT';
           gsap.to(labelRef.current, { opacity: 1, duration: 0.18 });
         }
       } else if (mode === 'interactive') {
