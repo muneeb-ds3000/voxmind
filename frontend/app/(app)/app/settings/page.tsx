@@ -49,7 +49,7 @@ function SettingsInner() {
   const setTab = (id: TabId) => router.replace(`/app/settings?tab=${id}`);
 
   return (
-    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+    <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
       <h2 className="font-display text-h1 font-bold text-ink">Settings</h2>
 
       {/* URL-synced tabs, so a tab is linkable and survives refresh. */}

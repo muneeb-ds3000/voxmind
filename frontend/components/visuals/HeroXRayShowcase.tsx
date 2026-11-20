@@ -169,12 +169,12 @@ export function HeroXRayShowcase() {
       onMouseLeave={() => {
         hoveringLensRef.current = false;
       }}
-      className="relative min-h-[304px] w-full min-w-0 select-none overflow-hidden rounded-xl border-[1.5px] border-line bg-card shadow-card"
+      className="relative min-h-[244px] w-full min-w-0 select-none overflow-hidden rounded-xl border-[1.5px] border-line bg-card shadow-card"
     >
       {/* BASE LAYER — Everyday Difficulties Despite Open LLMs */}
-      <div className="grid min-h-[304px] gap-3 p-4 md:auto-rows-fr md:grid-cols-2 sm:p-5">
+      <div className="grid min-h-[244px] gap-2.5 p-3 md:auto-rows-fr md:grid-cols-2 sm:p-4">
         {/* Quadrant 1 (Top-Left): 01 · Study */}
-        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-4">
+        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-3">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded bg-line/70 px-2 py-0.5 font-mono text-[10px] font-bold text-muted">
@@ -182,18 +182,18 @@ export function HeroXRayShowcase() {
                 01 · STUDY
               </span>
             </div>
-            <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink/80">
+            <p className="mt-2 text-caption font-medium leading-relaxed text-ink/80">
               &ldquo;Why do I have to copy-paste paragraphs into a chat box and lose
               my place in a 60-page textbook just to study?&rdquo;
             </p>
           </div>
-          <p className="mt-2.5 text-[10px] font-medium text-muted">
+          <p className="mt-2 text-[10px] font-medium text-muted">
             Open LLMs break reading flow and split your notes from the actual page
           </p>
         </div>
 
         {/* Quadrant 2 (Top-Right): 02 · Summary & Explanation */}
-        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-4">
+        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-3">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded bg-line/70 px-2 py-0.5 font-mono text-[10px] font-bold text-muted">
@@ -201,18 +201,18 @@ export function HeroXRayShowcase() {
                 02 · SUMMARY &amp; EXPLAIN
               </span>
             </div>
-            <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink/80">
+            <p className="mt-2 text-caption font-medium leading-relaxed text-ink/80">
               &ldquo;Generic chat summaries skip diagrams and formulas—how do I
               simplify dense chapters without uploading private files?&rdquo;
             </p>
           </div>
-          <p className="mt-2.5 text-[10px] font-medium text-muted">
+          <p className="mt-2 text-[10px] font-medium text-muted">
             Chatbots miss visual figures and require sending documents to the cloud
           </p>
         </div>
 
         {/* Quadrant 3 (Bottom-Left): 03 · Audio */}
-        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-4">
+        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-3">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded bg-line/70 px-2 py-0.5 font-mono text-[10px] font-bold text-muted">
@@ -220,18 +220,18 @@ export function HeroXRayShowcase() {
                 03 · AUDIO
               </span>
             </div>
-            <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink/80">
+            <p className="mt-2 text-caption font-medium leading-relaxed text-ink/80">
               &ldquo;Why does text-to-speech read out every [Lamport, 1998] citation,
               page footer, and raw code bracket symbol-by-symbol?&rdquo;
             </p>
           </div>
-          <p className="mt-2.5 text-[10px] font-medium text-muted">
+          <p className="mt-2 text-[10px] font-medium text-muted">
             Standard TTS &amp; voice chat read clutter blindly with no way to mute phrases
           </p>
         </div>
 
         {/* Quadrant 4 (Bottom-Right): 04 · OCR */}
-        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-4">
+        <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-line bg-paper-alt/75 p-3">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded bg-line/70 px-2 py-0.5 font-mono text-[10px] font-bold text-muted">
@@ -239,12 +239,12 @@ export function HeroXRayShowcase() {
                 04 · OCR
               </span>
             </div>
-            <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink/80">
+            <p className="mt-2 text-caption font-medium leading-relaxed text-ink/80">
               &ldquo;My professor shared a flat scanned PDF and slide photos—how do I
               search, edit, or listen when text is locked in pixels?&rdquo;
             </p>
           </div>
-          <p className="mt-2.5 text-[10px] font-medium text-muted">
+          <p className="mt-2 text-[10px] font-medium text-muted">
             Pasting screenshots page-by-page into an LLM destroys layout &amp; tables
           </p>
         </div>
@@ -253,7 +253,7 @@ export function HeroXRayShowcase() {
         {/* REVEALED LAYER — Aligned 1:1 over the 4 Quadrants inside the optical blob mask */}
         <div
           className={cn(
-            'absolute inset-0 grid min-h-[304px] gap-3 bg-[#F3F8FF] p-4 md:auto-rows-fr md:grid-cols-2 sm:p-5',
+            'absolute inset-0 grid min-h-[244px] gap-2.5 bg-[#F3F8FF] p-3 md:auto-rows-fr md:grid-cols-2 sm:p-4',
             disabled && !manualReveal && 'pointer-events-none opacity-0',
           )}
           style={{
@@ -271,40 +271,40 @@ export function HeroXRayShowcase() {
           }}
         >
           {/* Quadrant 1 Revealed: Study — Unified Reading Studio */}
-          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-blue/35 bg-card/95 p-3.5 shadow-xs">
+          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-blue/35 bg-card/95 p-3 shadow-xs">
             <div>
               <span className="rounded-full bg-blue px-2.5 py-0.5 text-[10px] font-bold text-white">
                 STUDY · UNIFIED READING STUDIO
               </span>
-              <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink">
+              <p className="mt-2 text-caption font-medium leading-relaxed text-ink">
                 Read, edit, and listen side-by-side. Your original document stays
                 synced with clean Markdown, Bionic Reading focus, and live word-by-word
                 read-along.
               </p>
             </div>
-            <p className="mt-2 text-[10px] font-semibold text-mint-ink">
+            <p className="mt-1.5 text-[10px] font-semibold text-mint-ink">
               ✓ Zero copy-pasting · Keep full textbook context in one view
             </p>
           </div>
 
           {/* Quadrant 2 Revealed: Summary & Explain — Local Gemma + Vision */}
-          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-sunny/55 bg-card/95 p-3.5 shadow-xs">
+          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-sunny/55 bg-card/95 p-3 shadow-xs">
             <div>
               <span className="rounded-full bg-sunny px-2.5 py-0.5 text-[10px] font-bold text-ink">
                 SUMMARY &amp; EXPLAIN · LOCAL GEMMA + VISION
               </span>
-              <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink">
+              <p className="mt-2 text-caption font-medium leading-relaxed text-ink">
                 Switch between Full Text, Condensed Summary, and Plain-Language Explain
                 in one click—while local Vision AI describes silent diagrams inline.
               </p>
             </div>
-            <p className="mt-2 text-[10px] font-semibold text-amber-ink">
+            <p className="mt-1.5 text-[10px] font-semibold text-amber-ink">
               ✦ Grounded in your page · 100% private offline inference
             </p>
           </div>
 
           {/* Quadrant 3 Revealed: Audio — Phrase Mute & Code Speech */}
-          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-mint/45 bg-card/95 p-3.5 shadow-xs">
+          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-mint/45 bg-card/95 p-3 shadow-xs">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="rounded-full bg-mint px-2.5 py-0.5 text-[10px] font-bold text-white">
@@ -312,28 +312,28 @@ export function HeroXRayShowcase() {
                 </span>
                 <SoundWave playing bars={7} tone="mint" />
               </div>
-              <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink">
+              <p className="mt-2 text-caption font-medium leading-relaxed text-ink">
                 Highlight any citation or footer to [ 🔇 Mute ] it from audio, while
                 code blocks are spoken as natural 1–2 sentence English study takeaways.
               </p>
             </div>
-            <p className="mt-2 text-[10px] font-semibold text-blue-ink">
+            <p className="mt-1.5 text-[10px] font-semibold text-blue-ink">
               🔊 Natural local Kokoro voice · Non-destructive muting
             </p>
           </div>
 
           {/* Quadrant 4 Revealed: OCR — RapidOCR + Layout Engine */}
-          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-blue/35 bg-card/95 p-3.5 shadow-xs">
+          <div className="flex min-w-0 flex-col justify-between rounded-lg border-[1.5px] border-blue/35 bg-card/95 p-3 shadow-xs">
             <div>
               <span className="rounded-full bg-blue px-2.5 py-0.5 text-[10px] font-bold text-white">
                 OCR · INSTANT STRUCTURE RECOVERY
               </span>
-              <p className="mt-2.5 text-caption font-medium leading-relaxed text-ink">
+              <p className="mt-2 text-caption font-medium leading-relaxed text-ink">
                 Drop any scanned PDF or image to automatically reconstruct selectable
                 headings, tables, and fenced code blocks on your machine.
               </p>
             </div>
-            <p className="mt-2 text-[10px] font-semibold text-blue-ink">
+            <p className="mt-1.5 text-[10px] font-semibold text-blue-ink">
               ✓ Searchable, editable &amp; immediately ready for narration
             </p>
           </div>

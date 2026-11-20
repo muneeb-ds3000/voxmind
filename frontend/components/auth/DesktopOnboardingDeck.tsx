@@ -238,20 +238,20 @@ export function DesktopOnboardingDeck({
   const tierSpec = HARDWARE_TIERS[activeTier];
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
-      {/* Minimal top-right Skip action (no spoiler tabs) */}
-      <div className="flex min-h-[34px] items-center justify-end">
-        {slideIndex < 2 && (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3">
+      {/* Minimal top-right Skip action (only on intro slides so Slide 3 stays compact) */}
+      {slideIndex < 2 && (
+        <div className="flex items-center justify-end">
           <button
             type="button"
             onClick={onOpenLogin}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card/85 px-3.5 py-1.5 text-caption font-semibold text-muted transition-colors hover:border-blue/45 hover:text-blue-ink"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card/85 px-3 py-1 text-caption font-semibold text-muted transition-colors hover:border-blue/45 hover:text-blue-ink"
           >
             Skip to sign in
             <ArrowRight className="size-3.5" aria-hidden="true" />
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Active Slide Content Stage */}
       <AnimatePresence mode="wait">
@@ -264,16 +264,16 @@ export function DesktopOnboardingDeck({
           className="w-full"
         >
           {slideIndex === 0 && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div className="text-center">
                 <KineticHeadline
                   lines={[
                     'Drop any file.',
                     'Uncover what\u2019s hidden inside.',
                   ]}
-                  className="font-display text-[1.9rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2.45rem]"
+                  className="font-display text-[1.6rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2rem]"
                 />
-                <p className="mx-auto mt-2.5 max-w-[64ch] text-body text-muted">
+                <p className="mx-auto mt-1.5 max-w-[64ch] text-label text-muted">
                   Move your cursor over the 4 cards below to see how VoxMind
                   solves Study, Summary &amp; Explanation, Audio, and OCR right
                   on your device.
@@ -284,16 +284,16 @@ export function DesktopOnboardingDeck({
           )}
 
           {slideIndex === 1 && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div className="text-center">
                 <KineticHeadline
                   lines={[
                     'Adapts to your hardware.',
                     'Three tiers of local intelligence.',
                   ]}
-                  className="font-display text-[1.9rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2.45rem]"
+                  className="font-display text-[1.6rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2rem]"
                 />
-                <p className="mx-auto mt-2.5 max-w-[66ch] text-body text-muted">
+                <p className="mx-auto mt-1.5 max-w-[66ch] text-label text-muted">
                   VoxMind inspects your GPU, VRAM, and system RAM on launch to
                   configure the fastest offline AI pipeline. Select Tier A, B,
                   or C below to explore every stage.
@@ -313,7 +313,7 @@ export function DesktopOnboardingDeck({
                       onClick={() => setSelectedTier(key)}
                       aria-pressed={active}
                       className={cn(
-                        'flex flex-col justify-between rounded-xl border-[1.5px] p-4 text-left transition-all',
+                        'flex flex-col justify-between rounded-xl border-[1.5px] p-3 text-left transition-all',
                         active
                           ? 'border-blue bg-card shadow-card ring-2 ring-blue/15'
                           : 'border-line bg-card/75 hover:border-blue/40 hover:bg-card',
@@ -332,16 +332,16 @@ export function DesktopOnboardingDeck({
                             </span>
                           )}
                         </div>
-                        <h3 className="mt-2.5 font-display text-label font-bold text-ink">
+                        <h3 className="mt-1.5 font-display text-label font-bold text-ink">
                           {spec.title}
                         </h3>
-                        <p className="mt-1 text-caption text-muted">
+                        <p className="mt-0.5 text-caption text-muted">
                           {spec.subtitle}
                         </p>
                       </div>
                       <span
                         className={cn(
-                          'mt-3 text-[11px] font-semibold',
+                          'mt-2 text-[11px] font-semibold',
                           active ? 'text-blue-ink' : 'text-muted',
                         )}
                       >
@@ -355,12 +355,12 @@ export function DesktopOnboardingDeck({
               {/* Elaborate 6-Stage Selected Tier Breakdown */}
               <SpotlightCard
                 tone={tierSpec.tone}
-                className="rounded-xl bg-card p-5 sm:p-6"
+                className="rounded-xl bg-card p-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-                  <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Chip tone={tierSpec.tone}>{tierSpec.badge}</Chip>
-                    <h3 className="font-display text-h2 font-bold text-ink">
+                    <h3 className="font-display text-h3 font-bold text-ink">
                       {tierSpec.title}
                     </h3>
                     {detectedHardware?.tier === activeTier && (
@@ -378,7 +378,7 @@ export function DesktopOnboardingDeck({
                   </span>
                 </div>
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   <SpecTile
                     icon={<Cpu className="size-3.5 text-blue-ink" aria-hidden="true" />}
                     label="Hardware Target & Memory"
@@ -415,28 +415,28 @@ export function DesktopOnboardingDeck({
           )}
 
           {slideIndex === 2 && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div className="text-center">
                 <KineticHeadline
                   lines={['Ready when you are.']}
-                  className="font-display text-[1.95rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2.45rem]"
+                  className="font-display text-[1.6rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2rem]"
                 />
-                <p className="mx-auto mt-2 max-w-[60ch] text-body text-muted">
+                <p className="mx-auto mt-1.5 max-w-[60ch] text-label text-muted">
                   Pick a saved profile on this device, sign in, or create a new
                   local profile to enter your full workspace.
                 </p>
               </div>
 
               {profiles.length > 0 && (
-                <SpotlightCard tone="blue" className="rounded-xl bg-card p-4">
-                  <p className="mb-2.5 text-caption font-bold uppercase tracking-wide text-muted">
+                <SpotlightCard tone="blue" className="rounded-xl bg-card p-3">
+                  <p className="mb-2 text-caption font-bold uppercase tracking-wide text-muted">
                     Saved profiles on this device
                   </p>
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {profiles.map((profile) => (
                       <div
                         key={profile.email}
-                        className="flex items-center gap-2.5 rounded-lg border-[1.5px] border-line bg-paper-alt p-2.5 transition-colors hover:border-blue/50 hover:bg-card"
+                        className="flex items-center gap-2.5 rounded-lg border-[1.5px] border-line bg-paper-alt p-2 transition-colors hover:border-blue/50 hover:bg-card"
                       >
                         <button
                           type="button"
@@ -472,19 +472,19 @@ export function DesktopOnboardingDeck({
                 </SpotlightCard>
               )}
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid gap-3 md:grid-cols-2">
                 <SpotlightCard
                   tone="blue"
-                  className="flex flex-col justify-between gap-4 rounded-xl bg-card p-5 sm:p-6"
+                  className="flex flex-col justify-between gap-3 rounded-xl bg-card p-4"
                 >
                   <div>
-                    <span className="flex size-10 items-center justify-center rounded-xl bg-blue-wash text-blue-ink">
-                      <Layers className="size-5" aria-hidden="true" />
+                    <span className="flex size-9 items-center justify-center rounded-xl bg-blue-wash text-blue-ink">
+                      <Layers className="size-4" aria-hidden="true" />
                     </span>
-                    <h3 className="mt-3 font-display text-h2 font-bold text-ink">
+                    <h3 className="mt-2 font-display text-h3 font-bold text-ink">
                       Sign in to Workspace
                     </h3>
-                    <p className="mt-1 text-body text-muted">
+                    <p className="mt-1 text-label text-muted">
                       Already have a profile on this computer? Open your study
                       library, audio bookmarks, and folders.
                     </p>
@@ -492,7 +492,7 @@ export function DesktopOnboardingDeck({
                   <MagneticWrap className="w-full" strength={0.2} maxOffset={7}>
                     <Button
                       type="button"
-                      size="lg"
+                      size="md"
                       fullWidth
                       onClick={onOpenLogin}
                       trailingIcon={<ArrowRight className="size-4" aria-hidden="true" />}
@@ -504,16 +504,16 @@ export function DesktopOnboardingDeck({
 
                 <SpotlightCard
                   tone="mint"
-                  className="flex flex-col justify-between gap-4 rounded-xl bg-card p-5 sm:p-6"
+                  className="flex flex-col justify-between gap-3 rounded-xl bg-card p-4"
                 >
                   <div>
-                    <span className="flex size-10 items-center justify-center rounded-xl bg-mint-wash text-mint-ink">
-                      <UserPlus className="size-5" aria-hidden="true" />
+                    <span className="flex size-9 items-center justify-center rounded-xl bg-mint-wash text-mint-ink">
+                      <UserPlus className="size-4" aria-hidden="true" />
                     </span>
-                    <h3 className="mt-3 font-display text-h2 font-bold text-ink">
+                    <h3 className="mt-2 font-display text-h3 font-bold text-ink">
                       Create Local Profile
                     </h3>
-                    <p className="mt-1 text-body text-muted">
+                    <p className="mt-1 text-label text-muted">
                       First time here? Set up your local profile in seconds and
                       drop in your first document right away.
                     </p>
@@ -521,7 +521,7 @@ export function DesktopOnboardingDeck({
                   <MagneticWrap className="w-full" strength={0.2} maxOffset={7}>
                     <Button
                       type="button"
-                      size="lg"
+                      size="md"
                       variant="secondary"
                       fullWidth
                       onClick={onOpenSignup}
@@ -534,8 +534,8 @@ export function DesktopOnboardingDeck({
               </div>
 
               {/* Much More Inside Your Workspace Overview */}
-              <div className="rounded-xl border-[1.5px] border-line bg-card/90 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+              <div className="rounded-xl border-[1.5px] border-line bg-card/90 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Chip tone="blue">
                       <Sparkles className="size-3" aria-hidden="true" />
@@ -550,13 +550,13 @@ export function DesktopOnboardingDeck({
                   </span>
                 </div>
 
-                <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {WORKSPACE_EXTRAS.map((extra) => {
                     const Icon = extra.icon;
                     return (
                       <div
                         key={extra.title}
-                        className="rounded-lg border border-line bg-paper-alt px-3 py-2.5"
+                        className="rounded-lg border border-line bg-paper-alt px-2.5 py-2"
                       >
                         <p className="flex items-center gap-1.5 font-display text-caption font-bold text-ink">
                           <Icon
@@ -565,7 +565,7 @@ export function DesktopOnboardingDeck({
                           />
                           {extra.title}
                         </p>
-                        <p className="mt-1 text-[11px] leading-snug text-muted">
+                        <p className="mt-0.5 text-[11px] leading-snug text-muted">
                           {extra.desc}
                         </p>
                       </div>
@@ -579,7 +579,7 @@ export function DesktopOnboardingDeck({
       </AnimatePresence>
 
       {/* Bottom Slide Navigation Footer */}
-      <div className="flex items-center justify-between gap-4 border-t-[1.5px] border-line/80 pt-4">
+      <div className="flex items-center justify-between gap-4 border-t-[1.5px] border-line/80 pt-2.5">
         <MagneticWrap strength={0.2} maxOffset={6}>
           <button
             type="button"
@@ -593,11 +593,11 @@ export function DesktopOnboardingDeck({
               )
             }
             className={cn(
-              'flex size-11 items-center justify-center rounded-full border-[1.5px] border-line bg-card text-ink shadow-xs transition-colors hover:border-blue/45 hover:text-blue-ink',
+              'flex size-9 items-center justify-center rounded-full border-[1.5px] border-line bg-card text-ink shadow-xs transition-colors hover:border-blue/45 hover:text-blue-ink',
               slideIndex === 0 && 'invisible pointer-events-none',
             )}
           >
-            <ArrowLeft className="size-5" aria-hidden="true" />
+            <ArrowLeft className="size-4" aria-hidden="true" />
           </button>
         </MagneticWrap>
 
@@ -638,11 +638,11 @@ export function DesktopOnboardingDeck({
               )
             }
             className={cn(
-              'flex size-11 items-center justify-center rounded-full bg-blue text-white shadow-xs transition-colors hover:bg-blue-ink',
+              'flex size-9 items-center justify-center rounded-full bg-blue text-white shadow-xs transition-colors hover:bg-blue-ink',
               slideIndex === 2 && 'invisible pointer-events-none',
             )}
           >
-            <ArrowRight className="size-5" aria-hidden="true" />
+            <ArrowRight className="size-4" aria-hidden="true" />
           </button>
         </MagneticWrap>
       </div>

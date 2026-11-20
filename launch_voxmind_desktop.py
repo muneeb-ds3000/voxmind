@@ -173,9 +173,10 @@ def launch_window(use_webview: bool = False) -> int:
             webview.create_window(
                 "VoxMind",
                 APP_URL,
-                width=1440,
-                height=900,
-                min_size=(1024, 680),
+                width=1280,
+                height=760,
+                min_size=(960, 620),
+                maximized=True,
             )
             webview.start()
             return 0
@@ -188,7 +189,7 @@ def launch_window(use_webview: bool = False) -> int:
             [
                 browser_exe,
                 f"--app={APP_URL}",
-                "--window-size=1440,900",
+                "--start-maximized",
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

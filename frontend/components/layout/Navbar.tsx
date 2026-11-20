@@ -49,7 +49,7 @@ export function Navbar({
     prefs.theme === 'sepia' ? 'Sepia' : prefs.theme === 'dark' ? 'Night' : 'Paper';
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b-[1.5px] border-line bg-paper/95 px-4 backdrop-blur sm:px-6">
+    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b-[1.5px] border-line bg-paper/95 px-4 backdrop-blur sm:px-6">
       <button
         type="button"
         onClick={onOpenSidebar}

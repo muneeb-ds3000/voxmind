@@ -77,10 +77,10 @@ export default function SystemPage() {
   const copy = TIER_COPY[activeTier];
 
   return (
-    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+    <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
       {/* Tier hero */}
       <FadeInView>
-        <SpotlightCard tone="mint" className="p-6 sm:p-7">
+        <SpotlightCard tone="mint" className="p-4 sm:p-5">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
             <TierMedallion tier={activeTier} />
             <div className="flex-1">

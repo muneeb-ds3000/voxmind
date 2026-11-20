@@ -267,7 +267,7 @@ export default function DocumentsPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+    <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
       {/* Subject Folders Strip */}
       <FadeInView className="mb-4 flex flex-wrap items-center gap-2">
         <button

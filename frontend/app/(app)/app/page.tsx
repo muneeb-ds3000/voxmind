@@ -132,12 +132,12 @@ export default function AppHomePage() {
     : 'Ready when you are.';
 
   return (
-    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
+    <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
       {/* Bento Workspace Pulse Header */}
       <FadeInView className="grid gap-4 lg:grid-cols-[1.25fr_0.75fr]">
-        <SpotlightCard tone="blue" className="relative overflow-hidden p-6 sm:p-7">
+        <SpotlightCard tone="blue" className="relative overflow-hidden p-4 sm:p-5">
           <PaperInkBackdrop className="z-0 opacity-85" showFloatingFormats={false} />
-          <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+          <div className="relative z-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-center gap-4">
               <Companion
                 mood={queue.some((q) => q.status === 'uploading') ? 'thinking' : 'happy'}
@@ -174,7 +174,7 @@ export default function AppHomePage() {
 
         <div className="grid grid-cols-2 gap-4">
           <Link href="/app/files" className="block h-full">
-            <SpotlightCard tone="blue" className="flex h-full flex-col justify-between p-5">
+            <SpotlightCard tone="blue" className="flex h-full flex-col justify-between p-4">
               <div className="flex items-center justify-between text-muted">
                 <span className="text-caption font-semibold uppercase tracking-wide">Library</span>
                 <FileText className="size-4 text-blue-ink" aria-hidden="true" />
@@ -191,7 +191,7 @@ export default function AppHomePage() {
           </Link>
 
           <Link href="/app/system" className="block h-full">
-            <SpotlightCard tone="mint" className="flex h-full flex-col justify-between p-5">
+            <SpotlightCard tone="mint" className="flex h-full flex-col justify-between p-4">
               <div className="flex items-center justify-between text-muted">
                 <span className="text-caption font-semibold uppercase tracking-wide">Hardware</span>
                 <Cpu className="size-4 text-mint-ink" aria-hidden="true" />
@@ -212,10 +212,10 @@ export default function AppHomePage() {
       </FadeInView>
 
       {latestDoc && (
-        <FadeInView delay={0.04} className="mt-4">
+        <FadeInView delay={0.04} className="mt-3">
           <SpotlightCard
             tone={latestDoc.status === 'COMPLETED' ? 'mint' : 'blue'}
-            className="flex flex-col items-start justify-between gap-4 bg-paper-alt/80 px-5 py-4 sm:flex-row sm:items-center"
+            className="flex flex-col items-start justify-between gap-3 bg-paper-alt/80 px-5 py-3 sm:flex-row sm:items-center"
           >
             <div className="flex min-w-0 items-center gap-3.5">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-blue-ink">
@@ -250,7 +250,7 @@ export default function AppHomePage() {
         </FadeInView>
       )}
 
-      <FadeInView delay={0.06} className="mt-6">
+      <FadeInView delay={0.06} className="mt-4">
         <DropZone onFiles={handleFiles} />
       </FadeInView>
 
@@ -286,7 +286,7 @@ export default function AppHomePage() {
         </ul>
       )}
 
-      <section className="mt-10" aria-labelledby="recent-heading">
+      <section className="mt-6" aria-labelledby="recent-heading">
         <div className="flex items-baseline justify-between">
           <div>
             <h3 id="recent-heading" className="font-display text-h2 font-bold text-ink">

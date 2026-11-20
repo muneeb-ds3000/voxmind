@@ -289,7 +289,7 @@ export function DropZone({
           handleFiles(Array.from(e.dataTransfer.files));
         }}
         className={cn(
-          'relative overflow-hidden rounded-xl border-2 border-dashed px-6 py-14 text-center',
+          'relative overflow-hidden rounded-xl border-2 border-dashed px-6 py-8 sm:py-9 text-center',
           'transition-colors duration-[240ms]',
           isDragging && 'border-blue bg-blue-wash',
           isInvalid && 'border-coral bg-coral-wash',

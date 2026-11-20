@@ -935,8 +935,8 @@ export default function FileDetailPage({
   const showAudioStaleBanner = isAudioStale && !audioStaleDismissed;
 
   return (
-    <div className="mx-auto w-full max-w-app px-5 py-8 sm:px-8 sm:py-10 lg:px-10">
-      <header className="rounded-xl border-[1.5px] border-line bg-card p-6 shadow-card">
+    <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
+      <header className="rounded-xl border-[1.5px] border-line bg-card p-4 sm:p-5 shadow-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-h1 font-bold text-ink">
