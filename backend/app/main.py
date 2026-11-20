@@ -39,6 +39,7 @@ from app.db.session import SessionLocal
 from app.models.collection import DocumentCollection
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
+from app.models.user import User
 from app.services.job_recovery import recover_interrupted_jobs
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,13 @@ def _ensure_collection_schema(db) -> None:
                     "ALTER TABLE uploaded_files ADD COLUMN collection_id INTEGER REFERENCES collections(id) ON DELETE SET NULL"
                 )
             )
+            db.commit()
+    if insp.has_table(User.__tablename__):
+        user_cols = {col["name"] for col in insp.get_columns(User.__tablename__)}
+        if "tts_custom_lexicon" not in user_cols:
+            from sqlalchemy import text
+
+            db.execute(text("ALTER TABLE users ADD COLUMN tts_custom_lexicon TEXT"))
             db.commit()
 
 

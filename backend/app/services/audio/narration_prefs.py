@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import re
+import uuid
 from datetime import datetime, timezone
 from typing import Iterable
 
@@ -333,3 +334,122 @@ def set_audio_timings(
     by_mode[mode_value] = timings
     data["audio_timings"] = by_mode
     _save(pc, data)
+
+
+_MAX_STUDY_NOTES = 200
+_VALID_NOTE_COLORS = {"sunny", "blue", "mint", "coral"}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def get_study_notes(pc: ProcessedContent | None) -> list[dict]:
+    """Return persisted inline highlights and study margin notes, oldest-first."""
+    if pc is None:
+        return []
+    raw = _load(pc).get("study_notes")
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        nid = str(item.get("id") or "").strip()
+        mode = str(item.get("mode") or "full_text").strip()
+        quote = str(item.get("quote") or "")
+        note = str(item.get("note") or "")
+        color = str(item.get("color") or "sunny")
+        if color not in _VALID_NOTE_COLORS:
+            color = "sunny"
+        if not nid or (not quote.strip() and not note.strip()):
+            continue
+        created_at = str(item.get("created_at") or _now_iso())
+        updated_at = str(item.get("updated_at") or created_at)
+        block_line = item.get("block_line")
+        cleaned.append(
+            {
+                "id": nid,
+                "mode": mode,
+                "quote": quote,
+                "note": note,
+                "color": color,
+                "block_line": int(block_line) if isinstance(block_line, int) else None,
+                "created_at": created_at,
+                "updated_at": updated_at,
+            }
+        )
+    return cleaned
+
+
+def add_study_note(
+    pc: ProcessedContent,
+    *,
+    mode: str,
+    quote: str = "",
+    note: str = "",
+    color: str = "sunny",
+    block_line: int | None = None,
+) -> dict:
+    """Append a highlight/study note to ``pc.narration_labels['study_notes']``."""
+    data = _load(pc)
+    notes = get_study_notes(pc)
+    now = _now_iso()
+    entry = {
+        "id": uuid.uuid4().hex[:12],
+        "mode": mode,
+        "quote": quote.strip(),
+        "note": note.strip(),
+        "color": color if color in _VALID_NOTE_COLORS else "sunny",
+        "block_line": block_line,
+        "created_at": now,
+        "updated_at": now,
+    }
+    notes.append(entry)
+    if len(notes) > _MAX_STUDY_NOTES:
+        notes = notes[-_MAX_STUDY_NOTES:]
+    data["study_notes"] = notes
+    _save(pc, data)
+    return entry
+
+
+def update_study_note(
+    pc: ProcessedContent,
+    note_id: str,
+    *,
+    note: str | None = None,
+    color: str | None = None,
+) -> dict | None:
+    """Update a study note's text and/or color; returns ``None`` if not found."""
+    data = _load(pc)
+    notes = get_study_notes(pc)
+    updated_item: dict | None = None
+    for item in notes:
+        if item["id"] == note_id:
+            if note is not None:
+                stripped = note.strip()
+                if not item["quote"].strip() and not stripped:
+                    raise ValueError("A note without a highlighted quote cannot be empty.")
+                item["note"] = stripped
+            if color is not None and color in _VALID_NOTE_COLORS:
+                item["color"] = color
+            item["updated_at"] = _now_iso()
+            updated_item = item
+            break
+    if updated_item is None:
+        return None
+    data["study_notes"] = notes
+    _save(pc, data)
+    return updated_item
+
+
+def delete_study_note(pc: ProcessedContent, note_id: str) -> bool:
+    """Delete a study note by ID; returns True when removed."""
+    data = _load(pc)
+    notes = get_study_notes(pc)
+    filtered = [item for item in notes if item["id"] != note_id]
+    if len(filtered) == len(notes):
+        return False
+    data["study_notes"] = filtered
+    _save(pc, data)
+    return True

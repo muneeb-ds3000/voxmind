@@ -426,6 +426,7 @@ def synthesize_podcast_audio(
     dialogue: list[dict[str, Any]],
     duo: str = "bella_michael",
     progress_id: int | None = None,
+    custom_lexicon: dict[str, str] | None = None,
 ) -> tuple[Any, list[dict[str, Any]], float]:
     """Synthesize tier-resolved TTS audio for each dialogue turn and concatenate.
 
@@ -474,7 +475,10 @@ def synthesize_podcast_audio(
 
         for speaker, line in speakable_turns:
             spoken_line = strip_markdown_for_speech(
-                line, skip_redundant_headings=False, apply_lexicon=True
+                line,
+                skip_redundant_headings=False,
+                apply_lexicon=True,
+                custom_lexicon=custom_lexicon,
             )
             if not spoken_line:
                 if progress_id is not None:

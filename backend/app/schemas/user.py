@@ -133,3 +133,45 @@ class PasswordChange(BaseModel):
     current_password: str = Field(..., min_length=1)
     code: str | None = Field(default=None, min_length=4, max_length=12)
     new_password: str = _Password
+
+
+class PronunciationRule(BaseModel):
+    """One custom pronunciation override (written term -> spoken form)."""
+
+    term: str = Field(..., min_length=1, max_length=80)
+    spoken: str = Field(..., min_length=1, max_length=120)
+
+    @field_validator("term", "spoken")
+    @classmethod
+    def _strip_and_require_nonempty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Value must not be blank.")
+        return cleaned
+
+
+class PronunciationLexiconResponse(BaseModel):
+    """Saved custom pronunciation entries plus count of built-in tech defaults."""
+
+    entries: list[PronunciationRule]
+    defaults_count: int
+
+
+class PronunciationLexiconUpdate(BaseModel):
+    """Replace the user's custom pronunciation dictionary."""
+
+    entries: list[PronunciationRule] = Field(default_factory=list, max_length=100)
+
+
+class PronunciationPreviewRequest(BaseModel):
+    """Sample text plus optional unsaved rules to test how TTS will read it."""
+
+    text: str = Field(..., min_length=1, max_length=1000)
+    entries: list[PronunciationRule] | None = Field(default=None, max_length=100)
+
+
+class PronunciationPreviewResponse(BaseModel):
+    """Result of running ``apply_phonetic_lexicon`` over sample text."""
+
+    original: str
+    spoken: str

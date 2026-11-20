@@ -20,6 +20,7 @@ from sqlalchemy import (
     DateTime,
     Integer,
     String,
+    Text,
     false,
     func,
     text,
@@ -99,6 +100,9 @@ class User(Base):
     tts_skip_redundant_headings: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
+
+    # JSON object mapping custom pronunciation terms -> spoken form (e.g. {"PyTorch": "pie torch"}).
+    tts_custom_lexicon: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Makes stateless JWTs revocable in bulk (§5.11).
     #

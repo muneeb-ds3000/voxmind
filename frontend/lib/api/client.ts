@@ -84,9 +84,9 @@ export const tokenStore = {
   set(token: string): void {
     if (typeof window === 'undefined') return;
     window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    // Session-scoped, lax: enough for proxy routing, and it disappears with the
-    // browser session rather than lingering on a shared machine.
-    document.cookie = `${TOKEN_COOKIE_NAME}=1; path=/; SameSite=Lax`;
+    // 7-day persistent cookie matching ACCESS_TOKEN_EXPIRE_MINUTES=10080 so
+    // desktop relaunches open directly into the active workspace.
+    document.cookie = `${TOKEN_COOKIE_NAME}=1; path=/; Max-Age=604800; SameSite=Lax`;
   },
 
   clear(): void {
@@ -381,13 +381,25 @@ export const api = {
   },
 
   async blobUrl(path: string): Promise<string> {
-    const headers = new Headers();
+    return this.requestBlobUrl(path);
+  },
+
+  async postBlobUrl(path: string, body?: unknown): Promise<string> {
+    return this.requestBlobUrl(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  },
+
+  async requestBlobUrl(path: string, init: RequestInit = {}): Promise<string> {
+    const headers = new Headers(init.headers);
     const token = tokenStore.get();
     if (token) headers.set('Authorization', `Bearer ${token}`);
 
     let response: Response;
     try {
-      response = await fetch(`${BASE_URL}${path}`, { headers });
+      response = await fetch(`${BASE_URL}${path}`, { ...init, headers });
     } catch {
       throw new ApiError({ status: 0, message: NETWORK_MESSAGE, isNetworkError: true });
     }

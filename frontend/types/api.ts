@@ -729,3 +729,73 @@ export interface RewriteSelectionResponse {
 
 /** Refining needs the same instruction-following model as Explain. */
 export const canRefine = (tier: Tier | null): boolean => canExplain(tier);
+
+/* ==========================================================================
+   Custom Pronunciation Lexicon & Study Margin Notes
+   ========================================================================== */
+
+export interface PronunciationRule {
+  term: string;
+  spoken: string;
+}
+
+export interface PronunciationLexiconResponse {
+  entries: PronunciationRule[];
+  defaults_count: number;
+}
+
+export interface PronunciationLexiconUpdate {
+  entries: PronunciationRule[];
+}
+
+export interface PronunciationPreviewRequest {
+  text: string;
+  entries?: PronunciationRule[] | null;
+}
+
+export interface PronunciationPreviewResponse {
+  original: string;
+  spoken: string;
+}
+
+export type NoteColor = 'sunny' | 'blue' | 'mint' | 'coral';
+
+export interface StudyNote {
+  id: string;
+  mode: OutputMode;
+  quote: string;
+  note: string;
+  color: NoteColor;
+  block_line: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudyNoteCreate {
+  mode: OutputMode;
+  quote?: string;
+  note?: string;
+  color?: NoteColor;
+  block_line?: number | null;
+}
+
+export interface StudyNoteUpdate {
+  note?: string;
+  color?: NoteColor;
+}
+
+export interface StudyNotesListResponse {
+  file_id: number;
+  notes: StudyNote[];
+}
+
+export interface AudioBookmarkExportItem {
+  mode: string;
+  time_label: string;
+  label: string;
+}
+
+export interface StudyNotesExportRequest {
+  include_bookmarks?: boolean;
+  bookmarks?: AudioBookmarkExportItem[];
+}

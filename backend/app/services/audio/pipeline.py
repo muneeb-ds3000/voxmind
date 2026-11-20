@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.core.tiers import Tier, get_active_tier
 from app.crud import audio as audio_crud
 from app.crud import file as file_crud
+from app.crud import user as user_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.services import job_progress
@@ -89,6 +90,7 @@ def run_audio_generation(
                 mode,
                 tier,
                 skip_redundant_headings=uf.user.tts_skip_redundant_headings,
+                custom_lexicon=user_crud.get_custom_lexicon(uf.user),
             )
 
             new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)

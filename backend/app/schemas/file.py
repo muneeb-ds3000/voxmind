@@ -12,9 +12,9 @@ are reachable only through authenticated endpoints, never a path or public URL
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Iterable
+from typing import Iterable, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import (
     ExtractionMethod,
@@ -240,3 +240,64 @@ class ProcessFileRequest(BaseModel):
     """Optional subset of 1-based embedded image indices to analyze."""
 
     selected_images: list[int] | None = None
+
+
+NoteColor = Literal["sunny", "blue", "mint", "coral"]
+
+
+class StudyNoteRead(BaseModel):
+    """A saved inline highlight and/or study margin note on a document."""
+
+    id: str
+    mode: OutputMode
+    quote: str = ""
+    note: str = ""
+    color: NoteColor = "sunny"
+    block_line: int | None = None
+    created_at: str
+    updated_at: str
+
+
+class StudyNoteCreate(BaseModel):
+    """Payload to create a document highlight or study margin note."""
+
+    mode: OutputMode = OutputMode.FULL_TEXT
+    quote: str = Field(default="", max_length=2000)
+    note: str = Field(default="", max_length=4000)
+    color: NoteColor = "sunny"
+    block_line: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _require_quote_or_note(self) -> "StudyNoteCreate":
+        if not self.quote.strip() and not self.note.strip():
+            raise ValueError("Provide a highlighted passage or a study note.")
+        return self
+
+
+class StudyNoteUpdate(BaseModel):
+    """Partial update for a study note's text or highlight color."""
+
+    note: str | None = Field(default=None, max_length=4000)
+    color: NoteColor | None = None
+
+
+class StudyNotesListResponse(BaseModel):
+    """All study highlights & notes stored on a document."""
+
+    file_id: int
+    notes: list[StudyNoteRead]
+
+
+class AudioBookmarkExportItem(BaseModel):
+    """Client-side audio timestamp bookmark forwarded for unified DOCX export."""
+
+    mode: str = Field(..., min_length=1, max_length=32)
+    time_label: str = Field(..., min_length=1, max_length=32)
+    label: str = Field(..., min_length=1, max_length=300)
+
+
+class StudyNotesExportRequest(BaseModel):
+    """Options for compiling Study Notes + Highlights + Audio Bookmarks into DOCX."""
+
+    include_bookmarks: bool = True
+    bookmarks: list[AudioBookmarkExportItem] = Field(default_factory=list, max_length=200)

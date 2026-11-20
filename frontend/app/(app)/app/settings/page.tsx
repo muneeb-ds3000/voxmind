@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 
 import { AvatarPanel } from '@/components/settings/AvatarPanel';
 import { ChangePasswordPanel } from '@/components/settings/ChangePasswordPanel';
+import { PronunciationPanel } from '@/components/settings/PronunciationPanel';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -23,12 +24,13 @@ import { useAuthStore } from '@/lib/stores/auth';
 import { cn } from '@/lib/utils/cn';
 import { formatBytes } from '@/lib/utils/format';
 
-type TabId = 'profile' | 'security' | 'reading' | 'data';
+type TabId = 'profile' | 'security' | 'reading' | 'data' | 'about';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'profile', label: 'Profile' },
   { id: 'security', label: 'Security' },
   { id: 'reading', label: 'Reading & audio' },
   { id: 'data', label: 'Data' },
+  { id: 'about', label: 'About' },
 ];
 
 export default function SettingsPage() {
@@ -87,6 +89,7 @@ function SettingsInner() {
         {active === 'security' && <SecurityTab />}
         {active === 'reading' && <ReadingTab />}
         {active === 'data' && <DataTab />}
+        {active === 'about' && <AboutTab />}
       </FadeInView>
     </div>
   );
@@ -290,6 +293,8 @@ function ReadingTab() {
           onChange={(v) => setPref('reduceMotion', v ? 'reduced' : 'system')}
         />
       </div>
+
+      <PronunciationPanel />
     </Card>
   );
 }
@@ -557,6 +562,55 @@ function DataTab() {
           autoComplete="off"
         />
       </Modal>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------- About */
+const CORE_MODULES: Array<[string, string]> = [
+  ['Document input', 'Reads structured headings, tables, and fenced code from PDFs, Word, PowerPoint, EPUB, and Markdown.'],
+  ['Image understanding', 'Runs local RapidOCR on scanned pages and describes embedded diagrams on Tier A/B setups.'],
+  ['Text understanding', 'Summarizes key points, explains complex passages in plain language, and supports interactive Q&A.'],
+  ['Audio generation', 'Synthesizes natural spoken audio locally with non-destructive per-line and phrase muting.'],
+  ['History & study studio', 'Keeps a private, searchable record of files, flashcards, quizzes, and concept maps per profile.'],
+];
+
+function AboutTab() {
+  return (
+    <div className="max-w-3xl space-y-6">
+      <Card className="p-6">
+        <h3 className="font-display text-h2 font-bold text-ink">
+          VoxMind Desktop Workspace
+        </h3>
+        <p className="mt-2 text-body text-muted">
+          VoxMind turns the documents and images on your computer into structured study
+          notes and natural spoken audio. Extraction, OCR, reasoning, and speech
+          synthesis all run locally on your machine — nothing you upload leaves your device.
+        </p>
+        <p className="mt-3 text-caption font-semibold text-mint-ink">
+          ✦ 100% local-first · Multi-profile desktop architecture (FYP-F25-04)
+        </p>
+      </Card>
+
+      <Card className="p-6">
+        <h3 className="font-display text-h3 font-bold text-ink">Core local modules</h3>
+        <ul className="mt-4 space-y-3">
+          {CORE_MODULES.map(([title, desc], idx) => (
+            <li
+              key={title}
+              className="flex gap-3 rounded-lg border border-line bg-paper-alt/70 p-3.5"
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-wash text-caption font-bold text-blue-ink tabular">
+                {idx + 1}
+              </span>
+              <div>
+                <p className="font-display text-body font-bold text-ink">{title}</p>
+                <p className="mt-0.5 text-caption text-muted">{desc}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
     </div>
   );
 }

@@ -14,7 +14,18 @@
  * level, and read what they need from context so React updates them in-place.
  */
 
-import { ExternalLink, ImageIcon, Pencil, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  Check,
+  ExternalLink,
+  ImageIcon,
+  Pencil,
+  Play,
+  Sparkles,
+  StickyNote,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import {
   cloneElement,
   createContext,
@@ -45,7 +56,12 @@ import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
 import { audioApi, filesApi } from '@/lib/api/endpoints';
-import type { AudioTimingSpan, OutputMode } from '@/types/api';
+import {
+  NOTE_COLOR_META,
+  NOTE_COLORS,
+  splitTextByHighlights,
+} from '@/lib/utils/studyHighlights';
+import type { AudioTimingSpan, NoteColor, OutputMode, StudyNote } from '@/types/api';
 import {
   computeInlineImagePlacements,
   splitImageText,
@@ -78,6 +94,8 @@ interface MuteState {
   muted: Set<string>;
   mutedPhrases: Set<string>;
   selectedIds: Set<string>;
+  highlights: StudyNote[];
+  onClickHighlight?: (note: StudyNote) => void;
   onToggle: (lines: string[], mute: boolean) => void;
   onTogglePhrase?: (phrase: string, mute: boolean) => void;
   onBlockClick: (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => void;
@@ -97,6 +115,7 @@ const MuteContext = createContext<MuteState>({
   muted: new Set(),
   mutedPhrases: new Set(),
   selectedIds: new Set(),
+  highlights: [],
   onToggle: () => {},
   onTogglePhrase: () => {},
   onBlockClick: () => {},
@@ -124,57 +143,99 @@ function CodeFenceRenderer({
   );
 }
 
+function renderPlainWithMutedPhrases(
+  text: string,
+  mutedPhrases: Set<string>,
+  onTogglePhrase?: (phrase: string, mute: boolean) => void,
+): ReactNode {
+  if (!text || mutedPhrases.size === 0) return text;
+  const phrases = Array.from(mutedPhrases).filter((p) => p && p.trim().length > 0);
+  if (!phrases.length) return text;
+
+  phrases.sort((a, b) => b.length - a.length);
+  const escaped = phrases.map((p) => {
+    const words = p.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return words.join('\\s+');
+  });
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+
+  return parts.map((part, idx) => {
+    if (idx % 2 === 1) {
+      return (
+        <span
+          key={idx}
+          title="Muted phrase — click to include in audio"
+          onClick={(e) => {
+            e.stopPropagation();
+            onTogglePhrase?.(part, false);
+          }}
+          className="group/phrase inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium text-amber-ink/80 opacity-55 line-through decoration-amber-ink/70 bg-amber-wash/40 cursor-pointer transition-all hover:opacity-100 hover:bg-amber-wash"
+        >
+          <span>{part}</span>
+          <VolumeX className="size-3 text-amber-ink inline-block" aria-hidden="true" />
+        </span>
+      );
+    }
+    return part;
+  });
+}
+
 /**
- * Recursively walk React children and wrap any muted phrase occurrences in an
- * inline interactive muted span with strikethrough and unmute button.
+ * Recursively walk React children and wrap any muted phrase occurrences and
+ * saved study highlights cleanly.
  */
 function renderWithMutedPhrases(
   children: ReactNode,
   mutedPhrases: Set<string>,
   onTogglePhrase?: (phrase: string, mute: boolean) => void,
+  highlights: StudyNote[] = [],
+  onClickHighlight?: (note: StudyNote) => void,
 ): ReactNode {
-  if (!children || mutedPhrases.size === 0) return children;
+  if (!children || (mutedPhrases.size === 0 && highlights.length === 0)) return children;
 
   if (typeof children === 'string') {
-    const text = children;
-    const phrases = Array.from(mutedPhrases).filter((p) => p && p.trim().length > 0);
-    if (!phrases.length) return children;
-
-    phrases.sort((a, b) => b.length - a.length);
-    const escaped = phrases.map((p) => {
-      const words = p.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-      return words.join('\\s+');
-    });
-    const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
-
-    const parts = text.split(regex);
-    if (parts.length <= 1) return children;
-
-    return parts.map((part, idx) => {
-      if (idx % 2 === 1) {
-        return (
-          <span
-            key={idx}
-            title="Muted phrase — click to include in audio"
-            onClick={(e) => {
-              e.stopPropagation();
-              onTogglePhrase?.(part, false);
-            }}
-            className="group/phrase inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium text-amber-ink/80 opacity-55 line-through decoration-amber-ink/70 bg-amber-wash/40 cursor-pointer transition-all hover:opacity-100 hover:bg-amber-wash"
-          >
-            <span>{part}</span>
-            <VolumeX className="size-3 text-amber-ink inline-block" aria-hidden="true" />
-          </span>
-        );
+    const segments = splitTextByHighlights(children, highlights);
+    if (segments.length === 1 && !segments[0]?.highlight) {
+      return renderPlainWithMutedPhrases(children, mutedPhrases, onTogglePhrase);
+    }
+    return segments.map((seg, idx) => {
+      const inner = renderPlainWithMutedPhrases(seg.text, mutedPhrases, onTogglePhrase);
+      if (!seg.highlight) {
+        return <span key={`seg-${idx}`}>{inner}</span>;
       }
-      return part;
+      const hl = seg.highlight;
+      const meta = NOTE_COLOR_META[hl.color] ?? NOTE_COLOR_META.sunny;
+      return (
+        <span
+          key={`hl-${hl.id}-${idx}`}
+          data-highlight-id={hl.id}
+          title={
+            hl.note
+              ? `Study note: ${hl.note}`
+              : 'Highlighted passage — click to view or add a note'
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            onClickHighlight?.(hl);
+          }}
+          className={cn(
+            'cursor-pointer transition-colors hover:brightness-95',
+            meta.markClass,
+          )}
+        >
+          {inner}
+        </span>
+      );
     });
   }
 
   if (Array.isArray(children)) {
     return children.map((child, i) => (
       <span key={i}>
-        {renderWithMutedPhrases(child, mutedPhrases, onTogglePhrase)}
+        {renderWithMutedPhrases(child, mutedPhrases, onTogglePhrase, highlights, onClickHighlight)}
       </span>
     ));
   }
@@ -193,6 +254,8 @@ function renderWithMutedPhrasesAndHighlight(
   onTogglePhrase: ((phrase: string, mute: boolean) => void) | undefined,
   activeSentenceClean: string | null | undefined,
   isBlockActive: boolean,
+  highlights: StudyNote[] = [],
+  onClickHighlight?: (note: StudyNote) => void,
 ): ReactNode {
   if (!children) return children;
 
@@ -227,7 +290,13 @@ function renderWithMutedPhrasesAndHighlight(
                   data-active-sentence="true"
                   className="rounded-xs font-normal transition-all duration-150"
                 >
-                  {renderWithMutedPhrases(chunk.sentence, mutedPhrases, onTogglePhrase)}
+                  {renderWithMutedPhrases(
+                    chunk.sentence,
+                    mutedPhrases,
+                    onTogglePhrase,
+                    highlights,
+                    onClickHighlight,
+                  )}
                 </mark>
                 {chunk.space}
               </span>
@@ -236,7 +305,13 @@ function renderWithMutedPhrasesAndHighlight(
 
           return (
             <span key={idx}>
-              {renderWithMutedPhrases(chunk.sentence, mutedPhrases, onTogglePhrase)}
+              {renderWithMutedPhrases(
+                chunk.sentence,
+                mutedPhrases,
+                onTogglePhrase,
+                highlights,
+                onClickHighlight,
+              )}
               {chunk.space}
             </span>
           );
@@ -248,7 +323,13 @@ function renderWithMutedPhrasesAndHighlight(
       }
     }
 
-    return renderWithMutedPhrases(text, mutedPhrases, onTogglePhrase);
+    return renderWithMutedPhrases(
+      text,
+      mutedPhrases,
+      onTogglePhrase,
+      highlights,
+      onClickHighlight,
+    );
   }
 
   if (Array.isArray(children)) {
@@ -260,6 +341,8 @@ function renderWithMutedPhrasesAndHighlight(
           onTogglePhrase,
           activeSentenceClean,
           isBlockActive,
+          highlights,
+          onClickHighlight,
         )}
       </span>
     ));
@@ -278,6 +361,8 @@ function renderWithMutedPhrasesAndHighlight(
           onTogglePhrase,
           activeSentenceClean,
           isBlockActive,
+          highlights,
+          onClickHighlight,
         ),
       );
     }
@@ -331,6 +416,8 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       muted,
       mutedPhrases,
       selectedIds,
+      highlights,
+      onClickHighlight,
       onToggle,
       onTogglePhrase,
       onBlockClick,
@@ -367,6 +454,8 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       onTogglePhrase,
       activeSentenceClean,
       isBlockActive,
+      highlights,
+      onClickHighlight,
     );
 
     return (
@@ -689,6 +778,9 @@ export function MutableMarkdown({
   hasAudio = false,
   canUseAi = true,
   onEditSectionAtLine,
+  highlights,
+  onAddHighlight,
+  onClickHighlight,
 }: {
   children: string;
   muted: Set<string>;
@@ -707,10 +799,33 @@ export function MutableMarkdown({
   canUseAi?: boolean;
   /** Trigger in-place Per-Section Quick Edit for the section containing `line`. */
   onEditSectionAtLine?: (line: number) => void;
+  highlights?: StudyNote[];
+  onAddHighlight?: (payload: {
+    quote: string;
+    note: string;
+    color: NoteColor;
+    blockLine?: number;
+  }) => Promise<void> | void;
+  onClickHighlight?: (note: StudyNote) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const { readingMode } = usePrefs();
-  const { track, isPlaying, currentTime, duration, seekTo, setPlaying } = useAudioStore();
+  const modeHighlights = useMemo(
+    () => (highlights ?? []).filter((h) => !activeMode || h.mode === activeMode),
+    [highlights, activeMode],
+  );
+  const {
+    track,
+    isPlaying,
+    currentTime,
+    duration,
+    seekTo,
+    setPlaying,
+    setActiveSentence,
+    jumpRequest,
+    clearJumpRequest,
+  } = useAudioStore();
 
   const isCurrentTrack = Boolean(
     track &&
@@ -759,16 +874,78 @@ export function MutableMarkdown({
     return alignSentencesWithTimings(base, serverTimings);
   }, [children, muted, activeDuration, images, canUseAi, serverTimings]);
 
-  const activeSentence = useMemo<SpokenSentence | null>(() => {
-    if (!isCurrentTrack || !isPlaying || activeDuration <= 0 || spokenSentences.length === 0) {
+  const currentTrackSentence = useMemo<SpokenSentence | null>(() => {
+    if (!isCurrentTrack || activeDuration <= 0 || spokenSentences.length === 0) {
       return null;
     }
     return (
       spokenSentences.find(
         (s) => currentTime >= s.startTime && currentTime < s.endTime,
-      ) ?? (currentTime >= activeDuration ? spokenSentences[spokenSentences.length - 1] : null)
+      ) ??
+      (currentTime >= activeDuration
+        ? spokenSentences[spokenSentences.length - 1]
+        : (spokenSentences[0] ?? null))
     );
-  }, [isCurrentTrack, isPlaying, activeDuration, spokenSentences, currentTime]);
+  }, [isCurrentTrack, activeDuration, spokenSentences, currentTime]);
+
+  const activeSentence = isPlaying ? currentTrackSentence : null;
+
+  // Keep global AudioDock sentence snapshot synced with this document's spoken index.
+  useEffect(() => {
+    if (
+      !isCurrentTrack ||
+      fileId === undefined ||
+      !track?.mode ||
+      !currentTrackSentence
+    ) {
+      return;
+    }
+    setActiveSentence({
+      fileId,
+      mode: track.mode,
+      text: currentTrackSentence.text,
+      startTime: currentTrackSentence.startTime,
+      endTime: currentTrackSentence.endTime,
+      startLine: currentTrackSentence.startLine,
+    });
+  }, [isCurrentTrack, fileId, track?.mode, currentTrackSentence, setActiveSentence]);
+
+  // Honor explicit "Jump to line" requests triggered from the floating AudioDock.
+  useEffect(() => {
+    if (
+      !jumpRequest ||
+      fileId === undefined ||
+      jumpRequest.fileId !== fileId ||
+      (activeMode && jumpRequest.mode !== activeMode)
+    ) {
+      return;
+    }
+    const container = containerRef.current;
+    if (!container) return;
+    const rafId = requestAnimationFrame(() => {
+      const mark = container.querySelector<HTMLElement>(
+        '[data-active-sentence="true"]',
+      );
+      const targetLine = jumpRequest.line ?? currentTrackSentence?.startLine;
+      const blockEl = targetLine
+        ? container.querySelector<HTMLElement>(
+            `[data-start-line="${targetLine}"]`,
+          )
+        : null;
+      const targetEl = mark ?? blockEl;
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        clearJumpRequest();
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    jumpRequest,
+    fileId,
+    activeMode,
+    currentTrackSentence?.startLine,
+    clearJumpRequest,
+  ]);
 
   const lastScrolledIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -901,57 +1078,99 @@ export function MutableMarkdown({
   );
 
   const [selectedPhrase, setSelectedPhrase] = useState<string | null>(null);
+  const [selectedBlockLine, setSelectedBlockLine] = useState<number | null>(null);
   const [floatingPos, setFloatingPos] = useState<{ top: number; left: number } | null>(null);
+  const [highlightColor, setHighlightColor] = useState<NoteColor>('sunny');
+  const [noteComposerOpen, setNoteComposerOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingHighlight, setSavingHighlight] = useState(false);
 
-  // Mouse text selection: supports selecting phrases within a line or multiple blocks
-  const handleMouseUp = useCallback(() => {
-    if (typeof window === 'undefined' || !containerRef.current) return;
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-      setSelectedPhrase(null);
-      setFloatingPos(null);
-      return;
-    }
-    if (sel.rangeCount === 0) return;
-
-    const domRange = sel.getRangeAt(0);
-    if (!containerRef.current.contains(domRange.commonAncestorContainer)) {
-      setSelectedPhrase(null);
-      setFloatingPos(null);
-      return;
-    }
-
-    const phrase = sel.toString().trim();
-    const nodes = containerRef.current.querySelectorAll<HTMLElement>(
-      '[data-mutable-block]',
-    );
-    const matched: string[] = [];
-    nodes.forEach((el) => {
-      if (el.querySelector('[data-mutable-block]')) return;
-      const id = el.dataset.mutableBlock;
-      if (id && domRange.intersectsNode(el)) {
-        matched.push(id);
-      }
-    });
-
-    if (matched.length <= 1 && phrase.length > 0 && phrase.length < 300) {
-      setSelectedPhrase(phrase);
-      const rect = domRange.getBoundingClientRect();
-      const containerRect = containerRef.current.getBoundingClientRect();
-      setFloatingPos({
-        top: Math.max(0, rect.top - containerRect.top - 40),
-        left: Math.max(20, rect.left - containerRect.left + rect.width / 2),
-      });
-    } else if (matched.length > 1) {
-      setSelectedPhrase(null);
-      setFloatingPos(null);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of matched) next.add(id);
-        return next;
-      });
+  const dismissSelectionToolbar = useCallback((clearDomSelection = false) => {
+    setSelectedPhrase(null);
+    setSelectedBlockLine(null);
+    setFloatingPos(null);
+    setNoteComposerOpen(false);
+    setNoteDraft('');
+    if (clearDomSelection && typeof window !== 'undefined') {
+      window.getSelection()?.removeAllRanges();
     }
   }, []);
+
+  const handleSaveHighlight = useCallback(
+    async (color: NoteColor, noteText: string) => {
+      if (!selectedPhrase || !onAddHighlight || savingHighlight) return;
+      setSavingHighlight(true);
+      try {
+        await onAddHighlight({
+          quote: selectedPhrase,
+          note: noteText.trim(),
+          color,
+          blockLine: selectedBlockLine ?? undefined,
+        });
+        dismissSelectionToolbar(true);
+      } finally {
+        setSavingHighlight(false);
+      }
+    },
+    [dismissSelectionToolbar, onAddHighlight, savingHighlight, selectedBlockLine, selectedPhrase],
+  );
+
+  // Mouse text selection: supports selecting phrases within a line or multiple blocks
+  const handleMouseUp = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      if (toolbarRef.current?.contains(e.target as Node)) return;
+      if (typeof window === 'undefined' || !containerRef.current) return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        dismissSelectionToolbar(false);
+        return;
+      }
+      if (sel.rangeCount === 0) return;
+
+      const domRange = sel.getRangeAt(0);
+      if (!containerRef.current.contains(domRange.commonAncestorContainer)) {
+        dismissSelectionToolbar(false);
+        return;
+      }
+
+      const phrase = sel.toString().trim();
+      const nodes = containerRef.current.querySelectorAll<HTMLElement>(
+        '[data-mutable-block]',
+      );
+      const matched: string[] = [];
+      const matchedLines: number[] = [];
+      nodes.forEach((el) => {
+        if (el.querySelector('[data-mutable-block]')) return;
+        const id = el.dataset.mutableBlock;
+        if (id && domRange.intersectsNode(el)) {
+          matched.push(id);
+          const ln = Number.parseInt(el.dataset.startLine ?? '', 10);
+          if (!Number.isNaN(ln)) matchedLines.push(ln);
+        }
+      });
+
+      if (matched.length <= 1 && phrase.length > 0 && phrase.length < 300) {
+        setSelectedPhrase(phrase);
+        setSelectedBlockLine(matchedLines[0] ?? null);
+        setNoteComposerOpen(false);
+        setNoteDraft('');
+        const rect = domRange.getBoundingClientRect();
+        const containerRect = containerRef.current.getBoundingClientRect();
+        setFloatingPos({
+          top: Math.max(0, rect.top - containerRect.top - 40),
+          left: Math.max(20, rect.left - containerRect.left + rect.width / 2),
+        });
+      } else if (matched.length > 1) {
+        dismissSelectionToolbar(false);
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of matched) next.add(id);
+          return next;
+        });
+      }
+    },
+    [dismissSelectionToolbar],
+  );
 
   const selectedStats = useMemo(() => {
     const allLines: string[] = [];
@@ -990,6 +1209,8 @@ export function MutableMarkdown({
       muted,
       mutedPhrases,
       selectedIds,
+      highlights: modeHighlights,
+      onClickHighlight,
       onToggle,
       onTogglePhrase,
       onBlockClick,
@@ -1008,6 +1229,8 @@ export function MutableMarkdown({
       muted,
       mutedPhrases,
       selectedIds,
+      modeHighlights,
+      onClickHighlight,
       onToggle,
       onTogglePhrase,
       onBlockClick,
@@ -1061,38 +1284,133 @@ export function MutableMarkdown({
       >
         {selectedPhrase && floatingPos && (
           <div
+            ref={toolbarRef}
             style={{ top: `${floatingPos.top}px`, left: `${floatingPos.left}px` }}
-            className="absolute -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full border border-line bg-paper/95 px-3 py-1 shadow-md backdrop-blur-xs animate-rise"
+            className="absolute -translate-x-1/2 z-30 flex flex-col gap-1.5 rounded-2xl border border-line bg-paper/95 px-3 py-1.5 shadow-md backdrop-blur-xs animate-rise"
           >
-            <span className="text-caption font-semibold text-muted max-w-[140px] truncate">
-              “{selectedPhrase}”
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (onTogglePhrase) onTogglePhrase(selectedPhrase, true);
-                setSelectedPhrase(null);
-                setFloatingPos(null);
-                if (typeof window !== 'undefined') {
-                  window.getSelection()?.removeAllRanges();
-                }
-              }}
-              className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2 py-0.5 text-[11px] font-semibold text-amber-ink hover:brightness-95 transition-all"
-            >
-              <VolumeX className="size-3" aria-hidden="true" />
-              Mute phrase
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedPhrase(null);
-                setFloatingPos(null);
-              }}
-              className="text-muted hover:text-ink p-0.5"
-              aria-label="Dismiss"
-            >
-              <X className="size-3" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <span className="text-caption font-semibold text-muted max-w-[140px] truncate">
+                “{selectedPhrase}”
+              </span>
+              {onAddHighlight && (
+                <>
+                  <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+                  <div className="flex items-center gap-1" title="Quick highlight">
+                    {NOTE_COLORS.map((c) => {
+                      const meta = NOTE_COLOR_META[c];
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          disabled={savingHighlight}
+                          onClick={() => {
+                            setHighlightColor(c);
+                            void handleSaveHighlight(c, '');
+                          }}
+                          title={`Highlight: ${meta.label}`}
+                          aria-label={`Highlight as ${meta.label}`}
+                          className={cn(
+                            'size-4 rounded-full border border-paper ring-1 ring-line transition-transform hover:scale-115',
+                            meta.dotClass,
+                          )}
+                        />
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNoteComposerOpen((v) => !v)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-all',
+                      noteComposerOpen
+                        ? 'bg-sunny-wash text-amber-ink ring-1 ring-sunny/50'
+                        : 'bg-blue-wash text-blue-ink hover:brightness-95',
+                    )}
+                  >
+                    <StickyNote className="size-3" aria-hidden="true" />
+                    + Note
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (onTogglePhrase) onTogglePhrase(selectedPhrase, true);
+                  dismissSelectionToolbar(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2 py-0.5 text-[11px] font-semibold text-amber-ink hover:brightness-95 transition-all"
+              >
+                <VolumeX className="size-3" aria-hidden="true" />
+                Mute phrase
+              </button>
+              <button
+                type="button"
+                onClick={() => dismissSelectionToolbar(false)}
+                className="text-muted hover:text-ink p-0.5"
+                aria-label="Dismiss"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+
+            {onAddHighlight && noteComposerOpen && (
+              <div className="flex items-center gap-1.5 border-t border-line/70 pt-1.5">
+                <div className="flex items-center gap-1">
+                  {NOTE_COLORS.map((c) => {
+                    const meta = NOTE_COLOR_META[c];
+                    const active = highlightColor === c;
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setHighlightColor(c)}
+                        title={meta.label}
+                        aria-label={`Select color ${meta.label}`}
+                        className={cn(
+                          'size-3.5 rounded-full border transition-transform',
+                          meta.dotClass,
+                          active ? 'border-ink scale-115' : 'border-paper opacity-65 hover:opacity-100',
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+                <input
+                  type="text"
+                  autoFocus
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveHighlight(highlightColor, noteDraft);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      dismissSelectionToolbar(false);
+                    }
+                  }}
+                  placeholder="Add study note…"
+                  maxLength={500}
+                  className="h-7 min-w-[180px] flex-1 rounded-md border border-line bg-card px-2 text-[12px] text-ink placeholder:text-muted/60 focus:border-blue focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={savingHighlight}
+                  onClick={() => void handleSaveHighlight(highlightColor, noteDraft)}
+                  className="inline-flex h-7 items-center gap-1 rounded-md bg-ink px-2.5 text-[11px] font-semibold text-paper hover:opacity-90 disabled:opacity-50"
+                >
+                  <Check className="size-3" aria-hidden="true" />
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNoteComposerOpen(false)}
+                  className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:text-ink"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         )}
 

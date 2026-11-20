@@ -54,6 +54,7 @@ class OutputModeController:
         tier: Tier,
         *,
         skip_redundant_headings: bool = True,
+        custom_lexicon: dict[str, str] | None = None,
     ) -> str:
         """Return the source text for ``mode`` (generating summary/explanation on
         demand and persisting it). Raises ``ExplainNotAvailableError`` for Explain
@@ -87,6 +88,7 @@ class OutputModeController:
                 skip_lines=lines | narration_prefs.muted_lines(pc),
                 skip_phrases=narration_prefs.muted_phrases(pc),
                 apply_lexicon=True,
+                custom_lexicon=custom_lexicon,
             )
 
         if mode is OutputMode.FULL_TEXT:

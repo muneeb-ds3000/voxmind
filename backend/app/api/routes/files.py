@@ -38,11 +38,13 @@ from app.crud import audio as audio_crud
 from app.crud import collection as collection_crud
 from app.crud import file as file_crud
 from app.crud import refinement as refinement_crud
+from app.crud import user as user_crud
 from app.models.enums import FileCategory, OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.schemas.collection import FileCollectionAssign
 from app.schemas.file import (
+    AudioBookmarkExportItem,
     ContentEdit,
     EmbeddedImageItem,
     EmbeddedImagesListResponse,
@@ -51,6 +53,11 @@ from app.schemas.file import (
     FileStatus,
     JobProgressRead,
     ProcessFileRequest,
+    StudyNoteCreate,
+    StudyNoteRead,
+    StudyNotesExportRequest,
+    StudyNotesListResponse,
+    StudyNoteUpdate,
 )
 from app.schemas.study_intelligence import (
     CodeStudyRequest,
@@ -1803,6 +1810,7 @@ def generate_podcast_script_endpoint(
                     res["dialogue"],
                     duo=req.duo,
                     progress_id=pc.id if tracking else None,
+                    custom_lexicon=user_crud.get_custom_lexicon(current_user),
                 )
             )
             res["dialogue"] = enriched_dialogue
@@ -1979,3 +1987,196 @@ def code_study_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
     return CodeStudyResponse(**res)
+
+
+# --------------------------------------------------------------------------- #
+# Document Highlights & Study Margin Notes
+# --------------------------------------------------------------------------- #
+
+
+@router.get(
+    "/{file_id}/notes",
+    response_model=StudyNotesListResponse,
+    summary="List saved highlights and study margin notes for a document",
+)
+def list_study_notes(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> StudyNotesListResponse:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+    raw_notes = narration_prefs.get_study_notes(uf.processed_content)
+    return StudyNotesListResponse(
+        file_id=file_id,
+        notes=[StudyNoteRead(**item) for item in raw_notes],
+    )
+
+
+@router.post(
+    "/{file_id}/notes",
+    response_model=StudyNoteRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a document highlight or study margin note",
+)
+def create_study_note(
+    file_id: int,
+    body: StudyNoteCreate,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> StudyNoteRead:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+    entry = narration_prefs.add_study_note(
+        uf.processed_content,
+        mode=body.mode.value,
+        quote=body.quote,
+        note=body.note,
+        color=body.color,
+        block_line=body.block_line,
+    )
+    db.add(uf.processed_content)
+    db.commit()
+    return StudyNoteRead(**entry)
+
+
+@router.patch(
+    "/{file_id}/notes/{note_id}",
+    response_model=StudyNoteRead,
+    summary="Update a study note's text or highlight color",
+)
+def update_study_note_endpoint(
+    file_id: int,
+    note_id: str,
+    body: StudyNoteUpdate,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> StudyNoteRead:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+    try:
+        updated = narration_prefs.update_study_note(
+            uf.processed_content,
+            note_id,
+            note=body.note,
+            color=body.color,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Study note not found."
+        )
+    db.add(uf.processed_content)
+    db.commit()
+    return StudyNoteRead(**updated)
+
+
+@router.delete(
+    "/{file_id}/notes/{note_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a study highlight or margin note",
+    response_class=Response,
+)
+def delete_study_note_endpoint(
+    file_id: int,
+    note_id: str,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> Response:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+    removed = narration_prefs.delete_study_note(uf.processed_content, note_id)
+    if not removed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Study note not found."
+        )
+    db.add(uf.processed_content)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+_MODE_DISPLAY_LABELS = {
+    "full_text": "Full Text",
+    "summarize": "Summary",
+    "explain": "Explanation",
+}
+_COLOR_TAG_LABELS = {
+    "sunny": "Key Idea",
+    "blue": "Concept / Definition",
+    "mint": "Example / Takeaway",
+    "coral": "Review / Warning",
+}
+
+
+@router.post(
+    "/{file_id}/notes/export",
+    summary="Export study highlights, margin notes, and audio bookmarks as DOCX",
+    response_class=Response,
+)
+def export_study_notes(
+    file_id: int,
+    body: StudyNotesExportRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> Response:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    notes = narration_prefs.get_study_notes(uf.processed_content)
+    bookmarks = body.bookmarks if body.include_bookmarks else []
+    if not notes and not bookmarks:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="There are no study notes or audio bookmarks to export yet.",
+        )
+
+    lines: list[str] = [f"Source file: **{uf.original_filename}**", ""]
+
+    if notes:
+        for mode_key in ("full_text", "summarize", "explain"):
+            mode_notes = [n for n in notes if n["mode"] == mode_key]
+            if not mode_notes:
+                continue
+            lines.append(f"## {_MODE_DISPLAY_LABELS.get(mode_key, mode_key)}")
+            lines.append("")
+            for entry in mode_notes:
+                tag = _COLOR_TAG_LABELS.get(entry["color"], "Highlight")
+                lines.append(f"### {tag}")
+                if entry["quote"]:
+                    for q_line in entry["quote"].splitlines():
+                        lines.append(f"> {q_line}")
+                    lines.append("")
+                if entry["note"]:
+                    lines.append(f"**Study Note:** {entry['note']}")
+                    lines.append("")
+
+    if bookmarks:
+        lines.append("## Audio Bookmarks")
+        lines.append("")
+        for bm in bookmarks:
+            m_label = _MODE_DISPLAY_LABELS.get(bm.mode, bm.mode)
+            lines.append(f"- **{bm.time_label}** ({m_label}) — {bm.label}")
+        lines.append("")
+
+    stem = os.path.splitext(uf.original_filename)[0] or "document"
+    content = document_export.markdown_to_docx(
+        "\n".join(lines).strip(), title=f"{stem} — Study Notes"
+    )
+    return Response(
+        content=content,
+        media_type=_DOCX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{_ascii_filename(stem, "Study Notes")}"; '
+                f"filename*=UTF-8''{quote(f'{stem} - Study Notes.docx')}"
+            )
+        },
+    )

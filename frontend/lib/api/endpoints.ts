@@ -39,6 +39,9 @@ import type {
   OtpStatusResponse,
   OutputMode,
   ProcessingStatus,
+  PronunciationLexiconResponse,
+  PronunciationPreviewResponse,
+  PronunciationRule,
   RefinableMode,
   RefinementThread,
   RewriteSelectionRequest,
@@ -46,6 +49,11 @@ import type {
   SelectTierResponse,
   SetupOverview,
   SignupResponse,
+  StudyNote,
+  StudyNoteCreate,
+  StudyNotesExportRequest,
+  StudyNotesListResponse,
+  StudyNoteUpdate,
   StudyPackProgress,
   StudyPackProgressUpdate,
   Tier,
@@ -152,6 +160,17 @@ export const userApi = {
    */
   voiceSampleUrl: (voiceId: string) =>
     api.blobUrl(`/api/users/me/voices/${voiceId}/sample`),
+
+  lexicon: () => api.get<PronunciationLexiconResponse>('/api/users/me/lexicon'),
+
+  updateLexicon: (entries: PronunciationRule[]) =>
+    api.put<PronunciationLexiconResponse>('/api/users/me/lexicon', { entries }),
+
+  previewLexicon: (text: string, entries?: PronunciationRule[]) =>
+    api.post<PronunciationPreviewResponse>('/api/users/me/lexicon/preview', {
+      text,
+      ...(entries !== undefined ? { entries } : {}),
+    }),
 
   /** Step 1 of 3: verifies the current password, THEN mails a code. */
   requestPasswordChange: (currentPassword: string) =>
@@ -628,4 +647,24 @@ export const collectionsApi = {
 export const searchApi = {
   search: (query: string) =>
     api.get<FileSearchResult[]>(`/api/files/search?q=${encodeURIComponent(query)}`),
+};
+
+/* ==========================================================================
+   Document Highlights & Study Margin Notes
+   ========================================================================== */
+export const notesApi = {
+  list: (fileId: number) =>
+    api.get<StudyNotesListResponse>(`/api/files/${fileId}/notes`),
+
+  create: (fileId: number, payload: StudyNoteCreate) =>
+    api.post<StudyNote>(`/api/files/${fileId}/notes`, payload),
+
+  update: (fileId: number, noteId: string, payload: StudyNoteUpdate) =>
+    api.patch<StudyNote>(`/api/files/${fileId}/notes/${noteId}`, payload),
+
+  remove: (fileId: number, noteId: string) =>
+    api.delete<void>(`/api/files/${fileId}/notes/${noteId}`),
+
+  exportDocxUrl: (fileId: number, payload: StudyNotesExportRequest) =>
+    api.postBlobUrl(`/api/files/${fileId}/notes/export`, payload),
 };

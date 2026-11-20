@@ -7,6 +7,7 @@ they never write raw SQL or touch the session model directly
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -150,3 +151,54 @@ def set_avatar_path(db: Session, user: User, relative_path: str | None) -> User:
     db.commit()
     db.refresh(user)
     return user
+
+
+_MAX_CUSTOM_LEXICON_RULES = 100
+
+
+def get_custom_lexicon(user: User | None) -> dict[str, str]:
+    """Return the user's custom TTS pronunciation dictionary as ``{term: spoken}``."""
+    if user is None or not user.tts_custom_lexicon:
+        return {}
+    try:
+        parsed = json.loads(user.tts_custom_lexicon)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for key, val in parsed.items():
+        if not isinstance(key, str) or not isinstance(val, str):
+            continue
+        k = key.strip()
+        v = val.strip()
+        if k and v:
+            cleaned[k] = v
+    return cleaned
+
+
+def set_custom_lexicon(
+    db: Session,
+    user: User,
+    entries: list[tuple[str, str]],
+) -> dict[str, str]:
+    """Persist custom pronunciation rules (case-insensitively deduplicated, max 100)."""
+    deduped_by_lower: dict[str, tuple[str, str]] = {}
+    for raw_term, raw_spoken in entries:
+        term = raw_term.strip()
+        spoken = raw_spoken.strip()
+        if not term or not spoken:
+            continue
+        lowered = term.lower()
+        # Preserve original insertion slot while allowing updated spelling/pronunciation.
+        deduped_by_lower[lowered] = (term, spoken)
+
+    lexicon: dict[str, str] = {}
+    for term, spoken in list(deduped_by_lower.values())[:_MAX_CUSTOM_LEXICON_RULES]:
+        lexicon[term] = spoken
+
+    user.tts_custom_lexicon = json.dumps(lexicon, ensure_ascii=False) if lexicon else None
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return lexicon

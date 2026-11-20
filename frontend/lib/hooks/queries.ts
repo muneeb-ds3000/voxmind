@@ -30,6 +30,7 @@ import {
   collectionsApi,
   filesApi,
   historyApi,
+  notesApi,
   refinementApi,
   systemApi,
   userApi,
@@ -43,8 +44,11 @@ import {
   type FileRead,
   type OutputMode,
   type ProcessingStatus,
+  type PronunciationRule,
   type RefinableMode,
   type RewriteSelectionRequest,
+  type StudyNoteCreate,
+  type StudyNoteUpdate,
   type Tier,
   type FileStatus,
   type JobProgress,
@@ -55,8 +59,10 @@ export const queryKeys = {
   setup: ['system', 'setup'] as const,
   setupProgress: ['system', 'setup', 'progress'] as const,
   voices: ['system', 'voices'] as const,
+  lexicon: ['users', 'me', 'lexicon'] as const,
   files: ['files'] as const,
   file: (id: number) => ['files', id] as const,
+  studyNotes: (id: number) => ['files', id, 'notes'] as const,
   refinement: (id: number, mode: string) => ['files', id, 'refine', mode] as const,
   versions: (id: number, mode: string) => ['files', id, 'versions', mode] as const,
   fileStatus: (id: number) => ['files', id, 'status'] as const,
@@ -682,6 +688,67 @@ export function useBulkAssignCollection() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
       void queryClient.invalidateQueries({ queryKey: queryKeys.files });
+    },
+  });
+}
+
+/* ==========================================================================
+   Custom Pronunciation Lexicon & Document Study Notes
+   ========================================================================== */
+
+export function usePronunciationLexicon() {
+  return useQuery({
+    queryKey: queryKeys.lexicon,
+    queryFn: userApi.lexicon,
+    staleTime: 60_000,
+  });
+}
+
+export function useUpdatePronunciationLexicon() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (entries: PronunciationRule[]) => userApi.updateLexicon(entries),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.lexicon, updated);
+    },
+  });
+}
+
+export function useStudyNotes(fileId: number, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.studyNotes(fileId),
+    queryFn: () => notesApi.list(fileId),
+    enabled,
+  });
+}
+
+export function useAddStudyNote(fileId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: StudyNoteCreate) => notesApi.create(fileId, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.studyNotes(fileId) });
+    },
+  });
+}
+
+export function useUpdateStudyNote(fileId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ noteId, payload }: { noteId: string; payload: StudyNoteUpdate }) =>
+      notesApi.update(fileId, noteId, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.studyNotes(fileId) });
+    },
+  });
+}
+
+export function useDeleteStudyNote(fileId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (noteId: string) => notesApi.remove(fileId, noteId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.studyNotes(fileId) });
     },
   });
 }

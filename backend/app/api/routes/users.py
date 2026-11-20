@@ -41,10 +41,16 @@ from app.schemas.otp import OtpStatusResponse
 from app.schemas.user import (
     PasswordChange,
     PasswordChangeRequest,
+    PronunciationLexiconResponse,
+    PronunciationLexiconUpdate,
+    PronunciationPreviewRequest,
+    PronunciationPreviewResponse,
+    PronunciationRule,
     UserRead,
     UserUpdate,
     VoiceOption,
 )
+from app.services.audio.speech_text import DEFAULT_PHONETIC_LEXICON, apply_phonetic_lexicon
 from app.services import avatar as avatar_service
 from app.services.audio import voice_sample
 from app.services.audio.tts import voices
@@ -275,3 +281,61 @@ def remove_avatar(current_user: CurrentUser, db: DbSession) -> UserRead:
     """Delete the stored image and clear the path. Idempotent."""
     avatar_service.delete_avatar(current_user.id)
     return UserRead.model_validate(user_crud.set_avatar_path(db, current_user, None))
+
+
+@router.get(
+    "/me/lexicon",
+    response_model=PronunciationLexiconResponse,
+    summary="List custom TTS pronunciation rules",
+)
+def get_my_lexicon(current_user: CurrentUser) -> PronunciationLexiconResponse:
+    """Return the signed-in user's custom pronunciation rules plus built-in count."""
+    custom = user_crud.get_custom_lexicon(current_user)
+    return PronunciationLexiconResponse(
+        entries=[PronunciationRule(term=term, spoken=spoken) for term, spoken in custom.items()],
+        defaults_count=len(DEFAULT_PHONETIC_LEXICON),
+    )
+
+
+@router.put(
+    "/me/lexicon",
+    response_model=PronunciationLexiconResponse,
+    summary="Replace custom TTS pronunciation rules",
+)
+def update_my_lexicon(
+    body: PronunciationLexiconUpdate,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> PronunciationLexiconResponse:
+    """Validate and save the user's custom pronunciation dictionary."""
+    saved = user_crud.set_custom_lexicon(
+        db,
+        current_user,
+        [(rule.term, rule.spoken) for rule in body.entries],
+    )
+    return PronunciationLexiconResponse(
+        entries=[PronunciationRule(term=term, spoken=spoken) for term, spoken in saved.items()],
+        defaults_count=len(DEFAULT_PHONETIC_LEXICON),
+    )
+
+
+@router.post(
+    "/me/lexicon/preview",
+    response_model=PronunciationPreviewResponse,
+    summary="Preview how TTS will pronounce a sample phrase",
+)
+def preview_my_lexicon(
+    body: PronunciationPreviewRequest,
+    current_user: CurrentUser,
+) -> PronunciationPreviewResponse:
+    """Apply built-in + custom pronunciation rules to sample text without running TTS."""
+    if body.entries is not None:
+        custom = {
+            rule.term.strip(): rule.spoken.strip()
+            for rule in body.entries
+            if rule.term.strip() and rule.spoken.strip()
+        }
+    else:
+        custom = user_crud.get_custom_lexicon(current_user)
+    spoken = apply_phonetic_lexicon(body.text, custom_lexicon=custom or None)
+    return PronunciationPreviewResponse(original=body.text, spoken=spoken)

@@ -35,6 +35,22 @@ export interface AudioBookmark {
   createdAt: string;
 }
 
+export interface ActiveSentenceSnapshot {
+  fileId: number;
+  mode: OutputMode;
+  text: string;
+  startTime: number;
+  endTime: number;
+  startLine?: number;
+}
+
+export interface ActiveSentenceJumpRequest {
+  fileId: number;
+  mode: OutputMode;
+  line?: number;
+  nonce: number;
+}
+
 function trackKey(fileId: number, mode: OutputMode): string {
   return `${fileId}:${mode}`;
 }
@@ -75,6 +91,8 @@ interface AudioState {
   queue: QueuedAudioTrack[];
   bookmarksByTrack: Record<string, AudioBookmark[]>;
   resumePositions: Record<string, number>;
+  activeSentence: ActiveSentenceSnapshot | null;
+  jumpRequest: ActiveSentenceJumpRequest | null;
 
   load: (args: {
     fileId: number;
@@ -91,12 +109,15 @@ interface AudioState {
   seekTo: (time: number) => void;
   clearSeekTarget: () => void;
   setError: (message: string | null) => void;
+  setActiveSentence: (sentence: ActiveSentenceSnapshot | null) => void;
+  requestJumpToActive: () => void;
+  clearJumpRequest: () => void;
   enqueue: (item: QueuedAudioTrack) => boolean;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
   playNext: () => Promise<void>;
   addBookmark: (label?: string) => void;
-  removeBookmark: (bookmarkId: string) => void;
+  removeBookmark: (bookmarkId: string, target?: { fileId: number; mode: OutputMode }) => void;
 }
 
 export const useAudioStore = create<AudioState>((set, get) => ({
@@ -111,6 +132,8 @@ export const useAudioStore = create<AudioState>((set, get) => ({
   queue: [],
   bookmarksByTrack: readJsonMap<AudioBookmark[]>(BOOKMARKS_KEY),
   resumePositions: readJsonMap<number>(RESUME_KEY),
+  activeSentence: null,
+  jumpRequest: null,
 
   async load({
     fileId,
@@ -155,6 +178,8 @@ export const useAudioStore = create<AudioState>((set, get) => ({
         currentTime: shouldResume ? savedPos : 0,
         duration: durationSeconds ?? 0,
         seekTarget: shouldResume ? savedPos : null,
+        activeSentence: null,
+        jumpRequest: null,
       });
     } catch {
       set({
@@ -184,6 +209,8 @@ export const useAudioStore = create<AudioState>((set, get) => ({
       duration: 0,
       seekTarget: null,
       error: null,
+      activeSentence: null,
+      jumpRequest: null,
     });
   },
 
@@ -232,6 +259,33 @@ export const useAudioStore = create<AudioState>((set, get) => ({
 
   clearSeekTarget: () => set({ seekTarget: null }),
   setError: (error) => set({ error }),
+  setActiveSentence: (sentence) => {
+    const cur = get().activeSentence;
+    if (
+      cur?.fileId === sentence?.fileId &&
+      cur?.mode === sentence?.mode &&
+      cur?.text === sentence?.text &&
+      cur?.startTime === sentence?.startTime &&
+      cur?.endTime === sentence?.endTime &&
+      cur?.startLine === sentence?.startLine
+    ) {
+      return;
+    }
+    set({ activeSentence: sentence });
+  },
+  requestJumpToActive: () => {
+    const { track, activeSentence } = get();
+    if (!track) return;
+    set({
+      jumpRequest: {
+        fileId: track.fileId,
+        mode: track.mode,
+        line: activeSentence?.startLine,
+        nonce: Date.now(),
+      },
+    });
+  },
+  clearJumpRequest: () => set({ jumpRequest: null }),
 
   enqueue: (item) => {
     const { track, queue } = get();
@@ -293,10 +347,11 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     set({ bookmarksByTrack: next });
   },
 
-  removeBookmark: (bookmarkId) => {
+  removeBookmark: (bookmarkId, target) => {
     const { track, bookmarksByTrack } = get();
-    if (!track) return;
-    const key = trackKey(track.fileId, track.mode);
+    const resolved = target ?? (track ? { fileId: track.fileId, mode: track.mode } : null);
+    if (!resolved) return;
+    const key = trackKey(resolved.fileId, resolved.mode);
     const filtered = (bookmarksByTrack[key] ?? []).filter((b) => b.id !== bookmarkId);
     const next = { ...bookmarksByTrack, [key]: filtered };
     writeJsonMap(BOOKMARKS_KEY, next);

@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, Type, VolumeX } from 'lucide-react';
+import { Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, StickyNote, Type, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -20,6 +20,7 @@ import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
 import { FloatingCompanionCopilot } from '@/components/files/FloatingCompanionCopilot';
 import { ConceptMapModal } from '@/components/files/ConceptMapModal';
+import { StudyNotesDrawer } from '@/components/files/StudyNotesDrawer';
 import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
 import { ListenChoiceModal } from '@/components/files/ListenChoiceModal';
@@ -43,11 +44,13 @@ import { ApiError } from '@/lib/api/client';
 import { audioApi, exportApi, filesApi } from '@/lib/api/endpoints';
 import {
   queryKeys,
+  useAddStudyNote,
   useAudioInfo,
   useFileDetail,
   useJobProgress,
   useOptimisticJob,
   useRewriteSelection,
+  useStudyNotes,
   useTierValue,
 } from '@/lib/hooks/queries';
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
@@ -87,8 +90,10 @@ import {
   isImagePassRunning,
   type FileDetail,
   type FileStatus,
+  type NoteColor,
   type OutputMode,
   type ProcessingStatus,
+  type StudyNote,
   isTextJobRunning,
   summaryStaleReason,
 } from '@/types/api';
@@ -128,6 +133,7 @@ export default function FileDetailPage({
   const queryClient = useQueryClient();
   const tier = useTierValue();
   const track = useAudioStore((s) => s.track);
+  const jumpRequest = useAudioStore((s) => s.jumpRequest);
   const loadAudio = useAudioStore((s) => s.load);
   const enqueueAudio = useAudioStore((s) => s.enqueue);
 
@@ -148,7 +154,12 @@ export default function FileDetailPage({
   const [isStudyPackOpen, setIsStudyPackOpen] = useState(false);
   const [isConceptMapOpen, setIsConceptMapOpen] = useState(false);
   const [isPodcastOpen, setIsPodcastOpen] = useState(false);
+  const [isNotesOpen, setIsNotesOpen] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [isListenChoiceOpen, setIsListenChoiceOpen] = useState(false);
+  const { data: studyNotesData } = useStudyNotes(fileId, Number.isFinite(fileId));
+  const addStudyNoteMutation = useAddStudyNote(fileId);
+  const studyNotes = useMemo(() => studyNotesData?.notes ?? [], [studyNotesData?.notes]);
   const [isSplitView, setIsSplitView] = useState(false);
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const displayPopoverRef = useRef<HTMLDivElement>(null);
@@ -233,6 +244,25 @@ export default function FileDetailPage({
       setMode(target);
     });
   };
+
+  // Switch tab automatically when AudioDock "Jump to line" targets a different mode of this file.
+  useEffect(() => {
+    if (
+      !jumpRequest ||
+      jumpRequest.fileId !== fileId ||
+      mode === jumpRequest.mode ||
+      (isEditingAny && unsavedEdits)
+    ) {
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      setEditing(false);
+      setEditingSection(null);
+      setUnsavedEdits(false);
+      setMode(jumpRequest.mode);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [jumpRequest, fileId, mode, isEditingAny, unsavedEdits]);
 
   const startQuickEditSection = (line: number) => {
     guardEditing(() => {
@@ -566,6 +596,26 @@ export default function FileDetailPage({
     return false;
   }, [setActiveHeading]);
 
+  const highlightAndScroll = useCallback((el: HTMLElement) => {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add(
+      'transition-all',
+      'duration-500',
+      'bg-blue-wash/75',
+      'ring-2',
+      'ring-blue/35',
+      'rounded-md',
+    );
+    window.setTimeout(() => {
+      el.classList.remove(
+        'bg-blue-wash/75',
+        'ring-2',
+        'ring-blue/35',
+        'rounded-md',
+      );
+    }, 2800);
+  }, []);
+
   const handleCitationJump = useCallback(
     (cite: string) => {
       const clean = cite.trim();
@@ -576,26 +626,6 @@ export default function FileDetailPage({
         setMode('full_text');
       }
       const delayMs = needsModeSwitch ? 200 : 60;
-
-      const highlightAndScroll = (el: HTMLElement) => {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.classList.add(
-          'transition-all',
-          'duration-500',
-          'bg-blue-wash/75',
-          'ring-2',
-          'ring-blue/35',
-          'rounded-md',
-        );
-        window.setTimeout(() => {
-          el.classList.remove(
-            'bg-blue-wash/75',
-            'ring-2',
-            'ring-blue/35',
-            'rounded-md',
-          );
-        }, 2800);
-      };
 
       const figMatch = clean.match(/(?:diagram|figure|image|visual)\s*#?\s*(\d+)/i);
       if (figMatch) {
@@ -680,7 +710,91 @@ export default function FileDetailPage({
         }
       }, delayMs);
     },
-    [mode, scrollToHeading],
+    [highlightAndScroll, mode, scrollToHeading],
+  );
+
+  const handleAddHighlight = useCallback(
+    async ({
+      quote,
+      note,
+      color,
+      blockLine,
+    }: {
+      quote: string;
+      note: string;
+      color: NoteColor;
+      blockLine?: number;
+    }) => {
+      try {
+        await addStudyNoteMutation.mutateAsync({
+          mode,
+          quote,
+          note,
+          color,
+          block_line: blockLine ?? null,
+        });
+        toast.success(note ? 'Highlight & note saved.' : 'Passage highlighted.');
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : 'Could not save highlight.');
+      }
+    },
+    [addStudyNoteMutation, mode],
+  );
+
+  const handleClickHighlight = useCallback((note: StudyNote) => {
+    setEditingNoteId(note.id);
+    setIsNotesOpen(true);
+  }, []);
+
+  const handleJumpToNote = useCallback(
+    (note: StudyNote) => {
+      setIsNotesOpen(false);
+      const needsModeSwitch = mode !== note.mode;
+      if (needsModeSwitch) {
+        setMode(note.mode);
+      }
+      const delayMs = needsModeSwitch ? 200 : 60;
+      window.setTimeout(() => {
+        const container = document.getElementById('document-reading-card');
+        if (!container) return;
+
+        const escapedId =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(note.id)
+            : note.id.replace(/["\\]/g, '');
+        const byHighlight = container.querySelector<HTMLElement>(
+          `[data-highlight-id="${escapedId}"]`,
+        );
+        if (byHighlight) {
+          highlightAndScroll(byHighlight);
+          return;
+        }
+
+        if (note.block_line !== null && note.block_line !== undefined) {
+          const byLine = container.querySelector<HTMLElement>(
+            `[data-mutable-block][data-start-line="${note.block_line}"]`,
+          );
+          if (byLine) {
+            highlightAndScroll(byLine);
+            return;
+          }
+        }
+
+        const needle = note.quote.trim().toLowerCase();
+        if (needle) {
+          const candidates = container.querySelectorAll<HTMLElement>(
+            '[data-mutable-block], p, li, td',
+          );
+          for (const el of candidates) {
+            if ((el.textContent || '').toLowerCase().includes(needle)) {
+              highlightAndScroll(el);
+              return;
+            }
+          }
+        }
+      }, delayMs);
+    },
+    [highlightAndScroll, mode],
   );
 
   useEffect(() => {
@@ -1190,6 +1304,21 @@ export default function FileDetailPage({
                     Concept Map
                   </Button>
 
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<StickyNote className="size-3.5 text-amber-ink" aria-hidden="true" />}
+                    onClick={() => setIsNotesOpen(true)}
+                    title="Open highlights, study margin notes & audio bookmarks"
+                  >
+                    <span>Notes</span>
+                    {studyNotes.length > 0 && (
+                      <span className="ml-1.5 rounded-full bg-sunny-wash px-1.5 py-0.5 text-[10px] font-semibold text-amber-ink">
+                        {studyNotes.length}
+                      </span>
+                    )}
+                  </Button>
+
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
                   {/* Group 4: Edit, History & Export */}
@@ -1438,6 +1567,9 @@ export default function FileDetailPage({
                     onTogglePhrase={mutedLines.togglePhrase}
                     images={images}
                     onEditSectionAtLine={startQuickEditSection}
+                    highlights={studyNotes}
+                    onAddHighlight={handleAddHighlight}
+                    onClickHighlight={handleClickHighlight}
                   >
                     {body}
                   </MutableMarkdown>
@@ -1459,6 +1591,9 @@ export default function FileDetailPage({
                 onToggle={mutedLines.toggle}
                 onTogglePhrase={mutedLines.togglePhrase}
                 onEditSectionAtLine={startQuickEditSection}
+                highlights={studyNotes}
+                onAddHighlight={handleAddHighlight}
+                onClickHighlight={handleClickHighlight}
               >
                 {content}
               </MutableMarkdown>
@@ -1544,6 +1679,20 @@ export default function FileDetailPage({
           fileId={fileId}
           filename={file.original_filename}
           canGenerate={canExplain(tier)}
+        />
+
+        <StudyNotesDrawer
+          fileId={fileId}
+          filename={file.original_filename}
+          currentMode={mode}
+          isOpen={isNotesOpen}
+          onClose={() => {
+            setIsNotesOpen(false);
+            setEditingNoteId(null);
+          }}
+          onJumpToNote={handleJumpToNote}
+          initialEditNoteId={editingNoteId}
+          onClearInitialEdit={() => setEditingNoteId(null)}
         />
 
         <VersionHistoryModal
