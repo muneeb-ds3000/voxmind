@@ -133,8 +133,26 @@ function syncStandaloneAssets(frontendDir) {
   return true;
 }
 
+function resolveAssetPath(
+  filename,
+  {
+    isPackaged = false,
+    resourcesPath = '',
+    desktopRoot = path.resolve(__dirname, '..'),
+  } = {},
+) {
+  if (isPackaged && resourcesPath) {
+    const unpacked = path.join(resourcesPath, 'app.asar.unpacked', 'assets', filename);
+    if (fs.existsSync(unpacked)) {
+      return unpacked;
+    }
+  }
+  return path.join(desktopRoot, 'assets', filename);
+}
+
 module.exports = {
   resolveRuntimePaths,
   resolveSystemOllama,
   syncStandaloneAssets,
+  resolveAssetPath,
 };

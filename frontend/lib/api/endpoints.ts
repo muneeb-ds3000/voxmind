@@ -17,7 +17,8 @@ export interface ExplainOptions {
  * against `types/api.ts` at the only point where a mistake is possible.
  */
 
-import { api, tokenStore, type RequestOptions } from '@/lib/api/client';
+import { api, getApiBaseUrl, tokenStore, type RequestOptions } from '@/lib/api/client';
+import { buildPodcastAudioUrl } from '@/lib/utils/apiBaseUrl';
 import type {
   AudioInfo,
   AudioJobResponse,
@@ -605,9 +606,7 @@ export const studyApi = {
     api.get<{ headings: string[] }>(`/api/files/${fileId}/headings`),
 
   podcastAudioUrl: (fileId: number, token?: string | null) =>
-    token
-      ? `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/files/${fileId}/podcast/audio?token=${encodeURIComponent(token)}`
-      : `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/files/${fileId}/podcast/audio`,
+    buildPodcastAudioUrl(fileId, token, getApiBaseUrl()),
 
   getConceptMap: (fileId: number) =>
     api.get<ConceptMapResponse>(`/api/files/${fileId}/concept-map`),

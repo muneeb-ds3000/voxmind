@@ -8,6 +8,16 @@ const { URL } = require('node:url');
 const { app, BrowserWindow, Menu, Tray, ipcMain, shell } = require('electron');
 
 const { ProcessManager } = require('./processManager');
+const { resolveAssetPath } = require('./runtimePaths');
+const { AutoUpdateController } = require('./updater');
+
+function desktopAssetPath(filename) {
+  return resolveAssetPath(filename, {
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    desktopRoot: path.resolve(__dirname, '..'),
+  });
+}
 
 function parseCliFlags(argv) {
   const args = argv.slice(app.isPackaged ? 1 : 2);
@@ -16,8 +26,10 @@ function parseCliFlags(argv) {
   let devMode = false;
   let smokeTest = false;
   let verifyOllama = false;
+  let verifyUpdater = false;
   let dataDir = null;
   let smokeResultFile = null;
+  let updateFeedUrl = process.env.VOXMIND_UPDATE_FEED_URL || null;
 
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
@@ -25,6 +37,7 @@ function parseCliFlags(argv) {
     else if (a === '--cpu') cpu = true;
     else if (a === '--smoke-test') smokeTest = true;
     else if (a === '--verify-ollama') verifyOllama = true;
+    else if (a === '--verify-updater') verifyUpdater = true;
     else if (a.startsWith('--tier=')) tier = a.slice('--tier='.length).toUpperCase();
     else if (a === '--tier' && args[i + 1]) {
       tier = args[i + 1].toUpperCase();
@@ -38,11 +51,26 @@ function parseCliFlags(argv) {
     } else if (a === '--smoke-result-file' && args[i + 1]) {
       smokeResultFile = args[i + 1];
       i += 1;
+    } else if (a.startsWith('--update-feed-url=')) {
+      updateFeedUrl = a.slice('--update-feed-url='.length);
+    } else if (a === '--update-feed-url' && args[i + 1]) {
+      updateFeedUrl = args[i + 1];
+      i += 1;
     }
   }
 
   if (tier && !['A', 'B', 'C'].includes(tier)) tier = null;
-  return { tier, cpu, devMode, smokeTest, verifyOllama, dataDir, smokeResultFile };
+  return {
+    tier,
+    cpu,
+    devMode,
+    smokeTest,
+    verifyOllama,
+    verifyUpdater,
+    dataDir,
+    smokeResultFile,
+    updateFeedUrl,
+  };
 }
 
 const cli = parseCliFlags(process.argv);
@@ -51,6 +79,7 @@ let splashWindow = null;
 let mainWindow = null;
 let tray = null;
 let manager = null;
+let updater = null;
 
 if (!cli.smokeTest) {
   const gotLock = app.requestSingleInstanceLock();
@@ -72,6 +101,12 @@ function sendSplashStatus(message, error = null) {
   }
 }
 
+function sendUpdateStatus(state) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('desktop:updateStatus', state);
+  }
+}
+
 function createSplashWindow() {
   splashWindow = new BrowserWindow({
     width: 460,
@@ -81,7 +116,7 @@ function createSplashWindow() {
     resizable: false,
     center: true,
     show: !cli.smokeTest,
-    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    icon: desktopAssetPath('icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'splashPreload.js'),
       contextIsolation: true,
@@ -111,7 +146,7 @@ function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
     autoHideMenuBar: true,
     backgroundColor: '#FFFDF7',
     title: 'VoxMind',
-    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    icon: desktopAssetPath('icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -154,7 +189,7 @@ function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
 }
 
 function setupTray() {
-  const trayIcon = path.join(__dirname, '..', 'assets', 'tray.png');
+  const trayIcon = desktopAssetPath('tray.png');
   if (!fs.existsSync(trayIcon)) return;
 
   tray = new Tray(trayIcon);
@@ -167,6 +202,19 @@ function setupTray() {
           if (mainWindow.isMinimized()) mainWindow.restore();
           mainWindow.show();
           mainWindow.focus();
+        }
+      },
+    },
+    {
+      label: 'Check for Updates…',
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+        if (updater) {
+          void updater.checkForUpdates({ silent: false });
         }
       },
     },
@@ -211,12 +259,25 @@ function registerIpc() {
   ipcMain.handle('desktop:openLogsFolder', async () => {
     if (manager) await shell.openPath(manager.logsDir);
   });
+  ipcMain.handle('desktop:getUpdateState', () => (updater ? updater.getState() : null));
+  ipcMain.handle('desktop:checkForUpdates', () =>
+    updater ? updater.checkForUpdates({ silent: false }) : null,
+  );
+  ipcMain.handle('desktop:downloadUpdate', () =>
+    updater ? updater.downloadUpdate() : null,
+  );
+  ipcMain.handle('desktop:installUpdate', () =>
+    updater ? updater.installUpdate() : false,
+  );
   ipcMain.on('desktop:quit', () => {
     app.quit();
   });
 }
 
 function shutdownServices() {
+  if (updater) {
+    updater.dispose();
+  }
   if (manager) {
     manager.stopAll();
   }
@@ -280,6 +341,19 @@ async function runSmokeTest(runtime) {
     probe.ollamaBundled = Boolean(runtime.ollamaBundled);
   }
 
+  if (cli.verifyUpdater && updater) {
+    const updaterState = await updater.checkForUpdates({ silent: false });
+    const rendererState = await win.webContents.executeJavaScript(`
+      window.voxmindDesktop.updater.getState()
+    `);
+    if (!rendererState || rendererState.status !== updaterState.status) {
+      throw new Error(
+        `Renderer updater state mismatch: expected=${updaterState.status}, got=${JSON.stringify(rendererState)}`,
+      );
+    }
+    probe.updaterState = rendererState;
+  }
+
   if (cli.smokeResultFile) {
     fs.mkdirSync(path.dirname(cli.smokeResultFile), { recursive: true });
     fs.writeFileSync(cli.smokeResultFile, JSON.stringify(probe, null, 2), 'utf8');
@@ -288,6 +362,13 @@ async function runSmokeTest(runtime) {
 }
 
 app.whenReady().then(async () => {
+  updater = new AutoUpdateController({
+    isPackaged: app.isPackaged,
+    currentVersion: app.getVersion(),
+    feedUrl: cli.updateFeedUrl,
+    onStatus: sendUpdateStatus,
+    onBeforeQuitForUpdate: shutdownServices,
+  });
   registerIpc();
 
   let smokeDir = null;
@@ -334,6 +415,7 @@ app.whenReady().then(async () => {
       showWindow: true,
     });
     await win.loadURL(runtime.uiOrigin);
+    updater.scheduleInitialCheck();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[VoxMind Desktop Startup Error]', msg);

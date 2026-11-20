@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -8,8 +9,17 @@ const path = require('node:path');
 const { describe, it } = require('node:test');
 
 const { findFreePort, isPortFree } = require('../src/ports');
-const { resolveRuntimePaths, syncStandaloneAssets } = require('../src/runtimePaths');
+const {
+  resolveRuntimePaths,
+  syncStandaloneAssets,
+  resolveAssetPath,
+} = require('../src/runtimePaths');
 const { ProcessManager, resolveDataDir, buildBackendEnv, buildOllamaEnv } = require('../src/processManager');
+const {
+  AutoUpdateController,
+  normalizeReleaseNotes,
+  sanitizeUpdateError,
+} = require('../src/updater');
 
 describe('ports helper', () => {
   it('reuses a free preferred port and falls back when preferred port is occupied', async () => {
@@ -84,6 +94,7 @@ describe('runtimePaths', () => {
       fs.writeFileSync(path.join(fakeFrontend, 'public', 'logo.png'), 'png');
 
       const synced = syncStandaloneAssets(fakeFrontend);
+      assert.ok(fs.existsSync(fakeFrontend));
       assert.equal(synced, true);
       assert.ok(
         fs.existsSync(
@@ -95,6 +106,34 @@ describe('runtimePaths', () => {
       );
     } finally {
       fs.rmSync(fakeFrontend, { recursive: true, force: true });
+    }
+  });
+
+  it('resolveAssetPath prefers app.asar.unpacked assets when packaged', () => {
+    const tmpRes = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-assets-'));
+    try {
+      const unpackedTray = path.join(tmpRes, 'app.asar.unpacked', 'assets', 'tray.png');
+      fs.mkdirSync(path.dirname(unpackedTray), { recursive: true });
+      fs.writeFileSync(unpackedTray, 'png');
+
+      assert.equal(
+        resolveAssetPath('tray.png', {
+          isPackaged: true,
+          resourcesPath: tmpRes,
+          desktopRoot: 'C:\\repo\\desktop',
+        }),
+        unpackedTray,
+      );
+      assert.equal(
+        resolveAssetPath('tray.png', {
+          isPackaged: false,
+          resourcesPath: tmpRes,
+          desktopRoot: 'C:\\repo\\desktop',
+        }),
+        path.join('C:\\repo\\desktop', 'assets', 'tray.png'),
+      );
+    } finally {
+      fs.rmSync(tmpRes, { recursive: true, force: true });
     }
   });
 });
@@ -180,5 +219,139 @@ describe('ProcessManager', () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+});
+
+class FakeAutoUpdater extends EventEmitter {
+  constructor() {
+    super();
+    this.autoDownload = true;
+    this.autoInstallOnAppQuit = false;
+    this.allowPrerelease = false;
+    this.allowDowngrade = false;
+    this.forceDevUpdateConfig = false;
+    this.feedConfig = null;
+    this.quitCalls = [];
+    this.nextCheckBehavior = async () => {
+      this.emit('checking-for-update');
+      this.emit('update-not-available', { version: '1.0.0' });
+    };
+    this.nextDownloadBehavior = async () => {
+      this.emit('download-progress', {
+        percent: 50,
+        transferred: 500,
+        total: 1000,
+        bytesPerSecond: 250,
+      });
+      this.emit('update-downloaded', { version: '1.1.0' });
+    };
+  }
+
+  setFeedURL(cfg) {
+    this.feedConfig = cfg;
+  }
+
+  async checkForUpdates() {
+    return this.nextCheckBehavior();
+  }
+
+  async downloadUpdate() {
+    return this.nextDownloadBehavior();
+  }
+
+  quitAndInstall(isSilent, isForceRunAfter) {
+    this.quitCalls.push({ isSilent, isForceRunAfter });
+  }
+}
+
+describe('AutoUpdateController', () => {
+  it('marks updates unsupported cleanly when unpackaged without feedUrl or injected updater', async () => {
+    const controller = new AutoUpdateController({ isPackaged: false, currentVersion: '1.0.0' });
+    const state = await controller.checkForUpdates();
+    assert.equal(state.supported, false);
+    assert.equal(state.status, 'unsupported');
+    assert.equal(controller.installUpdate(), false);
+  });
+
+  it('tracks available -> downloading -> downloaded -> installUpdate lifecycle and stops services first', async () => {
+    const fake = new FakeAutoUpdater();
+    const calls = [];
+    const seenStatuses = [];
+    const controller = new AutoUpdateController({
+      isPackaged: true,
+      currentVersion: '1.0.0',
+      feedUrl: 'http://127.0.0.1:9999',
+      updater: fake,
+      onStatus: (s) => seenStatuses.push(s.status),
+      onBeforeQuitForUpdate: () => calls.push('stopServices'),
+    });
+
+    const origQuit = fake.quitAndInstall.bind(fake);
+    fake.quitAndInstall = (s, f) => {
+      calls.push('quitAndInstall');
+      origQuit(s, f);
+    };
+
+    fake.nextCheckBehavior = async () => {
+      fake.emit('checking-for-update');
+      fake.emit('update-available', {
+        version: '1.2.0',
+        releaseDate: '2026-11-20T00:00:00Z',
+        releaseNotes: '<p>Bug fixes & faster audio.</p>',
+      });
+    };
+
+    const available = await controller.checkForUpdates();
+    assert.equal(available.status, 'available');
+    assert.equal(available.availableVersion, '1.2.0');
+    assert.equal(available.releaseNotes, 'Bug fixes & faster audio.');
+    assert.equal(fake.autoDownload, false);
+    assert.deepEqual(fake.feedConfig, { provider: 'generic', url: 'http://127.0.0.1:9999' });
+
+    const downloaded = await controller.downloadUpdate();
+    assert.equal(downloaded.status, 'downloaded');
+    assert.equal(downloaded.percent, 100);
+
+    assert.equal(controller.installUpdate(), true);
+    assert.deepEqual(calls, ['stopServices', 'quitAndInstall']);
+    assert.deepEqual(fake.quitCalls, [{ isSilent: false, isForceRunAfter: true }]);
+    assert.ok(seenStatuses.includes('downloading'));
+    assert.ok(seenStatuses.includes('downloaded'));
+  });
+
+  it('sanitizes offline/404 errors for manual checks while ignoring silent startup failures', async () => {
+    const fake = new FakeAutoUpdater();
+    const controller = new AutoUpdateController({
+      isPackaged: true,
+      currentVersion: '1.0.0',
+      updater: fake,
+    });
+
+    fake.nextCheckBehavior = async () => {
+      fake.emit('checking-for-update');
+      const err = new Error('net::ERR_INTERNET_DISCONNECTED');
+      fake.emit('error', err);
+      throw err;
+    };
+
+    const silentState = await controller.checkForUpdates({ silent: true });
+    assert.equal(silentState.status, 'idle');
+    assert.equal(silentState.error, null);
+
+    fake.nextCheckBehavior = async () => {
+      fake.emit('checking-for-update');
+      const err = new Error('HttpError: 404 Cannot find latest.yml');
+      fake.emit('error', err);
+      throw err;
+    };
+
+    const manualState = await controller.checkForUpdates({ silent: false });
+    assert.equal(manualState.status, 'error');
+    assert.equal(manualState.error, 'No published updates found yet.');
+    assert.equal(normalizeReleaseNotes([{ note: '<p>One</p>' }, 'Two']), 'One Two');
+    assert.equal(
+      sanitizeUpdateError(new Error('connect ECONNREFUSED 127.0.0.1:80')),
+      'Unable to reach the update server. Check your internet connection and try again.',
+    );
   });
 });

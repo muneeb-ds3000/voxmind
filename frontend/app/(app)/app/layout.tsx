@@ -10,6 +10,7 @@ import { CommandPaletteModal } from '@/components/layout/CommandPaletteModal';
 import { Navbar } from '@/components/layout/Navbar';
 import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
 import { Sidebar } from '@/components/layout/Sidebar';
+import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { useAuthStore } from '@/lib/stores/auth';
 
 /**
@@ -132,6 +133,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onOpenCommandPalette={() => setCommandOpen(true)}
         />
+
+        <UpdateBanner />
 
         <main id="main" className="flex-1">
           {/* Only the content area animates — the sidebar, navbar, and dock

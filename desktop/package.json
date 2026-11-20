@@ -11,7 +11,8 @@
     "test": "node --test test/*.test.js",
     "icons": "../backend/.venv/Scripts/python.exe scripts/generate_icons.py",
     "pack:win": "electron-builder --win --dir",
-    "dist:win": "electron-builder --win nsis",
+    "dist:win": "electron-builder --win nsis --publish never",
+    "release:win": "electron-builder --win nsis --publish always",
     "build:win": "powershell -ExecutionPolicy Bypass -File ../scripts/build_desktop.ps1"
   },
   "devDependencies": {
@@ -22,6 +23,14 @@
     "appId": "com.voxmind.desktop",
     "productName": "VoxMind",
     "compression": "normal",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "muneeb-ds3000",
+        "repo": "voxmind",
+        "releaseType": "release"
+      }
+    ],
     "asarUnpack": [
       "assets/**/*"
     ],
@@ -35,6 +44,7 @@
       "assets/**/*"
     ],
     "win": {
+      "verifyUpdateCodeSignature": false,
       "target": [
         {
           "target": "nsis",
@@ -79,5 +89,8 @@
         "to": "ollama"
       }
     ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

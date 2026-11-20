@@ -20,5 +20,17 @@ contextBridge.exposeInMainWorld(
     openExternal: (url) => ipcRenderer.invoke('desktop:openExternal', url),
     openDataFolder: () => ipcRenderer.invoke('desktop:openDataFolder'),
     openLogsFolder: () => ipcRenderer.invoke('desktop:openLogsFolder'),
+    updater: Object.freeze({
+      getState: () => ipcRenderer.invoke('desktop:getUpdateState'),
+      checkForUpdates: () => ipcRenderer.invoke('desktop:checkForUpdates'),
+      downloadUpdate: () => ipcRenderer.invoke('desktop:downloadUpdate'),
+      installUpdate: () => ipcRenderer.invoke('desktop:installUpdate'),
+      onStatus: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, state) => callback(state);
+        ipcRenderer.on('desktop:updateStatus', listener);
+        return () => ipcRenderer.removeListener('desktop:updateStatus', listener);
+      },
+    }),
   }),
 );

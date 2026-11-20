@@ -21,6 +21,7 @@ import { filesApi, userApi } from '@/lib/api/endpoints';
 import { queryKeys, useFiles, useVoices } from '@/lib/hooks/queries';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { useAuthStore } from '@/lib/stores/auth';
+import type { DesktopUpdateState, VoxMindDesktopBridge } from '@/lib/utils/apiBaseUrl';
 import { cn } from '@/lib/utils/cn';
 import { formatBytes } from '@/lib/utils/format';
 
@@ -576,6 +577,44 @@ const CORE_MODULES: Array<[string, string]> = [
 ];
 
 function AboutTab() {
+  const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
+
+  useEffect(() => {
+    const bridge = (window as Window & { voxmindDesktop?: VoxMindDesktopBridge }).voxmindDesktop;
+    if (!bridge?.isDesktop) return;
+
+    let active = true;
+    const updater = bridge.updater;
+    if (!updater) {
+      Promise.resolve(bridge.version ?? '1.0.0').then((ver) => {
+        if (active) setDesktopVersion(ver);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    void updater.getState().then((next) => {
+      if (!active) return;
+      setDesktopVersion(bridge.version ?? next.currentVersion);
+      setUpdateState(next);
+    });
+    const unsubscribe = updater.onStatus((next) => {
+      if (active) setUpdateState(next);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const bridge =
+    typeof window !== 'undefined'
+      ? (window as Window & { voxmindDesktop?: VoxMindDesktopBridge }).voxmindDesktop
+      : undefined;
+  const updater = bridge?.updater;
+
   return (
     <div className="max-w-3xl space-y-6">
       <Card className="p-6">
@@ -591,6 +630,100 @@ function AboutTab() {
           ✦ 100% local-first · Multi-profile desktop architecture (FYP-F25-04)
         </p>
       </Card>
+
+      {desktopVersion && (
+        <Card className="p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-h3 font-bold text-ink">
+                Desktop App &amp; Updates
+              </h3>
+              <p className="mt-0.5 text-caption text-muted">
+                Installed version v{desktopVersion}
+                {updateState?.checkedAt
+                  ? ` · Last checked ${new Date(updateState.checkedAt).toLocaleString()}`
+                  : ''}
+              </p>
+            </div>
+            {updateState && (
+              <span className="rounded-full border border-line bg-paper-alt px-3 py-1 text-caption font-semibold text-ink">
+                {updateState.status === 'checking' && 'Checking…'}
+                {updateState.status === 'not-available' && 'Up to date'}
+                {updateState.status === 'available' && `v${updateState.availableVersion} available`}
+                {updateState.status === 'downloading' && `Downloading ${updateState.percent}%`}
+                {updateState.status === 'downloaded' && 'Ready to install'}
+                {updateState.status === 'unsupported' && 'Dev mode'}
+                {updateState.status === 'error' && 'Check failed'}
+                {updateState.status === 'idle' && 'Auto-updates enabled'}
+              </span>
+            )}
+          </div>
+
+          {updateState?.status === 'downloading' && (
+            <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-paper-alt">
+              <div
+                className="h-full rounded-full bg-blue transition-all duration-300"
+                style={{ width: `${Math.max(4, updateState.percent)}%` }}
+              />
+            </div>
+          )}
+
+          {updateState?.error && (
+            <p className="mt-3 rounded-md border border-coral/30 bg-coral-wash/60 px-3 py-2 text-caption text-coral-ink">
+              {updateState.error}
+            </p>
+          )}
+
+          {updateState?.releaseNotes && (
+            <p className="mt-3 rounded-md border border-line bg-paper-alt/70 px-3 py-2 text-caption text-muted">
+              {updateState.releaseNotes}
+            </p>
+          )}
+
+          <div className="mt-4 flex flex-wrap gap-2.5">
+            {updater && updateState?.status === 'available' && (
+              <Button size="sm" onClick={() => void updater.downloadUpdate()}>
+                Download v{updateState.availableVersion}
+              </Button>
+            )}
+            {updater && updateState?.status === 'downloaded' && (
+              <Button size="sm" onClick={() => void updater.installUpdate()}>
+                Restart &amp; install
+              </Button>
+            )}
+            {updater &&
+              updateState?.status !== 'available' &&
+              updateState?.status !== 'downloaded' && (
+                <Button
+                  size="sm"
+                  loading={updateState?.status === 'checking' || updateState?.status === 'downloading'}
+                  disabled={!updateState?.supported}
+                  onClick={() => void updater.checkForUpdates()}
+                >
+                  Check for updates
+                </Button>
+              )}
+            {bridge?.openDataFolder && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void bridge.openDataFolder?.()}
+              >
+                Open Data Folder
+              </Button>
+            )}
+            {bridge?.openLogsFolder && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void bridge.openLogsFolder?.()}
+              >
+                Open Logs
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
 
       <Card className="p-6">
         <h3 className="font-display text-h3 font-bold text-ink">Core local modules</h3>

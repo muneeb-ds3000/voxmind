@@ -382,6 +382,10 @@ try {
     if (-not (Test-Path -LiteralPath $UnpackedNextPkg)) {
         throw "Packaged Next.js runtime dependency missing at $UnpackedNextPkg"
     }
+    $UnpackedTray = Join-Path $UnpackedDir "resources\app.asar.unpacked\assets\tray.png"
+    if (-not (Test-Path -LiteralPath $UnpackedTray)) {
+        throw "Unpacked desktop tray asset missing at $UnpackedTray"
+    }
 
     if (-not $SkipInstaller) {
         Invoke-Checked -StepName "Windows NSIS Installer build (dist:win)" -Command {
@@ -393,6 +397,20 @@ try {
         $InstallerPath = Join-Path $DesktopDir "dist\$InstallerName"
         if (-not (Test-Path -LiteralPath $InstallerPath)) {
             throw "Expected NSIS installer missing at $InstallerPath"
+        }
+
+        $LatestYml = Join-Path $DesktopDir "dist\latest.yml"
+        if (-not (Test-Path -LiteralPath $LatestYml)) {
+            throw "Expected auto-update metadata missing at $LatestYml"
+        }
+        $LatestYmlRaw = Get-Content -LiteralPath $LatestYml -Raw
+        if ($LatestYmlRaw -notmatch "sha512:" -or $LatestYmlRaw -notmatch "VoxMind-Setup-") {
+            throw "Auto-update metadata in $LatestYml is missing expected NSIS fields."
+        }
+
+        $AppUpdateYml = Join-Path $UnpackedDir "resources\app-update.yml"
+        if (-not (Test-Path -LiteralPath $AppUpdateYml)) {
+            throw "Packaged app-update.yml missing at $AppUpdateYml"
         }
 
         $InstallerBytes = (Get-Item -LiteralPath $InstallerPath).Length
@@ -413,6 +431,7 @@ try {
         }
 
         Write-Host ("`nNSIS INSTALLER READY: {0} ({1:N1} MB / {2} bytes)" -f $InstallerPath, $InstallerMB, $InstallerBytes) -ForegroundColor Green
+        Write-Host ("AUTO-UPDATE MANIFEST : {0}" -f $LatestYml) -ForegroundColor Green
     }
 }
 finally {

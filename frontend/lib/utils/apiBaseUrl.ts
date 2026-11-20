@@ -1,3 +1,36 @@
+export type DesktopUpdateStatus =
+  | 'idle'
+  | 'unsupported'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error';
+
+export interface DesktopUpdateState {
+  status: DesktopUpdateStatus;
+  currentVersion: string;
+  availableVersion: string | null;
+  releaseNotes: string | null;
+  releaseDate: string | null;
+  percent: number;
+  transferredBytes: number;
+  totalBytes: number;
+  bytesPerSecond: number;
+  checkedAt: string | null;
+  error: string | null;
+  supported: boolean;
+}
+
+export interface VoxMindDesktopUpdater {
+  getState: () => Promise<DesktopUpdateState>;
+  checkForUpdates: () => Promise<DesktopUpdateState>;
+  downloadUpdate: () => Promise<DesktopUpdateState>;
+  installUpdate: () => Promise<boolean>;
+  onStatus: (callback: (state: DesktopUpdateState) => void) => () => void;
+}
+
 export interface VoxMindDesktopBridge {
   isDesktop: boolean;
   apiBaseUrl: string;
@@ -6,6 +39,7 @@ export interface VoxMindDesktopBridge {
   openExternal?: (url: string) => Promise<void> | void;
   openDataFolder?: () => Promise<void> | void;
   openLogsFolder?: () => Promise<void> | void;
+  updater?: VoxMindDesktopUpdater;
 }
 
 const DEFAULT_API_BASE_URL = 'http://localhost:8000';
@@ -28,4 +62,21 @@ export function resolveApiBaseUrl(
   if (fallbackEnv) return fallbackEnv;
 
   return DEFAULT_API_BASE_URL;
+}
+
+export function buildPodcastAudioUrl(
+  fileId: number,
+  token?: string | null,
+  baseUrl?: string | null,
+): string {
+  const desktopBridge =
+    typeof window !== 'undefined'
+      ? (window as Window & { voxmindDesktop?: VoxMindDesktopBridge }).voxmindDesktop
+      : undefined;
+  const base =
+    baseUrl?.trim().replace(/\/+$/, '') ||
+    resolveApiBaseUrl(desktopBridge, process.env.NEXT_PUBLIC_API_BASE_URL);
+  return token
+    ? `${base}/api/files/${fileId}/podcast/audio?token=${encodeURIComponent(token)}`
+    : `${base}/api/files/${fileId}/podcast/audio`;
 }
