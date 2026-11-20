@@ -520,3 +520,110 @@ def test_progress_404_when_no_download(client: TestClient, monkeypatch):
     monkeypatch.setattr(selection, "detected_tier", lambda: Tier.A)
     auth = _register(client, "np@x.com")
     assert client.get("/api/system/setup/progress", headers=auth).status_code == 404
+
+
+def test_ollama_ensure_ready_streams_monotonic_multi_layer_progress(monkeypatch):
+    chunks = [
+        {"status": "pulling manifest"},
+        {"status": "pulling abc", "digest": "sha256:aaa", "completed": 400, "total": 1000},
+        {"status": "pulling abc", "digest": "sha256:aaa", "completed": 1000, "total": 1000},
+        {"status": "pulling cfg", "digest": "sha256:bbb", "completed": 50, "total": 100},
+        {"status": "verifying sha256 digest"},
+        {"status": "writing manifest"},
+        {"status": "success"},
+    ]
+
+    class _StreamingClient:
+        def list(self):
+            return {"models": []}
+
+        def pull(self, model, stream=False):
+            assert stream is True
+            return iter(chunks)
+
+    monkeypatch.setattr(ollama_client, "_get_client", lambda host=None: _StreamingClient())
+    seen: list[tuple[int, int, str | None]] = []
+    ollama_client.ensure_ready(
+        "qwen3.5:4b",
+        on_progress=lambda done, tot, detail: seen.append((done, tot, detail)),
+    )
+
+    assert len(seen) == len(chunks)
+    assert seen[0][2] == "Fetching model manifest…"
+    # Multi-layer totals aggregate monotonically rather than resetting per layer
+    assert seen[2][:2] == (1000, 1000)
+    assert seen[3][:2] == (1050, 1100)
+    assert seen[-1][2] == "Ready"
+
+
+def test_update_artifact_progress_computes_speed_eta_and_overall_schema():
+    from app.schemas.setup import DownloadProgress as DownloadProgressSchema
+
+    a1 = provisioner.ArtifactProgress(
+        name="a1",
+        label="Model One",
+        kind="OLLAMA",
+        total_mb=100,
+        status="downloading",
+        total_bytes=1000,
+        _started_mono=10.0,
+        _last_mono=10.0,
+    )
+    a2 = provisioner.ArtifactProgress(
+        name="a2",
+        label="Model Two",
+        kind="HF",
+        total_mb=100,
+        status="pending",
+        total_bytes=1000,
+    )
+    a3 = provisioner.ArtifactProgress(
+        name="a3",
+        label="Cached Model",
+        kind="HF",
+        total_mb=50,
+        status="skipped",
+        downloaded_bytes=50 * 1024 * 1024,
+        total_bytes=50 * 1024 * 1024,
+        percent=100.0,
+        eta_seconds=0,
+    )
+
+    provisioner._update_artifact_progress(a1, 50_000_000, 100_000_000, "Downloading weights…", now=12.0)
+    assert a1.downloaded_bytes == 50_000_000
+    assert a1.percent == 47.7 or a1.percent > 40.0
+    assert a1.bytes_per_second > 0
+    assert a1.eta_seconds is not None and a1.eta_seconds > 0
+    assert a1.detail == "Downloading weights…"
+
+    state = provisioner.DownloadState(
+        tier="B",
+        artifacts=[a1, a2, a3],
+        running=True,
+        started_at="2026-11-21T00:00:00+00:00",
+    )
+    dto = DownloadProgressSchema.from_state(state)
+    assert 0.0 < dto.overall_percent < 50.0
+    assert dto.downloaded_bytes == 50_000_000
+    assert dto.bytes_per_second == a1.bytes_per_second
+    assert dto.eta_seconds is not None and dto.eta_seconds > 0
+    assert dto.artifacts[0].detail == "Downloading weights…"
+
+
+def test_make_hf_tqdm_class_aggregates_parallel_byte_bars():
+    seen: list[tuple[int, int, str | None]] = []
+    tqdm_cls = provisioner._make_hf_tqdm_class(
+        10_000, lambda done, tot, detail: seen.append((done, tot, detail))
+    )
+    bar1 = tqdm_cls(total=6000, unit="B", disable=True)
+    bar2 = tqdm_cls(total=4000, unit="B", disable=True)
+    bar_files = tqdm_cls(total=2, unit="it", disable=True)  # should be ignored
+
+    bar1.update(3000)
+    bar2.update(2000)
+    bar_files.update(1)
+    bar1.close()
+    bar2.close()
+    bar_files.close()
+
+    assert seen[-1][:2] == (5000, 10_000)

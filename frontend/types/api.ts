@@ -397,6 +397,12 @@ export interface ArtifactProgress {
   total_mb: number;
   status: ArtifactStatus;
   error: string | null;
+  downloaded_bytes?: number;
+  total_bytes?: number;
+  percent?: number;
+  bytes_per_second?: number;
+  eta_seconds?: number | null;
+  detail?: string | null;
 }
 
 export interface DownloadProgress {
@@ -406,6 +412,11 @@ export interface DownloadProgress {
   failed: boolean;
   started_at: string | null;
   finished_at: string | null;
+  overall_percent?: number;
+  downloaded_bytes?: number;
+  total_bytes?: number;
+  bytes_per_second?: number;
+  eta_seconds?: number | null;
   artifacts: ArtifactProgress[];
 }
 

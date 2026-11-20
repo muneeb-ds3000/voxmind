@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.tiers.tier import Tier
 from app.services.provisioning.provisioner import (
+    ArtifactProgress,
     ArtifactReadiness,
     DownloadState,
     TierReadiness,
@@ -103,6 +104,29 @@ class ArtifactProgressOut(BaseModel):
     total_mb: int
     status: str
     error: str | None = None
+    downloaded_bytes: int = 0
+    total_bytes: int = 0
+    percent: float = 0.0
+    bytes_per_second: float = 0.0
+    eta_seconds: int | None = None
+    detail: str | None = None
+
+    @classmethod
+    def from_dc(cls, a: ArtifactProgress) -> "ArtifactProgressOut":
+        return cls(
+            name=a.name,
+            label=a.label,
+            kind=a.kind,
+            total_mb=a.total_mb,
+            status=a.status,
+            error=a.error,
+            downloaded_bytes=a.downloaded_bytes,
+            total_bytes=a.total_bytes,
+            percent=a.percent,
+            bytes_per_second=a.bytes_per_second,
+            eta_seconds=a.eta_seconds,
+            detail=a.detail,
+        )
 
 
 class DownloadProgress(BaseModel):
@@ -112,6 +136,11 @@ class DownloadProgress(BaseModel):
     failed: bool
     started_at: str
     finished_at: str | None
+    overall_percent: float = 0.0
+    downloaded_bytes: int = 0
+    total_bytes: int = 0
+    bytes_per_second: float = 0.0
+    eta_seconds: int | None = None
     artifacts: list[ArtifactProgressOut]
 
     @classmethod
@@ -123,5 +152,10 @@ class DownloadProgress(BaseModel):
             failed=s.failed,
             started_at=s.started_at,
             finished_at=s.finished_at,
-            artifacts=[ArtifactProgressOut(**a.__dict__) for a in s.artifacts],
+            overall_percent=s.overall_percent,
+            downloaded_bytes=s.downloaded_bytes,
+            total_bytes=s.total_bytes,
+            bytes_per_second=s.bytes_per_second,
+            eta_seconds=s.eta_seconds,
+            artifacts=[ArtifactProgressOut.from_dc(a) for a in s.artifacts],
         )

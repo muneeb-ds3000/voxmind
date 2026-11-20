@@ -102,7 +102,7 @@ export function useDownloadProgress(enabled: boolean) {
     refetchInterval: (query) => {
       const data = query.state.data;
       if (data && (data.finished || data.failed)) return false;
-      return 1500;
+      return 1000;
     },
     // A 404 (no download started) is an expected state here, not an error to
     // retry into a spinner.

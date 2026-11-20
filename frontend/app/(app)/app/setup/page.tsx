@@ -31,6 +31,11 @@ import {
   useTier,
 } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
+import {
+  formatEta,
+  formatTransferSize,
+  formatTransferSpeed,
+} from '@/lib/utils/downloadProgress';
 import type { Tier, TierOption } from '@/types/api';
 
 type StepIndex = 0 | 1 | 2 | 3;
@@ -84,11 +89,13 @@ export default function SetupWizardPage() {
 
   const startDownload = async () => {
     try {
-      await systemApi.startDownload();
+      const initial = await systemApi.startDownload();
+      queryClient.setQueryData(queryKeys.setupProgress, initial);
       setDownloadStarted(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         // Already running (e.g. resumed after reload) — just start polling.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.setupProgress });
         setDownloadStarted(true);
       } else {
         toast.error(
@@ -460,8 +467,18 @@ function DownloadStep({
   const data = progress.data;
 
   const artifacts = data?.artifacts ?? [];
-  const weights = artifacts.filter((a) => a.status !== 'skipped' || true);
   const allDone = data?.finished ?? false;
+  const failed = data?.failed ?? false;
+
+  const overallPercent = Math.max(0, Math.min(100, data?.overall_percent ?? 0));
+  const downloadedBytes = data?.downloaded_bytes ?? 0;
+  const totalBytes = data?.total_bytes ?? 0;
+  const speedText = formatTransferSpeed(data?.bytes_per_second ?? 0);
+  const etaText = allDone
+    ? failed
+      ? 'Download interrupted'
+      : 'All models ready'
+    : formatEta(data?.eta_seconds);
 
   useEffect(() => {
     if (!allDone) return;
@@ -473,15 +490,21 @@ function DownloadStep({
     <div>
       <div className="text-center">
         <Companion
-          mood={allDone ? 'happy' : started ? 'thinking' : 'idle'}
+          mood={allDone && !failed ? 'happy' : started ? 'thinking' : 'idle'}
           size="lg"
           className="mx-auto"
         />
         <h1 className="mt-5 font-display text-h1 font-bold text-ink">
-          {allDone ? 'All set!' : started ? 'Downloading models…' : 'Ready to download'}
+          {allDone
+            ? failed
+              ? 'Download paused on an item'
+              : 'All set!'
+            : started
+              ? 'Downloading models…'
+              : 'Ready to download'}
         </h1>
         <p className="mt-2 text-body text-muted">
-          {allDone
+          {allDone && !failed
             ? 'Your models are ready. Everything runs on this computer from here.'
             : 'We’ll fetch only the models your setup needs. You can keep using the app once it’s done.'}
         </p>
@@ -498,46 +521,173 @@ function DownloadStep({
           </Button>
         </div>
       ) : (
-        <Card className="mt-6 divide-y divide-line p-0">
-          {progress.isPending && artifacts.length === 0 ? (
-            [0, 1].map((i) => <Skeleton key={i} className="m-4 h-6" />)
-          ) : artifacts.length === 0 ? (
-            <p className="p-4 text-center text-body text-muted">
-              Preparing…
-            </p>
-          ) : (
-            weights.map((artifact) => (
-              <div key={artifact.name} className="flex items-center gap-3 px-4 py-3">
-                <ArtifactStatusDot status={artifact.status} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-label font-semibold text-ink">
-                    {artifact.label}
+        <div className="mt-6 space-y-4">
+          {data && (
+            <Card className="p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <p className="font-display text-h2 font-extrabold text-ink tabular">
+                    {Math.round(overallPercent)}%
                   </p>
-                  {artifact.status === 'failed' && artifact.error && (
-                    <p className="truncate text-caption text-coral-ink">
-                      {artifact.error}
+                  <p className="text-caption text-muted tabular">
+                    {totalBytes > 0
+                      ? `${formatTransferSize(downloadedBytes)} of ${formatTransferSize(totalBytes)}`
+                      : 'Preparing downloads…'}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-label font-semibold text-ink tabular">
+                    {etaText}
+                  </p>
+                  {speedText && !allDone && (
+                    <p className="text-caption text-blue-ink tabular">
+                      {speedText}
                     </p>
                   )}
                 </div>
-                <span className="shrink-0 text-caption text-muted">
-                  {artifact.total_mb > 0 ? `${artifact.total_mb} MB` : ''}
-                </span>
               </div>
-            ))
+              <div
+                className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-paper-alt"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(overallPercent)}
+                aria-label="Overall model download progress"
+              >
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-[width] duration-300',
+                    allDone && !failed
+                      ? 'bg-mint'
+                      : failed
+                        ? 'bg-coral'
+                        : 'bg-gradient-to-r from-mint to-blue',
+                  )}
+                  style={{
+                    width: `${allDone && !failed ? 100 : Math.max(overallPercent > 0 ? 3 : 0, overallPercent)}%`,
+                  }}
+                />
+              </div>
+            </Card>
           )}
-        </Card>
+
+          <Card className="divide-y divide-line p-0">
+            {progress.isPending && artifacts.length === 0 ? (
+              [0, 1].map((i) => <Skeleton key={i} className="m-4 h-6" />)
+            ) : artifacts.length === 0 ? (
+              <p className="p-4 text-center text-body text-muted">
+                Preparing…
+              </p>
+            ) : (
+              artifacts.map((artifact) => {
+                const artPct = Math.max(0, Math.min(100, artifact.percent ?? 0));
+                const artDown = artifact.downloaded_bytes ?? 0;
+                const artTot =
+                  (artifact.total_bytes ?? 0) > 0
+                    ? artifact.total_bytes!
+                    : artifact.total_mb * 1024 * 1024;
+                const artSpeed = formatTransferSpeed(artifact.bytes_per_second ?? 0);
+                const showBar =
+                  artifact.status === 'downloading' || artifact.status === 'done';
+
+                return (
+                  <div key={artifact.name} className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <ArtifactStatusDot status={artifact.status} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-label font-semibold text-ink">
+                          {artifact.label}
+                        </p>
+                        {artifact.status === 'failed' && artifact.error ? (
+                          <p className="truncate text-caption text-coral-ink">
+                            {artifact.error}
+                          </p>
+                        ) : artifact.detail ? (
+                          <p className="truncate text-caption text-muted">
+                            {artifact.detail}
+                            {artifact.status === 'downloading' && artSpeed
+                              ? ` · ${artSpeed}`
+                              : ''}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="shrink-0 text-right tabular">
+                        {artifact.status === 'downloading' && (
+                          <>
+                            <p className="text-caption font-semibold text-ink">
+                              {Math.round(artPct)}% · {formatEta(artifact.eta_seconds)}
+                            </p>
+                            {artTot > 0 && (
+                              <p className="text-caption text-muted">
+                                {formatTransferSize(artDown)} / {formatTransferSize(artTot)}
+                              </p>
+                            )}
+                          </>
+                        )}
+                        {artifact.status === 'done' && (
+                          <p className="text-caption font-semibold text-mint-ink">
+                            Ready
+                          </p>
+                        )}
+                        {artifact.status === 'skipped' && (
+                          <p className="text-caption text-muted">Already installed</p>
+                        )}
+                        {artifact.status === 'pending' && artifact.total_mb > 0 && (
+                          <p className="text-caption text-muted">{artifact.total_mb} MB</p>
+                        )}
+                        {artifact.status === 'failed' && (
+                          <p className="text-caption font-semibold text-coral-ink">
+                            Failed
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {showBar && (
+                      <div className="mt-2 ml-9 h-1.5 overflow-hidden rounded-full bg-paper-alt">
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-[width] duration-300',
+                            artifact.status === 'done' ? 'bg-mint' : 'bg-blue',
+                          )}
+                          style={{
+                            width: `${artifact.status === 'done' ? 100 : Math.max(artPct > 0 ? 4 : 0, artPct)}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </Card>
+        </div>
       )}
 
       {/* Prerequisites: reported with their command, never auto-installed. */}
       <PrereqNote />
 
-      <div className="mt-7 flex justify-end">
+      <div className="mt-7 flex justify-end gap-2.5">
+        {started && allDone && failed && (
+          <Button
+            variant="secondary"
+            leadingIcon={<Download className="size-4" aria-hidden="true" />}
+            onClick={onStart}
+          >
+            Retry download
+          </Button>
+        )}
         <Button
           disabled={started && !allDone}
           onClick={onFinish}
-          trailingIcon={allDone ? undefined : <ChevronRight className="size-4" aria-hidden="true" />}
+          trailingIcon={allDone && !failed ? undefined : <ChevronRight className="size-4" aria-hidden="true" />}
         >
-          {allDone ? 'Start using VoxMind' : started ? 'Downloading…' : 'Skip for now'}
+          {allDone
+            ? failed
+              ? 'Continue anyway'
+              : 'Start using VoxMind'
+            : started
+              ? 'Downloading…'
+              : 'Skip for now'}
         </Button>
       </div>
     </div>

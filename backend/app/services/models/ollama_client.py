@@ -110,7 +110,33 @@ def require_ready(model: str, host: str | None = None) -> None:
     )
 
 
-def ensure_ready(model: str, host: str | None = None) -> None:
+def _chunk_field(chunk: Any, name: str, default: Any = None) -> Any:
+    if isinstance(chunk, dict):
+        return chunk.get(name, default)
+    return getattr(chunk, name, default)
+
+
+def _friendly_pull_status(raw_status: str) -> str:
+    lower = raw_status.strip().lower()
+    if "manifest" in lower and "writing" in lower:
+        return "Finalizing model…"
+    if "manifest" in lower:
+        return "Fetching model manifest…"
+    if "verifying" in lower:
+        return "Verifying integrity…"
+    if "pulling" in lower:
+        return "Downloading model weights…"
+    if lower == "success":
+        return "Ready"
+    return raw_status.strip().capitalize() or "Downloading…"
+
+
+def ensure_ready(
+    model: str,
+    host: str | None = None,
+    *,
+    on_progress: Callable[[int, int, str | None], None] | None = None,
+) -> None:
     """Verify the server is up and ``model`` is present, pulling it if missing.
 
     For the PROVISIONING path only, where downloading is the point — the
@@ -124,7 +150,26 @@ def ensure_ready(model: str, host: str | None = None) -> None:
 
     logger.info("Model %s not present in Ollama; pulling it.", model)
     try:
-        _get_client(host).pull(model)
+        client = _get_client(host)
+        if on_progress is None:
+            client.pull(model)
+            return
+
+        layers: dict[str, tuple[int, int]] = {}
+        stream = client.pull(model, stream=True)
+        for chunk in stream:
+            raw_status = str(_chunk_field(chunk, "status", "") or "")
+            digest = str(_chunk_field(chunk, "digest", "") or "")
+            completed = int(_chunk_field(chunk, "completed", 0) or 0)
+            total = int(_chunk_field(chunk, "total", 0) or 0)
+            if total > 0 or completed > 0:
+                key = digest or "_default"
+                prev_c, prev_t = layers.get(key, (0, 0))
+                layers[key] = (max(prev_c, completed), max(prev_t, total))
+            sum_completed = sum(c for c, _ in layers.values())
+            sum_total = sum(t for _, t in layers.values())
+            detail = _friendly_pull_status(raw_status) if raw_status else None
+            on_progress(sum_completed, sum_total, detail)
     except Exception as exc:  # noqa: BLE001
         raise ModelUnavailableError(
             f"The model '{model}' is not available and could not be pulled. "

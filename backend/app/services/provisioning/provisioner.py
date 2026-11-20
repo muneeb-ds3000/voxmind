@@ -23,6 +23,9 @@ import logging
 import os
 import shutil
 import sys
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -182,6 +185,20 @@ class ArtifactProgress:
     total_mb: int
     status: str  # pending | downloading | done | skipped | failed
     error: str | None = None
+    downloaded_bytes: int = 0
+    total_bytes: int = 0
+    percent: float = 0.0
+    bytes_per_second: float = 0.0
+    eta_seconds: int | None = None
+    detail: str | None = None
+    _started_mono: float | None = field(default=None, repr=False)
+    _last_mono: float | None = field(default=None, repr=False)
+    _last_bytes: int = field(default=0, repr=False)
+    _ema_bps: float = field(default=0.0, repr=False)
+
+
+def _approx_bytes(total_mb: int) -> int:
+    return max(0, int(total_mb)) * 1024 * 1024
 
 
 @dataclass
@@ -201,9 +218,123 @@ class DownloadState:
     def failed(self) -> bool:
         return any(a.status == "failed" for a in self.artifacts)
 
+    def _active_artifacts(self) -> list[ArtifactProgress]:
+        return [a for a in self.artifacts if a.status != "skipped"]
+
+    @property
+    def downloaded_bytes(self) -> int:
+        return sum(max(0, a.downloaded_bytes) for a in self._active_artifacts())
+
+    @property
+    def total_bytes(self) -> int:
+        return sum(
+            max(a.total_bytes, _approx_bytes(a.total_mb), a.downloaded_bytes)
+            for a in self._active_artifacts()
+        )
+
+    @property
+    def overall_percent(self) -> float:
+        active = self._active_artifacts()
+        if not active or (self.done and not self.failed):
+            return 100.0
+        tot = self.total_bytes
+        if tot <= 0:
+            return 0.0
+        pct = round(min(100.0, max(0.0, (self.downloaded_bytes / tot) * 100.0)), 1)
+        if self.running and pct >= 100.0:
+            return 99.9
+        return pct
+
+    @property
+    def bytes_per_second(self) -> float:
+        for art in self.artifacts:
+            if art.status == "downloading":
+                return round(max(0.0, art.bytes_per_second), 1)
+        return 0.0
+
+    @property
+    def eta_seconds(self) -> int | None:
+        if self.failed:
+            return None
+        if self.done:
+            return 0
+        bps = self.bytes_per_second
+        if bps <= 0:
+            return None
+        remaining = max(0, self.total_bytes - self.downloaded_bytes)
+        return int(round(remaining / bps))
+
 
 # One machine-wide setup job at a time (setup is a rare, singular operation).
 _state: DownloadState | None = None
+_active_progress: ArtifactProgress | None = None
+_progress_lock = threading.Lock()
+
+
+def _update_artifact_progress(
+    prog: ArtifactProgress,
+    downloaded_bytes: int,
+    total_bytes: int,
+    detail: str | None = None,
+    *,
+    now: float | None = None,
+) -> None:
+    """Thread-safely update byte progress, smoothed transfer speed, and ETA."""
+    with _progress_lock:
+        ts = time.monotonic() if now is None else now
+        if prog._started_mono is None:
+            prog._started_mono = ts
+
+        if total_bytes > 0:
+            prog.total_bytes = max(total_bytes, downloaded_bytes)
+        elif prog.total_bytes <= 0:
+            prog.total_bytes = _approx_bytes(prog.total_mb)
+
+        prog.downloaded_bytes = max(prog.downloaded_bytes, max(0, int(downloaded_bytes)))
+        if detail is not None:
+            prog.detail = detail
+
+        elapsed = max(0.0, ts - prog._started_mono)
+        if prog._last_mono is not None and ts > prog._last_mono and prog.downloaded_bytes >= prog._last_bytes:
+            dt = ts - prog._last_mono
+            db = prog.downloaded_bytes - prog._last_bytes
+            if dt >= 0.15 and db > 0:
+                inst_bps = db / dt
+                prog._ema_bps = (
+                    inst_bps
+                    if prog._ema_bps <= 0
+                    else (0.3 * inst_bps + 0.7 * prog._ema_bps)
+                )
+
+        prog._last_mono = ts
+        prog._last_bytes = prog.downloaded_bytes
+
+        if elapsed >= 0.4 and prog.downloaded_bytes > 0:
+            avg_bps = prog.downloaded_bytes / elapsed
+            blended = (
+                (0.5 * prog._ema_bps + 0.5 * avg_bps)
+                if prog._ema_bps > 0
+                else avg_bps
+            )
+            prog.bytes_per_second = round(max(0.0, blended), 1)
+
+        eff_total = max(prog.total_bytes, _approx_bytes(prog.total_mb), prog.downloaded_bytes)
+        if eff_total > 0:
+            raw_pct = round(min(99.9, max(0.0, (prog.downloaded_bytes / eff_total) * 100.0)), 1)
+            prog.percent = raw_pct
+            if prog.bytes_per_second > 0:
+                remaining = max(0, eff_total - prog.downloaded_bytes)
+                prog.eta_seconds = int(round(remaining / prog.bytes_per_second))
+        else:
+            prog.eta_seconds = None
+
+
+def _report_active_progress(
+    downloaded_bytes: int, total_bytes: int, detail: str | None = None
+) -> None:
+    prog = _active_progress
+    if prog is not None:
+        _update_artifact_progress(prog, downloaded_bytes, total_bytes, detail)
 
 
 class DownloadInProgressError(RuntimeError):
@@ -236,6 +367,7 @@ def begin_download(tier: Tier) -> DownloadState:
     for art in weights:
         by_name[art.name] = art
         present = _artifact_present(art)
+        approx_b = _approx_bytes(art.approx_size_mb)
         progresses.append(
             ArtifactProgress(
                 name=art.name,
@@ -243,6 +375,12 @@ def begin_download(tier: Tier) -> DownloadState:
                 kind=art.kind.value,
                 total_mb=art.approx_size_mb,
                 status="skipped" if present else "pending",
+                downloaded_bytes=approx_b if present else 0,
+                total_bytes=approx_b,
+                percent=100.0 if present else 0.0,
+                bytes_per_second=0.0,
+                eta_seconds=0 if present else None,
+                detail="Already installed" if present else "Waiting…",
             )
         )
     _state = DownloadState(
@@ -262,6 +400,7 @@ def run_download() -> None:
     one bad download never aborts the rest or crashes the worker. Marks the job
     finished at the end regardless.
     """
+    global _active_progress
     state = _state
     if state is None:  # pragma: no cover - guarded by the route
         return
@@ -272,14 +411,39 @@ def run_download() -> None:
             art = state._by_name.get(prog.name)
             if art is None:  # pragma: no cover - names come from the same manifest
                 continue
-            prog.status = "downloading"
+            with _progress_lock:
+                prog.status = "downloading"
+                prog._started_mono = time.monotonic()
+                prog._last_mono = prog._started_mono
+                prog._last_bytes = 0
+                prog._ema_bps = 0.0
+                prog.detail = "Connecting…"
+            _active_progress = prog
             try:
                 _fetch(art)
-                prog.status = "done"
+                with _progress_lock:
+                    final_total = max(
+                        prog.total_bytes,
+                        prog.downloaded_bytes,
+                        _approx_bytes(prog.total_mb),
+                    )
+                    prog.status = "done"
+                    prog.total_bytes = final_total
+                    prog.downloaded_bytes = final_total
+                    prog.percent = 100.0
+                    prog.bytes_per_second = 0.0
+                    prog.eta_seconds = 0
+                    prog.detail = "Ready"
             except Exception as exc:  # noqa: BLE001 - report, don't crash the job
-                prog.status = "failed"
-                prog.error = _sanitize(exc)
+                with _progress_lock:
+                    prog.status = "failed"
+                    prog.error = _sanitize(exc)
+                    prog.bytes_per_second = 0.0
+                    prog.eta_seconds = None
+                    prog.detail = "Failed"
                 logger.warning("Download failed for %s", art.name, exc_info=True)
+            finally:
+                _active_progress = None
         if (
             state.tier == Tier.C.value
             and not nltk_punkt_present()
@@ -319,11 +483,13 @@ def _sanitize(exc: Exception) -> str:
 def _fetch(art: Artifact) -> None:
     """Download one weight artifact by kind. Prerequisites never reach here."""
     if art.kind is ArtifactKind.OLLAMA:
-        ollama_client.ensure_ready(art.identifier)   # pulls if missing
+        ollama_client.ensure_ready(
+            art.identifier, on_progress=_report_active_progress
+        )   # pulls if missing
     elif art.kind is ArtifactKind.HF:
-        _download_hf(art)
+        _download_hf(art, on_progress=_report_active_progress)
     elif art.kind is ArtifactKind.URL:
-        _download_url(art)
+        _download_url(art, on_progress=_report_active_progress)
     elif art.kind is ArtifactKind.PADDLE:
         _download_paddle_models()
     else:  # pragma: no cover - only weights are queued for download
@@ -351,7 +517,75 @@ _HF_ALLOW_PATTERNS: dict[str, list[str]] = {
 }
 
 
-def _download_hf(art: Artifact) -> None:
+def _make_hf_tqdm_class(
+    expected_total_bytes: int,
+    on_progress: Callable[[int, int, str | None], None] | None,
+) -> type:
+    """Build a thread-safe ``tqdm`` subclass aggregating parallel HF downloads."""
+    from huggingface_hub.utils import tqdm as hf_tqdm
+
+    lock = threading.Lock()
+    bars: dict[int, tuple[int, int]] = {}
+
+    class _TrackedHfTqdm(hf_tqdm):
+        def __init__(self, *args, **kwargs):
+            unit = str(kwargs.get("unit") or "")
+            unit_scale = bool(kwargs.get("unit_scale"))
+            total_arg = int(kwargs.get("total") or 0)
+            self._track_bytes = unit == "B" or unit_scale or total_arg >= 4096
+            self._tracked_n = int(kwargs.get("initial") or 0)
+            self._tracked_total = total_arg
+            self._bar_key = id(self)
+            kwargs["disable"] = True
+            super().__init__(*args, **kwargs)
+            if self._track_bytes and on_progress is not None:
+                with lock:
+                    bars[self._bar_key] = (
+                        self._tracked_n,
+                        max(int(getattr(self, "total", 0) or 0), self._tracked_total),
+                    )
+                    self._emit()
+
+        def update(self, n: int | float = 1):
+            res = super().update(n)
+            if self._track_bytes and on_progress is not None:
+                if n:
+                    self._tracked_n += int(n)
+                with lock:
+                    prev_n, prev_t = bars.get(self._bar_key, (0, 0))
+                    cur_t = max(
+                        prev_t,
+                        self._tracked_total,
+                        int(getattr(self, "total", 0) or 0),
+                    )
+                    bars[self._bar_key] = (max(prev_n, self._tracked_n), cur_t)
+                    self._emit()
+            return res
+
+        def close(self):
+            try:
+                return super().close()
+            finally:
+                if self._track_bytes and on_progress is not None:
+                    with lock:
+                        prev_n, prev_t = bars.get(self._bar_key, (0, 0))
+                        cur_n = max(prev_n, self._tracked_n, int(getattr(self, "n", 0) or 0))
+                        cur_t = max(prev_t, self._tracked_total, int(getattr(self, "total", 0) or 0))
+                        bars[self._bar_key] = (cur_n, cur_t)
+                        self._emit()
+
+        def _emit(self) -> None:
+            sum_completed = sum(c for c, _ in bars.values())
+            sum_total = max(expected_total_bytes, sum(t for _, t in bars.values()))
+            on_progress(sum_completed, sum_total, "Downloading model files…")  # type: ignore[misc]
+
+    return _TrackedHfTqdm
+
+
+def _download_hf(
+    art: Artifact,
+    on_progress: Callable[[int, int, str | None], None] | None = None,
+) -> None:
     """Fetch a Hugging Face repo for this artifact.
 
     Two destinations, chosen by ``art.local_files`` (see the manifest):
@@ -373,6 +607,23 @@ def _download_hf(art: Artifact) -> None:
         dest = _weights_dir(art)
         dest.mkdir(parents=True, exist_ok=True)
         kwargs["local_dir"] = str(dest)
+
+    if on_progress is not None:
+        expected_total_bytes = _approx_bytes(art.approx_size_mb)
+        try:
+            dry_info = snapshot_download(**kwargs, dry_run=True)
+            dry_sum = sum(
+                int(getattr(item, "file_size", 0) or 0)
+                for item in dry_info
+                if getattr(item, "will_download", True)
+            )
+            if dry_sum > 0:
+                expected_total_bytes = dry_sum
+        except Exception:  # noqa: BLE001 - fall back to manifest approx size
+            pass
+        on_progress(0, expected_total_bytes, "Resolving model files…")
+        kwargs["tqdm_class"] = _make_hf_tqdm_class(expected_total_bytes, on_progress)
+
     snapshot_download(**kwargs)
 
 
@@ -391,7 +642,11 @@ def _download_paddle_models() -> None:
     engine.close()
 
 
-def _download_url(art: Artifact, chunk_size: int = 1 << 20) -> None:
+def _download_url(
+    art: Artifact,
+    chunk_size: int = 1 << 20,
+    on_progress: Callable[[int, int, str | None], None] | None = None,
+) -> None:
     """Stream a direct-URL artifact to disk with resume + SHA-256 verification.
 
     Dormant today (no URL artifacts in the manifest) but wired per §7.3's
@@ -412,12 +667,20 @@ def _download_url(art: Artifact, chunk_size: int = 1 << 20) -> None:
         req.add_header("Range", f"bytes={resume_from}-")
 
     mode = "ab" if resume_from else "wb"
+    downloaded = resume_from
     with urllib.request.urlopen(req) as resp, open(part, mode) as fh:  # noqa: S310
+        content_len = resp.headers.get("Content-Length")
+        total = (resume_from + int(content_len)) if content_len and content_len.isdigit() else 0
+        if on_progress is not None:
+            on_progress(downloaded, total, "Downloading…")
         while True:
             block = resp.read(chunk_size)
             if not block:
                 break
             fh.write(block)
+            downloaded += len(block)
+            if on_progress is not None:
+                on_progress(downloaded, total, "Downloading…")
 
     if art.sha256:
         digest = hashlib.sha256(part.read_bytes()).hexdigest()
