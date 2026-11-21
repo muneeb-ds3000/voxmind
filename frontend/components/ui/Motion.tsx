@@ -59,7 +59,7 @@ export function FadeInView({
       className={className}
       initial={{ opacity: 0, y }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once, amount: 0.15 }}
+      viewport={{ once, amount: 'some' }}
       transition={{
         duration: 0.48,
         delay,
@@ -97,7 +97,7 @@ export function StaggerGroup({
       className={className}
       initial="hidden"
       {...(scrollReveal
-        ? { whileInView: 'visible', viewport: { once: true, amount: 0.1 } }
+        ? { whileInView: 'visible', viewport: { once: true, amount: 'some' } }
         : { animate: 'visible' })}
       variants={{
         hidden: {},

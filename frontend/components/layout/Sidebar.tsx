@@ -33,7 +33,6 @@ import { usePathname } from 'next/navigation';
 
 import { LogoMark } from '@/components/layout/Logo';
 import { SidebarUpload } from '@/components/layout/SidebarUpload';
-import { useTier } from '@/lib/hooks/queries';
 import { useDocumentOutlineStore } from '@/lib/stores/documentOutline';
 import { cn } from '@/lib/utils/cn';
 
@@ -53,7 +52,6 @@ export function Sidebar({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const { data: tierInfo } = useTier();
   const {
     items: outlineItems,
     stats: docStats,
@@ -262,45 +260,6 @@ export function Sidebar({
           </button>
         </div>
       )}
-
-      {/* Spacer when no outline is present */}
-      {!hasOutline && <div className="flex-1" />}
-
-      {/* Bottom-left desktop engine readiness indicator */}
-      <div
-        className={cn(
-          'mt-3 border-t border-line/80 pt-3',
-          collapsed && 'flex justify-center',
-        )}
-      >
-        {collapsed ? (
-          <span
-            title={
-              tierInfo?.tier && tierInfo.tier !== 'BELOW_MIN'
-                ? `Local Engine Ready · Tier ${tierInfo.tier}`
-                : 'Local Engine Ready'
-            }
-            className="flex size-8 items-center justify-center rounded-full border border-line bg-paper-alt"
-          >
-            <span className="size-2.5 animate-pulse rounded-full bg-mint" />
-          </span>
-        ) : (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-paper-alt/80 px-2.5 py-2 text-[11px]">
-            <span className="flex items-center gap-2 font-semibold text-ink">
-              <span
-                aria-hidden="true"
-                className="size-2 shrink-0 animate-pulse rounded-full bg-mint"
-              />
-              <span className="truncate">Local Engine Ready</span>
-            </span>
-            {tierInfo?.tier && tierInfo.tier !== 'BELOW_MIN' && (
-              <span className="shrink-0 rounded-full bg-mint-wash px-1.5 py-0.5 font-mono text-[10px] font-bold text-mint-ink">
-                Tier {tierInfo.tier}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
     </nav>
   );
 }

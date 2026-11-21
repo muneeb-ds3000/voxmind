@@ -132,7 +132,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <Navbar
           onOpenSidebar={() => setDrawerOpen(true)}
           onOpenShortcuts={() => setShortcutsOpen(true)}
-          onOpenCommandPalette={() => setCommandOpen(true)}
         />
 
         <UpdateBanner />
@@ -151,20 +150,23 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               too high a price for an 8px slide nobody would miss. Entrance
               motion now belongs on individual elements, which is where it reads
               better anyway. */}
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={pathname}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{
-                duration: reduceMotion ? 0.1 : 0.24,
-                ease: [0.22, 1, 0.36, 1],
-              }}
-            >
-              {children}
-            </motion.div>
-          </AnimatePresence>
+          {/* Enter-only opacity transition keyed by pathname — never wrap App
+              Router children in `AnimatePresence mode="wait"`, because Next.js
+              swaps the child router before exit completes and descendants with
+              `layoutId` pills (Settings tabs, Document mode pills) register
+              without an exit animation, deadlocking `PresenceChild` at
+              opacity: 0 across all subsequent navigations. */}
+          <motion.div
+            key={pathname}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{
+              duration: reduceMotion ? 0.08 : 0.18,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+          >
+            {children}
+          </motion.div>
         </main>
 
         <AudioDock />

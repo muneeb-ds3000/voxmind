@@ -13,8 +13,9 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
-import { FadeInView } from '@/components/ui/Motion';
+import { useMotionDisabled } from '@/components/ui/Motion';
 import { Segmented } from '@/components/ui/Segmented';
+import { Skeleton } from '@/components/ui/States';
 import { Toggle } from '@/components/ui/Toggle';
 
 import { filesApi, userApi } from '@/lib/api/endpoints';
@@ -34,9 +35,19 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'about', label: 'About' },
 ];
 
+function SettingsFallback() {
+  return (
+    <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
+      <h2 className="font-display text-h1 font-bold text-ink">Settings</h2>
+      <div className="mt-5 h-11 w-96 max-w-full rounded-full border border-line bg-paper-alt p-1" />
+      <Skeleton className="mt-6 h-72 max-w-xl" />
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<SettingsFallback />}>
       <SettingsInner />
     </Suspense>
   );
@@ -45,7 +56,11 @@ export default function SettingsPage() {
 function SettingsInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const active = (params.get('tab') as TabId) ?? 'profile';
+  const motionDisabled = useMotionDisabled();
+  const rawTab = params.get('tab');
+  const active: TabId = TABS.some((t) => t.id === rawTab)
+    ? (rawTab as TabId)
+    : 'profile';
 
   const setTab = (id: TabId) => router.replace(`/app/settings?tab=${id}`);
 
@@ -85,13 +100,30 @@ function SettingsInner() {
         })}
       </div>
 
-      <FadeInView key={active} className="mt-6" y={12}>
-        {active === 'profile' && <ProfileTab />}
-        {active === 'security' && <SecurityTab />}
-        {active === 'reading' && <ReadingTab />}
-        {active === 'data' && <DataTab />}
-        {active === 'about' && <AboutTab />}
-      </FadeInView>
+      {(() => {
+        const tabPanel = (
+          <>
+            {active === 'profile' && <ProfileTab />}
+            {active === 'security' && <SecurityTab />}
+            {active === 'reading' && <ReadingTab />}
+            {active === 'data' && <DataTab />}
+            {active === 'about' && <AboutTab />}
+          </>
+        );
+        return motionDisabled ? (
+          <div className="mt-6">{tabPanel}</div>
+        ) : (
+          <motion.div
+            key={active}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-6"
+          >
+            {tabPanel}
+          </motion.div>
+        );
+      })()}
     </div>
   );
 }
