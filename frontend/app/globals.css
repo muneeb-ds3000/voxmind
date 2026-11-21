@@ -603,6 +603,10 @@ mark[data-active-sentence='true'] {
   border-bottom: 2px solid #FBBF24;
 }
 
+:root[data-theme='dark'] .workspace-icon-backdrop {
+  opacity: 0.55;
+}
+
 /* --- 3D Flashcard Flip Animation --- */
 .flashcard-perspective {
   perspective: 1200px;

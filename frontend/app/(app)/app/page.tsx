@@ -22,7 +22,6 @@ import {
   StaggerItem,
 } from '@/components/ui/Motion';
 import { EmptyState, ProgressBar, Skeleton } from '@/components/ui/States';
-import { PaperInkBackdrop } from '@/components/visuals/PaperInkBackdrop';
 import { ApiError } from '@/lib/api/client';
 import { filesApi } from '@/lib/api/endpoints';
 import { queryKeys, useFiles, useTier } from '@/lib/hooks/queries';
@@ -135,16 +134,15 @@ export default function AppHomePage() {
     <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
       {/* Bento Workspace Pulse Header */}
       <FadeInView className="grid gap-4 lg:grid-cols-[1.25fr_0.75fr]">
-        <SpotlightCard tone="blue" className="relative overflow-hidden p-4 sm:p-5">
-          <PaperInkBackdrop className="z-0 opacity-85" showFloatingFormats={false} />
-          <div className="relative z-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <SpotlightCard tone="blue" className="p-4 sm:p-5">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-center gap-4">
               <Companion
                 mood={queue.some((q) => q.status === 'uploading') ? 'thinking' : 'happy'}
                 size="md"
               />
               <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-wash/90 px-3 py-1 text-caption font-semibold text-blue-ink backdrop-blur-xs">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-wash px-3 py-1 text-caption font-semibold text-blue-ink">
                   ✦ Local-first reading workspace
                 </span>
                 <KineticHeadline
@@ -215,7 +213,7 @@ export default function AppHomePage() {
         <FadeInView delay={0.04} className="mt-3">
           <SpotlightCard
             tone={latestDoc.status === 'COMPLETED' ? 'mint' : 'blue'}
-            className="flex flex-col items-start justify-between gap-3 bg-paper-alt/80 px-5 py-3 sm:flex-row sm:items-center"
+            className="flex flex-col items-start justify-between gap-3 bg-paper-alt px-5 py-3 sm:flex-row sm:items-center"
           >
             <div className="flex min-w-0 items-center gap-3.5">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-blue-ink">

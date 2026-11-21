@@ -12,6 +12,7 @@ import { Navbar } from '@/components/layout/Navbar';
 import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { UpdateBanner } from '@/components/layout/UpdateBanner';
+import { WorkspaceIconBackdrop } from '@/components/visuals/WorkspaceIconBackdrop';
 import { useAuthStore } from '@/lib/stores/auth';
 
 /**
@@ -138,7 +139,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         <FirstRunModelsModal />
 
-        <main id="main" className="flex-1">
+        <main id="main" className="relative flex-1 overflow-x-clip">
+          <WorkspaceIconBackdrop />
+
           {/* Only the content area animates — the sidebar, navbar, and dock
               must never re-animate on navigation (§10.1).
 
@@ -164,6 +167,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               duration: reduceMotion ? 0.08 : 0.18,
               ease: [0.22, 1, 0.36, 1],
             }}
+            className="relative z-10"
           >
             {children}
           </motion.div>
