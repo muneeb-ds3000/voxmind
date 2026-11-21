@@ -40,3 +40,42 @@ export function formatEta(seconds: number | null | undefined): string {
   const remMinutes = totalMinutes % 60;
   return remMinutes > 0 ? `~${hours}h ${remMinutes}m left` : `~${hours}h left`;
 }
+
+export interface DownloadableArtifactLike {
+  name: string;
+  label: string;
+  kind?: string;
+  task?: string;
+  downloadable: boolean;
+  present: boolean;
+  approx_size_mb: number;
+  action?: string | null;
+}
+
+export interface MissingDownloadSummary<
+  T extends DownloadableArtifactLike = DownloadableArtifactLike,
+> {
+  items: T[];
+  totalMb: number;
+  hasMissing: boolean;
+}
+
+export function getMissingDownloadableSummary<T extends DownloadableArtifactLike>(
+  artifacts: readonly T[] | null | undefined,
+): MissingDownloadSummary<T> {
+  if (!artifacts || artifacts.length === 0) {
+    return { items: [], totalMb: 0, hasMissing: false };
+  }
+  const items = artifacts.filter((a) => a.downloadable && !a.present);
+  const totalMb = items.reduce(
+    (sum, item) =>
+      sum +
+      (Number.isFinite(item.approx_size_mb) ? Math.max(0, item.approx_size_mb) : 0),
+    0,
+  );
+  return {
+    items,
+    totalMb,
+    hasMissing: items.length > 0,
+  };
+}

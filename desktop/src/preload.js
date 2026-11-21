@@ -9,6 +9,8 @@ function readArgValue(prefix) {
 
 const apiBaseUrl = readArgValue('--voxmind-api-url=') || 'http://127.0.0.1:8000';
 const version = readArgValue('--voxmind-version=') || '1.0.0';
+const rawRamGb = Number(readArgValue('--voxmind-ram-gb='));
+const systemRamGb = Number.isFinite(rawRamGb) && rawRamGb > 0 ? rawRamGb : null;
 
 contextBridge.exposeInMainWorld(
   'voxmindDesktop',
@@ -17,6 +19,7 @@ contextBridge.exposeInMainWorld(
     apiBaseUrl,
     version,
     platform: process.platform,
+    systemRamGb,
     openExternal: (url) => ipcRenderer.invoke('desktop:openExternal', url),
     openDataFolder: () => ipcRenderer.invoke('desktop:openDataFolder'),
     openLogsFolder: () => ipcRenderer.invoke('desktop:openLogsFolder'),

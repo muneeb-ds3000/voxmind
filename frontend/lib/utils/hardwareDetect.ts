@@ -7,12 +7,14 @@
  * likely hardware tier immediately without exposing unauthenticated host endpoints.
  */
 
+import { getDesktopBridge } from './apiBaseUrl';
+
 export interface DetectedHardware {
   tier: 'A' | 'B' | 'C';
   gpuLabel: string | null;
   ramGb: number | null;
   vramGb: number | null;
-  source: 'backend' | 'webgl' | 'fallback';
+  source: 'backend' | 'desktop' | 'webgl' | 'fallback';
   summary: string;
 }
 
@@ -73,8 +75,27 @@ export function classifyHardwareClient(
   renderer: string | null,
   deviceMemoryGb: number | null,
   cores: number | null,
+  exactHostRamGb: number | null = null,
 ): DetectedHardware {
   const gpuLabel = renderer ? cleanWebGLRenderer(renderer) || null : null;
+
+  if (typeof exactHostRamGb === 'number' && Number.isFinite(exactHostRamGb) && exactHostRamGb > 0) {
+    const tier: 'A' | 'B' | 'C' =
+      exactHostRamGb >= 15 ? 'A' : exactHostRamGb >= 7 ? 'B' : 'C';
+    const computeLabel =
+      gpuLabel && !INTEGRATED_OR_SOFTWARE_PATTERN.test(gpuLabel)
+        ? gpuLabel
+        : 'CPU Mode';
+    return {
+      tier,
+      gpuLabel,
+      ramGb: exactHostRamGb,
+      vramGb: null,
+      source: 'desktop',
+      summary: `${computeLabel} · ${Math.round(exactHostRamGb)} GB RAM`,
+    };
+  }
+
   const ramGb =
     typeof deviceMemoryGb === 'number' && Number.isFinite(deviceMemoryGb) && deviceMemoryGb > 0
       ? deviceMemoryGb
@@ -162,6 +183,7 @@ export function detectClientHardware(): DetectedHardware {
   const ramGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
   const cores =
     typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : null;
+  const exactHostRamGb = getDesktopBridge()?.systemRamGb ?? null;
 
-  return classifyHardwareClient(renderer, ramGb, cores);
+  return classifyHardwareClient(renderer, ramGb, cores, exactHostRamGb);
 }

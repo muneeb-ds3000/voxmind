@@ -36,6 +36,7 @@ export interface VoxMindDesktopBridge {
   apiBaseUrl: string;
   version?: string;
   platform?: string;
+  systemRamGb?: number | null;
   openExternal?: (url: string) => Promise<void> | void;
   openDataFolder?: () => Promise<void> | void;
   openLogsFolder?: () => Promise<void> | void;
@@ -64,15 +65,18 @@ export function resolveApiBaseUrl(
   return DEFAULT_API_BASE_URL;
 }
 
+export function getDesktopBridge(): VoxMindDesktopBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as Window & { voxmindDesktop?: VoxMindDesktopBridge })
+    .voxmindDesktop;
+}
+
 export function buildPodcastAudioUrl(
   fileId: number,
   token?: string | null,
   baseUrl?: string | null,
 ): string {
-  const desktopBridge =
-    typeof window !== 'undefined'
-      ? (window as Window & { voxmindDesktop?: VoxMindDesktopBridge }).voxmindDesktop
-      : undefined;
+  const desktopBridge = getDesktopBridge();
   const base =
     baseUrl?.trim().replace(/\/+$/, '') ||
     resolveApiBaseUrl(desktopBridge, process.env.NEXT_PUBLIC_API_BASE_URL);

@@ -69,4 +69,39 @@ describe('hardwareDetect', () => {
     );
     expect(swift.tier).toBe('C');
   });
+
+  it('uses Electron host RAM thresholds when exactHostRamGb is provided', () => {
+    const laptop16 = classifyHardwareClient(
+      'ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      8,
+      8,
+      15.8,
+    );
+    expect(laptop16.tier).toBe('A');
+    expect(laptop16.source).toBe('desktop');
+    expect(laptop16.ramGb).toBe(15.8);
+    expect(laptop16.summary).toBe('CPU Mode · 16 GB RAM');
+
+    const laptop8 = classifyHardwareClient(
+      'ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      8,
+      8,
+      7.9,
+    );
+    expect(laptop8.tier).toBe('B');
+    expect(laptop8.source).toBe('desktop');
+
+    const laptop4 = classifyHardwareClient(null, 4, 4, 4);
+    expect(laptop4.tier).toBe('C');
+    expect(laptop4.source).toBe('desktop');
+
+    const rtxDesktop = classifyHardwareClient(
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      8,
+      16,
+      32,
+    );
+    expect(rtxDesktop.tier).toBe('A');
+    expect(rtxDesktop.summary).toBe('NVIDIA GeForce RTX 5060 Ti · 32 GB RAM');
+  });
 });

@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { AudioDock, useAudioKeyboard } from '@/components/audio/AudioDock';
 import { BootSplash } from '@/components/layout/BootSplash';
 import { CommandPaletteModal } from '@/components/layout/CommandPaletteModal';
+import { FirstRunModelsModal } from '@/components/layout/FirstRunModelsModal';
 import { Navbar } from '@/components/layout/Navbar';
 import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -135,6 +136,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         />
 
         <UpdateBanner />
+
+        <FirstRunModelsModal />
 
         <main id="main" className="flex-1">
           {/* Only the content area animates — the sidebar, navbar, and dock

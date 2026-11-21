@@ -4,6 +4,7 @@ import {
   formatEta,
   formatTransferSize,
   formatTransferSpeed,
+  getMissingDownloadableSummary,
 } from './downloadProgress';
 
 describe('downloadProgress helpers', () => {
@@ -32,5 +33,25 @@ describe('downloadProgress helpers', () => {
     expect(formatEta(120)).toBe('~2m left');
     expect(formatEta(125)).toBe('~2m 5s left');
     expect(formatEta(3660)).toBe('~1h 1m left');
+  });
+
+  it('summarizes only missing downloadable artifacts and totals their MB', () => {
+    const empty = getMissingDownloadableSummary(null);
+    expect(empty).toEqual({ items: [], totalMb: 0, hasMissing: false });
+
+    const summary = getMissingDownloadableSummary([
+      { name: 'rapidocr', label: 'RapidOCR', downloadable: false, present: true, approx_size_mb: 0 },
+      { name: 'kokoro_pkg', label: 'Kokoro TTS Package', downloadable: false, present: false, approx_size_mb: 0 },
+      { name: 'gemma4:12b', label: 'Gemma 4 12B', downloadable: true, present: false, approx_size_mb: 8100 },
+      { name: 'kokoro_onnx', label: 'Kokoro-82M Neural Voice', downloadable: true, present: false, approx_size_mb: 320 },
+      { name: 'whisper_base', label: 'Whisper Base.en', downloadable: true, present: true, approx_size_mb: 145 },
+    ]);
+
+    expect(summary.hasMissing).toBe(true);
+    expect(summary.totalMb).toBe(8420);
+    expect(summary.items.map((item) => item.name)).toEqual([
+      'gemma4:12b',
+      'kokoro_onnx',
+    ]);
   });
 });

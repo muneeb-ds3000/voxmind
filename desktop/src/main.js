@@ -137,6 +137,8 @@ function isLocalOrigin(urlString, allowedOrigins) {
 }
 
 function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
+  const systemRamGb = Math.round((os.totalmem() / 1024 ** 3) * 10) / 10;
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -155,6 +157,7 @@ function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
       additionalArguments: [
         `--voxmind-api-url=${apiOrigin}`,
         `--voxmind-version=${app.getVersion()}`,
+        `--voxmind-ram-gb=${systemRamGb}`,
       ],
     },
   });
@@ -314,6 +317,7 @@ async function runSmokeTest(runtime) {
       return {
         isDesktop: Boolean(bridge && bridge.isDesktop),
         apiBaseUrl: bridge ? bridge.apiBaseUrl : null,
+        systemRamGb: bridge ? bridge.systemRamGb : null,
         healthStatus: healthRes.status,
         healthBody: healthJson,
         title: document.title,
@@ -323,6 +327,9 @@ async function runSmokeTest(runtime) {
 
   if (!probe.isDesktop) {
     throw new Error('window.voxmindDesktop bridge missing in Electron renderer');
+  }
+  if (typeof probe.systemRamGb !== 'number' || probe.systemRamGb <= 0) {
+    throw new Error(`window.voxmindDesktop.systemRamGb missing or invalid: ${probe.systemRamGb}`);
   }
   if (probe.apiBaseUrl !== runtime.apiOrigin) {
     throw new Error(`Expected apiBaseUrl=${runtime.apiOrigin}, got ${probe.apiBaseUrl}`);

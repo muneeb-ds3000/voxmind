@@ -14,8 +14,8 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
@@ -48,12 +48,23 @@ const TIER_NAME: Record<Tier, string> = {
   BELOW_MIN: 'Below minimum',
 };
 
-export default function SetupWizardPage() {
+function parseInitialStep(rawStep: string | null): StepIndex {
+  const numeric = Number(rawStep);
+  if (numeric === 0 || numeric === 1 || numeric === 2 || numeric === 3) {
+    return numeric;
+  }
+  return 0;
+}
+
+function SetupWizardInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const reduceMotion = useReducedMotion();
   const queryClient = useQueryClient();
 
-  const [step, setStep] = useState<StepIndex>(0);
+  const [step, setStep] = useState<StepIndex>(() =>
+    parseInitialStep(searchParams.get('step')),
+  );
   const [direction, setDirection] = useState<1 | -1>(1);
   // Only the user's explicit pick lives in state. The effective selection falls
   // back to the detected tier from query data — computed, not stored, so there
@@ -178,6 +189,14 @@ export default function SetupWizardPage() {
         </motion.div>
       </main>
     </div>
+  );
+}
+
+export default function SetupWizardPage() {
+  return (
+    <Suspense fallback={null}>
+      <SetupWizardInner />
+    </Suspense>
   );
 }
 
