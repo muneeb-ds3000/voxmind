@@ -11,36 +11,20 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { LogOut, Settings } from 'lucide-react';
-import Link from 'next/link';
+import { LogOut } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { Avatar } from '@/components/layout/Avatar';
-import { useAvatarUrl, useTier } from '@/lib/hooks/queries';
+import { useAvatarUrl } from '@/lib/hooks/queries';
 import { useAuthStore } from '@/lib/stores/auth';
 import { cn } from '@/lib/utils/cn';
-
-/**
- * Account-scoped only.
- *
- * This used to mirror the sidebar — My Documents, History, Settings, System &
- * Tier — which was pure duplication: the sidebar carries all four permanently
- * at >=1024px, and below that the drawer does. Two menus offering the same
- * destinations also means two places to edit whenever navigation changes. What
- * people expect from a top-right avatar is "things about me", not a second copy
- * of the site map.
- */
-const ITEMS = [
-  { href: '/app/settings', label: 'Account settings', icon: Settings },
-] as const;
 
 export function ProfileMenu() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
-  const { data: tier } = useTier();
   const avatarUrl = useAvatarUrl(user?.has_avatar ?? false);
   const reduceMotion = useReducedMotion();
 
@@ -120,41 +104,15 @@ export function ProfileMenu() {
             style={{ transformOrigin: 'top right', boxShadow: 'var(--shadow-float)' }}
             className="absolute right-0 top-[calc(100%+8px)] z-40 w-60 overflow-hidden rounded-lg border-[1.5px] border-line bg-card"
           >
-            <div className="flex items-start gap-3 px-4 py-3.5">
+            <div className="flex items-center gap-3 px-4 py-3.5">
               <Avatar name={user.name} userId={user.id} size="lg" src={avatarUrl} />
               <div className="min-w-0">
                 <p className="truncate font-display text-h3 font-bold text-ink">
                   {user.name}
                 </p>
                 <p className="truncate text-caption text-muted">{user.email}</p>
-                {tier && (
-                  <p className="mt-1 text-caption font-semibold text-blue-ink">
-                    ⚡ Tier {tier.tier === 'BELOW_MIN' ? '—' : tier.tier}
-                  </p>
-                )}
               </div>
             </div>
-
-            <div className="border-t-[1.5px] border-line py-1.5">
-              {ITEMS.map(({ href, label, icon: Icon }) => (
-                <Link
-                  key={href}
-                  href={href}
-                  role="menuitem"
-                  data-menu-item
-                  onClick={close}
-                  className="flex items-center gap-3 px-4 py-2.5 text-body text-ink transition-colors hover:bg-paper-alt"
-                >
-                  <Icon className="size-4 text-muted" aria-hidden="true" />
-                  {label}
-                </Link>
-              ))}
-            </div>
-
-            {/* Static reassurance, not a link — the thesis, stated calmly. */}
-            <p className="border-t-[1.5px] border-line px-4 py-2.5 text-caption text-muted">
-              ✦ Your documents stay on this computer
-            </p>
 
             <div className="border-t-[1.5px] border-line py-1.5">
               <button
