@@ -1,11 +1,78 @@
 /**
  * Lightweight zero-dependency WebGL2 Paper-Ink fluid shader program.
  *
- * Designed for Option A (Warm Editorial Living Paper):
- * Renders soft domain-warped watercolor/ink currents in VoxMind's palette
- * (--blue, --mint, --sunny) over warm #FFFDF7 --paper, driven by lerped
- * pointer coordinates and velocity wake impulses.
+ * Renders soft domain-warped watercolor/ink currents across all curated
+ * VoxMind themes (`paper`, `sepia`, `sage`, `dark`, `midnight`, `nord`),
+ * driven by lerped pointer coordinates and velocity wake impulses.
  */
+
+export type ResolvedThemeId =
+  | 'paper'
+  | 'sepia'
+  | 'sage'
+  | 'dark'
+  | 'midnight'
+  | 'nord';
+
+export interface ThemeShaderPalette {
+  base: [number, number, number];
+  inkA: [number, number, number];
+  inkB: [number, number, number];
+  inkC: [number, number, number];
+  washCap: number;
+  grain: number;
+}
+
+export const THEME_SHADER_PALETTES: Record<ResolvedThemeId, ThemeShaderPalette> = {
+  paper: {
+    base: [1.0, 0.9922, 0.9686], // #FFFDF7
+    inkA: [0.302, 0.588, 1.0], // #4D96FF
+    inkB: [0.388, 0.784, 0.608], // #63C89B
+    inkC: [1.0, 0.824, 0.247], // #FFD23F
+    washCap: 0.32,
+    grain: 0.012,
+  },
+  sepia: {
+    base: [0.9569, 0.9255, 0.8471], // #F4ECD8
+    inkA: [0.145, 0.388, 0.922], // #2563EB
+    inkB: [0.180, 0.545, 0.404], // #2E8B67
+    inkC: [0.851, 0.467, 0.024], // #D97706
+    washCap: 0.24,
+    grain: 0.012,
+  },
+  sage: {
+    base: [0.9333, 0.9529, 0.9333], // #EEF3EE
+    inkA: [0.118, 0.494, 0.384], // #1E7E62
+    inkB: [0.302, 0.588, 1.0], // #4D96FF
+    inkC: [0.388, 0.784, 0.608], // #63C89B
+    washCap: 0.24,
+    grain: 0.011,
+  },
+  dark: {
+    base: [0.0588, 0.0784, 0.1059], // #0F141B
+    inkA: [0.376, 0.647, 0.980], // #60A5FA
+    inkB: [0.204, 0.827, 0.600], // #34D399
+    inkC: [0.506, 0.549, 0.973], // #818CF8
+    washCap: 0.22,
+    grain: 0.008,
+  },
+  midnight: {
+    base: [0.0275, 0.0353, 0.0510], // #07090D
+    inkA: [0.231, 0.510, 0.965], // #3B82F6
+    inkB: [0.063, 0.725, 0.506], // #10B981
+    inkC: [0.388, 0.400, 0.945], // #6366F1
+    washCap: 0.18,
+    grain: 0.007,
+  },
+  nord: {
+    base: [0.1176, 0.1412, 0.1882], // #1E2430
+    inkA: [0.533, 0.753, 0.816], // #88C0D0
+    inkB: [0.506, 0.631, 0.757], // #81A1C1
+    inkC: [0.639, 0.745, 0.549], // #A3BE8C
+    washCap: 0.22,
+    grain: 0.009,
+  },
+};
 
 export const PAPER_INK_VERTEX_SHADER = `#version 300 es
 in vec2 aPosition;
@@ -29,6 +96,12 @@ uniform vec2 uMouse;
 uniform vec2 uVelocity;
 // Up to 10 recent pointer impulses: xy = uv pos, z = speed strength, w = age (0..1)
 uniform vec4 uTrails[10];
+uniform vec3 uBase;
+uniform vec3 uInkA;
+uniform vec3 uInkB;
+uniform vec3 uInkC;
+uniform float uWashCap;
+uniform float uGrain;
 
 // Hash & 2D simplex-style value noise
 float hash(vec2 p) {
@@ -101,14 +174,7 @@ void main() {
   );
   float f = fbm(p * 1.7 + 1.1 * r);
 
-  // Warm paper base (#FFFDF7)
-  vec3 paper = vec3(1.0, 0.9922, 0.9686);
-  // VoxMind palette accents
-  vec3 blue = vec3(0.302, 0.588, 1.0);    // #4D96FF
-  vec3 mint = vec3(0.388, 0.784, 0.608);  // #63C89B
-  vec3 sunny = vec3(1.0, 0.824, 0.247);   // #FFD23F
-
-  // Gentle wash distributions preserving crisp dark ink legibility
+  // Gentle wash distributions preserving crisp ink legibility across light & dark themes
   float blueMask = smoothstep(0.28, 0.82, f * 0.85 + r.x * 0.32);
   float mintMask = smoothstep(0.36, 0.86, q.y * 0.75 + (1.0 - f) * 0.35);
   float sunnyMask = smoothstep(0.55, 0.92, r.y * 0.7 + wakeEnergy * 0.45);
@@ -117,12 +183,12 @@ void main() {
   float topRightBias = smoothstep(-0.35, 0.65, p.x * 0.6 + p.y * 0.5);
   float washStrength = mix(0.08, 0.19, topRightBias) + min(0.16, wakeEnergy * 0.22 + mGlow * 0.05);
 
-  vec3 inkBlend = mix(blue, mint, mintMask * 0.65);
-  inkBlend = mix(inkBlend, sunny, sunnyMask * 0.35);
+  vec3 inkBlend = mix(uInkA, uInkB, mintMask * 0.65);
+  inkBlend = mix(inkBlend, uInkC, sunnyMask * 0.35);
 
-  vec3 color = mix(paper, mix(paper, inkBlend, 0.85), clamp(blueMask * washStrength * 1.35, 0.0, 0.32));
-  // Subtle warm paper grain so surfaces feel tactile rather than flat digital
-  float grain = (hash(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.012;
+  vec3 color = mix(uBase, mix(uBase, inkBlend, 0.85), clamp(blueMask * washStrength * 1.35, 0.0, uWashCap));
+  // Subtle surface grain so light & dark themes alike feel tactile rather than flat digital
+  float grain = (hash(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * uGrain;
   color = clamp(color + grain, 0.0, 1.0);
 
   fragColor = vec4(color, 1.0);

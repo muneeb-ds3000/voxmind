@@ -144,8 +144,17 @@ const READING_SIZE_REM: Record<ReadingSize, string> = {
 };
 
 let cache: Prefs = DEFAULTS;
+let hydrated = false;
 let osThemeListenerBound = false;
 const listeners = new Set<() => void>();
+
+function getClientSnapshot(): Prefs {
+  if (!hydrated && typeof window !== 'undefined') {
+    hydrated = true;
+    cache = read();
+  }
+  return cache;
+}
 
 function read(): Prefs {
   if (typeof window === 'undefined') return DEFAULTS;
@@ -206,8 +215,10 @@ function applyToDom(prefs: Prefs): void {
 
 /** Call once on the client to hydrate the cache from storage and paint the DOM. */
 export function initPrefs(): void {
+  hydrated = true;
   cache = read();
   applyToDom(cache);
+  listeners.forEach((fn) => fn());
 
   if (!osThemeListenerBound && typeof window !== 'undefined' && window.matchMedia) {
     osThemeListenerBound = true;
@@ -222,6 +233,7 @@ export function initPrefs(): void {
 }
 
 function persist(next: Prefs): void {
+  hydrated = true;
   cache = next;
   applyToDom(next);
   try {
@@ -233,7 +245,7 @@ function persist(next: Prefs): void {
 }
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
-  persist({ ...cache, [key]: value });
+  persist({ ...getClientSnapshot(), [key]: value });
 }
 
 function subscribe(fn: () => void): () => void {
@@ -245,7 +257,7 @@ function subscribe(fn: () => void): () => void {
 export function usePrefs(): Prefs {
   return useSyncExternalStore(
     subscribe,
-    () => cache,
+    getClientSnapshot,
     () => DEFAULTS,
   );
 }

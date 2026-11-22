@@ -14,7 +14,10 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useMotionDisabled } from '@/components/ui/Motion';
 import { DARK_THEMES, resolveThemeName, usePrefs } from '@/lib/stores/prefs';
-import { createPaperInkProgram } from '@/lib/webgl/fluidInkShader';
+import {
+  createPaperInkProgram,
+  THEME_SHADER_PALETTES,
+} from '@/lib/webgl/fluidInkShader';
 import { cn } from '@/lib/utils/cn';
 
 const TRAIL_SLOTS = 10;
@@ -276,11 +279,17 @@ export function PaperInkBackdrop({
   const { theme } = usePrefs();
   const resolvedTheme = resolveThemeName(theme);
   const isDarkTheme = DARK_THEMES.has(resolvedTheme);
-  const useThemedWash = resolvedTheme !== 'paper';
+  const paletteRef = useRef(THEME_SHADER_PALETTES[resolvedTheme]);
+  const isDarkRef = useRef(isDarkTheme);
   const [fallbackMode, setFallbackMode] = useState(false);
 
   useEffect(() => {
-    if (disabled || useThemedWash || typeof window === 'undefined') return;
+    paletteRef.current = THEME_SHADER_PALETTES[resolvedTheme];
+    isDarkRef.current = isDarkTheme;
+  }, [resolvedTheme, isDarkTheme]);
+
+  useEffect(() => {
+    if (disabled || typeof window === 'undefined') return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -301,6 +310,12 @@ export function PaperInkBackdrop({
     let mouseLoc: WebGLUniformLocation | null = null;
     let velLoc: WebGLUniformLocation | null = null;
     let trailsLoc: WebGLUniformLocation | null = null;
+    let baseLoc: WebGLUniformLocation | null = null;
+    let inkALoc: WebGLUniformLocation | null = null;
+    let inkBLoc: WebGLUniformLocation | null = null;
+    let inkCLoc: WebGLUniformLocation | null = null;
+    let washCapLoc: WebGLUniformLocation | null = null;
+    let grainLoc: WebGLUniformLocation | null = null;
 
     if (gl) {
       program = createPaperInkProgram(gl);
@@ -318,6 +333,12 @@ export function PaperInkBackdrop({
         mouseLoc = gl.getUniformLocation(program, 'uMouse');
         velLoc = gl.getUniformLocation(program, 'uVelocity');
         trailsLoc = gl.getUniformLocation(program, 'uTrails[0]');
+        baseLoc = gl.getUniformLocation(program, 'uBase');
+        inkALoc = gl.getUniformLocation(program, 'uInkA');
+        inkBLoc = gl.getUniformLocation(program, 'uInkB');
+        inkCLoc = gl.getUniformLocation(program, 'uInkC');
+        washCapLoc = gl.getUniformLocation(program, 'uWashCap');
+        grainLoc = gl.getUniformLocation(program, 'uGrain');
       }
     }
 
@@ -473,6 +494,13 @@ export function PaperInkBackdrop({
         if (trailsLoc) {
           gl.uniform4fv(trailsLoc, trailBuffer);
         }
+        const pal = paletteRef.current;
+        if (baseLoc) gl.uniform3fv(baseLoc, pal.base);
+        if (inkALoc) gl.uniform3fv(inkALoc, pal.inkA);
+        if (inkBLoc) gl.uniform3fv(inkBLoc, pal.inkB);
+        if (inkCLoc) gl.uniform3fv(inkCLoc, pal.inkC);
+        if (washCapLoc) gl.uniform1f(washCapLoc, pal.washCap);
+        if (grainLoc) gl.uniform1f(grainLoc, pal.grain);
 
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
@@ -483,6 +511,7 @@ export function PaperInkBackdrop({
         const w = Math.max(1, rect.width);
         const h = Math.max(1, rect.height);
         const radiusPx = 260;
+        const opacityScale = isDarkRef.current ? 0.78 : 1;
 
         for (let i = 0; i < FLOATING_ICONS.length; i++) {
           const el = iconRefs.current[i];
@@ -506,7 +535,7 @@ export function PaperInkBackdrop({
             st.jitterRot +
             Math.sin(elapsed * 0.65 + spec.phase) * 5.0;
           let targetScale = 1;
-          let targetOpacity = spec.baseOpacity;
+          let targetOpacity = spec.baseOpacity * opacityScale;
 
           if (pointerClient.active) {
             const dx = anchorX + driftX - pointerClient.x;
@@ -521,7 +550,10 @@ export function PaperInkBackdrop({
                 dy * inv * force * 52 * spec.depth - velocity.y * force * 30;
               targetRot += (velocity.x * 22 + dx * inv * 12) * force;
               targetScale = 1 + force * 0.24;
-              targetOpacity = Math.min(0.84, spec.baseOpacity + force * 0.5);
+              targetOpacity = Math.min(
+                0.84,
+                (spec.baseOpacity + force * 0.5) * opacityScale,
+              );
             }
           }
 
@@ -568,19 +600,20 @@ export function PaperInkBackdrop({
       if (gl && buffer) gl.deleteBuffer(buffer);
       if (gl && program) gl.deleteProgram(program);
     };
-  }, [disabled, showFloatingFormats, useThemedWash]);
+  }, [disabled, showFloatingFormats]);
 
   return (
     <div
       ref={containerRef}
       aria-hidden="true"
+      style={{ background: 'var(--paper)' }}
       className={cn(
         'pointer-events-none absolute inset-0 overflow-hidden',
         !className?.includes('z-') && '-z-10',
         className,
       )}
     >
-      {!disabled && !useThemedWash && !fallbackMode ? (
+      {!disabled && !fallbackMode ? (
         <canvas ref={canvasRef} className="block h-full w-full" />
       ) : (
         <div
@@ -612,8 +645,10 @@ export function PaperInkBackdrop({
                 backgroundRepeat: 'no-repeat',
                 backgroundPosition: 'center',
                 transform: `translate3d(-50%, -50%, 0) rotate(${item.baseRotate}deg)`,
-                opacity: disabled ? 0.18 : item.baseOpacity,
-                filter: 'drop-shadow(0 6px 14px rgba(42, 42, 50, 0.08))',
+                opacity: (disabled ? 0.18 : item.baseOpacity) * (isDarkTheme ? 0.78 : 1),
+                filter: isDarkTheme
+                  ? 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.32))'
+                  : 'drop-shadow(0 6px 14px rgba(42, 42, 50, 0.08))',
               }}
               className={cn(
                 'absolute select-none will-change-transform',
@@ -624,7 +659,7 @@ export function PaperInkBackdrop({
         </div>
       )}
 
-      {/* Bottom feather so the fluid paper melts invisibly into #FFFDF7 */}
+      {/* Bottom feather so the fluid paper melts cleanly into the active theme background */}
       <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent to-paper" />
     </div>
   );
