@@ -354,4 +354,43 @@ describe('AutoUpdateController', () => {
       'Unable to reach the update server. Check your internet connection and try again.',
     );
   });
+
+  it('persists autoCheckEnabled preference and respects toggle during initial check scheduling', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-upd-pref-'));
+    try {
+      const prefsPath = path.join(tmpDir, 'desktop-prefs.json');
+      const fake = new FakeAutoUpdater();
+      const controller = new AutoUpdateController({
+        isPackaged: true,
+        currentVersion: '1.0.0',
+        updater: fake,
+        prefsPath,
+        checkDelayMs: 60000,
+      });
+
+      assert.equal(controller.getState().autoCheckEnabled, true);
+      controller.scheduleInitialCheck();
+      assert.ok(controller._initialTimer !== null);
+
+      const disabledState = controller.setAutoCheckEnabled(false);
+      assert.equal(disabledState.autoCheckEnabled, false);
+      assert.equal(controller._initialTimer, null);
+
+      controller.scheduleInitialCheck();
+      assert.equal(controller._initialTimer, null);
+
+      const reloaded = new AutoUpdateController({
+        isPackaged: true,
+        currentVersion: '1.0.0',
+        updater: fake,
+        prefsPath,
+      });
+      assert.equal(reloaded.getState().autoCheckEnabled, false);
+
+      reloaded.setAutoCheckEnabled(true);
+      assert.equal(reloaded.getState().autoCheckEnabled, true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

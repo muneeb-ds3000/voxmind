@@ -19,6 +19,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
+import { LogoMark } from '@/components/layout/Logo';
 import { Button } from '@/components/ui/Button';
 import { Card, Chip } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/States';
@@ -121,8 +122,10 @@ function SetupWizardInner() {
       {/* Minimal top bar with progress dots and an escape hatch. */}
       <header className="flex items-center justify-between px-5 py-4 sm:px-8">
         <div className="flex items-center gap-2">
-          <span className="size-2.5 rounded-full bg-coral" aria-hidden="true" />
-          <span className="font-display text-h3 font-extrabold text-ink">VoxMind</span>
+          <LogoMark bars="full" className="h-6 w-auto shrink-0" />
+          <span className="font-display text-h3 font-extrabold tracking-tight text-ink">
+            VoxMind
+          </span>
         </div>
         <div className="flex items-center gap-1.5" aria-hidden="true">
           {STEP_TITLES.map((title, i) => (
@@ -137,7 +140,11 @@ function SetupWizardInner() {
         </div>
         <button
           type="button"
-          onClick={() => router.push('/app')}
+          onClick={() => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.tier });
+            router.push('/app');
+          }}
           className="rounded-sm p-1.5 text-muted transition-colors hover:text-ink"
           aria-label="Close setup"
         >
@@ -183,7 +190,11 @@ function SetupWizardInner() {
             <DownloadStep
               started={downloadStarted}
               onStart={startDownload}
-              onFinish={() => router.push('/app')}
+              onFinish={() => {
+                void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
+                void queryClient.invalidateQueries({ queryKey: queryKeys.tier });
+                router.push('/app');
+              }}
             />
           )}
         </motion.div>
@@ -598,85 +609,50 @@ function DownloadStep({
                 Preparing…
               </p>
             ) : (
-              artifacts.map((artifact) => {
-                const artPct = Math.max(0, Math.min(100, artifact.percent ?? 0));
-                const artDown = artifact.downloaded_bytes ?? 0;
-                const artTot =
-                  (artifact.total_bytes ?? 0) > 0
-                    ? artifact.total_bytes!
-                    : artifact.total_mb * 1024 * 1024;
-                const artSpeed = formatTransferSpeed(artifact.bytes_per_second ?? 0);
-                const showBar =
-                  artifact.status === 'downloading' || artifact.status === 'done';
-
-                return (
-                  <div key={artifact.name} className="px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <ArtifactStatusDot status={artifact.status} />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-label font-semibold text-ink">
-                          {artifact.label}
+              artifacts.map((artifact) => (
+                <div key={artifact.name} className="px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <ArtifactStatusDot status={artifact.status} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-label font-semibold text-ink">
+                        {artifact.label}
+                      </p>
+                      {artifact.status === 'failed' && artifact.error ? (
+                        <p className="truncate text-caption text-coral-ink">
+                          {artifact.error}
                         </p>
-                        {artifact.status === 'failed' && artifact.error ? (
-                          <p className="truncate text-caption text-coral-ink">
-                            {artifact.error}
-                          </p>
-                        ) : artifact.detail ? (
-                          <p className="truncate text-caption text-muted">
-                            {artifact.detail}
-                            {artifact.status === 'downloading' && artSpeed
-                              ? ` · ${artSpeed}`
-                              : ''}
-                          </p>
-                        ) : null}
-                      </div>
-                      <div className="shrink-0 text-right tabular">
-                        {artifact.status === 'downloading' && (
-                          <>
-                            <p className="text-caption font-semibold text-ink">
-                              {Math.round(artPct)}% · {formatEta(artifact.eta_seconds)}
-                            </p>
-                            {artTot > 0 && (
-                              <p className="text-caption text-muted">
-                                {formatTransferSize(artDown)} / {formatTransferSize(artTot)}
-                              </p>
-                            )}
-                          </>
-                        )}
-                        {artifact.status === 'done' && (
-                          <p className="text-caption font-semibold text-mint-ink">
-                            Ready
-                          </p>
-                        )}
-                        {artifact.status === 'skipped' && (
-                          <p className="text-caption text-muted">Already installed</p>
-                        )}
-                        {artifact.status === 'pending' && artifact.total_mb > 0 && (
-                          <p className="text-caption text-muted">{artifact.total_mb} MB</p>
-                        )}
-                        {artifact.status === 'failed' && (
-                          <p className="text-caption font-semibold text-coral-ink">
-                            Failed
-                          </p>
-                        )}
-                      </div>
+                      ) : artifact.detail ? (
+                        <p className="truncate text-caption text-muted">
+                          {artifact.detail}
+                        </p>
+                      ) : null}
                     </div>
-                    {showBar && (
-                      <div className="mt-2 ml-9 h-1.5 overflow-hidden rounded-full bg-paper-alt">
-                        <div
-                          className={cn(
-                            'h-full rounded-full transition-[width] duration-300',
-                            artifact.status === 'done' ? 'bg-mint' : 'bg-blue',
-                          )}
-                          style={{
-                            width: `${artifact.status === 'done' ? 100 : Math.max(artPct > 0 ? 4 : 0, artPct)}%`,
-                          }}
-                        />
-                      </div>
-                    )}
+                    <div className="shrink-0 text-right tabular">
+                      {artifact.status === 'downloading' && (
+                        <p className="text-caption font-semibold text-blue-ink">
+                          Downloading…
+                        </p>
+                      )}
+                      {artifact.status === 'done' && (
+                        <p className="text-caption font-semibold text-mint-ink">
+                          Ready
+                        </p>
+                      )}
+                      {artifact.status === 'skipped' && (
+                        <p className="text-caption text-muted">Already installed</p>
+                      )}
+                      {artifact.status === 'pending' && artifact.total_mb > 0 && (
+                        <p className="text-caption text-muted">{artifact.total_mb} MB</p>
+                      )}
+                      {artifact.status === 'failed' && (
+                        <p className="text-caption font-semibold text-coral-ink">
+                          Failed
+                        </p>
+                      )}
+                    </div>
                   </div>
-                );
-              })
+                </div>
+              ))
             )}
           </Card>
         </div>

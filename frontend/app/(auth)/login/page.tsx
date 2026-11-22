@@ -51,10 +51,13 @@ function LoginWorkspaceEntry() {
       params.get('verified') === '1' ||
       nextPath,
   );
+  const rawSlide = Number(params.get('slide'));
+  const initialSlide: 0 | 1 | 2 = rawSlide === 2 ? 2 : rawSlide === 1 ? 1 : 0;
 
   const [view, setView] = useState<'slides' | 'form'>(
     openFormDirectly ? 'form' : 'slides',
   );
+  const [returnSlide, setReturnSlide] = useState<0 | 1 | 2>(initialSlide);
 
   const {
     register,
@@ -119,9 +122,7 @@ function LoginWorkspaceEntry() {
     return (
       <div className="w-full max-w-5xl">
         <DesktopOnboardingDeck
-          profiles={profiles}
-          onSelectProfile={handleSelectProfile}
-          onForgetProfile={handleForgetProfile}
+          initialSlide={returnSlide}
           onOpenLogin={() => setView('form')}
           onOpenSignup={() => router.push('/signup')}
         />
@@ -134,7 +135,10 @@ function LoginWorkspaceEntry() {
       <Card className="p-7 sm:p-10">
         <button
           type="button"
-          onClick={() => setView('slides')}
+          onClick={() => {
+            setReturnSlide(2);
+            setView('slides');
+          }}
           className="mb-5 inline-flex items-center gap-1.5 rounded-full border border-line bg-paper-alt px-3 py-1 text-caption font-semibold text-muted transition-colors hover:border-blue/40 hover:text-ink"
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />

@@ -21,11 +21,13 @@ export interface DesktopUpdateState {
   checkedAt: string | null;
   error: string | null;
   supported: boolean;
+  autoCheckEnabled?: boolean;
 }
 
 export interface VoxMindDesktopUpdater {
   getState: () => Promise<DesktopUpdateState>;
   checkForUpdates: () => Promise<DesktopUpdateState>;
+  setAutoCheckEnabled?: (enabled: boolean) => Promise<DesktopUpdateState>;
   downloadUpdate: () => Promise<DesktopUpdateState>;
   installUpdate: () => Promise<boolean>;
   onStatus: (callback: (state: DesktopUpdateState) => void) => () => void;

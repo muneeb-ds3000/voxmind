@@ -8,10 +8,10 @@ import {
   MemoryStick,
   Minus,
   Monitor,
-  RefreshCw,
   Terminal,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useCallback, useEffect } from 'react';
 
 import { Companion } from '@/components/companion/Companion';
 import { HowItWorksStepper } from '@/components/marketing/HowItWorksStepper';
@@ -55,12 +55,32 @@ const FEATURES: { label: string; a: boolean; b: boolean; c: boolean }[] = [
 export default function SystemPage() {
   const queryClient = useQueryClient();
   const { data: tier, isPending: tierPending, error: tierError, refetch } = useTier();
-  const setup = useQuery({ queryKey: queryKeys.setup, queryFn: systemApi.setup });
+  const setup = useQuery({
+    queryKey: queryKeys.setup,
+    queryFn: systemApi.setup,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+  });
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     void refetch();
     void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
-  };
+  }, [queryClient, refetch]);
+
+  useEffect(() => {
+    refresh();
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refresh();
+      }
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [refresh]);
 
   if (tierPending) return <SystemSkeleton />;
   if (tierError || !tier) {
@@ -250,20 +270,6 @@ export default function SystemPage() {
           </div>
           <p className="mt-3 text-caption text-muted">Extracted locally with RapidOCR &amp; optional Vision.</p>
         </SpotlightCard>
-      </div>
-
-      {/* Actions */}
-      <div className="mt-8 flex flex-wrap gap-2">
-        <Button
-          variant="secondary"
-          leadingIcon={<RefreshCw className="size-4" aria-hidden="true" />}
-          onClick={refresh}
-        >
-          Refresh
-        </Button>
-        <Link href="/app/setup">
-          <Button variant="secondary">Switch tier</Button>
-        </Link>
       </div>
     </div>
   );

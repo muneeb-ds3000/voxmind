@@ -1,54 +1,72 @@
 /**
- * Static, softly blurred format-icon ambient backdrop for the workspace canvas.
+ * Static, uniformly blurred format-icon ambient backdrop for the workspace canvas.
  *
- * Uses deterministic placement across left/right gutters and subtle interior
- * scatter (no timers, shaders, or Math.random()) so background gutters around
- * content feel tactile without distracting from foreground reading surfaces.
+ * Uses a deterministic 2D blue-noise-style scatter across the full viewport width
+ * and height (no edge strips, horizontal bands, animations, or Math.random()) so
+ * background icons look organically placed with consistent softness everywhere.
  */
+
+export const WORKSPACE_ICON_BLUR_PX = 2.2;
+export const WORKSPACE_ICON_OPACITY = 0.22;
 
 export interface WorkspaceBackdropIcon {
   id: string;
   src: string;
-  topPct: number;
-  left?: string;
-  right?: string;
+  xPct: number;
+  yPct: number;
   sizePx: number;
   rotate: number;
   blurPx: number;
   opacity: number;
 }
 
-export const WORKSPACE_BACKDROP_ICONS: readonly WorkspaceBackdropIcon[] = [
-  // Left gutter (7 asymmetrically staggered icons)
-  { id: 'left-pdf-1', src: '/icons/floating/pdf.png', topPct: 7, left: '18px', sizePx: 32, rotate: -16, blurPx: 1.5, opacity: 0.30 },
-  { id: 'left-docx-1', src: '/icons/floating/docx.png', topPct: 21, left: '26px', sizePx: 34, rotate: 13, blurPx: 1.7, opacity: 0.27 },
-  { id: 'left-ocr-1', src: '/icons/floating/ocr.png', topPct: 35, left: '19px', sizePx: 30, rotate: -9, blurPx: 1.6, opacity: 0.28 },
-  { id: 'left-wave-1', src: '/icons/floating/wave.png', topPct: 50, left: '24px', sizePx: 36, rotate: 18, blurPx: 1.9, opacity: 0.25 },
-  { id: 'left-pptx-1', src: '/icons/floating/pptx.png', topPct: 64, left: '21px', sizePx: 31, rotate: -22, blurPx: 1.4, opacity: 0.31 },
-  { id: 'left-txt-1', src: '/icons/floating/txt.png', topPct: 79, left: '27px', sizePx: 28, rotate: 11, blurPx: 1.8, opacity: 0.26 },
-  { id: 'left-speaker-1', src: '/icons/floating/speaker.png', topPct: 93, left: '20px', sizePx: 33, rotate: -13, blurPx: 2.0, opacity: 0.24 },
+const RAW_BACKDROP_SPECS: ReadonlyArray<{
+  id: string;
+  src: string;
+  xPct: number;
+  yPct: number;
+  sizePx: number;
+  rotate: number;
+}> = [
+  { id: 'bg-pdf-1', src: '/icons/floating/pdf.png', xPct: 7, yPct: 9, sizePx: 36, rotate: -18 },
+  { id: 'bg-docx-1', src: '/icons/floating/docx.png', xPct: 29, yPct: 7, sizePx: 38, rotate: 14 },
+  { id: 'bg-wave-1', src: '/icons/floating/wave.png', xPct: 53, yPct: 12, sizePx: 40, rotate: -11 },
+  { id: 'bg-pptx-1', src: '/icons/floating/pptx.png', xPct: 74, yPct: 8, sizePx: 34, rotate: 20 },
+  { id: 'bg-txt-1', src: '/icons/floating/txt.png', xPct: 92, yPct: 14, sizePx: 32, rotate: -15 },
 
-  // Right gutter (7 offset icons so margins never mirror symmetrically)
-  { id: 'right-pptx-1', src: '/icons/floating/pptx.png', topPct: 11, right: '22px', sizePx: 34, rotate: 17, blurPx: 1.5, opacity: 0.29 },
-  { id: 'right-speaker-1', src: '/icons/floating/speaker.png', topPct: 25, right: '18px', sizePx: 30, rotate: -14, blurPx: 1.8, opacity: 0.26 },
-  { id: 'right-pdf-1', src: '/icons/floating/pdf.png', topPct: 40, right: '27px', sizePx: 35, rotate: 21, blurPx: 1.6, opacity: 0.28 },
-  { id: 'right-txt-1', src: '/icons/floating/txt.png', topPct: 54, right: '20px', sizePx: 29, rotate: -18, blurPx: 1.4, opacity: 0.32 },
-  { id: 'right-docx-1', src: '/icons/floating/docx.png', topPct: 68, right: '25px', sizePx: 33, rotate: 12, blurPx: 1.9, opacity: 0.25 },
-  { id: 'right-wave-1', src: '/icons/floating/wave.png', topPct: 82, right: '19px', sizePx: 36, rotate: -20, blurPx: 1.7, opacity: 0.27 },
-  { id: 'right-ocr-1', src: '/icons/floating/ocr.png', topPct: 96, right: '28px', sizePx: 31, rotate: 15, blurPx: 2.0, opacity: 0.24 },
+  { id: 'bg-ocr-1', src: '/icons/floating/ocr.png', xPct: 15, yPct: 24, sizePx: 35, rotate: 17 },
+  { id: 'bg-speaker-1', src: '/icons/floating/speaker.png', xPct: 41, yPct: 21, sizePx: 37, rotate: -22 },
+  { id: 'bg-pdf-2', src: '/icons/floating/pdf.png', xPct: 64, yPct: 26, sizePx: 39, rotate: 10 },
+  { id: 'bg-docx-2', src: '/icons/floating/docx.png', xPct: 87, yPct: 29, sizePx: 36, rotate: -19 },
 
-  // Interior canvas scatter (peeking gently between sections & open whitespace)
-  { id: 'mid-docx-1', src: '/icons/floating/docx.png', topPct: 8, left: '24%', sizePx: 38, rotate: -19, blurPx: 2.1, opacity: 0.19 },
-  { id: 'mid-wave-1', src: '/icons/floating/wave.png', topPct: 15, left: '72%', sizePx: 42, rotate: 14, blurPx: 2.3, opacity: 0.17 },
-  { id: 'mid-ocr-1', src: '/icons/floating/ocr.png', topPct: 28, left: '47%', sizePx: 36, rotate: -24, blurPx: 2.0, opacity: 0.18 },
-  { id: 'mid-pdf-1', src: '/icons/floating/pdf.png', topPct: 37, left: '84%', sizePx: 40, rotate: 22, blurPx: 1.9, opacity: 0.21 },
-  { id: 'mid-txt-1', src: '/icons/floating/txt.png', topPct: 48, left: '16%', sizePx: 35, rotate: 16, blurPx: 2.2, opacity: 0.18 },
-  { id: 'mid-pptx-1', src: '/icons/floating/pptx.png', topPct: 58, left: '61%', sizePx: 44, rotate: -15, blurPx: 2.4, opacity: 0.16 },
-  { id: 'mid-speaker-1', src: '/icons/floating/speaker.png', topPct: 66, left: '34%', sizePx: 37, rotate: 23, blurPx: 2.0, opacity: 0.20 },
-  { id: 'mid-pdf-2', src: '/icons/floating/pdf.png', topPct: 75, left: '79%', sizePx: 39, rotate: -12, blurPx: 1.8, opacity: 0.22 },
-  { id: 'mid-docx-2', src: '/icons/floating/docx.png', topPct: 84, left: '19%', sizePx: 45, rotate: 19, blurPx: 2.2, opacity: 0.17 },
-  { id: 'mid-ocr-2', src: '/icons/floating/ocr.png', topPct: 90, left: '55%', sizePx: 38, rotate: -25, blurPx: 2.1, opacity: 0.18 },
+  { id: 'bg-txt-2', src: '/icons/floating/txt.png', xPct: 6, yPct: 39, sizePx: 33, rotate: 21 },
+  { id: 'bg-pptx-2', src: '/icons/floating/pptx.png', xPct: 25, yPct: 42, sizePx: 41, rotate: -13 },
+  { id: 'bg-wave-2', src: '/icons/floating/wave.png', xPct: 48, yPct: 36, sizePx: 36, rotate: 16 },
+  { id: 'bg-speaker-2', src: '/icons/floating/speaker.png', xPct: 77, yPct: 44, sizePx: 34, rotate: -24 },
+  { id: 'bg-ocr-2', src: '/icons/floating/ocr.png', xPct: 94, yPct: 48, sizePx: 38, rotate: 12 },
+
+  { id: 'bg-docx-3', src: '/icons/floating/docx.png', xPct: 12, yPct: 57, sizePx: 40, rotate: -16 },
+  { id: 'bg-pdf-3', src: '/icons/floating/pdf.png', xPct: 36, yPct: 54, sizePx: 35, rotate: 23 },
+  { id: 'bg-txt-3', src: '/icons/floating/txt.png', xPct: 59, yPct: 61, sizePx: 33, rotate: -9 },
+  { id: 'bg-pptx-3', src: '/icons/floating/pptx.png', xPct: 83, yPct: 64, sizePx: 39, rotate: 18 },
+
+  { id: 'bg-speaker-3', src: '/icons/floating/speaker.png', xPct: 8, yPct: 74, sizePx: 34, rotate: 15 },
+  { id: 'bg-ocr-3', src: '/icons/floating/ocr.png', xPct: 28, yPct: 77, sizePx: 42, rotate: -20 },
+  { id: 'bg-wave-3', src: '/icons/floating/wave.png', xPct: 52, yPct: 73, sizePx: 37, rotate: 11 },
+  { id: 'bg-pdf-4', src: '/icons/floating/pdf.png', xPct: 91, yPct: 79, sizePx: 36, rotate: -14 },
+
+  { id: 'bg-pptx-4', src: '/icons/floating/pptx.png', xPct: 17, yPct: 91, sizePx: 38, rotate: 22 },
+  { id: 'bg-docx-4', src: '/icons/floating/docx.png', xPct: 43, yPct: 89, sizePx: 35, rotate: -17 },
+  { id: 'bg-txt-4', src: '/icons/floating/txt.png', xPct: 69, yPct: 87, sizePx: 34, rotate: 19 },
+  { id: 'bg-speaker-4', src: '/icons/floating/speaker.png', xPct: 88, yPct: 93, sizePx: 37, rotate: -21 },
 ];
+
+export const WORKSPACE_BACKDROP_ICONS: readonly WorkspaceBackdropIcon[] =
+  RAW_BACKDROP_SPECS.map((item) => ({
+    ...item,
+    blurPx: WORKSPACE_ICON_BLUR_PX,
+    opacity: WORKSPACE_ICON_OPACITY,
+  }));
 
 export function WorkspaceIconBackdrop() {
   return (
@@ -56,33 +74,25 @@ export function WorkspaceIconBackdrop() {
       aria-hidden="true"
       className="workspace-icon-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
     >
-      {WORKSPACE_BACKDROP_ICONS.map((item) => {
-        const isEdgePinned = item.left?.endsWith('px') || item.right !== undefined;
-        const transform = isEdgePinned
-          ? `translateY(-50%) rotate(${item.rotate}deg)`
-          : `translate(-50%, -50%) rotate(${item.rotate}deg)`;
-
-        return (
-          <div
-            key={item.id}
-            style={{
-              top: `${item.topPct}%`,
-              ...(item.left !== undefined ? { left: item.left } : {}),
-              ...(item.right !== undefined ? { right: item.right } : {}),
-              width: item.sizePx,
-              height: item.sizePx,
-              backgroundImage: `url(${item.src})`,
-              backgroundSize: 'contain',
-              backgroundRepeat: 'no-repeat',
-              backgroundPosition: 'center',
-              transform,
-              filter: `blur(${item.blurPx}px)`,
-              opacity: item.opacity,
-            }}
-            className="absolute"
-          />
-        );
-      })}
+      {WORKSPACE_BACKDROP_ICONS.map((item) => (
+        <div
+          key={item.id}
+          style={{
+            left: `${item.xPct}%`,
+            top: `${item.yPct}%`,
+            width: item.sizePx,
+            height: item.sizePx,
+            backgroundImage: `url(${item.src})`,
+            backgroundSize: 'contain',
+            backgroundRepeat: 'no-repeat',
+            backgroundPosition: 'center',
+            transform: `translate(-50%, -50%) rotate(${item.rotate}deg)`,
+            filter: `blur(${item.blurPx}px)`,
+            opacity: item.opacity,
+          }}
+          className="absolute"
+        />
+      ))}
     </div>
   );
 }

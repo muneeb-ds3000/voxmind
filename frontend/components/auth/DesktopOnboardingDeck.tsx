@@ -26,11 +26,9 @@ import {
   Sparkles,
   UserPlus,
   Volume2,
-  X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { Avatar } from '@/components/layout/Avatar';
 import { MagneticWrap } from '@/components/marketing/MagneticWrap';
 import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Card';
@@ -38,7 +36,6 @@ import { KineticHeadline } from '@/components/ui/KineticText';
 import { SpotlightCard, useMotionDisabled } from '@/components/ui/Motion';
 import { HeroXRayShowcase } from '@/components/visuals/HeroXRayShowcase';
 import { api, tokenStore } from '@/lib/api/client';
-import type { LocalProfile } from '@/lib/stores/localProfiles';
 import { cn } from '@/lib/utils/cn';
 import {
   detectClientHardware,
@@ -47,9 +44,7 @@ import {
 import type { TierInfo } from '@/types/api';
 
 interface DesktopOnboardingDeckProps {
-  profiles: LocalProfile[];
-  onSelectProfile: (profile: LocalProfile) => void;
-  onForgetProfile: (email: string) => void;
+  initialSlide?: SlideIndex;
   onOpenLogin: () => void;
   onOpenSignup: () => void;
 }
@@ -153,13 +148,11 @@ const WORKSPACE_EXTRAS = [
 ] as const;
 
 export function DesktopOnboardingDeck({
-  profiles,
-  onSelectProfile,
-  onForgetProfile,
+  initialSlide = 0,
   onOpenLogin,
   onOpenSignup,
 }: DesktopOnboardingDeckProps) {
-  const [slideIndex, setSlideIndex] = useState<SlideIndex>(0);
+  const [slideIndex, setSlideIndex] = useState<SlideIndex>(initialSlide);
   const disabled = useMotionDisabled();
 
   // Hardware Tier comparison + live hardware detection
@@ -422,55 +415,10 @@ export function DesktopOnboardingDeck({
                   className="font-display text-[1.6rem] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2rem]"
                 />
                 <p className="mx-auto mt-1.5 max-w-[60ch] text-label text-muted">
-                  Pick a saved profile on this device, sign in, or create a new
-                  local profile to enter your full workspace.
+                  Sign in to your workspace or create a new local profile to get
+                  started.
                 </p>
               </div>
-
-              {profiles.length > 0 && (
-                <SpotlightCard tone="blue" className="rounded-xl bg-card p-3">
-                  <p className="mb-2 text-caption font-bold uppercase tracking-wide text-muted">
-                    Saved profiles on this device
-                  </p>
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {profiles.map((profile) => (
-                      <div
-                        key={profile.email}
-                        className="flex items-center gap-2.5 rounded-lg border-[1.5px] border-line bg-paper-alt p-2 transition-colors hover:border-blue/50 hover:bg-card"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectProfile(profile)}
-                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                        >
-                          <Avatar
-                            name={profile.name}
-                            userId={profile.id}
-                            size="sm"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-display text-label font-bold text-ink">
-                              {profile.name}
-                            </p>
-                            <p className="truncate text-[11px] text-muted">
-                              {profile.email}
-                            </p>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onForgetProfile(profile.email)}
-                          aria-label={`Remove ${profile.name} from saved profiles`}
-                          title="Forget profile"
-                          className="rounded p-1 text-muted/70 transition-colors hover:bg-paper hover:text-coral-ink"
-                        >
-                          <X className="size-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </SpotlightCard>
-              )}
 
               <div className="grid gap-3 md:grid-cols-2">
                 <SpotlightCard

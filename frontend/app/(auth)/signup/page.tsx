@@ -82,7 +82,7 @@ function SignupForm() {
   return (
     <Card className="mx-auto w-full max-w-[480px] p-7 sm:p-10">
       <Link
-        href="/login"
+        href="/login?slide=2"
         className="mb-5 inline-flex items-center gap-1.5 rounded-full border border-line bg-paper-alt px-3 py-1 text-caption font-semibold text-muted transition-colors hover:border-blue/40 hover:text-ink"
       >
         <ArrowLeft className="size-3.5" aria-hidden="true" />

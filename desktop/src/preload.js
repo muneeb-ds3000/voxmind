@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld(
     updater: Object.freeze({
       getState: () => ipcRenderer.invoke('desktop:getUpdateState'),
       checkForUpdates: () => ipcRenderer.invoke('desktop:checkForUpdates'),
+      setAutoCheckEnabled: (enabled) =>
+        ipcRenderer.invoke('desktop:setAutoCheckUpdates', Boolean(enabled)),
       downloadUpdate: () => ipcRenderer.invoke('desktop:downloadUpdate'),
       installUpdate: () => ipcRenderer.invoke('desktop:installUpdate'),
       onStatus: (callback) => {

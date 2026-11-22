@@ -1,25 +1,42 @@
 import { describe, expect, it } from 'vitest';
 
-import { WORKSPACE_BACKDROP_ICONS } from './WorkspaceIconBackdrop';
+import {
+  WORKSPACE_BACKDROP_ICONS,
+  WORKSPACE_ICON_BLUR_PX,
+  WORKSPACE_ICON_OPACITY,
+} from './WorkspaceIconBackdrop';
 
 describe('WorkspaceIconBackdrop', () => {
-  it('defines unique, softly blurred, low-opacity deterministic icon entries covering all format assets', () => {
+  it('scatters unique icons evenly across 2D canvas with uniform blur and opacity', () => {
     const ids = new Set<string>();
     const assets = new Set<string>();
+    let leftBandCount = 0;
+    let middleBandCount = 0;
+    let rightBandCount = 0;
 
-    expect(WORKSPACE_BACKDROP_ICONS.length).toBeGreaterThanOrEqual(20);
+    expect(WORKSPACE_BACKDROP_ICONS.length).toBeGreaterThanOrEqual(24);
 
     for (const item of WORKSPACE_BACKDROP_ICONS) {
       expect(ids.has(item.id)).toBe(false);
       ids.add(item.id);
       assets.add(item.src);
 
-      expect(item.blurPx).toBeGreaterThan(0);
-      expect(item.opacity).toBeGreaterThan(0);
-      expect(item.opacity).toBeLessThanOrEqual(0.35);
-      expect(item.sizePx).toBeGreaterThanOrEqual(24);
-      expect(item.left !== undefined || item.right !== undefined).toBe(true);
+      expect(item.blurPx).toBe(WORKSPACE_ICON_BLUR_PX);
+      expect(item.opacity).toBe(WORKSPACE_ICON_OPACITY);
+      expect(item.sizePx).toBeGreaterThanOrEqual(30);
+      expect(item.xPct).toBeGreaterThanOrEqual(5);
+      expect(item.xPct).toBeLessThanOrEqual(95);
+      expect(item.yPct).toBeGreaterThanOrEqual(5);
+      expect(item.yPct).toBeLessThanOrEqual(95);
+
+      if (item.xPct < 20) leftBandCount += 1;
+      else if (item.xPct > 80) rightBandCount += 1;
+      else middleBandCount += 1;
     }
+
+    expect(leftBandCount).toBeGreaterThanOrEqual(4);
+    expect(rightBandCount).toBeGreaterThanOrEqual(4);
+    expect(middleBandCount).toBeGreaterThanOrEqual(12);
 
     expect(assets).toEqual(
       new Set([

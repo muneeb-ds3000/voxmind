@@ -600,14 +600,6 @@ function DataTab() {
 }
 
 /* -------------------------------------------------------------------- About */
-const CORE_MODULES: Array<[string, string]> = [
-  ['Document input', 'Reads structured headings, tables, and fenced code from PDFs, Word, PowerPoint, EPUB, and Markdown.'],
-  ['Image understanding', 'Runs local RapidOCR on scanned pages and describes embedded diagrams on Tier A/B setups.'],
-  ['Text understanding', 'Summarizes key points, explains complex passages in plain language, and supports interactive Q&A.'],
-  ['Audio generation', 'Synthesizes natural spoken audio locally with non-destructive per-line and phrase muting.'],
-  ['History & study studio', 'Keeps a private, searchable record of files, flashcards, quizzes, and concept maps per profile.'],
-];
-
 function AboutTab() {
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
@@ -647,6 +639,22 @@ function AboutTab() {
       : undefined;
   const updater = bridge?.updater;
 
+  const badgeLabel =
+    updateState?.status === 'checking'
+      ? 'Checking…'
+      : updateState?.status === 'not-available'
+        ? 'Up to date'
+        : updateState?.status === 'available'
+          ? `v${updateState.availableVersion} available`
+          : updateState?.status === 'downloading'
+            ? `Downloading ${updateState.percent}%`
+            : updateState?.status === 'downloaded'
+              ? 'Ready to install'
+              : null;
+
+  const isNeutralNotice =
+    updateState?.error === 'No published updates found yet.';
+
   return (
     <div className="max-w-3xl space-y-6">
       <Card className="p-6">
@@ -659,7 +667,7 @@ function AboutTab() {
           synthesis all run locally on your machine — nothing you upload leaves your device.
         </p>
         <p className="mt-3 text-caption font-semibold text-mint-ink">
-          ✦ 100% local-first · Multi-profile desktop architecture (FYP-F25-04)
+          ✦ 100% local-first · Multi-profile desktop architecture
         </p>
       </Card>
 
@@ -677,16 +685,9 @@ function AboutTab() {
                   : ''}
               </p>
             </div>
-            {updateState && (
+            {badgeLabel && (
               <span className="rounded-full border border-line bg-paper-alt px-3 py-1 text-caption font-semibold text-ink">
-                {updateState.status === 'checking' && 'Checking…'}
-                {updateState.status === 'not-available' && 'Up to date'}
-                {updateState.status === 'available' && `v${updateState.availableVersion} available`}
-                {updateState.status === 'downloading' && `Downloading ${updateState.percent}%`}
-                {updateState.status === 'downloaded' && 'Ready to install'}
-                {updateState.status === 'unsupported' && 'Dev mode'}
-                {updateState.status === 'error' && 'Check failed'}
-                {updateState.status === 'idle' && 'Auto-updates enabled'}
+                {badgeLabel}
               </span>
             )}
           </div>
@@ -701,7 +702,14 @@ function AboutTab() {
           )}
 
           {updateState?.error && (
-            <p className="mt-3 rounded-md border border-coral/30 bg-coral-wash/60 px-3 py-2 text-caption text-coral-ink">
+            <p
+              className={cn(
+                'mt-3 rounded-md border px-3 py-2 text-caption',
+                isNeutralNotice
+                  ? 'border-line bg-paper-alt/70 text-muted'
+                  : 'border-coral/30 bg-coral-wash/60 text-coral-ink',
+              )}
+            >
               {updateState.error}
             </p>
           )}
@@ -710,6 +718,21 @@ function AboutTab() {
             <p className="mt-3 rounded-md border border-line bg-paper-alt/70 px-3 py-2 text-caption text-muted">
               {updateState.releaseNotes}
             </p>
+          )}
+
+          {updater?.setAutoCheckEnabled && (
+            <div className="mt-4 border-t border-line/70 pt-4">
+              <Toggle
+                label="Check for updates automatically"
+                description="Check for new VoxMind releases on startup. You still decide when to download and install."
+                checked={updateState?.autoCheckEnabled ?? true}
+                onChange={(next) => {
+                  void updater.setAutoCheckEnabled?.(next).then((s) => {
+                    if (s) setUpdateState(s);
+                  });
+                }}
+              />
+            </div>
           )}
 
           <div className="mt-4 flex flex-wrap gap-2.5">
@@ -756,26 +779,6 @@ function AboutTab() {
           </div>
         </Card>
       )}
-
-      <Card className="p-6">
-        <h3 className="font-display text-h3 font-bold text-ink">Core local modules</h3>
-        <ul className="mt-4 space-y-3">
-          {CORE_MODULES.map(([title, desc], idx) => (
-            <li
-              key={title}
-              className="flex gap-3 rounded-lg border border-line bg-paper-alt/70 p-3.5"
-            >
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-wash text-caption font-bold text-blue-ink tabular">
-                {idx + 1}
-              </span>
-              <div>
-                <p className="font-display text-body font-bold text-ink">{title}</p>
-                <p className="mt-0.5 text-caption text-muted">{desc}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </Card>
     </div>
   );
 }

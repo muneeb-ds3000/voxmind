@@ -7,7 +7,7 @@ const { URL } = require('node:url');
 
 const { app, BrowserWindow, Menu, Tray, ipcMain, shell } = require('electron');
 
-const { ProcessManager } = require('./processManager');
+const { ProcessManager, resolveDataDir } = require('./processManager');
 const { resolveAssetPath } = require('./runtimePaths');
 const { AutoUpdateController } = require('./updater');
 
@@ -266,6 +266,9 @@ function registerIpc() {
   ipcMain.handle('desktop:checkForUpdates', () =>
     updater ? updater.checkForUpdates({ silent: false }) : null,
   );
+  ipcMain.handle('desktop:setAutoCheckUpdates', (_event, enabled) =>
+    updater ? updater.setAutoCheckEnabled(Boolean(enabled)) : null,
+  );
   ipcMain.handle('desktop:downloadUpdate', () =>
     updater ? updater.downloadUpdate() : null,
   );
@@ -369,19 +372,21 @@ async function runSmokeTest(runtime) {
 }
 
 app.whenReady().then(async () => {
-  updater = new AutoUpdateController({
-    isPackaged: app.isPackaged,
-    currentVersion: app.getVersion(),
-    feedUrl: cli.updateFeedUrl,
-    onStatus: sendUpdateStatus,
-    onBeforeQuitForUpdate: shutdownServices,
-  });
-  registerIpc();
-
   let smokeDir = null;
   if (cli.smokeTest && !cli.dataDir) {
     smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-smoke-'));
   }
+
+  const effectiveDataDir = resolveDataDir(cli.dataDir || smokeDir);
+  updater = new AutoUpdateController({
+    isPackaged: app.isPackaged,
+    currentVersion: app.getVersion(),
+    feedUrl: cli.updateFeedUrl,
+    prefsPath: path.join(effectiveDataDir, 'desktop-prefs.json'),
+    onStatus: sendUpdateStatus,
+    onBeforeQuitForUpdate: shutdownServices,
+  });
+  registerIpc();
 
   if (!cli.smokeTest) {
     createSplashWindow();

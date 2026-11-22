@@ -1,5 +1,41 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
+function loadAutoCheckPref(prefsPath) {
+  if (!prefsPath) return true;
+  try {
+    if (!fs.existsSync(prefsPath)) return true;
+    const raw = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
+    return typeof raw?.autoCheckEnabled === 'boolean' ? raw.autoCheckEnabled : true;
+  } catch {
+    return true;
+  }
+}
+
+function saveAutoCheckPref(prefsPath, enabled) {
+  if (!prefsPath) return;
+  try {
+    fs.mkdirSync(path.dirname(prefsPath), { recursive: true });
+    let existing = {};
+    if (fs.existsSync(prefsPath)) {
+      try {
+        existing = JSON.parse(fs.readFileSync(prefsPath, 'utf8')) || {};
+      } catch {
+        existing = {};
+      }
+    }
+    fs.writeFileSync(
+      prefsPath,
+      JSON.stringify({ ...existing, autoCheckEnabled: Boolean(enabled) }, null, 2),
+      'utf8',
+    );
+  } catch {
+    /* ignore write failures */
+  }
+}
+
 function normalizeReleaseNotes(notes) {
   if (!notes) return null;
   if (typeof notes === 'string') {
@@ -59,6 +95,8 @@ class AutoUpdateController {
     currentVersion = '1.0.0',
     feedUrl = null,
     updater = null,
+    prefsPath = null,
+    autoCheckEnabled,
     checkDelayMs = 15000,
     onStatus = null,
     onBeforeQuitForUpdate = null,
@@ -67,6 +105,11 @@ class AutoUpdateController {
     this.currentVersion = String(currentVersion || '1.0.0');
     this.feedUrl = feedUrl && String(feedUrl).trim() ? String(feedUrl).trim() : null;
     this.updater = updater || null;
+    this.prefsPath = prefsPath ? String(prefsPath) : null;
+    this.autoCheckEnabled =
+      typeof autoCheckEnabled === 'boolean'
+        ? autoCheckEnabled
+        : loadAutoCheckPref(this.prefsPath);
     this.checkDelayMs = Number.isFinite(checkDelayMs) ? Math.max(0, checkDelayMs) : 15000;
     this.onStatus = typeof onStatus === 'function' ? onStatus : null;
     this.onBeforeQuitForUpdate =
@@ -92,6 +135,7 @@ class AutoUpdateController {
       checkedAt: null,
       error: null,
       supported: this.supported,
+      autoCheckEnabled: this.autoCheckEnabled,
     };
   }
 
@@ -104,11 +148,22 @@ class AutoUpdateController {
       ...this.state,
       ...patch,
       supported: this.supported,
+      autoCheckEnabled: this.autoCheckEnabled,
     };
     if (this.onStatus) {
       this.onStatus(this.getState());
     }
     return this.getState();
+  }
+
+  setAutoCheckEnabled(enabled) {
+    this.autoCheckEnabled = Boolean(enabled);
+    if (!this.autoCheckEnabled && this._initialTimer) {
+      clearTimeout(this._initialTimer);
+      this._initialTimer = null;
+    }
+    saveAutoCheckPref(this.prefsPath, this.autoCheckEnabled);
+    return this._setState({ autoCheckEnabled: this.autoCheckEnabled });
   }
 
   _ensureUpdater() {
@@ -218,7 +273,7 @@ class AutoUpdateController {
   }
 
   scheduleInitialCheck() {
-    if (!this.supported || this._initialTimer) return;
+    if (!this.supported || !this.autoCheckEnabled || this._initialTimer) return;
     this._initialTimer = setTimeout(() => {
       this._initialTimer = null;
       void this.checkForUpdates({ silent: true });
