@@ -47,6 +47,7 @@ class UserRead(UserBase):
     # path is private and the client cannot fetch it directly anyway — it asks the
     # authenticated avatar endpoint. This just tells the UI whether to try.
     has_avatar: bool = False
+    has_recovery_key: bool = False
     # Saved narration voice, or None for "use the default". Sent as-is rather
     # than resolved, so the Settings UI can show "Default" as a real state
     # instead of silently pre-selecting a voice the user never chose.
@@ -133,6 +134,19 @@ class PasswordChange(BaseModel):
     current_password: str = Field(..., min_length=1)
     code: str | None = Field(default=None, min_length=4, max_length=12)
     new_password: str = _Password
+
+
+class RecoveryKeyRotateRequest(BaseModel):
+    """Confirm current password before rotating the offline local recovery key."""
+
+    current_password: str = Field(..., min_length=1)
+
+
+class RecoveryKeyResponse(BaseModel):
+    """Returned once when generating or rotating a local recovery key."""
+
+    recovery_key: str
+    detail: str
 
 
 class PronunciationRule(BaseModel):

@@ -5,8 +5,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { URL } = require('node:url');
 
-const { app, BrowserWindow, Menu, Tray, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeTheme, screen, shell } = require('electron');
 
+const {
+  readDesktopPrefs,
+  resolveThemeSplashPalette,
+  sanitizeWindowBounds,
+  updateDesktopPrefs,
+} = require('./desktopPrefs');
 const { ProcessManager, resolveDataDir } = require('./processManager');
 const { resolveAssetPath } = require('./runtimePaths');
 const { AutoUpdateController } = require('./updater');
@@ -80,6 +86,7 @@ let mainWindow = null;
 let tray = null;
 let manager = null;
 let updater = null;
+let desktopPrefsPath = null;
 
 if (!cli.smokeTest) {
   const gotLock = app.requestSingleInstanceLock();
@@ -107,7 +114,7 @@ function sendUpdateStatus(state) {
   }
 }
 
-function createSplashWindow() {
+function createSplashWindow(palette = resolveThemeSplashPalette('paper', false)) {
   splashWindow = new BrowserWindow({
     width: 460,
     height: 300,
@@ -124,7 +131,16 @@ function createSplashWindow() {
       sandbox: true,
     },
   });
-  splashWindow.loadFile(path.join(__dirname, 'splash.html'));
+  splashWindow.loadFile(path.join(__dirname, 'splash.html'), {
+    query: {
+      card: palette.card,
+      border: palette.border,
+      ink: palette.ink,
+      muted: palette.muted,
+      track: palette.track,
+      dark: palette.isDark ? '1' : '0',
+    },
+  });
 }
 
 function isLocalOrigin(urlString, allowedOrigins) {
@@ -138,15 +154,24 @@ function isLocalOrigin(urlString, allowedOrigins) {
 
 function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
   const systemRamGb = Math.round((os.totalmem() / 1024 ** 3) * 10) / 10;
+  const prefs = desktopPrefsPath ? readDesktopPrefs(desktopPrefsPath) : {};
+  const palette = resolveThemeSplashPalette(prefs.theme, nativeTheme.shouldUseDarkColors);
+  const savedBounds =
+    showWindow && desktopPrefsPath
+      ? sanitizeWindowBounds(prefs.windowBounds, screen.getAllDisplays())
+      : null;
 
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: savedBounds?.width ?? 1280,
+    height: savedBounds?.height ?? 800,
+    ...(savedBounds?.x !== undefined && savedBounds?.y !== undefined
+      ? { x: savedBounds.x, y: savedBounds.y }
+      : {}),
     minWidth: 960,
     minHeight: 620,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#FFFDF7',
+    backgroundColor: palette.bg,
     title: 'VoxMind',
     icon: desktopAssetPath('icon.png'),
     webPreferences: {
@@ -172,13 +197,48 @@ function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
     return { action: 'deny' };
   });
 
+  if (showWindow && desktopPrefsPath) {
+    let boundsSaveTimer = null;
+    const persistBounds = () => {
+      if (!mainWindow || mainWindow.isDestroyed() || !desktopPrefsPath) return;
+      const isMaximized = mainWindow.isMaximized();
+      const rect = isMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+      updateDesktopPrefs(desktopPrefsPath, {
+        windowBounds: {
+          width: rect.width,
+          height: rect.height,
+          x: rect.x,
+          y: rect.y,
+          isMaximized,
+        },
+      });
+    };
+    const scheduleSaveBounds = () => {
+      if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = setTimeout(persistBounds, 250);
+    };
+    mainWindow.on('resize', scheduleSaveBounds);
+    mainWindow.on('move', scheduleSaveBounds);
+    mainWindow.on('maximize', scheduleSaveBounds);
+    mainWindow.on('unmaximize', scheduleSaveBounds);
+    mainWindow.on('close', () => {
+      if (boundsSaveTimer) {
+        clearTimeout(boundsSaveTimer);
+        boundsSaveTimer = null;
+      }
+      persistBounds();
+    });
+  }
+
   if (showWindow) {
     mainWindow.once('ready-to-show', () => {
       if (splashWindow && !splashWindow.isDestroyed()) {
         splashWindow.close();
         splashWindow = null;
       }
-      mainWindow.maximize();
+      if (!savedBounds || savedBounds.isMaximized) {
+        mainWindow.maximize();
+      }
       mainWindow.show();
       mainWindow.focus();
     });
@@ -269,6 +329,16 @@ function registerIpc() {
   ipcMain.handle('desktop:setAutoCheckUpdates', (_event, enabled) =>
     updater ? updater.setAutoCheckEnabled(Boolean(enabled)) : null,
   );
+  ipcMain.handle('desktop:setTheme', (_event, theme) => {
+    if (desktopPrefsPath) {
+      updateDesktopPrefs(desktopPrefsPath, { theme: String(theme || 'paper') });
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const palette = resolveThemeSplashPalette(theme, nativeTheme.shouldUseDarkColors);
+      mainWindow.setBackgroundColor(palette.bg);
+    }
+    return true;
+  });
   ipcMain.handle('desktop:downloadUpdate', () =>
     updater ? updater.downloadUpdate() : null,
   );
@@ -378,18 +448,24 @@ app.whenReady().then(async () => {
   }
 
   const effectiveDataDir = resolveDataDir(cli.dataDir || smokeDir);
+  desktopPrefsPath = path.join(effectiveDataDir, 'desktop-prefs.json');
   updater = new AutoUpdateController({
     isPackaged: app.isPackaged,
     currentVersion: app.getVersion(),
     feedUrl: cli.updateFeedUrl,
-    prefsPath: path.join(effectiveDataDir, 'desktop-prefs.json'),
+    prefsPath: desktopPrefsPath,
     onStatus: sendUpdateStatus,
     onBeforeQuitForUpdate: shutdownServices,
   });
   registerIpc();
 
   if (!cli.smokeTest) {
-    createSplashWindow();
+    const initialPrefs = readDesktopPrefs(desktopPrefsPath);
+    const splashPalette = resolveThemeSplashPalette(
+      initialPrefs.theme,
+      nativeTheme.shouldUseDarkColors,
+    );
+    createSplashWindow(splashPalette);
     setupTray();
   }
 

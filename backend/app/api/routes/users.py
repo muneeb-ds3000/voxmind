@@ -34,7 +34,7 @@ from app.api.otp_http import (
     raise_for_verify_failure,
 )
 from app.core.config import settings
-from app.core.security import verify_password
+from app.core.security import generate_recovery_key, hash_recovery_key, verify_password
 from app.crud import user as user_crud
 from app.models.enums import OtpPurpose
 from app.schemas.otp import OtpStatusResponse
@@ -46,6 +46,8 @@ from app.schemas.user import (
     PronunciationPreviewRequest,
     PronunciationPreviewResponse,
     PronunciationRule,
+    RecoveryKeyResponse,
+    RecoveryKeyRotateRequest,
     UserRead,
     UserUpdate,
     VoiceOption,
@@ -194,6 +196,32 @@ def change_my_password(
 
     user_crud.set_password(db, current_user, data.new_password)
     return {"detail": "Password updated successfully."}
+
+
+@router.post(
+    "/me/recovery-key",
+    response_model=RecoveryKeyResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Generate or rotate the user's offline local recovery key",
+)
+def rotate_my_recovery_key(
+    data: RecoveryKeyRotateRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> RecoveryKeyResponse:
+    """Confirm current password, issue a fresh recovery key, and store only its hash."""
+    if not verify_password(data.current_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        )
+
+    recovery_key = generate_recovery_key()
+    user_crud.set_recovery_key_hash(db, current_user, hash_recovery_key(recovery_key))
+    return RecoveryKeyResponse(
+        recovery_key=recovery_key,
+        detail="New local recovery key generated. Previous keys are now invalid.",
+    )
 
 
 # --------------------------------------------------------------------------- #

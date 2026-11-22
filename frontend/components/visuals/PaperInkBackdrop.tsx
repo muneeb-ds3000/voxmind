@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useMotionDisabled } from '@/components/ui/Motion';
+import { DARK_THEMES, resolveThemeName, usePrefs } from '@/lib/stores/prefs';
 import { createPaperInkProgram } from '@/lib/webgl/fluidInkShader';
 import { cn } from '@/lib/utils/cn';
 
@@ -272,10 +273,14 @@ export function PaperInkBackdrop({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const iconRefs = useRef<Array<HTMLDivElement | null>>([]);
   const disabled = useMotionDisabled();
+  const { theme } = usePrefs();
+  const resolvedTheme = resolveThemeName(theme);
+  const isDarkTheme = DARK_THEMES.has(resolvedTheme);
+  const useThemedWash = resolvedTheme !== 'paper';
   const [fallbackMode, setFallbackMode] = useState(false);
 
   useEffect(() => {
-    if (disabled || typeof window === 'undefined') return;
+    if (disabled || useThemedWash || typeof window === 'undefined') return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -563,7 +568,7 @@ export function PaperInkBackdrop({
       if (gl && buffer) gl.deleteBuffer(buffer);
       if (gl && program) gl.deleteProgram(program);
     };
-  }, [disabled, showFloatingFormats]);
+  }, [disabled, showFloatingFormats, useThemedWash]);
 
   return (
     <div
@@ -575,14 +580,15 @@ export function PaperInkBackdrop({
         className,
       )}
     >
-      {!disabled && !fallbackMode ? (
+      {!disabled && !useThemedWash && !fallbackMode ? (
         <canvas ref={canvasRef} className="block h-full w-full" />
       ) : (
         <div
           className="h-full w-full"
           style={{
-            background:
-              'radial-gradient(62% 55% at 76% 24%, rgba(77, 150, 255, 0.14), transparent 70%), radial-gradient(48% 45% at 24% 68%, rgba(99, 200, 155, 0.12), transparent 72%), var(--paper)',
+            background: isDarkTheme
+              ? 'radial-gradient(62% 55% at 76% 24%, rgba(96, 165, 250, 0.12), transparent 70%), radial-gradient(48% 45% at 24% 68%, rgba(52, 211, 153, 0.08), transparent 72%), var(--paper)'
+              : 'radial-gradient(62% 55% at 76% 24%, rgba(77, 150, 255, 0.14), transparent 70%), radial-gradient(48% 45% at 24% 68%, rgba(99, 200, 155, 0.12), transparent 72%), var(--paper)',
           }}
         />
       )}

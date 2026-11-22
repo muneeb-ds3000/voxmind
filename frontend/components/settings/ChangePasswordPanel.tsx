@@ -1,36 +1,44 @@
 'use client';
 
 /**
- * The three-step change-password panel (brief §7.3C).
- *
- * One panel, no route change: current password → mailed code → new password.
- * Requiring BOTH the password and the code means neither a borrowed session nor
- * an intercepted code is enough on its own.
- *
- * Two rules the flow must honour and this component enforces:
- *  - `Back` re-opens an earlier step WITHOUT re-sending the code, as long as it
- *    hasn't expired — retyping a password you already entered is hostile.
- *  - If the code expires mid-flow, drop to the code step with a resend action;
- *    never silently restart from step 1 and discard the typed passwords.
+ * Password update panel:
+ *  - Local desktop mode (`!otp_enabled`): direct 1-step form (Current -> New -> Confirm)
+ *    that immediately refreshes the local session after revoking previous tokens.
+ *  - Online OTP mode (`otp_enabled`): 3-step verification flow (Current -> Code -> New).
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { motion, useReducedMotion } from 'motion/react';
 import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { OtpInput, type OtpState } from '@/components/ui/OtpInput';
-import { ResendTimer } from '@/components/ui/ResendTimer';
 import { Button } from '@/components/ui/Button';
 import { PasswordField } from '@/components/ui/Input';
+import { OtpInput, type OtpState } from '@/components/ui/OtpInput';
+import { ResendTimer } from '@/components/ui/ResendTimer';
 import { ApiError } from '@/lib/api/client';
-import { userApi } from '@/lib/api/endpoints';
+import { authApi, userApi } from '@/lib/api/endpoints';
+import { useAuthStore } from '@/lib/stores/auth';
+import { getDesktopBridge } from '@/lib/utils/apiBaseUrl';
 import { formatDuration } from '@/lib/utils/format';
 
 type Step = 'current' | 'code' | 'new';
 
 export function ChangePasswordPanel() {
   const reduceMotion = useReducedMotion();
+  const user = useAuthStore((s) => s.user);
+  const signIn = useAuthStore((s) => s.signIn);
+  const isDesktop = Boolean(getDesktopBridge()?.isDesktop);
+
+  const authConfig = useQuery({
+    queryKey: ['auth', 'config'],
+    queryFn: authApi.config,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const otpRequired = authConfig.data ? authConfig.data.otp_enabled : !isDesktop;
 
   const [step, setStep] = useState<Step>('current');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -57,7 +65,75 @@ export function ChangePasswordPanel() {
     setOtpState('idle');
   };
 
-  // Step 1 → request a code.
+  // Direct offline password change when OTP is disabled.
+  const submitDirect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!currentPassword) {
+      setError('Enter your current password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('Use at least 8 characters for the new password.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Those new passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await userApi.changePassword(currentPassword, undefined, newPassword);
+      if (user?.email) {
+        const refreshed = await authApi.login(user.email, newPassword);
+        await signIn(refreshed.access_token);
+      }
+      toast.success('Password updated locally. Previous sessions were revoked.');
+      reset();
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.status === 400
+          ? 'Current password is incorrect.'
+          : err instanceof ApiError
+            ? err.message
+            : 'Couldn’t change your password right now.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!otpRequired) {
+    return (
+      <form onSubmit={(e) => void submitDirect(e)} className="space-y-4">
+        <PasswordField
+          label="Current password"
+          autoComplete="current-password"
+          value={currentPassword}
+          onChange={(e) => setCurrentPassword(e.target.value)}
+        />
+        <PasswordField
+          label="New password"
+          autoComplete="new-password"
+          hint="At least 8 characters."
+          value={newPassword}
+          onChange={(e) => setNewPassword(e.target.value)}
+        />
+        <PasswordField
+          label="Confirm new password"
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          error={error}
+        />
+        <Button type="submit" loading={busy}>
+          Change password
+        </Button>
+      </form>
+    );
+  }
+
+  // Step 1 -> request an OTP code when OTP mode is enabled.
   const requestCode = async () => {
     setError(null);
     setBusy(true);
@@ -81,8 +157,6 @@ export function ChangePasswordPanel() {
     }
   };
 
-  // Step 2 → capture the code (not verified until step 3, which submits all
-  // three together, so an early check would waste an attempt).
   const onCodeComplete = (value: string) => {
     setCode(value);
     setOtpState('success');
@@ -108,8 +182,7 @@ export function ChangePasswordPanel() {
     }
   };
 
-  // Step 3 → submit everything.
-  const submit = async () => {
+  const submitOtp = async () => {
     setError(null);
     if (newPassword.length < 8) {
       setError('Use at least 8 characters.');
@@ -122,11 +195,14 @@ export function ChangePasswordPanel() {
     setBusy(true);
     try {
       await userApi.changePassword(currentPassword, code, newPassword);
-      toast.success('Password changed. Your other sessions stay signed in.');
+      if (user?.email) {
+        const refreshed = await authApi.login(user.email, newPassword);
+        await signIn(refreshed.access_token);
+      }
+      toast.success('Password updated. Previous sessions were revoked.');
       reset();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'OTP_EXPIRED') {
-        // Back to the code step — never discard the typed passwords.
         setStep('code');
         setCode('');
         setOtpState('error');
@@ -168,9 +244,8 @@ export function ChangePasswordPanel() {
 
   return (
     <div className="space-y-4">
-      {/* Step 1 — collapses to a satisfied line once passed. */}
       {step === 'current' ? (
-        <div className="space-y-3">
+        <div className="space-y-4">
           <PasswordField
             label="Current password"
             autoComplete="current-password"
@@ -180,18 +255,16 @@ export function ChangePasswordPanel() {
           />
           <Button
             loading={busy}
-            disabled={currentPassword.length === 0}
-            onClick={requestCode}
+            disabled={!currentPassword}
+            onClick={() => void requestCode()}
           >
-            Send me a code
+            Continue
           </Button>
         </div>
       ) : (
         <SatisfiedLine
           text="Current password confirmed"
           onEdit={() => {
-            // Editing the password restarts the flow, since the mailed code was
-            // tied to it.
             setStep('current');
             setCode('');
             setOtpState('idle');
@@ -199,13 +272,6 @@ export function ChangePasswordPanel() {
         />
       )}
 
-      {/* Step 2 — the code. */}
-      {/* Steps 2 and 3 are a linear progression, not present/absent siblings,
-          so each just fades/slides in on a key change. An earlier version wrapped
-          them in AnimatePresence mode="wait" with a height:auto↔0 exit under a
-          spring easing that overshoots past 1 — that combination deadlocked the
-          exit, so onComplete fired but the next step never mounted. Opacity + y
-          only, no height, no mode="wait". */}
       {step === 'code' && (
         <StepShell reduceMotion={!!reduceMotion} key="code">
           <p className="text-body text-muted">
@@ -224,7 +290,7 @@ export function ChangePasswordPanel() {
             <button
               type="button"
               onClick={() => setStep('current')}
-              className="rounded-sm text-caption font-semibold text-muted underline-offset-2 hover:text-ink hover:underline"
+              className="rounded-sm text-caption font-semibold text-muted hover:text-ink"
             >
               Back
             </button>
@@ -238,17 +304,20 @@ export function ChangePasswordPanel() {
       )}
 
       {step === 'new' && (
+        <SatisfiedLine
+          text="Code verified"
+          onEdit={() => {
+            setStep('code');
+            setOtpState('idle');
+            setOtpMessage('Enter the 6-digit code we sent you.');
+            setOtpResetKey((k) => k + 1);
+          }}
+        />
+      )}
+
+      {step === 'new' && (
         <StepShell reduceMotion={!!reduceMotion} key="new">
-          <SatisfiedLine
-            text="Code confirmed"
-            onEdit={() => {
-              setStep('code');
-              setOtpState('idle');
-              setOtpMessage('Enter the 6-digit code we sent you.');
-              setOtpResetKey((k) => k + 1);
-            }}
-          />
-          <div className="mt-3 space-y-3">
+          <div className="space-y-4 pt-1">
             <PasswordField
               label="New password"
               autoComplete="new-password"
@@ -263,7 +332,7 @@ export function ChangePasswordPanel() {
               onChange={(e) => setConfirmPassword(e.target.value)}
               error={error}
             />
-            <Button loading={busy} onClick={submit}>
+            <Button loading={busy} onClick={() => void submitOtp()}>
               Change password
             </Button>
           </div>

@@ -24,7 +24,7 @@ import { queryKeys, useTier } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 import type { ArtifactReadiness, Tier } from '@/types/api';
 
-const SUPPORTED_DOC_FORMATS = ['PDF', 'DOCX', 'TXT', 'EPUB', 'PPTX', 'DOC / PPT', 'RTF', 'Markdown'];
+const SUPPORTED_DOC_FORMATS = ['PDF', 'DOCX', 'TXT', 'EPUB', 'PPTX', 'RTF', 'Markdown'];
 const SUPPORTED_IMAGE_FORMATS = ['JPG / JPEG', 'PNG', 'TIFF', 'HEIC / HEIF', 'WebP'];
 
 /** Plain-language tier names and the companion's honest, never-apologetic voice. */

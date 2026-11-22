@@ -8,6 +8,18 @@
     />
     <title>VoxMind — Starting</title>
     <style>
+      :root {
+        --splash-card: #fffdf7;
+        --splash-border: #e7e0d4;
+        --splash-ink: #2a2a32;
+        --splash-muted: #7a7a85;
+        --splash-track: #efeae0;
+        --splash-shadow: rgba(42, 42, 50, 0.14);
+        --splash-btn-bg: #ffffff;
+        --splash-btn-border: #d9d2c5;
+        --splash-btn-primary-bg: #2a2a32;
+        --splash-btn-primary-fg: #fffdf7;
+      }
       * {
         box-sizing: border-box;
       }
@@ -19,16 +31,16 @@
         height: 100%;
         font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
         background: transparent;
-        color: #2a2a32;
+        color: var(--splash-ink);
         user-select: none;
       }
       .shell {
         width: 100%;
         height: 100%;
-        background: #fffdf7;
-        border: 1.5px solid #e7e0d4;
+        background: var(--splash-card);
+        border: 1.5px solid var(--splash-border);
         border-radius: 20px;
-        box-shadow: 0 18px 44px rgba(42, 42, 50, 0.14);
+        box-shadow: 0 18px 44px var(--splash-shadow);
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -52,7 +64,7 @@
       }
       .subtitle {
         font-size: 12.5px;
-        color: #7a7a85;
+        color: var(--splash-muted);
         margin: 3px 0 0;
       }
       .status-area {
@@ -61,14 +73,14 @@
       .stage-text {
         font-size: 13.5px;
         font-weight: 600;
-        color: #2a2a32;
+        color: var(--splash-ink);
         margin: 0 0 10px;
       }
       .bar-track {
         width: 100%;
         height: 7px;
         border-radius: 999px;
-        background: #efeae0;
+        background: var(--splash-track);
         overflow: hidden;
       }
       .bar-fill {
@@ -110,16 +122,16 @@
         align-items: center;
         justify-content: space-between;
         font-size: 11.5px;
-        color: #7a7a85;
+        color: var(--splash-muted);
       }
       .actions {
         display: none;
         gap: 8px;
       }
       .btn {
-        border: 1px solid #d9d2c5;
-        background: #ffffff;
-        color: #2a2a32;
+        border: 1px solid var(--splash-btn-border);
+        background: var(--splash-btn-bg);
+        color: var(--splash-ink);
         font-size: 12px;
         font-weight: 600;
         border-radius: 8px;
@@ -127,11 +139,37 @@
         cursor: pointer;
       }
       .btn.primary {
-        background: #2a2a32;
-        color: #fffdf7;
-        border-color: #2a2a32;
+        background: var(--splash-btn-primary-bg);
+        color: var(--splash-btn-primary-fg);
+        border-color: var(--splash-btn-primary-bg);
       }
     </style>
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var root = document.documentElement;
+        var map = {
+          card: '--splash-card',
+          border: '--splash-border',
+          ink: '--splash-ink',
+          muted: '--splash-muted',
+          track: '--splash-track',
+        };
+        Object.keys(map).forEach(function (k) {
+          var v = params.get(k);
+          if (v && /^#[0-9a-f]{3,8}$/i.test(v)) {
+            root.style.setProperty(map[k], v);
+          }
+        });
+        if (params.get('dark') === '1') {
+          root.style.setProperty('--splash-shadow', 'rgba(0, 0, 0, 0.55)');
+          root.style.setProperty('--splash-btn-bg', '#1c2430');
+          root.style.setProperty('--splash-btn-border', '#2c3748');
+          root.style.setProperty('--splash-btn-primary-bg', '#e8edf4');
+          root.style.setProperty('--splash-btn-primary-fg', '#0f141b');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div class="shell">

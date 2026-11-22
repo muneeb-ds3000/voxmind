@@ -20,6 +20,12 @@ const {
   normalizeReleaseNotes,
   sanitizeUpdateError,
 } = require('../src/updater');
+const {
+  readDesktopPrefs,
+  resolveThemeSplashPalette,
+  sanitizeWindowBounds,
+  updateDesktopPrefs,
+} = require('../src/desktopPrefs');
 
 describe('ports helper', () => {
   it('reuses a free preferred port and falls back when preferred port is occupied', async () => {
@@ -392,5 +398,56 @@ describe('AutoUpdateController', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('desktopPrefs', () => {
+  it('merges theme and windowBounds while preserving autoCheckEnabled', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-dprefs-'));
+    try {
+      const prefsPath = path.join(tmpDir, 'desktop-prefs.json');
+      updateDesktopPrefs(prefsPath, { autoCheckEnabled: false });
+      const merged = updateDesktopPrefs(prefsPath, {
+        theme: 'midnight',
+        windowBounds: { width: 1400, height: 900, x: 40, y: 40, isMaximized: false },
+      });
+
+      assert.equal(merged.autoCheckEnabled, false);
+      assert.equal(merged.theme, 'midnight');
+      assert.equal(readDesktopPrefs(prefsPath).windowBounds.width, 1400);
+
+      assert.equal(resolveThemeSplashPalette('midnight', false).isDark, true);
+      assert.equal(resolveThemeSplashPalette('midnight', false).bg, '#07090D');
+      assert.equal(resolveThemeSplashPalette('sage', false).isDark, false);
+      assert.equal(resolveThemeSplashPalette('system', true).bg, '#0F141B');
+      assert.equal(resolveThemeSplashPalette('system', false).bg, '#FFFDF7');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('sanitizes window bounds and drops offscreen coordinates on disconnected displays', () => {
+    const displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }];
+    const visible = sanitizeWindowBounds(
+      { width: 800, height: 500, x: 100, y: 80, isMaximized: false },
+      displays,
+    );
+    assert.deepEqual(visible, {
+      width: 960,
+      height: 620,
+      x: 100,
+      y: 80,
+      isMaximized: false,
+    });
+
+    const offscreen = sanitizeWindowBounds(
+      { width: 1200, height: 780, x: 3500, y: 200, isMaximized: false },
+      displays,
+    );
+    assert.deepEqual(offscreen, {
+      width: 1200,
+      height: 780,
+      isMaximized: false,
+    });
   });
 });

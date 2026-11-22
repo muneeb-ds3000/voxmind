@@ -176,12 +176,13 @@ export function AudioDock() {
     setPlaybackRate(prefs.playbackSpeed);
   }, [prefs.playbackSpeed, setPlaybackRate]);
 
-  // Sync object URL + playbackRate into the DOM <audio> element and wire Web Audio analyser.
+  // Sync object URL + playbackRate + volume into the DOM <audio> element and wire Web Audio analyser.
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !track) return;
     ensureAudioAnalyser(el);
     el.playbackRate = playbackRate;
+    el.volume = prefs.audioVolume;
     if (el.src !== track.objectUrl) {
       el.src = track.objectUrl;
       el.load();
@@ -193,7 +194,7 @@ export function AudioDock() {
       notifyAudioPlaybackState(el, false);
       el.pause();
     }
-  }, [track, isPlaying, playbackRate, setPlaying]);
+  }, [track, isPlaying, playbackRate, prefs.audioVolume, setPlaying]);
 
   // Apply external seek requests (bookmark jump, read-along block click, resume).
   useEffect(() => {
@@ -537,6 +538,35 @@ export function AudioDock() {
 
               {/* Utilities */}
               <div className="flex items-center gap-1 shrink-0">
+                <div className="hidden sm:flex items-center gap-1 rounded-lg border border-line bg-card px-1.5 py-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPref('audioVolume', prefs.audioVolume > 0 ? 0 : 1)
+                    }
+                    title={prefs.audioVolume === 0 ? 'Unmute' : 'Mute audio'}
+                    aria-label={prefs.audioVolume === 0 ? 'Unmute audio' : 'Mute audio'}
+                    className="text-muted hover:text-ink transition-colors"
+                  >
+                    {prefs.audioVolume === 0 ? (
+                      <X className="size-3.5 text-coral-ink" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="size-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={prefs.audioVolume}
+                    aria-label="Audio volume"
+                    onChange={(e) =>
+                      setPref('audioVolume', Number.parseFloat(e.target.value))
+                    }
+                    className="h-1 w-14 cursor-pointer accent-blue"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={handleSpeedCycle}

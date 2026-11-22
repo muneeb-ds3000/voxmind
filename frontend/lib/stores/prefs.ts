@@ -1,17 +1,7 @@
 'use client';
 
 /**
- * Reading & audio preferences (brief §9.6, Decision 11).
- *
- * These are DISPLAY preferences, not account data, so they live in localStorage
- * under one versioned key — no backend, no schema change, and they apply
- * instantly. The reading-size and line-spacing values are pushed to CSS custom
- * properties on :root so the reading column (and only the reading column)
- * responds; UI chrome is never resized, because resizing the interface is the
- * browser's job.
- *
- * The library view mode (grid/list) is a display preference too, so it rides
- * here rather than in component state that would forget on reload.
+ * Reading, appearance & workspace lock preferences (localStorage-backed).
  */
 
 import { useSyncExternalStore } from 'react';
@@ -20,36 +10,130 @@ const STORAGE_KEY = 'voxmind.prefs.v1';
 
 export type ReadingSize = 'S' | 'M' | 'L' | 'XL';
 export type LineSpacing = '1.0' | '1.5' | '2.0';
+export type ReadingFont = 'sans' | 'serif';
+export type ReadingWidth = 'focused' | 'wide';
 export type ViewMode = 'grid' | 'list';
 export type MotionPref = 'system' | 'reduced';
 export type ReadingMode = 'standard' | 'bionic' | 'dyslexic';
-export type AppTheme = 'paper' | 'sepia' | 'dark';
+export type AppTheme = 'paper' | 'sepia' | 'sage' | 'dark' | 'midnight' | 'nord' | 'system';
+export type AutoLockMinutes = 0 | 5 | 15 | 30;
+
+export interface CuratedThemeMeta {
+  id: AppTheme;
+  label: string;
+  description: string;
+  swatchBg: string;
+  swatchCard: string;
+  swatchAccent: string;
+  isDark: boolean;
+}
+
+export const CURATED_THEMES: readonly CuratedThemeMeta[] = [
+  {
+    id: 'paper',
+    label: 'Paper',
+    description: 'Warm white studio',
+    swatchBg: '#FFFDF7',
+    swatchCard: '#FFFFFF',
+    swatchAccent: '#4D96FF',
+    isDark: false,
+  },
+  {
+    id: 'sepia',
+    label: 'Warm Sepia',
+    description: 'Soft cream book page',
+    swatchBg: '#F4ECD8',
+    swatchCard: '#FAF4E6',
+    swatchAccent: '#2563EB',
+    isDark: false,
+  },
+  {
+    id: 'sage',
+    label: 'Sage Paper',
+    description: 'Low-glare botanical',
+    swatchBg: '#EEF3EE',
+    swatchCard: '#F8FBF8',
+    swatchAccent: '#1E7E62',
+    isDark: false,
+  },
+  {
+    id: 'dark',
+    label: 'Night Slate',
+    description: 'Balanced dark slate',
+    swatchBg: '#0F141B',
+    swatchCard: '#1C2430',
+    swatchAccent: '#60A5FA',
+    isDark: true,
+  },
+  {
+    id: 'midnight',
+    label: 'Midnight OLED',
+    description: 'Deep pitch ink',
+    swatchBg: '#07090D',
+    swatchCard: '#10141C',
+    swatchAccent: '#60A5FA',
+    isDark: true,
+  },
+  {
+    id: 'nord',
+    label: 'Nord Twilight',
+    description: 'Cool arctic slate',
+    swatchBg: '#1E2430',
+    swatchCard: '#283040',
+    swatchAccent: '#88C0D0',
+    isDark: true,
+  },
+  {
+    id: 'system',
+    label: 'Match OS',
+    description: 'Follow Windows theme',
+    swatchBg: '#E7ECF2',
+    swatchCard: '#1C2430',
+    swatchAccent: '#4D96FF',
+    isDark: false,
+  },
+] as const;
+
+export const DARK_THEMES: ReadonlySet<string> = new Set(['dark', 'midnight', 'nord']);
+
+export function resolveThemeName(theme: AppTheme): Exclude<AppTheme, 'system'> {
+  if (theme !== 'system') return theme;
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'paper';
+}
 
 export interface Prefs {
   readingSize: ReadingSize;
   lineSpacing: LineSpacing;
+  readingFont: ReadingFont;
+  readingWidth: ReadingWidth;
   playbackSpeed: number;
+  audioVolume: number;
   defaultMode: 'full_text' | 'summarize' | 'explain';
-  /** Optional path (brief §8.4): auto-run the OPTIONAL embedded-image analysis
-   *  after upload. Off by default — that pass costs real local compute. The
-   *  required OCR path auto-triggers regardless; this only affects enrichment. */
   autoAnalyzeImages: boolean;
   reduceMotion: MotionPref;
   libraryView: ViewMode;
   readingMode: ReadingMode;
   theme: AppTheme;
+  autoLockMinutes: AutoLockMinutes;
 }
 
 const DEFAULTS: Prefs = {
   readingSize: 'M',
   lineSpacing: '1.5',
+  readingFont: 'sans',
+  readingWidth: 'wide',
   playbackSpeed: 1,
+  audioVolume: 1,
   defaultMode: 'full_text',
   autoAnalyzeImages: false,
   reduceMotion: 'system',
   libraryView: 'grid',
   readingMode: 'standard',
   theme: 'paper',
+  autoLockMinutes: 0,
 };
 
 const READING_SIZE_REM: Record<ReadingSize, string> = {
@@ -60,6 +144,7 @@ const READING_SIZE_REM: Record<ReadingSize, string> = {
 };
 
 let cache: Prefs = DEFAULTS;
+let osThemeListenerBound = false;
 const listeners = new Set<() => void>();
 
 function read(): Prefs {
@@ -67,9 +152,16 @@ function read(): Prefs {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
-    // Merge over defaults so a stored blob from an older build (missing a key)
-    // never yields `undefined` for a preference.
-    return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Prefs>) };
+    const parsed = JSON.parse(raw) as Partial<Prefs>;
+    const merged = { ...DEFAULTS, ...parsed };
+    if (
+      merged.audioVolume < 0 ||
+      merged.audioVolume > 1 ||
+      !Number.isFinite(merged.audioVolume)
+    ) {
+      merged.audioVolume = 1;
+    }
+    return merged;
   } catch {
     return DEFAULTS;
   }
@@ -78,13 +170,37 @@ function read(): Prefs {
 function applyToDom(prefs: Prefs): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
+  const resolvedTheme = resolveThemeName(prefs.theme);
+
   root.style.setProperty('--reading-size', READING_SIZE_REM[prefs.readingSize]);
   root.style.setProperty('--reading-leading', prefs.lineSpacing);
-  root.dataset.theme = prefs.theme;
+  root.style.setProperty(
+    '--reading-font',
+    prefs.readingFont === 'serif'
+      ? "Georgia, Cambria, 'Times New Roman', serif"
+      : 'var(--font-body)',
+  );
+  root.style.setProperty(
+    '--reading-width',
+    prefs.readingWidth === 'focused' ? '72ch' : '100%',
+  );
+  root.dataset.theme = resolvedTheme;
+
   if (prefs.readingMode === 'dyslexic') {
     root.classList.add('font-dyslexic-active');
   } else {
     root.classList.remove('font-dyslexic-active');
+  }
+
+  try {
+    const bridge = (
+      window as Window & {
+        voxmindDesktop?: { setTheme?: (theme: string) => Promise<boolean> | void };
+      }
+    ).voxmindDesktop;
+    void bridge?.setTheme?.(prefs.theme);
+  } catch {
+    /* ignore IPC notification errors outside Electron */
   }
 }
 
@@ -92,6 +208,17 @@ function applyToDom(prefs: Prefs): void {
 export function initPrefs(): void {
   cache = read();
   applyToDom(cache);
+
+  if (!osThemeListenerBound && typeof window !== 'undefined' && window.matchMedia) {
+    osThemeListenerBound = true;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', () => {
+      if (cache.theme === 'system') {
+        applyToDom(cache);
+        listeners.forEach((fn) => fn());
+      }
+    });
+  }
 }
 
 function persist(next: Prefs): void {

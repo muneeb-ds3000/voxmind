@@ -39,6 +39,7 @@ export interface VoxMindDesktopBridge {
   version?: string;
   platform?: string;
   systemRamGb?: number | null;
+  setTheme?: (theme: string) => Promise<boolean> | void;
   openExternal?: (url: string) => Promise<void> | void;
   openDataFolder?: () => Promise<void> | void;
   openLogsFolder?: () => Promise<void> | void;

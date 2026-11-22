@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld(
     version,
     platform: process.platform,
     systemRamGb,
+    setTheme: (theme) => ipcRenderer.invoke('desktop:setTheme', String(theme || 'paper')),
     openExternal: (url) => ipcRenderer.invoke('desktop:openExternal', url),
     openDataFolder: () => ipcRenderer.invoke('desktop:openDataFolder'),
     openLogsFolder: () => ipcRenderer.invoke('desktop:openLogsFolder'),

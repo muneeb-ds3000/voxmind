@@ -57,13 +57,16 @@ import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useDocumentOutlineStore, type OutlineItem } from '@/lib/stores/documentOutline';
 import {
+  CURATED_THEMES,
   setPref,
   usePrefs,
-  type AppTheme,
   type LineSpacing,
+  type ReadingFont,
   type ReadingMode,
   type ReadingSize,
+  type ReadingWidth,
 } from '@/lib/stores/prefs';
+import { getSavedScrollY, saveScrollY } from '@/lib/stores/readingProgress';
 import { useImageAnalysisSkipped } from '@/lib/stores/skippedImages';
 import { useDismissedWarning } from '@/lib/stores/dismissedWarnings';
 import { useMutedLines } from '@/lib/hooks/useMutedLines';
@@ -148,6 +151,8 @@ export default function FileDetailPage({
     readingMode,
     readingSize,
     lineSpacing,
+    readingFont,
+    readingWidth,
     theme,
   } = usePrefs();
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -900,6 +905,52 @@ export default function FileDetailPage({
     return () => observer.disconnect();
   }, [content, mode, docStats, setActiveHeading]);
 
+  const restoredScrollKeyRef = useRef<string | null>(null);
+  const scrollRestoreDoneRef = useRef(false);
+
+  useEffect(() => {
+    if (!file || content === null || isEditingAny) return;
+    const key = `${fileId}:${mode}`;
+    if (restoredScrollKeyRef.current === key) return;
+    const targetY = getSavedScrollY(fileId, mode);
+    if (targetY <= 0) {
+      restoredScrollKeyRef.current = key;
+      scrollRestoreDoneRef.current = true;
+      return;
+    }
+    scrollRestoreDoneRef.current = false;
+    let applied = false;
+    const rafId = window.requestAnimationFrame(() => {
+      applied = true;
+      restoredScrollKeyRef.current = key;
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+      scrollRestoreDoneRef.current = true;
+    });
+    return () => {
+      if (!applied) window.cancelAnimationFrame(rafId);
+    };
+  }, [file, fileId, mode, content, isEditingAny]);
+
+  useEffect(() => {
+    if (!file || content === null || isEditingAny) return;
+    let timer: number | undefined;
+    const flushScroll = () => {
+      if (!scrollRestoreDoneRef.current) return;
+      saveScrollY(fileId, mode, window.scrollY);
+    };
+    const onScroll = () => {
+      scrollRestoreDoneRef.current = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(flushScroll, 150);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (timer !== undefined) window.clearTimeout(timer);
+      flushScroll();
+    };
+  }, [file, fileId, mode, content, isEditingAny]);
+
   if (isPending) return <DetailSkeleton />;
 
   if (error || !file) {
@@ -1185,28 +1236,79 @@ export default function FileDetailPage({
                           </div>
 
                           <div>
-                            <p className="mb-1 text-[11px] font-semibold text-ink">Theme</p>
-                            <div className="grid grid-cols-3 gap-1">
+                            <p className="mb-1 text-[11px] font-semibold text-ink">Font &amp; Width</p>
+                            <div className="grid grid-cols-2 gap-1">
                               {(
                                 [
-                                  { id: 'paper', label: 'Paper' },
-                                  { id: 'sepia', label: 'Sepia' },
-                                  { id: 'dark', label: 'Night' },
-                                ] as { id: AppTheme; label: string }[]
-                              ).map((th) => (
+                                  { id: 'sans', label: 'Sans' },
+                                  { id: 'serif', label: 'Serif' },
+                                ] as { id: ReadingFont; label: string }[]
+                              ).map((fn) => (
+                                <button
+                                  key={fn.id}
+                                  type="button"
+                                  onClick={() => setPref('readingFont', fn.id)}
+                                  className={cn(
+                                    'rounded-md border py-1 text-[11px] font-semibold transition-colors',
+                                    readingFont === fn.id
+                                      ? 'border-blue bg-blue text-white'
+                                      : 'border-line bg-paper-alt text-ink hover:border-blue/40',
+                                  )}
+                                >
+                                  {fn.label}
+                                </button>
+                              ))}
+                              {(
+                                [
+                                  { id: 'focused', label: 'Focused' },
+                                  { id: 'wide', label: 'Wide' },
+                                ] as { id: ReadingWidth; label: string }[]
+                              ).map((wd) => (
+                                <button
+                                  key={wd.id}
+                                  type="button"
+                                  onClick={() => setPref('readingWidth', wd.id)}
+                                  className={cn(
+                                    'rounded-md border py-1 text-[11px] font-semibold transition-colors',
+                                    readingWidth === wd.id
+                                      ? 'border-blue bg-blue text-white'
+                                      : 'border-line bg-paper-alt text-ink hover:border-blue/40',
+                                  )}
+                                >
+                                  {wd.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <p className="mb-1 text-[11px] font-semibold text-ink">Theme</p>
+                            <div className="grid grid-cols-2 gap-1">
+                              {CURATED_THEMES.map((th) => (
                                 <button
                                   key={th.id}
                                   type="button"
                                   onClick={() => setPref('theme', th.id)}
                                   className={cn(
-                                    'inline-flex items-center justify-center gap-1 rounded-md border py-1 text-[11px] font-semibold transition-colors',
+                                    'inline-flex items-center justify-start gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors',
+                                    th.id === 'system' && 'col-span-2 justify-center',
                                     theme === th.id
                                       ? 'border-blue bg-blue text-white'
                                       : 'border-line bg-paper-alt text-ink hover:border-blue/40',
                                   )}
                                 >
-                                  {theme === th.id && <Check className="size-2.5" />}
-                                  {th.label}
+                                  <span
+                                    aria-hidden="true"
+                                    className="size-2.5 shrink-0 rounded-full border border-line/70"
+                                    style={{
+                                      background:
+                                        th.id === 'system'
+                                          ? 'linear-gradient(135deg, #FFFDF7 50%, #0F141B 50%)'
+                                          : th.swatchBg,
+                                    }}
+                                  />
+                                  <span className="truncate">{th.label}</span>
+                                  {theme === th.id && <Check className="ml-auto size-2.5 shrink-0" />}
                                 </button>
                               ))}
                             </div>

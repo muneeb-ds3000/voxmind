@@ -23,6 +23,7 @@ import type {
   AudioInfo,
   AudioJobResponse,
   AudioTimingsResponse,
+  AuthConfigResponse,
   CodeStudyResponse,
   CollectionChatResponse,
   CollectionCreate,
@@ -43,6 +44,8 @@ import type {
   PronunciationLexiconResponse,
   PronunciationPreviewResponse,
   PronunciationRule,
+  RecoveryKeyResponse,
+  RecoveryResetPasswordResponse,
   RefinableMode,
   RefinementThread,
   RewriteSelectionRequest,
@@ -73,6 +76,9 @@ const PUBLIC: RequestOptions = { skipAuth: true };
    ========================================================================== */
 
 export const authApi = {
+  /** Auth capabilities (OTP vs 100% local recovery key mode). */
+  config: () => api.get<AuthConfigResponse>('/api/auth/config', PUBLIC),
+
   /** 202, NO token. Route on `otp_required`: true -> /verify-email, false -> /login. */
   signup: (data: { name: string; email: string; password: string }) =>
     api.post<SignupResponse>('/api/auth/signup', data, PUBLIC),
@@ -101,6 +107,13 @@ export const authApi = {
     api.post<{ detail: string }>(
       '/api/auth/reset-password',
       { email, code, new_password: newPassword },
+      PUBLIC,
+    ),
+
+  resetPasswordWithRecovery: (email: string, recoveryKey: string, newPassword: string) =>
+    api.post<RecoveryResetPasswordResponse>(
+      '/api/auth/reset-password-recovery',
+      { email, recovery_key: recoveryKey, new_password: newPassword },
       PUBLIC,
     ),
 
@@ -180,11 +193,20 @@ export const userApi = {
     }),
 
   /** Step 3 of 3: needs the password AND the code — a code alone is not enough. */
-  changePassword: (currentPassword: string, code: string, newPassword: string) =>
+  changePassword: (
+    currentPassword: string,
+    code: string | null | undefined,
+    newPassword: string,
+  ) =>
     api.post<{ detail: string }>('/api/users/me/change-password', {
       current_password: currentPassword,
-      code,
+      ...(code ? { code } : {}),
       new_password: newPassword,
+    }),
+
+  rotateRecoveryKey: (currentPassword: string) =>
+    api.post<RecoveryKeyResponse>('/api/users/me/recovery-key', {
+      current_password: currentPassword,
     }),
 };
 

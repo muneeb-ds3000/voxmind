@@ -28,7 +28,13 @@ def get_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email))
 
 
-def create(db: Session, data: UserCreate, *, is_verified: bool = False) -> User:
+def create(
+    db: Session,
+    data: UserCreate,
+    *,
+    is_verified: bool = False,
+    recovery_key_hash: str | None = None,
+) -> User:
     """Create a new user, hashing the password. Assumes email is free.
 
     Callers must check ``get_by_email`` first to return a clean 409; the unique
@@ -48,7 +54,17 @@ def create(db: Session, data: UserCreate, *, is_verified: bool = False) -> User:
         is_active=True,
         is_verified=is_verified,
         verified_at=now if is_verified else None,
+        recovery_key_hash=recovery_key_hash,
     )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def set_recovery_key_hash(db: Session, user: User, recovery_key_hash: str) -> User:
+    """Persist a newly hashed local recovery key for offline password resets."""
+    user.recovery_key_hash = recovery_key_hash
     db.add(user)
     db.commit()
     db.refresh(user)

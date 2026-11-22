@@ -84,6 +84,7 @@ export interface UserRead {
    * just says whether to fetch one or fall back to generated initials.
    */
   has_avatar: boolean;
+  has_recovery_key?: boolean;
   /**
    * Saved narration voice id, or null for "use the default".
    *
@@ -120,6 +121,23 @@ export interface SignupResponse {
   otp_required: boolean;
   expires_in: number | null;
   resend_available_in: number | null;
+  recovery_key?: string | null;
+}
+
+export interface AuthConfigResponse {
+  otp_enabled: boolean;
+  recovery_key_enabled: boolean;
+  desktop_mode: boolean;
+}
+
+export interface RecoveryKeyResponse {
+  recovery_key: string;
+  detail: string;
+}
+
+export interface RecoveryResetPasswordResponse {
+  detail: string;
+  new_recovery_key: string;
 }
 
 /**

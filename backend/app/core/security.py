@@ -128,3 +128,36 @@ def decode_access_token(token: str) -> dict | None:
         )
     except InvalidTokenError:
         return None
+
+
+_RECOVERY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def generate_recovery_key() -> str:
+    """Generate a high-entropy 16-char offline recovery key (`VOX-XXXX-XXXX-XXXX-XXXX`)."""
+    groups = [
+        "".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(4))
+        for _ in range(4)
+    ]
+    return "VOX-" + "-".join(groups)
+
+
+def normalize_recovery_key(raw: str) -> str:
+    """Normalize a user-entered recovery key (case-insensitive, hyphens/prefix optional)."""
+    cleaned = "".join(ch for ch in raw.strip().upper() if ch.isalnum())
+    if cleaned.startswith("VOX") and len(cleaned) > 3:
+        cleaned = cleaned[3:]
+    return cleaned
+
+
+def hash_recovery_key(recovery_key: str) -> str:
+    """Return a bcrypt hash of the normalized recovery key (never store plaintext)."""
+    return hash_password(normalize_recovery_key(recovery_key))
+
+
+def verify_recovery_key(plain_key: str, hashed_key: str) -> bool:
+    """Verify a submitted recovery key against its stored bcrypt hash."""
+    normalized = normalize_recovery_key(plain_key)
+    if len(normalized) < 8:
+        return False
+    return verify_password(normalized, hashed_key)

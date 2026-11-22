@@ -35,8 +35,16 @@ export default function RootLayout({
     <html
       lang="en"
       data-scroll-behavior="smooth"
+      suppressHydrationWarning
       className={`${display.variable} ${body.variable} h-full`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var raw=localStorage.getItem('voxmind.prefs.v1');if(!raw)return;var p=JSON.parse(raw);var t=p&&p.theme;if(t==='system'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'paper';}if(t&&['paper','sepia','sage','dark','midnight','nord'].indexOf(t)!==-1){document.documentElement.dataset.theme=t;}var sizes={S:'0.9375rem',M:'1.0625rem',L:'1.25rem',XL:'1.5rem'};if(p&&sizes[p.readingSize]){document.documentElement.style.setProperty('--reading-size',sizes[p.readingSize]);}if(p&&p.lineSpacing){document.documentElement.style.setProperty('--reading-leading',p.lineSpacing);}document.documentElement.style.setProperty('--reading-font',p&&p.readingFont==='serif'?"Georgia, Cambria, 'Times New Roman', serif":'var(--font-body)');document.documentElement.style.setProperty('--reading-width',p&&p.readingWidth==='focused'?'72ch':'100%');if(p&&p.readingMode==='dyslexic'){document.documentElement.classList.add('font-dyslexic-active');}}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body className="flex min-h-full flex-col bg-paper text-ink">
         {/* Skip link (§14). First in the tab order, invisible until focused. */}
         <a

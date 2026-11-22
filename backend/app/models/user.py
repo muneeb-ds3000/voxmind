@@ -104,6 +104,9 @@ class User(Base):
     # JSON object mapping custom pronunciation terms -> spoken form (e.g. {"PyTorch": "pie torch"}).
     tts_custom_lexicon: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Bcrypt hash of the user's offline Local Recovery Key (never plaintext).
+    recovery_key_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
     # Makes stateless JWTs revocable in bulk (§5.11).
     #
     # §5.2 chose stateless tokens deliberately, and the price is that a token
@@ -135,6 +138,11 @@ class User(Base):
         that one exists without ever exposing its on-disk path.
         """
         return bool(self.avatar_path)
+
+    @property
+    def has_recovery_key(self) -> bool:
+        """Whether an offline local recovery key hash is configured."""
+        return bool(self.recovery_key_hash)
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<User id={self.id} email={self.email!r} role={self.role!r}>"

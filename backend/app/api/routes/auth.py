@@ -14,6 +14,7 @@ to be usable — so ``/resend-otp`` reporting a cooldown reveals nothing that
 
 from __future__ import annotations
 
+import os
 from typing import Annotated
 
 from fastapi import (
@@ -34,12 +35,20 @@ from app.api.otp_http import (
     raise_for_verify_failure,
 )
 from app.core.config import settings
-from app.core.security import create_access_token
+from app.core.security import (
+    create_access_token,
+    generate_recovery_key,
+    hash_recovery_key,
+    verify_recovery_key,
+)
 from app.crud import user as user_crud
 from app.models.enums import OtpPurpose
 from app.schemas.otp import (
+    AuthConfigResponse,
     ForgotPasswordRequest,
     OtpStatusResponse,
+    RecoveryResetPasswordRequest,
+    RecoveryResetPasswordResponse,
     ResendOtpRequest,
     ResetPasswordRequest,
     SignupResponse,
@@ -55,6 +64,20 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _FORGOT_PASSWORD_DETAIL = (
     "If an account exists for that address, we've sent it a code."
 )
+
+
+@router.get(
+    "/config",
+    response_model=AuthConfigResponse,
+    summary="Read auth capabilities (OTP vs 100% local recovery)",
+)
+def read_auth_config() -> AuthConfigResponse:
+    """Tell clients whether email OTP is active or local recovery key mode is used."""
+    return AuthConfigResponse(
+        otp_enabled=settings.AUTH_OTP_ENABLED,
+        recovery_key_enabled=True,
+        desktop_mode=os.environ.get("VOXMIND_DESKTOP_MODE", "").strip() == "1",
+    )
 
 
 @router.post(
@@ -81,15 +104,22 @@ def signup(
         )
 
     otp_required = settings.AUTH_OTP_ENABLED
-    user = user_crud.create(db, data, is_verified=not otp_required)
+    recovery_key = generate_recovery_key()
+    user = user_crud.create(
+        db,
+        data,
+        is_verified=not otp_required,
+        recovery_key_hash=hash_recovery_key(recovery_key),
+    )
 
     if not otp_required:
-        # Demo fallback (brief §7.2): the account is usable immediately and the
-        # client should route straight to the login screen.
+        # Demo/desktop local fallback: account is usable immediately; return the
+        # one-time local recovery key so password recovery works 100% offline.
         return SignupResponse(
-            detail="Account created. You can sign in now.",
+            detail="Account created. Save your local recovery key and continue.",
             email=user.email,
             otp_required=False,
+            recovery_key=recovery_key,
         )
 
     enforce_rate_limit(request)
@@ -100,6 +130,7 @@ def signup(
         otp_required=True,
         expires_in=issued.expires_in,
         resend_available_in=issued.resend_available_in,
+        recovery_key=recovery_key,
     )
 
 
@@ -237,6 +268,42 @@ def reset_password(data: ResetPasswordRequest, db: DbSession) -> dict[str, str]:
     if not user.is_verified:
         user_crud.mark_verified(db, user)
     return {"detail": "Password changed. Sign in with your new password."}
+
+
+@router.post(
+    "/reset-password-recovery",
+    response_model=RecoveryResetPasswordResponse,
+    summary="Reset password offline using a local recovery key",
+)
+def reset_password_with_recovery(
+    data: RecoveryResetPasswordRequest,
+    db: DbSession,
+    request: Request,
+) -> RecoveryResetPasswordResponse:
+    """Verify the user's offline recovery key, update password, and rotate key."""
+    enforce_rate_limit(request)
+    user = user_crud.get_by_email(db, str(data.email))
+    if (
+        user is None
+        or not user.is_active
+        or not user.recovery_key_hash
+        or not verify_recovery_key(data.recovery_key, user.recovery_key_hash)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid email or recovery key.",
+        )
+
+    user_crud.set_password(db, user, data.new_password)
+    new_key = generate_recovery_key()
+    user_crud.set_recovery_key_hash(db, user, hash_recovery_key(new_key))
+    if not user.is_verified:
+        user_crud.mark_verified(db, user)
+
+    return RecoveryResetPasswordResponse(
+        detail="Password reset. Save your new recovery key and sign in.",
+        new_recovery_key=new_key,
+    )
 
 
 @router.post("/login", response_model=Token, summary="Log in (OAuth2 password flow)")

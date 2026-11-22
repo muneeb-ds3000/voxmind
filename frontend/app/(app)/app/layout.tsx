@@ -12,8 +12,12 @@ import { Navbar } from '@/components/layout/Navbar';
 import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { UpdateBanner } from '@/components/layout/UpdateBanner';
+import { WorkspaceLockOverlay } from '@/components/layout/WorkspaceLockOverlay';
 import { WorkspaceIconBackdrop } from '@/components/visuals/WorkspaceIconBackdrop';
+import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
+import { useLockStore } from '@/lib/stores/lock';
+import { usePrefs } from '@/lib/stores/prefs';
 
 /**
  * App shell: guard + sidebar + navbar + the persistent audio dock (brief §4.2).
@@ -34,6 +38,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const reduceMotion = useReducedMotion();
   const { user, ready, isAuthenticated } = useAuthStore();
+  const locked = useLockStore((s) => s.locked);
+  const lockWorkspace = useLockStore((s) => s.lock);
+  const { autoLockMinutes } = usePrefs();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   useAudioKeyboard();
@@ -42,6 +49,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        useAudioStore.getState().setPlaying(false);
+        lockWorkspace();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((prev) => !prev);
@@ -64,7 +77,31 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [lockWorkspace]);
+
+  useEffect(() => {
+    if (!isAuthenticated || locked || autoLockMinutes <= 0) return;
+    const timeoutMs = autoLockMinutes * 60_000;
+    let timerId = window.setTimeout(() => {
+      useAudioStore.getState().setPlaying(false);
+      lockWorkspace();
+    }, timeoutMs);
+
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        useAudioStore.getState().setPlaying(false);
+        lockWorkspace();
+      }, timeoutMs);
+    };
+
+    const events = ['pointerdown', 'keydown', 'scroll', 'wheel'] as const;
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [isAuthenticated, locked, autoLockMinutes, lockWorkspace]);
 
   useEffect(() => {
     if (!ready) return;
@@ -182,6 +219,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
         />
+        <WorkspaceLockOverlay />
       </div>
     </div>
   );

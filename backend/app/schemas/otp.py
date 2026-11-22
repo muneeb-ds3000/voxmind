@@ -32,6 +32,30 @@ class SignupResponse(BaseModel):
     otp_required: bool
     expires_in: int | None = None
     resend_available_in: int | None = None
+    recovery_key: str | None = None
+
+
+class AuthConfigResponse(BaseModel):
+    """Auth capabilities so desktop/offline clients pick local flows seamlessly."""
+
+    otp_enabled: bool
+    recovery_key_enabled: bool
+    desktop_mode: bool
+
+
+class RecoveryResetPasswordRequest(BaseModel):
+    """Offline password reset using the user's hashed local recovery key."""
+
+    email: EmailStr
+    recovery_key: str = Field(..., min_length=8, max_length=64)
+    new_password: str = _Password
+
+
+class RecoveryResetPasswordResponse(BaseModel):
+    """Confirms offline reset and issues a fresh one-time recovery key."""
+
+    detail: str
+    new_recovery_key: str
 
 
 class OtpStatusResponse(BaseModel):

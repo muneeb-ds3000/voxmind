@@ -11,13 +11,15 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { LogOut } from 'lucide-react';
+import { Lock, LogOut } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { Avatar } from '@/components/layout/Avatar';
 import { useAvatarUrl } from '@/lib/hooks/queries';
+import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
+import { useLockStore } from '@/lib/stores/lock';
 import { cn } from '@/lib/utils/cn';
 
 export function ProfileMenu() {
@@ -115,6 +117,23 @@ export function ProfileMenu() {
             </div>
 
             <div className="border-t-[1.5px] border-line py-1.5">
+              <button
+                type="button"
+                role="menuitem"
+                data-menu-item
+                onClick={() => {
+                  close();
+                  useAudioStore.getState().setPlaying(false);
+                  useLockStore.getState().lock();
+                }}
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-body text-ink transition-colors hover:bg-paper-alt"
+              >
+                <Lock className="size-4 text-muted" aria-hidden="true" />
+                <span className="flex-1 text-left">Lock workspace</span>
+                <kbd className="rounded border border-line bg-paper-alt px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                  Ctrl+Shift+L
+                </kbd>
+              </button>
               <button
                 type="button"
                 role="menuitem"
