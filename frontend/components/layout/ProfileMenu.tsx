@@ -88,7 +88,7 @@ export function ProfileMenu() {
         aria-label="Your account"
         className="rounded-full"
       >
-        <Avatar name={user.name} userId={user.id} size="md" />
+        <Avatar name={user.name} userId={user.id} size="md" src={avatarUrl} />
       </button>
 
       <AnimatePresence>
@@ -104,7 +104,7 @@ export function ProfileMenu() {
               ease: [0.34, 1.56, 0.64, 1],
             }}
             style={{ transformOrigin: 'top right', boxShadow: 'var(--shadow-float)' }}
-            className="absolute right-0 top-[calc(100%+8px)] z-40 w-60 overflow-hidden rounded-lg border-[1.5px] border-line bg-card"
+            className="absolute right-0 top-[calc(100%+8px)] z-40 w-[17.5rem] overflow-hidden rounded-lg border-[1.5px] border-line bg-card"
           >
             <div className="flex items-center gap-3 px-4 py-3.5">
               <Avatar name={user.name} userId={user.id} size="lg" src={avatarUrl} />
@@ -128,9 +128,9 @@ export function ProfileMenu() {
                 }}
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-body text-ink transition-colors hover:bg-paper-alt"
               >
-                <Lock className="size-4 text-muted" aria-hidden="true" />
-                <span className="flex-1 text-left">Lock workspace</span>
-                <kbd className="rounded border border-line bg-paper-alt px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                <Lock className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                <span className="flex-1 whitespace-nowrap text-left">Lock workspace</span>
+                <kbd className="shrink-0 rounded border border-line bg-paper-alt px-1.5 py-0.5 font-mono text-[10px] text-muted">
                   Ctrl+Shift+L
                 </kbd>
               </button>
