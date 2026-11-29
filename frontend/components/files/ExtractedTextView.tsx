@@ -197,6 +197,7 @@ function SectionHeading({
   return (
     <button
       type="button"
+      data-find-ignore="true"
       onClick={onToggle}
       aria-expanded={open}
       className="flex w-full items-center gap-2 border-b-[1.5px] border-line pb-2 text-left"

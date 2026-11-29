@@ -70,7 +70,7 @@ export function OriginalDocumentViewer({
   const [rotation, setRotation] = useState<number>(0);
 
   // Layout mode: 'flip' (page by page from left to right) vs 'scroll' (continuous vertical scroll)
-  const [readingLayout, setReadingLayout] = useState<'flip' | 'scroll'>('flip');
+  const [readingLayout, setReadingLayout] = useState<'flip' | 'scroll'>('scroll');
 
   // Search in document pages state
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -93,8 +93,8 @@ export function OriginalDocumentViewer({
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
-  // View modes: 'pages' (clean native reader, zero external AI), 'notes' (slide notes), 'text' (extracted text)
-  const [displayMode, setDisplayMode] = useState<'pages' | 'notes' | 'text'>('pages');
+  // View modes: 'pages' (clean native reader, zero external AI), 'notes' (slide notes)
+  const [displayMode, setDisplayMode] = useState<'pages' | 'notes'>('pages');
   const [activeSlide, setActiveSlide] = useState(0);
 
   // Sync ref with state
@@ -476,12 +476,6 @@ export function OriginalDocumentViewer({
                   ? 'Original Word Document'
                   : 'Original Source Document'}
           </span>
-          <span
-            className="rounded border border-line bg-paper px-2 py-0.5 text-[10px] text-muted truncate max-w-[180px]"
-            title={filename}
-          >
-            {filename}
-          </span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -519,84 +513,20 @@ export function OriginalDocumentViewer({
             </div>
           )}
 
-          {/* Word Document Mode Switcher */}
-          {isWord && (
-            <div className="flex items-center rounded border border-line bg-paper p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setDisplayMode('pages')}
-                className={cn(
-                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
-                  displayMode === 'pages'
-                    ? 'bg-blue text-white shadow-2xs'
-                    : 'text-muted hover:text-ink',
-                )}
-                title="View original Word pages exactly as formatted"
-              >
-                <FileText className="size-3" />
-                <span>Original Pages</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDisplayMode('text')}
-                className={cn(
-                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
-                  displayMode === 'text'
-                    ? 'bg-blue text-white shadow-2xs'
-                    : 'text-muted hover:text-ink',
-                )}
-                title="View extracted document text"
-              >
-                <Layers className="size-3" />
-                <span>Extracted Text</span>
-              </button>
-            </div>
-          )}
-
-          {/* PDF Mode Switcher */}
-          {isPdf && (
-            <div className="flex items-center rounded border border-line bg-paper p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setDisplayMode('pages')}
-                className={cn(
-                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
-                  displayMode === 'pages'
-                    ? 'bg-blue text-white shadow-2xs'
-                    : 'text-muted hover:text-ink',
-                )}
-                title="Clean offline document reader (no external AI)"
-              >
-                <BookOpen className="size-3" />
-                <span>Original Pages</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDisplayMode('text')}
-                className={cn(
-                  'flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
-                  displayMode === 'text'
-                    ? 'bg-blue text-white shadow-2xs'
-                    : 'text-muted hover:text-ink',
-                )}
-                title="View extracted document text"
-              >
-                <Layers className="size-3" />
-                <span>Extracted Text</span>
-              </button>
-            </div>
-          )}
-
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-7 px-2 text-[11px] rounded"
-            leadingIcon={<Download className="size-3 text-muted" />}
+          <button
+            type="button"
             onClick={() => void handleDownloadOriginal()}
             disabled={downloading}
+            title={`Download original file (${filename})`}
+            aria-label="Download original file"
+            className="flex size-7 items-center justify-center rounded border border-line bg-paper text-muted transition-colors hover:border-blue/40 hover:bg-paper-alt hover:text-ink disabled:opacity-40"
           >
-            Download
-          </Button>
+            {downloading ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
 
@@ -715,7 +645,7 @@ export function OriginalDocumentViewer({
                       ? 'border-blue bg-blue-wash text-blue-ink'
                       : 'border-line bg-paper-alt text-muted hover:text-ink hover:bg-paper',
                   )}
-                  title="Search within document pages (Ctrl+F)"
+                  title="Search within original pages"
                 >
                   <Search className="size-3" />
                 </button>
@@ -1065,17 +995,26 @@ export function OriginalDocumentViewer({
             )}
           </div>
         ) : (
-          /* Extracted Text View */
-          <div className="h-full overflow-y-auto p-4 space-y-3 rounded-none border border-line bg-paper">
-            <div className="flex items-center justify-between rounded border border-line bg-paper-alt p-3 text-xs text-muted">
-              <span>Original document text and layout for {filename}.</span>
-              <Button size="sm" onClick={() => void handleDownloadOriginal()}>
-                Download Original File
-              </Button>
+          /* Fallback when original file has no rendered page previews */
+          <div className="flex h-full flex-col items-center justify-center gap-3 rounded-none border border-line bg-paper p-6 text-center">
+            <FileText className="size-8 text-muted" aria-hidden="true" />
+            <div className="max-w-sm space-y-1">
+              <p className="text-sm font-semibold text-ink">
+                No page preview for this file format
+              </p>
+              <p className="text-xs text-muted">
+                The full content is already open in the reading pane on the right. Use the download button if you want a copy of the original file.
+              </p>
             </div>
-            <div className="whitespace-pre-wrap text-xs text-ink leading-relaxed">
-              {extractedText}
-            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
+              onClick={() => void handleDownloadOriginal()}
+              disabled={downloading}
+            >
+              Download original file
+            </Button>
           </div>
         )}
       </div>

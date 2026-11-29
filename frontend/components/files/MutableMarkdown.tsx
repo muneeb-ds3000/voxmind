@@ -597,6 +597,7 @@ function InlineDiagramCard({
     <div
       id={`diagram-inline-${image.index}`}
       data-visual-card="true"
+      data-find-ignore="true"
       className="w-full rounded-xl border-[1.5px] border-blue/25 bg-blue-wash/15 p-4 text-xs text-ink shadow-xs transition-all hover:border-blue/40 scroll-mt-28"
     >
       <div className="flex items-center justify-between border-b border-line pb-2.5">

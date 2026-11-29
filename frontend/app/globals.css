@@ -724,3 +724,30 @@ mark[data-active-sentence='true'] {
 .flashcard-back {
   transform: rotateY(180deg);
 }
+
+/* --- Document Text Find & Replace Highlighting (CSS Custom Highlight API) --- */
+:root {
+  --find-match-bg: rgba(250, 204, 21, 0.35);
+  --find-match-fg: inherit;
+  --find-active-bg: #f59e0b;
+  --find-active-fg: #111827;
+}
+
+:root[data-theme='dark'],
+:root[data-theme='midnight'],
+:root[data-theme='nord'] {
+  --find-match-bg: rgba(250, 204, 21, 0.28);
+  --find-match-fg: #fef3c7;
+  --find-active-bg: #f59e0b;
+  --find-active-fg: #090d16;
+}
+
+::highlight(voxmind-find) {
+  background-color: var(--find-match-bg);
+  color: var(--find-match-fg);
+}
+
+::highlight(voxmind-find-active) {
+  background-color: var(--find-active-bg);
+  color: var(--find-active-fg);
+}

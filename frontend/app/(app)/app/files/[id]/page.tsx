@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, StickyNote, Type, VolumeX } from 'lucide-react';
+import { Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, Search, StickyNote, Type, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -18,6 +18,7 @@ import { Chip } from '@/components/ui/Card';
 
 import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
+import { DocumentFindReplaceBar } from '@/components/files/DocumentFindReplaceBar';
 import { FloatingCompanionCopilot } from '@/components/files/FloatingCompanionCopilot';
 import { ConceptMapModal } from '@/components/files/ConceptMapModal';
 import { StudyNotesDrawer } from '@/components/files/StudyNotesDrawer';
@@ -74,6 +75,11 @@ import {
   mergeCodeBlocksInMarkdown,
   type CodeBlockRange,
 } from '@/lib/utils/codeBlockMerge';
+import {
+  replaceAllDocumentMatches,
+  replaceSingleMatch,
+  type DocumentTextMatch,
+} from '@/lib/utils/documentSearch';
 import {
   formatFileType,
 } from '@/lib/utils/format';
@@ -175,6 +181,16 @@ export default function FileDetailPage({
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const displayPopoverRef = useRef<HTMLDivElement>(null);
   const [copilotPrompt, setCopilotPrompt] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [findFocusSignal, setFindFocusSignal] = useState(0);
+  const [replaceFocusSignal, setReplaceFocusSignal] = useState(0);
+  const [replacingText, setReplacingText] = useState(false);
+  const [lastBeforeReplace, setLastBeforeReplace] = useState<{
+    mode: OutputMode;
+    payload: string;
+  } | null>(null);
 
   // Open on the user's preferred mode — but never on a mode this tier can't do.
   const [mode, setMode] = useState<OutputMode>(
@@ -233,6 +249,43 @@ export default function FileDetailPage({
 
   const isEditingAny = editing || editingSection !== null;
   const rewriteSelectionMutation = useRewriteSelection(fileId);
+  const parsedPreContent = useMemo(
+    () => (mode === 'full_text' && preContent ? parseExtractedText(preContent) : null),
+    [mode, preContent],
+  );
+  const activeEditableBody =
+    mode === 'full_text'
+      ? parsedPreContent && parsedPreContent.parseOk
+        ? parsedPreContent.body
+        : (preContent ?? '')
+      : (preContent ?? '');
+
+  const openDocumentFind = useCallback(
+    (focusReplace = false) => {
+      if (isEditingAny || preContent === null) return;
+      if (!findOpen && typeof window !== 'undefined') {
+        const sel = window.getSelection();
+        const selected = sel?.toString().trim() ?? '';
+        const readingCard = document.getElementById('document-reading-card');
+        if (
+          selected &&
+          selected.length <= 80 &&
+          !selected.includes('\n') &&
+          sel?.anchorNode &&
+          readingCard?.contains(sel.anchorNode)
+        ) {
+          setFindQuery(selected);
+        }
+      }
+      setFindOpen(true);
+      if (focusReplace) {
+        setReplaceFocusSignal((n) => n + 1);
+      } else {
+        setFindFocusSignal((n) => n + 1);
+      }
+    },
+    [findOpen, isEditingAny, preContent],
+  );
 
   const closeEditorState = () => {
     setEditing(false);
@@ -573,6 +626,93 @@ export default function FileDetailPage({
     }
   };
 
+  const applyBodyReplacement = async (
+    nextBody: string,
+    successMessage: string,
+  ) => {
+    if (!file || preContent === null) return;
+    const payloadText =
+      mode === 'full_text'
+        ? formatExtractedTextWithImages(
+            nextBody,
+            parsedPreContent && parsedPreContent.parseOk
+              ? parsedPreContent.images
+              : [],
+          )
+        : nextBody;
+
+    setReplacingText(true);
+    try {
+      const prevPayload = preContent;
+      await filesApi.editContent(fileId, mode, payloadText);
+      setLastBeforeReplace({ mode, payload: prevPayload });
+      await refresh();
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.refinement(fileId, mode),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.versions(fileId, mode),
+      });
+      await mutedLines.reload();
+      toast.success(successMessage);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : 'Could not update document text.',
+      );
+    } finally {
+      setReplacingText(false);
+    }
+  };
+
+  const handleReplaceCurrent = async (
+    match: DocumentTextMatch,
+    replacement: string,
+  ) => {
+    const nextBody = replaceSingleMatch(activeEditableBody, match, replacement);
+    await applyBodyReplacement(nextBody, 'Replaced 1 occurrence.');
+  };
+
+  const handleReplaceAll = async (
+    matches: DocumentTextMatch[],
+    replacement: string,
+  ) => {
+    if (matches.length === 0) return;
+    const nextBody = replaceAllDocumentMatches(
+      activeEditableBody,
+      matches,
+      replacement,
+    );
+    await applyBodyReplacement(
+      nextBody,
+      `Replaced ${matches.length} occurrence${matches.length === 1 ? '' : 's'}.`,
+    );
+  };
+
+  const handleUndoReplace = async () => {
+    if (!lastBeforeReplace || lastBeforeReplace.mode !== mode) return;
+    const targetPayload = lastBeforeReplace.payload;
+    setReplacingText(true);
+    try {
+      await filesApi.editContent(fileId, mode, targetPayload);
+      setLastBeforeReplace(null);
+      await refresh();
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.refinement(fileId, mode),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.versions(fileId, mode),
+      });
+      await mutedLines.reload();
+      toast.success('Reverted last replace.');
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : 'Could not revert replacement.',
+      );
+    } finally {
+      setReplacingText(false);
+    }
+  };
+
   const handleAiRewrite = async (params: {
     selection: string;
     instruction: string;
@@ -887,6 +1027,24 @@ export default function FileDetailPage({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'f' || key === 'h') {
+          if (
+            isEditingAny ||
+            isStudyPackOpen ||
+            isConceptMapOpen ||
+            isPodcastOpen ||
+            discardThen !== null ||
+            preContent === null
+          ) {
+            return;
+          }
+          e.preventDefault();
+          openDocumentFind(key === 'h');
+          return;
+        }
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -899,9 +1057,16 @@ export default function FileDetailPage({
         return;
       }
       if (isEditingAny) return;
-      if (e.key === 'Escape' && displayPopoverOpen) {
-        setDisplayPopoverOpen(false);
-        return;
+      if (e.key === 'Escape') {
+        if (findOpen) {
+          e.preventDefault();
+          setFindOpen(false);
+          return;
+        }
+        if (displayPopoverOpen) {
+          setDisplayPopoverOpen(false);
+          return;
+        }
       }
       if (e.key === 's' || e.key === 'S') {
         e.preventDefault();
@@ -913,7 +1078,17 @@ export default function FileDetailPage({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isEditingAny, displayPopoverOpen]);
+  }, [
+    isEditingAny,
+    isStudyPackOpen,
+    isConceptMapOpen,
+    isPodcastOpen,
+    discardThen,
+    preContent,
+    findOpen,
+    displayPopoverOpen,
+    openDocumentFind,
+  ]);
 
   useEffect(() => {
     if (!docStats || !file) {
@@ -1479,7 +1654,17 @@ export default function FileDetailPage({
 
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
-                  {/* Group 4: Edit, History & Export */}
+                  {/* Group 4: Find, Edit, History & Export */}
+                  <Button
+                    variant={findOpen ? 'secondary' : 'ghost'}
+                    size="sm"
+                    disabled={isEditingAny}
+                    leadingIcon={<Search className="size-4" aria-hidden="true" />}
+                    onClick={() => (findOpen ? setFindOpen(false) : openDocumentFind(false))}
+                    title="Find & replace in document text (Ctrl+F / Ctrl+H)"
+                  >
+                    Find
+                  </Button>
                   <Button
                     variant={isEditingAny ? 'secondary' : 'ghost'}
                     size="sm"
@@ -1545,9 +1730,29 @@ export default function FileDetailPage({
                 </div>
               )}
             </div>
+
+            {content !== null && !isEditingAny && (
+              <DocumentFindReplaceBar
+                open={findOpen}
+                sourceText={activeEditableBody}
+                containerId="document-reading-card"
+                query={findQuery}
+                onQueryChange={setFindQuery}
+                replaceText={replaceQuery}
+                onReplaceTextChange={setReplaceQuery}
+                focusSignal={findFocusSignal}
+                focusReplaceSignal={replaceFocusSignal}
+                replacing={replacingText}
+                canUndo={Boolean(lastBeforeReplace && lastBeforeReplace.mode === mode)}
+                onReplaceCurrent={handleReplaceCurrent}
+                onReplaceAll={handleReplaceAll}
+                onUndoReplace={handleUndoReplace}
+                onClose={() => setFindOpen(false)}
+              />
+            )}
           </div>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 space-y-3 empty:hidden">
             <ProvenanceBadge
               file={file}
               tier={tier}
@@ -1586,9 +1791,14 @@ export default function FileDetailPage({
               genuinely changed, and a silent swap reads as if nothing happened.
               A CSS animation rather than a motion wrapper, so no residual
               transform is left to break the sticky bar above. */}
-          <div className={cn('grid gap-6 items-start', isSplitView ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
+          <div className={cn('mt-4 grid gap-6 items-start', isSplitView ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
             {isSplitView && (
-              <Card className="sticky top-32 flex h-[780px] flex-col p-3 shadow-sm border-[1.5px] border-blue/20 rounded-md overflow-hidden">
+              <Card
+                className={cn(
+                  'sticky flex h-[780px] flex-col p-3 shadow-sm border-[1.5px] border-blue/20 rounded-md overflow-hidden transition-[top] duration-150',
+                  findOpen ? 'top-44' : 'top-32',
+                )}
+              >
                 <OriginalDocumentViewer
                   fileId={fileId}
                   filename={file.original_filename}
@@ -1599,7 +1809,7 @@ export default function FileDetailPage({
               </Card>
             )}
 
-            <Card id="document-reading-card" key={mode} className={cn('animate-rise p-5 sm:p-8', isSplitView ? 'mt-0' : 'mt-5')}>
+            <Card id="document-reading-card" key={mode} className="animate-rise mt-0 p-5 sm:p-8">
             {/* Live text wins over the empty state while a job runs: there is
                 something real to read, so showing "No summary yet" beside it
                 would be both wrong and disheartening. */}
