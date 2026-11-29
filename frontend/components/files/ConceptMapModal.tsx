@@ -2,6 +2,7 @@
 
 import { AlertCircle, Loader2, Network, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { MermaidDiagram } from '@/components/files/MermaidDiagram';
@@ -117,9 +118,9 @@ export function ConceptMapModal({
     };
   }, [isOpen, fileId, canGenerate, handleGenerate]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-xs"
       onClick={onClose}
@@ -205,6 +206,7 @@ export function ConceptMapModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

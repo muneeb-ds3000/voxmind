@@ -20,6 +20,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils/cn';
@@ -455,18 +456,21 @@ export function MermaidDiagram({
   return (
     <>
       {renderSurface(false)}
-      {fullscreen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          onClick={() => setFullscreen(false)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="h-[90vh] w-[94vw]" onClick={(e) => e.stopPropagation()}>
-            {renderSurface(true)}
-          </div>
-        </div>
-      )}
+      {fullscreen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
+            onClick={() => setFullscreen(false)}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="h-[90vh] w-[94vw]" onClick={(e) => e.stopPropagation()}>
+              {renderSurface(true)}
+            </div>
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

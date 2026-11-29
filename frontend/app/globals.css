@@ -521,19 +521,19 @@
 }
 
 /* --- Assistive Typography (Impl. Ref. §9.6: Dyslexic & High Legibility) --- */
-.font-dyslexic-active {
-  letter-spacing: 0.04em;
-  word-spacing: 0.08em;
-}
-
-.font-dyslexic-active p,
-.font-dyslexic-active li,
-.font-dyslexic-active h1,
-.font-dyslexic-active h2,
-.font-dyslexic-active h3,
-.font-dyslexic-active h4 {
-  letter-spacing: 0.04em !important;
-  line-height: 1.85 !important;
+.font-dyslexic-active .reading-column,
+.font-dyslexic-active .reading-column p,
+.font-dyslexic-active .reading-column li,
+.font-dyslexic-active .reading-column h1,
+.font-dyslexic-active .reading-column h2,
+.font-dyslexic-active .reading-column h3,
+.font-dyslexic-active .reading-column h4,
+.font-dyslexic-active .reading-column td,
+.font-dyslexic-active .reading-column th,
+.font-dyslexic-active .reading-column blockquote {
+  letter-spacing: 0.045em;
+  word-spacing: 0.1em;
+  line-height: 1.85;
 }
 
 /* --- Multi-Theme Surface Tokens (Paper Default / Warm Sepia / Night Slate) --- */

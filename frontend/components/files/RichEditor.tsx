@@ -682,8 +682,12 @@ export function RichEditor({
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault();
-      setShowFind(true);
-      setTimeout(() => findInputRef.current?.focus(), 0);
+      if (showFind) {
+        setShowFind(false);
+      } else {
+        setShowFind(true);
+        setTimeout(() => findInputRef.current?.focus(), 0);
+      }
       return;
     }
     if (e.key === 'Escape') {

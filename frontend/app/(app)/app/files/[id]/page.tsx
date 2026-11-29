@@ -1041,7 +1041,15 @@ export default function FileDetailPage({
             return;
           }
           e.preventDefault();
-          openDocumentFind(key === 'h');
+          if (key === 'f') {
+            if (findOpen) {
+              setFindOpen(false);
+            } else {
+              openDocumentFind(false);
+            }
+          } else {
+            openDocumentFind(true);
+          }
           return;
         }
       }
@@ -1125,13 +1133,21 @@ export default function FileDetailPage({
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) {
+            if (
+              entry.target instanceof HTMLElement &&
+              entry.target.closest('[data-find-ignore="true"], [data-visual-card="true"]')
+            ) {
+              continue;
+            }
             const text = (entry.target.textContent || '').trim();
             if (text) {
-              const matched = docStats.items.find(
-                (item) =>
-                  item.title.toLowerCase().includes(text.toLowerCase()) ||
-                  text.toLowerCase().includes(item.title.toLowerCase()),
-              );
+              const norm = text.toLowerCase();
+              const matched =
+                docStats.items.find((item) => item.title.trim().toLowerCase() === norm) ??
+                docStats.items.find((item) => {
+                  const t = item.title.trim().toLowerCase();
+                  return t.length >= 4 && norm.length >= 4 && (t.includes(norm) || norm.includes(t));
+                });
               if (matched) {
                 setActiveHeading(matched.title);
               }
@@ -1418,7 +1434,7 @@ export default function FileDetailPage({
                     </Button>
 
                     {displayPopoverOpen && (
-                      <div className="absolute right-0 top-full z-30 mt-2 w-72 rounded-xl border-[1.5px] border-line bg-card p-3.5 shadow-xl">
+                      <div className="absolute left-0 top-full z-30 mt-2 w-72 rounded-xl border-[1.5px] border-line bg-card p-3.5 shadow-xl">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-muted">
                           Reading Display
                         </p>

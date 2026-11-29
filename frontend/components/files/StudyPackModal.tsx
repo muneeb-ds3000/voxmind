@@ -19,6 +19,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
@@ -264,7 +265,7 @@ export function StudyPackModal({
     return { total: list.length, answered, correct, missedIndices, weakTopics };
   }, [data?.quiz, progress.quiz_answers]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const cards = data?.flashcards ?? [];
   const currentCard = cards[cardIndex];
@@ -275,7 +276,7 @@ export function StudyPackModal({
     .map((q, idx) => ({ q, idx }))
     .filter((entry) => (!weakOnly ? true : quizStats.missedIndices.includes(entry.idx)));
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-xs animate-in fade-in duration-150"
       onClick={onClose}
@@ -736,6 +737,7 @@ export function StudyPackModal({
           ) : null}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

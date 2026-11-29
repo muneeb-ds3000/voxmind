@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
@@ -108,7 +109,7 @@ export function StudyNotesDrawer({
     [fileId, bookmarksByTrack],
   );
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const hasAnyExportable = allNotes.length > 0 || fileBookmarks.length > 0;
 
@@ -226,7 +227,7 @@ export function StudyNotesDrawer({
     seekAudio(time);
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label="Study Notes & Highlights">
       <div
         className="fixed inset-0 bg-ink/25 backdrop-blur-[1px]"
@@ -591,6 +592,7 @@ export function StudyNotesDrawer({
           </div>
         </div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -1330,7 +1330,7 @@ export function MutableMarkdown({
       <div
         ref={containerRef}
         onMouseUp={handleMouseUp}
-        className="relative reading-column w-full max-w-none pl-2"
+        className="relative reading-column w-full pl-2"
       >
         {selectedText && floatingPos && (
           <div

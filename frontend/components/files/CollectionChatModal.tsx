@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { MarkdownView } from '@/components/files/MarkdownView';
@@ -52,7 +53,7 @@ export function CollectionChatModal({
   const [sending, setSending] = useState(false);
   const nextIdRef = useRef(1);
 
-  if (!isOpen || !collection) return null;
+  if (!isOpen || !collection || typeof document === 'undefined') return null;
 
   const sendQuestion = async (override?: string) => {
     const q = (override ?? input).trim();
@@ -99,7 +100,7 @@ export function CollectionChatModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-xs"
       onClick={onClose}
@@ -266,6 +267,7 @@ export function CollectionChatModal({
           </Button>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

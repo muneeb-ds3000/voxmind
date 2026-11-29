@@ -1,6 +1,7 @@
 'use client';
 
 import { BookOpen, Headphones, Play, RefreshCw, Sparkles, Volume2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils/cn';
 import { NarrationOptions } from './NarrationOptions';
@@ -24,11 +25,19 @@ export function ListenChoiceModal({
   onRegenerateNarration,
   onSelectPodcast,
 }: ListenChoiceModalProps) {
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-card shadow-2xl animate-in zoom-in-95 duration-200">
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs animate-in fade-in duration-150"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-card shadow-2xl animate-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-line bg-paper-alt px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -43,6 +52,7 @@ export function ListenChoiceModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close Listen options"
             className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-ink transition-colors"
           >
             <X className="size-4" />
@@ -160,14 +170,8 @@ export function ListenChoiceModal({
             <NarrationOptions />
           </div>
         </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-end border-t border-line bg-paper-alt px-5 py-3">
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
-        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

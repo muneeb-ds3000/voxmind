@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckSquare,
   Download,
@@ -343,9 +344,9 @@ export function PodcastModal({
   const selectAllTopics = () => setSelectedTopics([...availableHeadings]);
   const clearTopics = () => setSelectedTopics([]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl">
         {/* Hidden native audio element for Kokoro playback */}
@@ -674,6 +675,7 @@ export function PodcastModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

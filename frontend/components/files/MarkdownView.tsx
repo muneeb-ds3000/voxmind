@@ -84,7 +84,7 @@ export function MarkdownView({
   };
 
   return (
-    <div className="reading-column w-full max-w-none">
+    <div className="reading-column w-full">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{

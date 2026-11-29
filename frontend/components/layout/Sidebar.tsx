@@ -203,9 +203,8 @@ export function Sidebar({
           <div className="flex-1 min-h-0 space-y-0.5 overflow-y-auto pr-1 py-1 [scrollbar-width:thin]">
             {outlineItems.map((item) => {
               const isActive =
-                activeHeading &&
-                (activeHeading.toLowerCase() === item.title.toLowerCase() ||
-                  item.title.toLowerCase().includes(activeHeading.toLowerCase()));
+                activeHeading !== null &&
+                activeHeading.trim().toLowerCase() === item.title.trim().toLowerCase();
               return (
                 <button
                   key={item.id}
