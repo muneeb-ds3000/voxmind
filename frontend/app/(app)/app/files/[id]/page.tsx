@@ -92,6 +92,7 @@ import {
   canEnrichWithImages,
   canExplain,
   explanationStaleReason,
+  includesImageContent,
   isEmptyResult,
   isImagePassRunning,
   type FileDetail,
@@ -145,7 +146,10 @@ export default function FileDetailPage({
 
   const { data: file, isPending, error } = useFileDetail(fileId);
   const jobProgress = useJobProgress(fileId);
-  const [imagesSkipped, skipImages] = useImageAnalysisSkipped(fileId);
+  const [imagesSkipped, skipImages, unskipImages] = useImageAnalysisSkipped(fileId);
+  const [reanalyzeOpen, setReanalyzeOpen] = useState(false);
+  const [imagePickerOpen, setImagePickerOpen] = useState(false);
+  const [pickerSession, setPickerSession] = useState(0);
   const mutedLines = useMutedLines(fileId);
   const { data: audioInfo } = useAudioInfo(fileId);
   const {
@@ -378,7 +382,25 @@ export default function FileDetailPage({
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.file(fileId) });
 
-  const handleAnalyze = async (selectedImages?: number[]) => {
+  const handleOpenImagePicker = () => {
+    if (!file) return;
+    if (includesImageContent(file)) {
+      setReanalyzeOpen(true);
+    } else {
+      unskipImages();
+    }
+    setImagePickerOpen(true);
+    setPickerSession((s) => s + 1);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        document
+          .getElementById('image-analysis-section')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  };
+
+  const handleAnalyze = async (selectedImages?: number[], reanalyze = false) => {
     if (!file) return;
     const picked =
       Array.isArray(selectedImages) && selectedImages.length > 0
@@ -386,7 +408,7 @@ export default function FileDetailPage({
         : undefined;
     job.start();
     try {
-      await filesApi.process(fileId, picked);
+      await filesApi.process(fileId, picked, reanalyze);
       await refresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
@@ -1031,6 +1053,9 @@ export default function FileDetailPage({
   );
   const showStaleBanner = stale && !staleDismissed;
   const showAudioStaleBanner = isAudioStale && !audioStaleDismissed;
+  const imagePromptVisible =
+    !job.isRunning &&
+    ((canEnrichWithImages(file, tier) && !imagesSkipped) || reanalyzeOpen);
 
   return (
     <div className="mx-auto w-full max-w-app px-5 py-5 sm:px-8 sm:py-6 lg:px-10">
@@ -1065,6 +1090,10 @@ export default function FileDetailPage({
             hasAudio={Boolean(existingAudio)}
             isAudioStale={isAudioStale}
             onJumpToImages={() => {
+              if (!includesImageContent(file) && canEnrichWithImages(file, tier)) {
+                handleOpenImagePicker();
+                return;
+              }
               if (mode !== 'full_text') {
                 setMode('full_text');
               }
@@ -1110,11 +1139,24 @@ export default function FileDetailPage({
           tier={tier}
           isRunning={job.isRunning}
           jobProgress={jobProgress}
-          onAnalyze={(selected) => {
-            void handleAnalyze(selected);
+          onAnalyze={(selected, reanalyze) => {
+            setReanalyzeOpen(false);
+            setImagePickerOpen(false);
+            void handleAnalyze(selected, reanalyze);
           }}
-          onSkip={skipImages}
+          onSkip={() => {
+            skipImages();
+            setImagePickerOpen(false);
+          }}
           skipped={imagesSkipped}
+          reanalyzeOpen={reanalyzeOpen}
+          onCancelReanalyze={() => {
+            setReanalyzeOpen(false);
+            setImagePickerOpen(false);
+          }}
+          pickerOpen={imagePickerOpen}
+          onPickerOpenChange={setImagePickerOpen}
+          pickerSession={pickerSession}
           onJumpToImages={() => {
             const target =
               document.getElementById('diagram-inline-1') ||
@@ -1509,7 +1551,9 @@ export default function FileDetailPage({
             <ProvenanceBadge
               file={file}
               tier={tier}
-              onAnalyze={() => void handleAnalyze()}
+              imagePromptVisible={imagePromptVisible}
+              isAnalyzing={job.isRunning}
+              onAnalyze={handleOpenImagePicker}
             />
             {showStaleBanner && staleReason && (
               <StaleWarning

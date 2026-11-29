@@ -56,13 +56,26 @@ export function skipImageAnalysis(fileId: number): void {
   emit();
 }
 
+export function unskipImageAnalysis(fileId: number): void {
+  if (typeof window === 'undefined') return;
+  const next = read().filter((id) => id !== fileId);
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore: storage failure must not throw out of a click handler.
+  }
+  emit();
+}
+
 function subscribe(onChange: () => void): () => void {
   listeners.add(onChange);
   return () => listeners.delete(onChange);
 }
 
-/** Whether this document's image prompt has been dismissed, and how to dismiss it. */
-export function useImageAnalysisSkipped(fileId: number): [boolean, () => void] {
+/** Whether this document's image prompt has been dismissed, and how to skip/unskip it. */
+export function useImageAnalysisSkipped(
+  fileId: number,
+): [boolean, () => void, () => void] {
   const skipped = useSyncExternalStore(
     subscribe,
     () => read().includes(fileId),
@@ -71,5 +84,6 @@ export function useImageAnalysisSkipped(fileId: number): [boolean, () => void] {
     () => false,
   );
   const skip = useCallback(() => skipImageAnalysis(fileId), [fileId]);
-  return [skipped, skip];
+  const unskip = useCallback(() => unskipImageAnalysis(fileId), [fileId]);
+  return [skipped, skip, unskip];
 }

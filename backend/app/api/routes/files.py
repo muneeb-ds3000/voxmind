@@ -862,7 +862,8 @@ def process_file_endpoint(
         raise _not_found()
 
     pc = uf.processed_content
-    if pc is None or not _is_processable(uf, pc):
+    reanalyze = bool(payload.reanalyze) if payload is not None else False
+    if pc is None or not _is_processable(uf, pc, reanalyze=reanalyze):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This file is not in a processable state.",
@@ -918,20 +919,30 @@ def process_file_endpoint(
         db.get_bind(),
         pc.id,
         selected_images=selected_images,
+        reanalyze=reanalyze,
     )
     return _file_detail(db, uf)
 
 
-def _is_processable(uf: UploadedFile, pc: ProcessedContent) -> bool:
+def _is_processable(
+    uf: UploadedFile,
+    pc: ProcessedContent,
+    *,
+    reanalyze: bool = False,
+) -> bool:
     """A file is processable when it is awaiting OCR, or is a DOCUMENT with
-    embedded images not yet described (the embedded-image pass)."""
+    embedded images not yet described (or explicitly re-analyzing)."""
     if pc.status is ProcessingStatus.PENDING_OCR:
         return True
-    return (
-        uf.category is FileCategory.DOCUMENT
-        and pc.embedded_image_count > 0
-        and not pc.embedded_images_described
-    )
+    if uf.category is FileCategory.DOCUMENT and pc.embedded_image_count > 0:
+        if pc.status not in (
+            ProcessingStatus.EXTRACTED,
+            ProcessingStatus.COMPLETED,
+            ProcessingStatus.FAILED,
+        ):
+            return False
+        return (not pc.embedded_images_described) or reanalyze
+    return False
 
 
 # --------------------------------------------------------------------------- #

@@ -240,6 +240,7 @@ class ProcessFileRequest(BaseModel):
     """Optional subset of 1-based embedded image indices to analyze."""
 
     selected_images: list[int] | None = None
+    reanalyze: bool = False
 
 
 NoteColor = Literal["sunny", "blue", "mint", "coral"]

@@ -17,6 +17,7 @@ import Link from 'next/link';
 
 import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Card';
+import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
   canEnrichWithImages,
   imagesUnavailableOnTier,
@@ -30,17 +31,44 @@ export function ProvenanceBadge({
   file,
   tier,
   onAnalyze,
+  imagePromptVisible = false,
+  isAnalyzing = false,
 }: {
   file: FileDetail;
   tier: Tier | null;
   onAnalyze?: () => void;
+  /** Suppress badge while the image selection prompt or active job banner is visible. */
+  imagePromptVisible?: boolean;
+  isAnalyzing?: boolean;
 }) {
-  // No images: no badge. Saying "text only" about a document that never had
-  // pictures would invent a caveat that doesn't apply.
-  if (file.embedded_image_count === 0) return null;
+  // No images, or prompt/running banner is already on screen: render nothing.
+  if (file.embedded_image_count === 0 || imagePromptVisible || isAnalyzing) {
+    return null;
+  }
 
-  // Consolidated into the header intelligence strip beside Document Ready.
   if (includesImageContent(file)) {
+    if (file.category === 'DOCUMENT' && (tier === 'A' || tier === 'B')) {
+      const analyzedCount = parseExtractedText(file.extracted_text).images.length;
+      const total = file.embedded_image_count;
+      const label =
+        analyzedCount > 0 && analyzedCount < total
+          ? `${analyzedCount} of ${total} images analyzed`
+          : `${total} image${total === 1 ? '' : 's'} analyzed`;
+      return (
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip tone="mint">🟢 {label}</Chip>
+          {onAnalyze && (
+            <button
+              type="button"
+              onClick={onAnalyze}
+              className="rounded-sm text-caption font-semibold text-blue-ink underline-offset-2 hover:underline"
+            >
+              Analyze images and redo
+            </button>
+          )}
+        </div>
+      );
+    }
     return null;
   }
 

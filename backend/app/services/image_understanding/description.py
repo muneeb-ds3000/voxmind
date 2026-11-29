@@ -192,6 +192,18 @@ def build_embedded_appendix(descriptions: list[str]) -> str:
     return "\n\n".join(blocks)
 
 
+_EMBEDDED_MARKER_RE = re.compile(r"\[Embedded image\s+\d+\s*:\s*")
+
+
+def strip_embedded_descriptions(existing_text: str | None) -> str:
+    """Remove any trailing ``[Embedded image N: ...]`` appendix from extracted text."""
+    text = existing_text or ""
+    match = _EMBEDDED_MARKER_RE.search(text)
+    if match is None:
+        return text.rstrip()
+    return text[: match.start()].rstrip()
+
+
 def append_embedded_descriptions(existing_text: str | None, descriptions: list[str]) -> str:
     """Append the embedded-image appendix to a document's extracted text (once)."""
     appendix = build_embedded_appendix(descriptions)
@@ -207,17 +219,19 @@ def should_describe_embedded(
     embedded_image_count: int,
     already_described: bool,
     tier: Tier,
+    force: bool = False,
 ) -> bool:
     """True when the embedded-image pass should run for a record (§3.3).
 
     Only for DOCUMENTs that actually have embedded images, that haven't been
-    described yet, on a tier with an image model (A/B). The idempotency guard
-    (``already_described``) is what stops a re-run from double-appending.
+    described yet (or when explicitly re-analyzing via ``force=True``), on a tier
+    with an image model (A/B). The idempotency guard (``already_described``) is
+    what stops an accidental duplicate pass from double-appending.
     """
     return (
         category is FileCategory.DOCUMENT
         and embedded_image_count > 0
-        and not already_described
+        and (not already_described or force)
         and tier in (Tier.A, Tier.B)
     )
 

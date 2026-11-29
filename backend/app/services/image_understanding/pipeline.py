@@ -64,6 +64,7 @@ def process_file(
     processed_content_id: int,
     *,
     selected_images: list[int] | None = None,
+    reanalyze: bool = False,
 ) -> None:
     """BackgroundTask entrypoint: process one file and record the outcome."""
     with Session(bind=engine, expire_on_commit=False) as db:
@@ -81,7 +82,14 @@ def process_file(
         )
         try:
             tier = get_active_tier().tier
-            _route(db, uf, pc, tier, selected_images=selected_images)
+            _route(
+                db,
+                uf,
+                pc,
+                tier,
+                selected_images=selected_images,
+                reanalyze=reanalyze,
+            )
             job_progress.finish(pc.id)
         except ModelUnavailableError as exc:
             # These messages are already short + actionable (what to install/start).
@@ -109,6 +117,7 @@ def _route(
     tier: Tier,
     *,
     selected_images: list[int] | None = None,
+    reanalyze: bool = False,
 ) -> None:
     """Dispatch by category and drive the terminal status."""
     if uf.category is FileCategory.IMAGE:
@@ -116,7 +125,14 @@ def _route(
     elif uf.category is FileCategory.SCANNED_PDF:
         _process_scanned_pdf(db, uf, pc, tier)
     elif uf.category is FileCategory.DOCUMENT:
-        _process_embedded_images(db, uf, pc, tier, selected_images=selected_images)
+        _process_embedded_images(
+            db,
+            uf,
+            pc,
+            tier,
+            selected_images=selected_images,
+            reanalyze=reanalyze,
+        )
     else:  # pragma: no cover - FileCategory is exhaustive
         raise ValueError(f"Unroutable category: {uf.category!r}")
 
@@ -174,6 +190,7 @@ def _process_embedded_images(
     tier: Tier,
     *,
     selected_images: list[int] | None = None,
+    reanalyze: bool = False,
 ) -> None:
     """Describe a document's embedded images and fold them into its text once."""
     if description.should_describe_embedded(
@@ -181,6 +198,7 @@ def _process_embedded_images(
         embedded_image_count=pc.embedded_image_count,
         already_described=pc.embedded_images_described,
         tier=tier,
+        force=reanalyze,
     ):
         embedded_dir = storage.embedded_dir(uf.user_id, uf.id)
         sig = inspect.signature(description.describe_embedded_images)
@@ -194,9 +212,12 @@ def _process_embedded_images(
             tier,
             **kwargs,
         )
-        new_text = description.append_embedded_descriptions(
-            pc.extracted_text, descriptions
+        base_text = (
+            description.strip_embedded_descriptions(pc.extracted_text)
+            if reanalyze
+            else pc.extracted_text
         )
+        new_text = description.append_embedded_descriptions(base_text, descriptions)
         file_crud.mark_embedded_done(db, pc, new_text)
     else:
         # Tier C (no image model) or nothing to describe: flip the guard only.

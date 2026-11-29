@@ -31,6 +31,7 @@ import { filesApi } from '@/lib/api/endpoints';
 import { useEmbeddedImages } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 import { formatBytes } from '@/lib/utils/format';
+import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
   canEnrichWithImages,
   imagesUnavailableOnTier,
@@ -55,10 +56,19 @@ function resolveState(
   file: FileDetail,
   tier: Tier | null,
   isRunning: boolean,
+  reanalyzeOpen = false,
 ): CardState {
   if (isRunning) return 'running';
   if (file.status === 'FAILED' && file.embedded_image_count > 0) return 'failed';
   if (needsImageAnalysis(file)) return 'required-pending';
+  if (
+    reanalyzeOpen &&
+    file.category === 'DOCUMENT' &&
+    includesImageContent(file) &&
+    (tier === 'A' || tier === 'B')
+  ) {
+    return 'optional-available';
+  }
   if (canEnrichWithImages(file, tier)) return 'optional-available';
   if (imagesUnavailableOnTier(file, tier)) return 'unavailable-tier-c';
   if (includesImageContent(file)) return 'done';
@@ -73,39 +83,87 @@ export function ImageAnalysisCard({
   onAnalyze,
   onSkip,
   skipped = false,
+  reanalyzeOpen = false,
+  onCancelReanalyze,
+  pickerOpen: pickerOpenProp,
+  onPickerOpenChange,
+  pickerSession = 0,
 }: {
   file: FileDetail;
   tier: Tier | null;
   isRunning: boolean;
   jobProgress?: JobProgress | null;
-  onAnalyze: (selectedImages?: number[]) => void;
+  onAnalyze: (selectedImages?: number[], reanalyze?: boolean) => void;
   /** Dismiss the optional prompt. Only that prompt can be dismissed. */
   onSkip?: () => void;
   skipped?: boolean;
+  /** Re-open selection after an earlier image pass so users can add/drop visuals. */
+  reanalyzeOpen?: boolean;
+  onCancelReanalyze?: () => void;
+  pickerOpen?: boolean;
+  onPickerOpenChange?: (open: boolean) => void;
+  /** Bumped each time the user opens the picker from the provenance link. */
+  pickerSession?: number;
   /** Scroll to the descriptions. Only meaningful once they exist. */
   onJumpToImages?: () => void;
 }) {
-  const state = resolveState(file, tier, isRunning);
+  const state = resolveState(file, tier, isRunning, reanalyzeOpen);
+  const isReanalyzing = includesImageContent(file);
   const canPickImages =
-    state === 'optional-available' && !skipped && file.embedded_image_count > 0;
+    state === 'optional-available' &&
+    (!skipped || isReanalyzing) &&
+    file.embedded_image_count > 0;
 
   const { data: embeddedData, isPending: loadingPreviews } = useEmbeddedImages(
     file.id,
     canPickImages,
   );
 
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [customSelection, setCustomSelection] = useState<Set<number> | null>(null);
+  const [internalPickerOpen, setInternalPickerOpen] = useState(false);
+  const pickerOpen = pickerOpenProp ?? internalPickerOpen;
+  const setPickerOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(pickerOpen) : next;
+    onPickerOpenChange?.(resolved);
+    if (pickerOpenProp === undefined) {
+      setInternalPickerOpen(resolved);
+    }
+  };
+
+  const [customSelectionState, setCustomSelectionState] = useState<{
+    session: number;
+    indices: Set<number>;
+  } | null>(null);
+  const customSelection =
+    customSelectionState && customSelectionState.session === pickerSession
+      ? customSelectionState.indices
+      : null;
+  const setCustomSelection = (indices: Set<number>) =>
+    setCustomSelectionState({ session: pickerSession, indices });
+
   const [previewImage, setPreviewImage] = useState<EmbeddedImageInfo | null>(null);
   const [requestedCount, setRequestedCount] = useState<number | null>(null);
+
+  const currentlyAnalyzedSet = useMemo(
+    () =>
+      new Set(parseExtractedText(file.extracted_text).images.map((im) => im.index)),
+    [file.extracted_text],
+  );
 
   const activeSelection = useMemo(() => {
     if (customSelection !== null) return customSelection;
     const imgs = embeddedData?.images ?? [];
+    if (isReanalyzing && currentlyAnalyzedSet.size > 0) {
+      const matched = imgs
+        .filter((im) => currentlyAnalyzedSet.has(im.index))
+        .map((im) => im.index);
+      if (matched.length > 0) {
+        return new Set(matched);
+      }
+    }
     return new Set(
       imgs.filter((im) => im.default_selected).map((im) => im.index),
     );
-  }, [customSelection, embeddedData]);
+  }, [customSelection, embeddedData, isReanalyzing, currentlyAnalyzedSet]);
 
   // §8.3 state 7: a document with no images renders NOTHING. No empty ceremony.
   if (state === 'none') return null;
@@ -144,7 +202,10 @@ export function ImageAnalysisCard({
         : undefined;
     const targetCount = requestedCount ?? file.embedded_image_count;
     return (
-      <div className={shell('border-sunny/45 bg-sunny-wash')}>
+      <div
+        id="image-analysis-section"
+        className={shell('border-sunny/45 bg-sunny-wash')}
+      >
         <Row mood="thinking">
           <h3 className="font-display text-h3 font-bold text-ink">
             {isOcr ? 'Reading the text…' : 'Looking at the images…'}
@@ -171,7 +232,7 @@ export function ImageAnalysisCard({
   }
 
   if (state === 'optional-available') {
-    if (skipped) return null;
+    if (skipped && !isReanalyzing) return null;
 
     const images = embeddedData?.images ?? [];
     const total = images.length || file.embedded_image_count;
@@ -204,34 +265,39 @@ export function ImageAnalysisCard({
     const triggerAnalyze = () => {
       if (images.length === 0 || allSelected) {
         setRequestedCount(total);
-        onAnalyze();
+        onAnalyze(undefined, isReanalyzing);
         return;
       }
       const ordered = [...activeSelection].sort((a, b) => a - b);
       setRequestedCount(ordered.length);
-      onAnalyze(ordered);
+      onAnalyze(ordered, isReanalyzing);
     };
 
     const analyzeLabel =
       images.length === 0
-        ? 'Analyze images'
+        ? isReanalyzing
+          ? 'Re-analyze images'
+          : 'Analyze images'
         : selectedCount === total
-          ? `Analyze all ${total} image${total === 1 ? '' : 's'}`
+          ? `${isReanalyzing ? 'Re-analyze' : 'Analyze'} all ${total} image${total === 1 ? '' : 's'}`
           : selectedCount === 0
             ? 'Select images to analyze'
-            : `Analyze ${selectedCount} selected`;
+            : `${isReanalyzing ? 'Re-analyze' : 'Analyze'} ${selectedCount} selected`;
 
     return (
-      <div className={shell('border-line bg-card')}>
+      <div id="image-analysis-section" className={shell('border-line bg-card')}>
         <Row mood="idle">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="font-display text-h3 font-bold text-ink">
-                This document has {file.embedded_image_count} image
-                {file.embedded_image_count === 1 ? '' : 's'}
+                {isReanalyzing
+                  ? `Re-analyze images (${file.embedded_image_count} found)`
+                  : `This document has ${file.embedded_image_count} image${file.embedded_image_count === 1 ? '' : 's'}`}
               </h3>
               <p className="mt-1 text-body text-muted">
-                {embeddedData && filteredOutCount > 0 ? (
+                {isReanalyzing ? (
+                  'Choose which images to include, then re-analyze to refresh your document text, summary, explanation, and audio.'
+                ) : embeddedData && filteredOutCount > 0 ? (
                   <>
                     Smart filter pre-selected{' '}
                     <span className="font-semibold text-ink">
@@ -271,17 +337,29 @@ export function ImageAnalysisCard({
               {pickerOpen ? 'Hide previews' : `Preview & choose (${total})`}
             </Button>
 
-            {onSkip && (
-              <Button variant="ghost" onClick={onSkip}>
-                Skip for now
-              </Button>
+            {isReanalyzing ? (
+              onCancelReanalyze && (
+                <Button variant="ghost" onClick={onCancelReanalyze}>
+                  Cancel
+                </Button>
+              )
+            ) : (
+              onSkip && (
+                <Button variant="ghost" onClick={onSkip}>
+                  Skip for now
+                </Button>
+              )
             )}
           </div>
 
           {images.length > 0 && selectedCount === 0 && (
             <p className="mt-2 text-caption text-muted">
-              Select at least one image in the preview grid below, or click{' '}
-              <span className="font-medium text-ink">Skip for now</span>.
+              Select at least one image in the preview grid below
+              {isReanalyzing ? '.' : (
+                <>
+                  , or click <span className="font-medium text-ink">Skip for now</span>.
+                </>
+              )}
             </p>
           )}
 
@@ -380,6 +458,11 @@ export function ImageAnalysisCard({
                                 </span>
                               )}
                             </div>
+                            {isReanalyzing && currentlyAnalyzedSet.has(img.index) && (
+                              <span className="inline-flex w-fit rounded bg-mint-wash/75 px-1.5 py-0.5 text-[10px] font-medium text-mint-ink">
+                                Analyzed
+                              </span>
+                            )}
                             {img.filter_reason && (
                               <span className="inline-flex w-fit rounded bg-amber-wash/70 px-1.5 py-0.5 text-[10px] font-medium text-amber-ink">
                                 {img.filter_reason}

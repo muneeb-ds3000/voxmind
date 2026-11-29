@@ -213,37 +213,39 @@ export default function AppHomePage() {
         <FadeInView delay={0.04} className="mt-3">
           <SpotlightCard
             tone={latestDoc.status === 'COMPLETED' ? 'mint' : 'blue'}
-            className="flex flex-col items-start justify-between gap-3 bg-paper-alt px-5 py-3 sm:flex-row sm:items-center"
+            className="bg-paper-alt px-5 py-3.5"
           >
-            <div className="flex min-w-0 items-center gap-3.5">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-blue-ink">
-                <FileTypeIcon fileType={latestDoc.file_type} category={latestDoc.category} />
-              </span>
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-ink">
-                  Continue reading
-                </p>
-                <p className="truncate font-display text-h3 font-bold text-ink">
-                  {latestDoc.original_filename}
-                </p>
-                <p className="truncate text-caption text-muted">
-                  {[
-                    formatFileType(latestDoc.file_type),
-                    formatPageCount(latestDoc.page_count),
-                    formatRelative(latestDoc.created_at),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-blue-ink">
+                  <FileTypeIcon fileType={latestDoc.file_type} category={latestDoc.category} />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-blue-ink">
+                    Continue reading
+                  </p>
+                  <p className="truncate font-display text-h3 font-bold text-ink">
+                    {latestDoc.original_filename}
+                  </p>
+                  <p className="truncate text-caption text-muted">
+                    {[
+                      formatFileType(latestDoc.file_type),
+                      formatPageCount(latestDoc.page_count),
+                      formatRelative(latestDoc.created_at),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
               </div>
+              <MagneticWrap strength={0.22} maxOffset={8} className="shrink-0 self-end">
+                <Link href={`/app/files/${latestDoc.id}`}>
+                  <Button size="sm" trailingIcon={<ArrowRight className="size-3.5" aria-hidden="true" />}>
+                    Resume
+                  </Button>
+                </Link>
+              </MagneticWrap>
             </div>
-            <MagneticWrap strength={0.22} maxOffset={8} className="shrink-0">
-              <Link href={`/app/files/${latestDoc.id}`}>
-                <Button size="sm" trailingIcon={<ArrowRight className="size-3.5" aria-hidden="true" />}>
-                  Resume
-                </Button>
-              </Link>
-            </MagneticWrap>
           </SpotlightCard>
         </FadeInView>
       )}

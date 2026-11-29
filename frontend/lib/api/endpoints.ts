@@ -252,12 +252,18 @@ export const filesApi = {
    * embedded-image path this is user-initiated, and MUST NOT be called on
    * Tier C — the backend returns 400 there, by design.
    */
-  process: (id: number, selectedImages?: number[]) =>
-    selectedImages && selectedImages.length > 0
-      ? api.post<FileDetail>(`/api/files/${id}/process`, {
-          selected_images: selectedImages,
-        })
-      : api.post<FileDetail>(`/api/files/${id}/process`),
+  process: (id: number, selectedImages?: number[], reanalyze = false) => {
+    const body: { selected_images?: number[]; reanalyze?: boolean } = {};
+    if (selectedImages && selectedImages.length > 0) {
+      body.selected_images = selectedImages;
+    }
+    if (reanalyze) {
+      body.reanalyze = true;
+    }
+    return Object.keys(body).length > 0
+      ? api.post<FileDetail>(`/api/files/${id}/process`, body)
+      : api.post<FileDetail>(`/api/files/${id}/process`);
+  },
 
   /** Preview metadata & smart-filter hints for extracted embedded visuals. */
   embeddedImages: (id: number) =>

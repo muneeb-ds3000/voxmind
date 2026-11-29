@@ -523,3 +523,94 @@ def test_list_embedded_images_and_selective_process(client: TestClient, monkeypa
     assert "[Embedded image 2: Analyzed img_2.png]" in detail["extracted_text"]
     assert "[Embedded image 1:" not in detail["extracted_text"]
     assert "[Embedded image 3:" not in detail["extracted_text"]
+
+
+def test_embedded_images_reanalyze_replaces_selection_cleanly(
+    client: TestClient, monkeypatch
+):
+    import io
+    from pathlib import Path
+    from PIL import Image
+    from app.services import storage
+
+    auth = _register(client, EMAIL_A)
+    fid = _upload(client, auth, "withimg.pdf", _pdf_with_image_bytes()).json()["id"]
+    uid = client.get("/api/auth/me", headers=auth).json()["id"]
+    emb_dir = storage.embedded_dir(uid, fid)
+    emb_dir.mkdir(parents=True, exist_ok=True)
+    for old in emb_dir.glob("img_*"):
+        old.unlink()
+
+    def _make_img(color):
+        buf = io.BytesIO()
+        Image.new("RGB", (640, 480), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    (emb_dir / "img_1.png").write_bytes(_make_img((255, 0, 0)))
+    (emb_dir / "img_2.png").write_bytes(_make_img((0, 255, 0)))
+    (emb_dir / "img_3.png").write_bytes(_make_img((0, 0, 255)))
+
+    pre_body = _detail(client, auth, fid)["extracted_text"]
+
+    called: list[str] = []
+    monkeypatch.setattr(
+        description,
+        "describe_image",
+        lambda path, tier: called.append(Path(path).name) or f"Pass {Path(path).name}",
+    )
+
+    first = client.post(
+        f"/api/files/{fid}/process",
+        json={"selected_images": [1, 2]},
+        headers=auth,
+    )
+    assert first.status_code == 200
+    assert called == ["img_1.png", "img_2.png"]
+
+    after_first = _detail(client, auth, fid)
+    assert after_first["embedded_images_described"] is True
+    assert "[Embedded image 1: Pass img_1.png]" in after_first["extracted_text"]
+    assert "[Embedded image 2: Pass img_2.png]" in after_first["extracted_text"]
+    assert "[Embedded image 3:" not in after_first["extracted_text"]
+    first_stamp = after_first["image_analysis_completed_at"]
+    assert first_stamp is not None
+
+    # Without reanalyze=True, a repeat /process still returns 409.
+    assert (
+        client.post(
+            f"/api/files/{fid}/process",
+            json={"selected_images": [2, 3]},
+            headers=auth,
+        ).status_code
+        == 409
+    )
+
+    # Re-analysis on Tier C is rejected with 400 and leaves existing text intact.
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    reset_tier_cache()
+    tier_c = client.post(
+        f"/api/files/{fid}/process",
+        json={"selected_images": [2, 3], "reanalyze": True},
+        headers=auth,
+    )
+    assert tier_c.status_code == 400
+    assert _detail(client, auth, fid)["extracted_text"] == after_first["extracted_text"]
+
+    # Explicit re-analysis on Tier A strips the old appendix and writes [2, 3].
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    reset_tier_cache()
+    called.clear()
+    second = client.post(
+        f"/api/files/{fid}/process",
+        json={"selected_images": [2, 3], "reanalyze": True},
+        headers=auth,
+    )
+    assert second.status_code == 200
+    assert called == ["img_2.png", "img_3.png"]
+
+    after_second = _detail(client, auth, fid)
+    assert pre_body.strip() in after_second["extracted_text"]
+    assert "[Embedded image 1:" not in after_second["extracted_text"]
+    assert "[Embedded image 2: Pass img_2.png]" in after_second["extracted_text"]
+    assert "[Embedded image 3: Pass img_3.png]" in after_second["extracted_text"]
+    assert after_second["image_analysis_completed_at"] >= first_stamp
