@@ -193,3 +193,60 @@ def test_synthesize_podcast_audio_strips_markdown_for_speech(monkeypatch):
         assert "CoffeeDecorator" in spoken_inputs[0]
     finally:
         runtime.reset_runtime()
+
+
+def test_code_study_uses_document_context_and_cleans_output():
+    from app.services import study_intelligence
+
+    doc = """# Decorator Design Pattern
+
+## 1. Component Interface
+```python
+class Coffee:
+    def get_cost(self):
+        pass
+```
+
+## 2. Decorator Base
+```python
+class CoffeeDecorator(Coffee):
+    def __init__(self, coffee):
+        self.coffee = coffee
+```
+
+## 3. Concrete Decorator
+```python
+class MilkDecorator(CoffeeDecorator):
+    def get_cost(self):
+        return self.coffee.get_cost() + 0.5
+```"""
+    seen_prompts: list[str] = []
+
+    def fake_llm(prompt, **_kwargs):
+        seen_prompts.append(prompt)
+        return (
+            "STUDY BREAKDOWN\n\n"
+            "This belongs to the **Decorator Design Pattern**.\n\n"
+            "### Complexity & Pitfalls\n"
+            "- Time: $O(1)$ per wrapper call."
+        )
+
+    with patch("app.services.study_intelligence._call_llm", side_effect=fake_llm):
+        res = study_intelligence.study_code_block(
+            code="class CoffeeDecorator(Coffee):\n    def __init__(self, coffee):\n        self.coffee = coffee",
+            language="python",
+            action="explain",
+            tier=Tier.A,
+            document_context=doc,
+            filename="DecoratorPattern.pdf",
+        )
+
+    assert len(seen_prompts) == 1
+    prompt = seen_prompts[0]
+    assert "DecoratorPattern.pdf" in prompt
+    assert "Decorator Design Pattern" in prompt
+    assert "class Coffee:" in prompt
+    assert "class MilkDecorator" in prompt
+    assert not res["explanation"].startswith("STUDY BREAKDOWN")
+    assert "$O(1)$" not in res["explanation"]
+    assert "`O(1)`" in res["explanation"]

@@ -296,129 +296,133 @@ function SecurityTab() {
   };
 
   return (
-    <div className="max-w-xl space-y-6">
-      <Card className="p-6">
-        <h3 className="font-display text-h3 font-bold text-ink">Change password</h3>
-        <p className="mt-1 text-caption text-muted">
-          {otpRequired
-            ? 'We’ll confirm it with a code sent to your email.'
-            : 'Confirm your current password to set a new password locally on this device.'}
-        </p>
-        <div className="mt-5">
-          <ChangePasswordPanel />
-        </div>
-      </Card>
-
-      <Card className="p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 font-display text-h3 font-bold text-ink">
-              <KeyRound className="size-4 text-blue-ink" aria-hidden="true" />
-              Local recovery key
-            </h3>
-            <p className="mt-1 text-caption text-muted">
-              Lets you reset a forgotten password completely offline without email or internet.
-            </p>
-          </div>
-          <Chip tone={hasRecoveryKey ? 'mint' : 'amber'}>
-            {hasRecoveryKey ? 'Active' : 'Not generated'}
-          </Chip>
-        </div>
-
-        {generatedKey && (
-          <div className="mt-4 rounded-md border-[1.5px] border-sunny/50 bg-sunny-wash/40 p-4">
-            <p className="text-caption font-semibold text-ink">
-              Save this recovery key now — it won&rsquo;t be shown again.
-            </p>
-            <div className="mt-2 select-all rounded-sm border border-line bg-card px-3 py-2 font-mono text-body font-bold tracking-wider text-ink">
-              {generatedKey}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button type="button" variant="secondary" size="sm" onClick={handleCopyKey}>
-                {copiedKey ? (
-                  <Check className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <Copy className="size-3.5" aria-hidden="true" />
-                )}
-                {copiedKey ? 'Copied' : 'Copy key'}
-              </Button>
-              <Button type="button" variant="secondary" size="sm" onClick={handleDownloadKey}>
-                <Download className="size-3.5" aria-hidden="true" />
-                Download .txt
-              </Button>
-            </div>
-          </div>
-        )}
-
-        <form onSubmit={handleGenerateKey} className="mt-4 space-y-3" noValidate>
-          <PasswordField
-            label="Current password"
-            autoComplete="current-password"
-            value={keyPassword}
-            onChange={(e) => {
-              setKeyPassword(e.target.value);
-              if (keyError) setKeyError(null);
-            }}
-            error={keyError}
-            placeholder="Confirm password to issue a key"
-          />
-          <Button type="submit" variant="secondary" loading={keyBusy}>
-            <KeyRound className="size-4" aria-hidden="true" />
-            {hasRecoveryKey || generatedKey
-              ? 'Generate replacement key'
-              : 'Generate recovery key'}
-          </Button>
-          <p className="text-caption text-muted">
-            Generating a new key immediately replaces any previous recovery key.
+    <div className="grid max-w-5xl grid-cols-1 items-start gap-6 lg:grid-cols-2">
+      <div className="space-y-6">
+        <Card className="p-6">
+          <h3 className="font-display text-h3 font-bold text-ink">Change password</h3>
+          <p className="mt-1 text-caption text-muted">
+            {otpRequired
+              ? 'We’ll confirm it with a code sent to your email.'
+              : 'Confirm your current password to set a new password locally on this device.'}
           </p>
-        </form>
-      </Card>
-
-      <Card className="p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 font-display text-h3 font-bold text-ink">
-              <Lock className="size-4 text-blue-ink" aria-hidden="true" />
-              Workspace lock &amp; auto-lock
-            </h3>
-            <p className="mt-1 text-caption text-muted">
-              Lock your screen so your local documents stay private until you re-enter your password.
-            </p>
+          <div className="mt-5">
+            <ChangePasswordPanel />
           </div>
-          <Button type="button" variant="secondary" size="sm" onClick={handleLockNow}>
-            <Lock className="size-3.5" aria-hidden="true" />
-            Lock now (Ctrl+Shift+L)
-          </Button>
-        </div>
+        </Card>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-body font-semibold text-ink">Auto-lock after inactivity</p>
+        <Card className="bg-paper-alt p-5">
+          <p className="text-caption text-muted">
+            Locking or signing out protects access on this device without deleting your files.{' '}
+            <span className="font-semibold text-ink">Changing your password refreshes your current session locally</span>{' '}
+            (or signs out other sessions if email OTP is enabled).
+          </p>
+        </Card>
+      </div>
+
+      <div className="space-y-6">
+        <Card className="p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 font-display text-h3 font-bold text-ink">
+                <Lock className="size-4 text-blue-ink" aria-hidden="true" />
+                Workspace lock &amp; auto-lock
+              </h3>
+              <p className="mt-1 text-caption text-muted">
+                Lock your screen so your local documents stay private until you re-enter your password.
+              </p>
+            </div>
+            <Button type="button" variant="secondary" size="sm" onClick={handleLockNow}>
+              <Lock className="size-3.5" aria-hidden="true" />
+              Lock now (Ctrl+Shift+L)
+            </Button>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-body font-semibold text-ink">Auto-lock after inactivity</p>
+              <p className="text-caption text-muted">
+                Automatically locks after no mouse or keyboard activity.
+              </p>
+            </div>
+            <Segmented<'0' | '5' | '15' | '30'>
+              label="Auto-lock inactivity timeout"
+              value={String(prefs.autoLockMinutes) as '0' | '5' | '15' | '30'}
+              onChange={(v) => setPref('autoLockMinutes', Number(v) as AutoLockMinutes)}
+              options={[
+                { value: '0', label: 'Off' },
+                { value: '5', label: '5m' },
+                { value: '15', label: '15m' },
+                { value: '30', label: '30m' },
+              ]}
+            />
+          </div>
+        </Card>
+
+        <Card className="p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 font-display text-h3 font-bold text-ink">
+                <KeyRound className="size-4 text-blue-ink" aria-hidden="true" />
+                Local recovery key
+              </h3>
+              <p className="mt-1 text-caption text-muted">
+                Lets you reset a forgotten password completely offline without email or internet.
+              </p>
+            </div>
+            <Chip tone={hasRecoveryKey ? 'mint' : 'amber'}>
+              {hasRecoveryKey ? 'Active' : 'Not generated'}
+            </Chip>
+          </div>
+
+          {generatedKey && (
+            <div className="mt-4 rounded-md border-[1.5px] border-sunny/50 bg-sunny-wash/40 p-4">
+              <p className="text-caption font-semibold text-ink">
+                Save this recovery key now — it won&rsquo;t be shown again.
+              </p>
+              <div className="mt-2 select-all rounded-sm border border-line bg-card px-3 py-2 font-mono text-body font-bold tracking-wider text-ink">
+                {generatedKey}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button type="button" variant="secondary" size="sm" onClick={handleCopyKey}>
+                  {copiedKey ? (
+                    <Check className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <Copy className="size-3.5" aria-hidden="true" />
+                  )}
+                  {copiedKey ? 'Copied' : 'Copy key'}
+                </Button>
+                <Button type="button" variant="secondary" size="sm" onClick={handleDownloadKey}>
+                  <Download className="size-3.5" aria-hidden="true" />
+                  Download .txt
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleGenerateKey} className="mt-4 space-y-3" noValidate>
+            <PasswordField
+              label="Current password"
+              autoComplete="current-password"
+              value={keyPassword}
+              onChange={(e) => {
+                setKeyPassword(e.target.value);
+                if (keyError) setKeyError(null);
+              }}
+              error={keyError}
+              placeholder="Confirm password to issue a key"
+            />
+            <Button type="submit" variant="secondary" loading={keyBusy}>
+              <KeyRound className="size-4" aria-hidden="true" />
+              {hasRecoveryKey || generatedKey
+                ? 'Generate replacement key'
+                : 'Generate recovery key'}
+            </Button>
             <p className="text-caption text-muted">
-              Automatically locks after no mouse or keyboard activity.
+              Generating a new key immediately replaces any previous recovery key.
             </p>
-          </div>
-          <Segmented<'0' | '5' | '15' | '30'>
-            label="Auto-lock inactivity timeout"
-            value={String(prefs.autoLockMinutes) as '0' | '5' | '15' | '30'}
-            onChange={(v) => setPref('autoLockMinutes', Number(v) as AutoLockMinutes)}
-            options={[
-              { value: '0', label: 'Off' },
-              { value: '5', label: '5m' },
-              { value: '15', label: '15m' },
-              { value: '30', label: '30m' },
-            ]}
-          />
-        </div>
-      </Card>
-
-      <Card className="bg-paper-alt p-5">
-        <p className="text-caption text-muted">
-          Locking or signing out protects access on this device without deleting your files.{' '}
-          <span className="font-semibold text-ink">Changing your password refreshes your current session locally</span>{' '}
-          (or signs out other sessions if email OTP is enabled).
-        </p>
-      </Card>
+          </form>
+        </Card>
+      </div>
     </div>
   );
 }
@@ -428,182 +432,192 @@ function ReadingTab() {
   const prefs = usePrefs();
 
   return (
-    <Card className="max-w-xl space-y-6 p-6">
-      <VoiceRow />
-
-      <div>
-        <p className="text-body font-medium text-ink">Color theme</p>
-        <p className="mt-0.5 text-caption text-muted">
-          Choose from six curated light and dark palettes, or follow Windows.
-        </p>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {CURATED_THEMES.map((item) => {
-            const selected = prefs.theme === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setPref('theme', item.id)}
-                className={cn(
-                  'flex items-center gap-2.5 rounded-lg border-[1.5px] px-3 py-2 text-left transition-colors',
-                  item.id === 'system' && 'col-span-2 sm:col-span-3',
-                  selected
-                    ? 'border-blue bg-blue-wash/70 text-ink'
-                    : 'border-line bg-paper-alt/60 text-ink hover:border-blue/45',
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className="flex size-6 shrink-0 items-center justify-center rounded-full border border-line/80 shadow-xs"
-                  style={{
-                    background:
-                      item.id === 'system'
-                        ? 'linear-gradient(135deg, #FFFDF7 50%, #0F141B 50%)'
-                        : item.swatchBg,
-                  }}
+    <div className="grid max-w-5xl grid-cols-1 items-start gap-6 lg:grid-cols-2">
+      <Card className="space-y-6 p-6">
+        <div>
+          <p className="text-body font-medium text-ink">Color theme</p>
+          <p className="mt-0.5 text-caption text-muted">
+            Choose from six curated light and dark palettes, or follow Windows.
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {CURATED_THEMES.map((item) => {
+              const selected = prefs.theme === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setPref('theme', item.id)}
+                  className={cn(
+                    'flex items-center gap-2.5 rounded-lg border-[1.5px] px-3 py-2 text-left transition-colors',
+                    item.id === 'system' && 'col-span-2 sm:col-span-3',
+                    selected
+                      ? 'border-blue bg-blue-wash/70 text-ink'
+                      : 'border-line bg-paper-alt/60 text-ink hover:border-blue/45',
+                  )}
                 >
                   <span
-                    className="size-2.5 rounded-full"
-                    style={{ backgroundColor: item.swatchAccent }}
-                  />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-caption font-semibold text-ink">
-                    {item.label}
+                    aria-hidden="true"
+                    className="flex size-6 shrink-0 items-center justify-center rounded-full border border-line/80 shadow-xs"
+                    style={{
+                      background:
+                        item.id === 'system'
+                          ? 'linear-gradient(135deg, #FFFDF7 50%, #0F141B 50%)'
+                          : item.swatchBg,
+                    }}
+                  >
+                    <span
+                      className="size-2.5 rounded-full"
+                      style={{ backgroundColor: item.swatchAccent }}
+                    />
                   </span>
-                  <span className="block truncate text-[11px] text-muted">
-                    {item.description}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-caption font-semibold text-ink">
+                      {item.label}
+                    </span>
+                    <span className="block truncate text-[11px] text-muted">
+                      {item.description}
+                    </span>
                   </span>
-                </span>
-                {selected && (
-                  <Check className="size-3.5 shrink-0 text-blue-ink" aria-hidden="true" />
-                )}
-              </button>
-            );
-          })}
+                  {selected && (
+                    <Check className="size-3.5 shrink-0 text-blue-ink" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
 
-      <Row label="Reading text size" hint="Applies to the document text only, not the interface.">
-        <Segmented
-          label="Reading text size"
-          value={prefs.readingSize}
-          onChange={(v) => setPref('readingSize', v)}
-          options={[
-            { value: 'S', label: 'S' },
-            { value: 'M', label: 'M' },
-            { value: 'L', label: 'L' },
-            { value: 'XL', label: 'XL' },
-          ]}
-        />
-      </Row>
+        <Row label="Reading text size" hint="Applies to the document text only, not the interface.">
+          <Segmented
+            label="Reading text size"
+            value={prefs.readingSize}
+            onChange={(v) => setPref('readingSize', v)}
+            options={[
+              { value: 'S', label: 'S' },
+              { value: 'M', label: 'M' },
+              { value: 'L', label: 'L' },
+              { value: 'XL', label: 'XL' },
+            ]}
+          />
+        </Row>
 
-      <Row
-        label="Reading font"
-        hint="Clean sans-serif for clarity or classic book serif for long study sessions."
-      >
-        <Segmented
+        <Row
           label="Reading font"
-          value={prefs.readingFont}
-          onChange={(v) => setPref('readingFont', v)}
-          options={[
-            { value: 'sans', label: 'Clean Sans' },
-            { value: 'serif', label: 'Book Serif' },
-          ]}
-        />
-      </Row>
+          hint="Clean sans-serif for clarity or classic book serif for long study sessions."
+        >
+          <Segmented
+            label="Reading font"
+            value={prefs.readingFont}
+            onChange={(v) => setPref('readingFont', v)}
+            options={[
+              { value: 'sans', label: 'Clean Sans' },
+              { value: 'serif', label: 'Book Serif' },
+            ]}
+          />
+        </Row>
 
-      <Row
-        label="Reading column width"
-        hint="Focused caps line length for comfortable eye tracking; Wide fills the card."
-      >
-        <Segmented
+        <Row
           label="Reading column width"
-          value={prefs.readingWidth}
-          onChange={(v) => setPref('readingWidth', v)}
-          options={[
-            { value: 'focused', label: 'Focused' },
-            { value: 'wide', label: 'Wide' },
-          ]}
-        />
-      </Row>
+          hint="Focused caps line length for comfortable eye tracking; Wide fills the card."
+        >
+          <Segmented
+            label="Reading column width"
+            value={prefs.readingWidth}
+            onChange={(v) => setPref('readingWidth', v)}
+            options={[
+              { value: 'focused', label: 'Focused' },
+              { value: 'wide', label: 'Wide' },
+            ]}
+          />
+        </Row>
 
-      <Row
-        label="Assistive reading mode"
-        hint="Standard for clean neutral typography, Bionic for bolded initial-letter fixation anchors (faster reading/ADHD), or Dyslexic for expanded letter and word spacing."
-      >
-        <Segmented
+        <Row
           label="Assistive reading mode"
-          value={prefs.readingMode}
-          onChange={(v) => setPref('readingMode', v)}
-          options={[
-            { value: 'standard', label: 'Standard' },
-            { value: 'bionic', label: '⚡ Bionic' },
-            { value: 'dyslexic', label: '👓 Dyslexic' },
-          ]}
-        />
-      </Row>
+          hint="Neutral typography, Bionic bold fixation anchors, or Dyslexic letter spacing."
+        >
+          <Segmented
+            label="Assistive reading mode"
+            value={prefs.readingMode}
+            onChange={(v) => setPref('readingMode', v)}
+            options={[
+              { value: 'standard', label: 'Standard' },
+              { value: 'bionic', label: '⚡ Bionic' },
+              { value: 'dyslexic', label: '👓 Dyslexic' },
+            ]}
+          />
+        </Row>
 
-      <Row label="Line spacing">
-        <Segmented
-          label="Line spacing"
-          value={prefs.lineSpacing}
-          onChange={(v) => setPref('lineSpacing', v)}
-          options={[
-            { value: '1.0', label: 'Tight' },
-            { value: '1.5', label: 'Normal' },
-            { value: '2.0', label: 'Loose' },
-          ]}
-        />
-      </Row>
+        <Row label="Line spacing">
+          <Segmented
+            label="Line spacing"
+            value={prefs.lineSpacing}
+            onChange={(v) => setPref('lineSpacing', v)}
+            options={[
+              { value: '1.0', label: 'Tight' },
+              { value: '1.5', label: 'Normal' },
+              { value: '2.0', label: 'Loose' },
+            ]}
+          />
+        </Row>
+      </Card>
 
-      <Row label="Default playback speed">
-        <Segmented
-          label="Default playback speed"
-          value={String(prefs.playbackSpeed)}
-          onChange={(v) => setPref('playbackSpeed', Number(v))}
-          options={[
-            { value: '0.75', label: '0.75×' },
-            { value: '1', label: '1×' },
-            { value: '1.5', label: '1.5×' },
-            { value: '2', label: '2×' },
-          ]}
-        />
-      </Row>
+      <div className="space-y-6">
+        <Card className="space-y-6 p-6">
+          <VoiceRow />
 
-      <Row label="Default output mode">
-        <Segmented
-          label="Default output mode"
-          value={prefs.defaultMode}
-          onChange={(v) => setPref('defaultMode', v)}
-          options={[
-            { value: 'full_text', label: 'Full text' },
-            { value: 'summarize', label: 'Summary' },
-            { value: 'explain', label: 'Explain' },
-          ]}
-        />
-      </Row>
+          <Row label="Default playback speed">
+            <Segmented
+              label="Default playback speed"
+              value={String(prefs.playbackSpeed)}
+              onChange={(v) => setPref('playbackSpeed', Number(v))}
+              options={[
+                { value: '0.75', label: '0.75×' },
+                { value: '1', label: '1×' },
+                { value: '1.5', label: '1.5×' },
+                { value: '2', label: '2×' },
+              ]}
+            />
+          </Row>
 
-      <div className="border-t-[1.5px] border-line pt-5">
-        <Toggle
-          label="Analyze images automatically after upload"
-          description="Off by default — describing images inside a document uses your computer’s AI model. The required text-reading step always runs regardless."
-          checked={prefs.autoAnalyzeImages}
-          onChange={(v) => setPref('autoAnalyzeImages', v)}
-        />
+          <Row label="Default output mode">
+            <Segmented
+              label="Default output mode"
+              value={prefs.defaultMode}
+              onChange={(v) => setPref('defaultMode', v)}
+              options={[
+                { value: 'full_text', label: 'Full text' },
+                { value: 'summarize', label: 'Summary' },
+                { value: 'explain', label: 'Explain' },
+              ]}
+            />
+          </Row>
+
+          <div className="border-t-[1.5px] border-line pt-5">
+            <Toggle
+              label="Analyze images automatically after upload"
+              description="Off by default — describing images inside a document uses your computer’s AI model. The required text-reading step always runs regardless."
+              checked={prefs.autoAnalyzeImages}
+              onChange={(v) => setPref('autoAnalyzeImages', v)}
+            />
+          </div>
+
+          <div className="border-t-[1.5px] border-line pt-5">
+            <Toggle
+              label="Reduce motion"
+              description="Overrides your system setting. Turns off animations across the app."
+              checked={prefs.reduceMotion === 'reduced'}
+              onChange={(v) => setPref('reduceMotion', v ? 'reduced' : 'system')}
+            />
+          </div>
+        </Card>
+
+        <Card className="p-6">
+          <div className="[&>div]:border-t-0 [&>div]:pt-0">
+            <PronunciationPanel />
+          </div>
+        </Card>
       </div>
-
-      <div className="border-t-[1.5px] border-line pt-5">
-        <Toggle
-          label="Reduce motion"
-          description="Overrides your system setting. Turns off animations across the app."
-          checked={prefs.reduceMotion === 'reduced'}
-          onChange={(v) => setPref('reduceMotion', v ? 'reduced' : 'system')}
-        />
-      </div>
-
-      <PronunciationPanel />
-    </Card>
+    </div>
   );
 }
 

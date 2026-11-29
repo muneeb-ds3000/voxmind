@@ -76,7 +76,7 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
                     seen_hashes=seen_hashes,
                 )
 
-    text = "\n".join(text_parts).strip()
+    text = layout.merge_adjacent_code_blocks("\n".join(text_parts)).strip()
     return ExtractionResult(
         text=text,
         page_count=page_count,

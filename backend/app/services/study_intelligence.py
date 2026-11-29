@@ -683,18 +683,134 @@ RESPONSE:"""
     }
 
 
+_CODE_FENCE_RE = re.compile(r"```([A-Za-z0-9_+-]*)\n([\s\S]*?)```")
+_LEADING_STUDY_HEADING_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*{1,2})?(?:study\s+breakdown|code\s+study\s+breakdown)(?:\*{1,2})?\s*:?\s*$",
+    re.IGNORECASE,
+)
+_INLINE_COMPLEXITY_MATH_RE = re.compile(
+    r"\$([^$\n]*?(?:O|Theta|Omega|\\Theta|\\Omega)\s*\([^$\n]*?\))\$"
+)
+
+
+def _clean_code_explanation(raw: str) -> str:
+    """Normalize LLM code-study Markdown: drop redundant headings and $O(...)$ wrappers."""
+    lines = (raw or "").strip().splitlines()
+    while lines and (
+        not lines[0].strip() or _LEADING_STUDY_HEADING_RE.match(lines[0].strip())
+    ):
+        lines.pop(0)
+
+    cleaned = "\n".join(lines).strip()
+
+    def _replace_math(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        inner = inner.replace(r"\Theta", "Θ").replace(r"\Omega", "Ω")
+        inner = inner.replace(r"\log", "log").replace(r"\cdot", "·")
+        return f"`{inner}`"
+
+    return _INLINE_COMPLEXITY_MATH_RE.sub(_replace_math, cleaned)
+
+
+def _build_code_study_context(
+    doc_text: str | None,
+    target_code: str,
+    filename: str | None = None,
+    max_chars: int = 4500,
+) -> str:
+    """Extract document outline plus adjacent prose/code blocks around target_code."""
+    if not doc_text or not doc_text.strip():
+        return ""
+
+    headings: list[str] = []
+    in_fence = False
+    for line in doc_text.splitlines():
+        s = line.strip()
+        if s.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = re.match(r"^(#{1,4})\s+(.+)$", s)
+        if m:
+            title = re.sub(r"[*_`]", "", m.group(2)).strip()
+            if title and title not in headings:
+                headings.append(title)
+                if len(headings) >= 12:
+                    break
+
+    blocks = [
+        (m.start(), m.end(), m.group(1) or "", m.group(2).strip())
+        for m in _CODE_FENCE_RE.finditer(doc_text)
+    ]
+
+    norm_target = re.sub(r"\s+", " ", target_code.strip())
+    matched_idx = -1
+    for idx, (_s, _e, _lang, body) in enumerate(blocks):
+        if target_code.strip() in body or body in target_code.strip():
+            matched_idx = idx
+            break
+    if matched_idx < 0 and norm_target:
+        for idx, (_s, _e, _lang, body) in enumerate(blocks):
+            norm_body = re.sub(r"\s+", " ", body)
+            if norm_target in norm_body or norm_body in norm_target:
+                matched_idx = idx
+                break
+
+    parts: list[str] = []
+    if filename:
+        parts.append(f"Document File: {filename}")
+    if headings:
+        parts.append("Document Topics: " + " > ".join(headings))
+
+    if matched_idx >= 0:
+        start_char = blocks[matched_idx][0]
+        prev_end = blocks[matched_idx - 1][1] if matched_idx > 0 else 0
+        nearby_prose = doc_text[max(prev_end, start_char - 900) : start_char].strip()
+        if nearby_prose:
+            parts.append("Surrounding Section Context:\n" + nearby_prose[-900:])
+        if matched_idx > 0:
+            prev_lang, prev_body = blocks[matched_idx - 1][2], blocks[matched_idx - 1][3]
+            if prev_body:
+                parts.append(
+                    f"Preceding Code Snippet ({prev_lang or 'code'}):\n```{prev_lang}\n{prev_body[:1000]}\n```"
+                )
+        if matched_idx + 1 < len(blocks):
+            next_lang, next_body = blocks[matched_idx + 1][2], blocks[matched_idx + 1][3]
+            if next_body:
+                parts.append(
+                    f"Following Code Snippet ({next_lang or 'code'}):\n```{next_lang}\n{next_body[:1000]}\n```"
+                )
+    else:
+        non_empty_intro = re.sub(r"\s+", " ", doc_text[:1200]).strip()
+        if non_empty_intro:
+            parts.append("Document Excerpt:\n" + non_empty_intro)
+
+    combined = "\n\n".join(parts).strip()
+    return combined[:max_chars]
+
+
 def study_code_block(
     *,
     code: str,
     language: str | None = None,
     action: str = "explain",
     tier: Tier = Tier.A,
+    document_context: str | None = None,
+    filename: str | None = None,
 ) -> dict[str, Any]:
     """Generate an interactive CS study explanation or control-flow Mermaid flowchart for a code block."""
     lang = (language or "code").strip() or "code"
     trimmed = (code or "").strip()[:12000]
     if not trimmed:
         raise ValueError("Code snippet cannot be empty.")
+
+    context_text = _build_code_study_context(document_context, trimmed, filename=filename)
+    context_section = (
+        f"\nSURROUNDING DOCUMENT CONTEXT (for topic & multi-snippet continuity):\n{context_text}\n"
+        if context_text
+        else ""
+    )
 
     if action == "flowchart":
         prompt = f"""You are a CS instructor converting source code into a clean Mermaid `flowchart TD` diagram.
@@ -703,7 +819,7 @@ Rules:
 - Wrap every node label with quotes inside brackets or braces, e.g. A["Start"], B{{"x > 0?"}}, C["Return result"].
 - Keep between 5 and 12 nodes so it fits cleanly on screen.
 - Output ONLY raw Mermaid code (`flowchart TD`), no markdown code fences.
-
+{context_section}
 Language: {lang}
 Code:
 {trimmed}
@@ -718,20 +834,25 @@ MERMAID FLOWCHART:"""
         }
 
     prompt = f"""You are a senior CS tutor explaining code to a student studying from lecture notes.
-Analyze the {lang} code snippet below concisely in Markdown with these sections:
-- **What It Does**: 1-2 sentences summarizing its purpose.
-- **Step-by-Step Execution**: Bullet walkthrough of the main logic/control flow.
-- **Complexity & Pitfalls**: Time/space complexity (if applicable) and any subtle edge cases.
-
-Code ({lang}):
+{context_section}
+Target Snippet ({lang}):
 ```{lang}
 {trimmed}
 ```
 
-STUDY BREAKDOWN:"""
+Output concise, consistently structured Markdown following these EXACT rules:
+1. Start immediately with ONE short opening paragraph (no greeting like "Hello!" and NO "STUDY BREAKDOWN" title) that states the overarching CS concept, topic, or design pattern this snippet belongs to and how it connects to any preceding or following snippets in the document.
+2. Follow with these three exact headings:
+### What It Does
+1-2 sentences summarizing this snippet's exact role.
+### Step-by-Step Execution
+Bullet walkthrough of each class, method, or control-flow step.
+### Complexity & Pitfalls
+Time/space complexity in backticks like `O(1)` or `O(n)` (NEVER LaTeX `$O(1)$`) plus subtle edge cases or common mistakes."""
     raw = _call_llm(prompt, tier=tier, temperature=0.25)
+    cleaned = _clean_code_explanation(raw)
     return {
         "action": "explain",
-        "explanation": raw or "Could not generate an explanation for this code block right now.",
+        "explanation": cleaned or "Could not generate an explanation for this code block right now.",
         "mermaid": None,
     }

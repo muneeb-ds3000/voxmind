@@ -1981,6 +1981,8 @@ def code_study_endpoint(
             language=payload.language,
             action=action,
             tier=tier,
+            document_context=uf.processed_content.extracted_text,
+            filename=uf.original_filename,
         )
     except ValueError as exc:
         raise HTTPException(

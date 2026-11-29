@@ -16,6 +16,7 @@
 
 import {
   Check,
+  Copy,
   ExternalLink,
   ImageIcon,
   Pencil,
@@ -51,6 +52,7 @@ const MermaidDiagram = dynamic(
 );
 import { applyBionicReading } from '@/lib/utils/bionicReading';
 import { CodeStudyBlock } from '@/components/files/CodeStudyBlock';
+import type { CodeBlockRange } from '@/lib/utils/codeBlockMerge';
 import { usePrefs } from '@/lib/stores/prefs';
 import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
@@ -109,7 +111,14 @@ interface MuteState {
   hasAudio?: boolean;
   fileId?: number;
   canUseAi?: boolean;
+  onMergeCodeBlocks?: (
+    source: CodeBlockRange,
+    target: CodeBlockRange,
+    position: 'before' | 'after',
+  ) => Promise<void> | void;
 }
+
+const CurrentBlockRangeContext = createContext<CodeBlockRange | null>(null);
 
 const MuteContext = createContext<MuteState>({
   muted: new Set(),
@@ -135,9 +144,16 @@ function CodeFenceRenderer({
   className?: string;
   children?: ReactNode;
 }) {
-  const { fileId, canUseAi } = useContext(MuteContext);
+  const { fileId, canUseAi, onMergeCodeBlocks } = useContext(MuteContext);
+  const blockRange = useContext(CurrentBlockRangeContext) ?? undefined;
   return (
-    <CodeStudyBlock fileId={fileId} className={className} canUseAi={canUseAi}>
+    <CodeStudyBlock
+      fileId={fileId}
+      className={className}
+      canUseAi={canUseAi}
+      blockRange={blockRange}
+      onMergeCodeBlocks={onMergeCodeBlocks}
+    >
       {children}
     </CodeStudyBlock>
   );
@@ -476,7 +492,9 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
               isMuted && 'opacity-45 line-through decoration-muted/60',
             )}
           >
-            {render(renderedContent)}
+            <CurrentBlockRangeContext.Provider value={{ startLine, endLine }}>
+              {render(renderedContent)}
+            </CurrentBlockRangeContext.Provider>
           </div>
           <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
             {hasAudio && onSeekToBlock && !isMuted && (
@@ -781,6 +799,7 @@ export function MutableMarkdown({
   highlights,
   onAddHighlight,
   onClickHighlight,
+  onMergeCodeBlocks,
 }: {
   children: string;
   muted: Set<string>;
@@ -807,6 +826,11 @@ export function MutableMarkdown({
     blockLine?: number;
   }) => Promise<void> | void;
   onClickHighlight?: (note: StudyNote) => void;
+  onMergeCodeBlocks?: (
+    source: CodeBlockRange,
+    target: CodeBlockRange,
+    position: 'before' | 'after',
+  ) => Promise<void> | void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -1077,7 +1101,9 @@ export function MutableMarkdown({
     [],
   );
 
+  const [selectedText, setSelectedText] = useState<string | null>(null);
   const [selectedPhrase, setSelectedPhrase] = useState<string | null>(null);
+  const [selectedBlockIdsFromDrag, setSelectedBlockIdsFromDrag] = useState<string[]>([]);
   const [selectedBlockLine, setSelectedBlockLine] = useState<number | null>(null);
   const [floatingPos, setFloatingPos] = useState<{ top: number; left: number } | null>(null);
   const [highlightColor, setHighlightColor] = useState<NoteColor>('sunny');
@@ -1086,7 +1112,9 @@ export function MutableMarkdown({
   const [savingHighlight, setSavingHighlight] = useState(false);
 
   const dismissSelectionToolbar = useCallback((clearDomSelection = false) => {
+    setSelectedText(null);
     setSelectedPhrase(null);
+    setSelectedBlockIdsFromDrag([]);
     setSelectedBlockLine(null);
     setFloatingPos(null);
     setNoteComposerOpen(false);
@@ -1095,6 +1123,20 @@ export function MutableMarkdown({
       window.getSelection()?.removeAllRanges();
     }
   }, []);
+
+  const handleCopySelection = useCallback(async () => {
+    const liveSel =
+      typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+    const textToCopy = (liveSel && liveSel.trim() ? liveSel : selectedText) ?? '';
+    if (!textToCopy) return;
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      toast.success('Copied to clipboard');
+      dismissSelectionToolbar(true);
+    } catch {
+      toast.error('Could not copy automatically — press Ctrl+C.');
+    }
+  }, [dismissSelectionToolbar, selectedText]);
 
   const handleSaveHighlight = useCallback(
     async (color: NoteColor, noteText: string) => {
@@ -1115,13 +1157,16 @@ export function MutableMarkdown({
     [dismissSelectionToolbar, onAddHighlight, savingHighlight, selectedBlockLine, selectedPhrase],
   );
 
-  // Mouse text selection: supports selecting phrases within a line or multiple blocks
+  // Mouse text selection: keeps native drag-selection intact for copying, and surfaces
+  // contextual Copy / Highlight / Note / Mute actions cleanly without stealing browser selection.
   const handleMouseUp = useCallback(
     (e: ReactMouseEvent<HTMLDivElement>) => {
       if (toolbarRef.current?.contains(e.target as Node)) return;
       if (typeof window === 'undefined' || !containerRef.current) return;
       const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+      const rawText = sel?.toString() ?? '';
+      const trimmed = rawText.trim();
+      if (!sel || sel.isCollapsed || !trimmed) {
         dismissSelectionToolbar(false);
         return;
       }
@@ -1133,7 +1178,6 @@ export function MutableMarkdown({
         return;
       }
 
-      const phrase = sel.toString().trim();
       const nodes = containerRef.current.querySelectorAll<HTMLElement>(
         '[data-mutable-block]',
       );
@@ -1149,25 +1193,28 @@ export function MutableMarkdown({
         }
       });
 
-      if (matched.length <= 1 && phrase.length > 0 && phrase.length < 300) {
-        setSelectedPhrase(phrase);
-        setSelectedBlockLine(matchedLines[0] ?? null);
-        setNoteComposerOpen(false);
-        setNoteDraft('');
-        const rect = domRange.getBoundingClientRect();
-        const containerRect = containerRef.current.getBoundingClientRect();
-        setFloatingPos({
-          top: Math.max(0, rect.top - containerRect.top - 40),
-          left: Math.max(20, rect.left - containerRect.left + rect.width / 2),
-        });
-      } else if (matched.length > 1) {
-        dismissSelectionToolbar(false);
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          for (const id of matched) next.add(id);
-          return next;
-        });
-      }
+      const rect = domRange.getBoundingClientRect();
+      const containerRect = containerRef.current.getBoundingClientRect();
+      setSelectedText(rawText);
+      setSelectedBlockIdsFromDrag(matched);
+      setSelectedBlockLine(matchedLines[0] ?? null);
+      setNoteComposerOpen(false);
+      setNoteDraft('');
+      setSelectedPhrase(
+        matched.length <= 1 && trimmed.length > 0 && trimmed.length < 300
+          ? trimmed
+          : null,
+      );
+      setFloatingPos({
+        top: Math.max(0, rect.top - containerRect.top - 42),
+        left: Math.max(
+          80,
+          Math.min(
+            containerRect.width - 80,
+            rect.left - containerRect.left + rect.width / 2,
+          ),
+        ),
+      });
     },
     [dismissSelectionToolbar],
   );
@@ -1224,6 +1271,7 @@ export function MutableMarkdown({
       hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
       fileId,
       canUseAi,
+      onMergeCodeBlocks,
     }),
     [
       muted,
@@ -1243,6 +1291,7 @@ export function MutableMarkdown({
       track,
       fileId,
       canUseAi,
+      onMergeCodeBlocks,
     ],
   );
 
@@ -1282,17 +1331,29 @@ export function MutableMarkdown({
         onMouseUp={handleMouseUp}
         className="relative reading-column w-full max-w-none pl-2"
       >
-        {selectedPhrase && floatingPos && (
+        {selectedText && floatingPos && (
           <div
             ref={toolbarRef}
+            onMouseDown={(e) => {
+              const target = e.target as HTMLElement;
+              if (target.tagName !== 'INPUT') {
+                e.preventDefault();
+              }
+            }}
             style={{ top: `${floatingPos.top}px`, left: `${floatingPos.left}px` }}
             className="absolute -translate-x-1/2 z-30 flex flex-col gap-1.5 rounded-2xl border border-line bg-paper/95 px-3 py-1.5 shadow-md backdrop-blur-xs animate-rise"
           >
             <div className="flex items-center gap-1.5">
-              <span className="text-caption font-semibold text-muted max-w-[140px] truncate">
-                “{selectedPhrase}”
-              </span>
-              {onAddHighlight && (
+              <button
+                type="button"
+                onClick={() => void handleCopySelection()}
+                className="inline-flex items-center gap-1 rounded-full bg-paper-alt px-2.5 py-0.5 text-[11px] font-semibold text-ink border border-line hover:border-blue/40 hover:bg-blue-wash/40 transition-all"
+                title="Copy selected text (Ctrl+C)"
+              >
+                <Copy className="size-3" aria-hidden="true" />
+                Copy
+              </button>
+              {selectedPhrase && onAddHighlight && (
                 <>
                   <div className="h-3.5 w-px bg-line" aria-hidden="true" />
                   <div className="flex items-center gap-1" title="Quick highlight">
@@ -1332,17 +1393,37 @@ export function MutableMarkdown({
                   </button>
                 </>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (onTogglePhrase) onTogglePhrase(selectedPhrase, true);
-                  dismissSelectionToolbar(true);
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2 py-0.5 text-[11px] font-semibold text-amber-ink hover:brightness-95 transition-all"
-              >
-                <VolumeX className="size-3" aria-hidden="true" />
-                Mute phrase
-              </button>
+              {selectedPhrase && onTogglePhrase && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTogglePhrase(selectedPhrase, true);
+                    dismissSelectionToolbar(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-wash px-2 py-0.5 text-[11px] font-semibold text-amber-ink hover:brightness-95 transition-all"
+                >
+                  <VolumeX className="size-3" aria-hidden="true" />
+                  Mute phrase
+                </button>
+              )}
+              {!selectedPhrase && selectedBlockIdsFromDrag.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ids = [...selectedBlockIdsFromDrag];
+                    dismissSelectionToolbar(true);
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      for (const id of ids) next.add(id);
+                      return next;
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-blue-wash px-2 py-0.5 text-[11px] font-semibold text-blue-ink hover:brightness-95 transition-all"
+                >
+                  <VolumeX className="size-3" aria-hidden="true" />
+                  Select {selectedBlockIdsFromDrag.length} blocks to mute
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => dismissSelectionToolbar(false)}
@@ -1353,7 +1434,7 @@ export function MutableMarkdown({
               </button>
             </div>
 
-            {onAddHighlight && noteComposerOpen && (
+            {selectedPhrase && onAddHighlight && noteComposerOpen && (
               <div className="flex items-center gap-1.5 border-t border-line/70 pt-1.5">
                 <div className="flex items-center gap-1">
                   {NOTE_COLORS.map((c) => {
@@ -1427,6 +1508,22 @@ export function MutableMarkdown({
               {selectedIds.size} {selectedIds.size === 1 ? 'block' : 'blocks'} selected
             </span>
             <div className="h-4 w-px bg-line" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!selectedStats.lines.length) return;
+                try {
+                  await navigator.clipboard.writeText(selectedStats.lines.join('\n\n'));
+                  toast.success('Selected blocks copied');
+                } catch {
+                  toast.error('Could not copy automatically.');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-caption font-semibold text-ink hover:border-blue/40 transition-all"
+            >
+              <Copy className="size-3.5" aria-hidden="true" />
+              Copy
+            </button>
             {selectedStats.hasUnmuted && (
               <button
                 type="button"

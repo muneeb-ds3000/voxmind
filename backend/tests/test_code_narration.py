@@ -145,3 +145,27 @@ def two():
     assert len(calls) == 3  # 1 failed batch + 2 individual fallbacks
     assert "Plain explanation call 2." in out
     assert "Plain explanation call 3." in out
+
+
+def test_merge_adjacent_code_blocks_across_page_breaks_preserves_prose_gaps():
+    from app.services.extraction.layout import merge_adjacent_code_blocks
+
+    md = (
+        "# Decorator Pattern\n\n"
+        "```python\n"
+        "class Coffee:\n"
+        "    pass\n"
+        "```\n\n"
+        "```\n"
+        "class PlainCoffee(Coffee):\n"
+        "    pass\n"
+        "```\n\n"
+        "Explanatory prose separates distinct examples.\n\n"
+        "```python\n"
+        "c = PlainCoffee()\n"
+        "```"
+    )
+    merged = merge_adjacent_code_blocks(md)
+    assert merged.count("```python") == 2
+    assert "class Coffee:\n    pass\n\nclass PlainCoffee(Coffee):\n    pass" in merged
+    assert "Explanatory prose separates distinct examples." in merged

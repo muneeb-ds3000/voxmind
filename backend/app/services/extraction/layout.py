@@ -495,7 +495,7 @@ def _write(
             continue
 
         level = page_headings.get(normalise(text))
-        if level:
+        if level and not (_is_monospace_row(row) and text.lstrip().startswith("#")):
             # A heading is wholly bold by definition; marking it up again would
             # put `**` inside the `##`.
             _separate(out)
@@ -598,7 +598,83 @@ def _write(
         last_y = row.y
         i += 1
 
-    return "\n".join(out).strip()
+    return merge_adjacent_code_blocks("\n".join(out).strip())
+
+
+def merge_adjacent_code_blocks(markdown: str) -> str:
+    """Merge consecutive fenced code blocks separated only by whitespace/page breaks."""
+    if not markdown or "```" not in markdown:
+        return markdown
+
+    lines = markdown.splitlines()
+    tokens: list[tuple[str, str, list[str]]] = []
+    i = 0
+    while i < len(lines):
+        m_open = re.match(r"^```([A-Za-z0-9_+-]*)\s*$", lines[i])
+        if m_open:
+            lang = m_open.group(1)
+            body: list[str] = []
+            j = i + 1
+            closed = False
+            while j < len(lines):
+                if lines[j].strip() == "```":
+                    closed = True
+                    j += 1
+                    break
+                body.append(lines[j])
+                j += 1
+            if closed:
+                tokens.append(("fence", lang, body))
+                i = j
+                continue
+        tokens.append(("line", "", [lines[i]]))
+        i += 1
+
+    merged: list[tuple[str, str, list[str]]] = []
+    idx = 0
+    while idx < len(tokens):
+        kind, lang, payload = tokens[idx]
+        if kind != "fence":
+            merged.append((kind, lang, payload))
+            idx += 1
+            continue
+
+        cur_lang = lang
+        cur_body = list(payload)
+        look = idx + 1
+        while look < len(tokens):
+            ws = look
+            while ws < len(tokens) and tokens[ws][0] == "line" and not tokens[ws][2][0].strip():
+                ws += 1
+            if ws < len(tokens) and tokens[ws][0] == "fence":
+                next_lang = tokens[ws][1]
+                a = cur_lang.strip().lower()
+                b = next_lang.strip().lower()
+                if a == b or not a or not b:
+                    cur_lang = cur_lang.strip() or next_lang.strip()
+                    next_body = tokens[ws][2]
+                    while cur_body and not cur_body[-1].strip():
+                        cur_body.pop()
+                    while next_body and not next_body[0].strip():
+                        next_body = next_body[1:]
+                    if cur_body and next_body:
+                        cur_body.append("")
+                    cur_body.extend(next_body)
+                    look = ws + 1
+                    continue
+            break
+        merged.append(("fence", cur_lang, cur_body))
+        idx = look
+
+    out_lines: list[str] = []
+    for kind, lang, payload in merged:
+        if kind == "fence":
+            out_lines.append(f"```{lang}")
+            out_lines.extend(payload)
+            out_lines.append("```")
+        else:
+            out_lines.extend(payload)
+    return "\n".join(out_lines)
 
 
 # How far left of a bullet's marker a line must start before it counts as

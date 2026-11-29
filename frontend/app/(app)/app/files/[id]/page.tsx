@@ -8,7 +8,7 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Check, Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, StickyNote, Type, VolumeX } from 'lucide-react';
+import { Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, StickyNote, Type, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -57,7 +57,6 @@ import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useDocumentOutlineStore, type OutlineItem } from '@/lib/stores/documentOutline';
 import {
-  CURATED_THEMES,
   setPref,
   usePrefs,
   type LineSpacing,
@@ -71,6 +70,10 @@ import { useImageAnalysisSkipped } from '@/lib/stores/skippedImages';
 import { useDismissedWarning } from '@/lib/stores/dismissedWarnings';
 import { useMutedLines } from '@/lib/hooks/useMutedLines';
 import { cn } from '@/lib/utils/cn';
+import {
+  mergeCodeBlocksInMarkdown,
+  type CodeBlockRange,
+} from '@/lib/utils/codeBlockMerge';
 import {
   formatFileType,
 } from '@/lib/utils/format';
@@ -153,7 +156,6 @@ export default function FileDetailPage({
     lineSpacing,
     readingFont,
     readingWidth,
-    theme,
   } = usePrefs();
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isStudyPackOpen, setIsStudyPackOpen] = useState(false);
@@ -501,6 +503,51 @@ export default function FileDetailPage({
       );
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleMergeCodeBlocks = async (
+    source: CodeBlockRange,
+    target: CodeBlockRange,
+    position: 'before' | 'after',
+  ) => {
+    if (!file) return;
+    const rawCurrent = contentFor(file, mode);
+    if (!rawCurrent) return;
+    const parsedExisting =
+      mode === 'full_text' ? parseExtractedText(rawCurrent) : null;
+    const bodyText =
+      parsedExisting && parsedExisting.parseOk ? parsedExisting.body : rawCurrent;
+
+    const mergedBody = mergeCodeBlocksInMarkdown(bodyText, source, target, position);
+    if (!mergedBody) {
+      toast.error('Drop a code snippet onto another code block to combine them.');
+      return;
+    }
+
+    const payloadText =
+      mode === 'full_text'
+        ? formatExtractedTextWithImages(
+            mergedBody,
+            parsedExisting && parsedExisting.parseOk ? parsedExisting.images : [],
+          )
+        : mergedBody;
+
+    try {
+      await filesApi.editContent(fileId, mode, payloadText);
+      await refresh();
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.refinement(fileId, mode),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.versions(fileId, mode),
+      });
+      await mutedLines.reload();
+      toast.success('Code snippets combined — undo anytime in History.');
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : 'Could not merge code snippets.',
+      );
     }
   };
 
@@ -1147,7 +1194,7 @@ export default function FileDetailPage({
                       size="sm"
                       leadingIcon={<Type className="size-3.5" aria-hidden="true" />}
                       onClick={() => setDisplayPopoverOpen((v) => !v)}
-                      title="Reading style, text size, line spacing & color theme"
+                      title="Reading style, text size, line spacing, font & width"
                       aria-expanded={displayPopoverOpen}
                     >
                       Aa
@@ -1276,39 +1323,6 @@ export default function FileDetailPage({
                                   )}
                                 >
                                   {wd.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div>
-                            <p className="mb-1 text-[11px] font-semibold text-ink">Theme</p>
-                            <div className="grid grid-cols-2 gap-1">
-                              {CURATED_THEMES.map((th) => (
-                                <button
-                                  key={th.id}
-                                  type="button"
-                                  onClick={() => setPref('theme', th.id)}
-                                  className={cn(
-                                    'inline-flex items-center justify-start gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors',
-                                    th.id === 'system' && 'col-span-2 justify-center',
-                                    theme === th.id
-                                      ? 'border-blue bg-blue text-white'
-                                      : 'border-line bg-paper-alt text-ink hover:border-blue/40',
-                                  )}
-                                >
-                                  <span
-                                    aria-hidden="true"
-                                    className="size-2.5 shrink-0 rounded-full border border-line/70"
-                                    style={{
-                                      background:
-                                        th.id === 'system'
-                                          ? 'linear-gradient(135deg, #FFFDF7 50%, #0F141B 50%)'
-                                          : th.swatchBg,
-                                    }}
-                                  />
-                                  <span className="truncate">{th.label}</span>
-                                  {theme === th.id && <Check className="ml-auto size-2.5 shrink-0" />}
                                 </button>
                               ))}
                             </div>
@@ -1672,6 +1686,7 @@ export default function FileDetailPage({
                     highlights={studyNotes}
                     onAddHighlight={handleAddHighlight}
                     onClickHighlight={handleClickHighlight}
+                    onMergeCodeBlocks={handleMergeCodeBlocks}
                   >
                     {body}
                   </MutableMarkdown>
@@ -1696,6 +1711,7 @@ export default function FileDetailPage({
                 highlights={studyNotes}
                 onAddHighlight={handleAddHighlight}
                 onClickHighlight={handleClickHighlight}
+                onMergeCodeBlocks={handleMergeCodeBlocks}
               >
                 {content}
               </MutableMarkdown>
@@ -1846,8 +1862,14 @@ function computeDocStats(content: string | null, pageCount?: number | null) {
   const items: OutlineItem[] = [];
   const seen = new Set<string>();
 
+  let inFence = false;
   for (const line of content.split('\n')) {
     const trimmed = line.trim();
+    if (/^```/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
     const match = /^(#{1,4})\s+(.+)$/.exec(trimmed);
     if (match && match[2]) {
       const clean = match[2].replace(/\*\*|\*|`/g, '').trim();
