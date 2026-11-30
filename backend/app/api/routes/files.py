@@ -1413,7 +1413,14 @@ def export_file(
         OutputMode.EXPLAIN: "Explanation",
     }[mode]
 
-    content = document_export.markdown_to_docx(text, title=f"{stem} — {label}")
+    embed_dir = (
+        storage.embedded_dir(current_user.id, file_id)
+        if mode is OutputMode.FULL_TEXT
+        else None
+    )
+    content = document_export.markdown_to_docx(
+        text, title=f"{stem} — {label}", embedded_images_dir=embed_dir
+    )
 
     return Response(
         content=content,
@@ -1427,6 +1434,52 @@ def export_file(
             )
         },
     )
+
+
+class ClipboardExportPayload(BaseModel):
+    html: str
+    rtf: str
+    text: str
+
+
+@router.get(
+    "/{file_id}/export/{mode}/clipboard",
+    response_model=ClipboardExportPayload,
+    summary="Build Word-formatted RTF, HTML, and plain-text clipboard payloads",
+)
+def export_file_clipboard(
+    file_id: int,
+    mode: OutputMode,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> ClipboardExportPayload:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    text = _text_for_mode(pc, mode)
+    if not (text or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="There is nothing to copy for that view yet.",
+        )
+
+    stem = os.path.splitext(uf.original_filename)[0] or "document"
+    label = {
+        OutputMode.FULL_TEXT: "Full text",
+        OutputMode.SUMMARIZE: "Summary",
+        OutputMode.EXPLAIN: "Explanation",
+    }[mode]
+    embed_dir = (
+        storage.embedded_dir(current_user.id, file_id)
+        if mode is OutputMode.FULL_TEXT
+        else None
+    )
+    payload = document_export.markdown_to_clipboard_payload(
+        text, title=f"{stem} — {label}", embedded_images_dir=embed_dir
+    )
+    return ClipboardExportPayload(**payload)
 
 
 def _text_for_mode(pc: ProcessedContent | None, mode: OutputMode) -> str | None:

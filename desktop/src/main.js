@@ -5,7 +5,17 @@ const os = require('node:os');
 const path = require('node:path');
 const { URL } = require('node:url');
 
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeTheme, screen, shell } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  clipboard,
+  Menu,
+  Tray,
+  ipcMain,
+  nativeTheme,
+  screen,
+  shell,
+} = require('electron');
 
 const {
   readDesktopPrefs,
@@ -356,6 +366,16 @@ function registerIpc() {
       const palette = resolveThemeSplashPalette(theme, nativeTheme.shouldUseDarkColors);
       mainWindow.setBackgroundColor(palette.bg);
     }
+    return true;
+  });
+  ipcMain.handle('desktop:writeClipboard', (_event, payload) => {
+    if (!payload || typeof payload !== 'object') return false;
+    const data = {};
+    if (typeof payload.text === 'string') data.text = payload.text;
+    if (typeof payload.html === 'string') data.html = payload.html;
+    if (typeof payload.rtf === 'string') data.rtf = payload.rtf;
+    if (Object.keys(data).length === 0) return false;
+    clipboard.write(data);
     return true;
   });
   ipcMain.handle('desktop:downloadUpdate', () =>

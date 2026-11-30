@@ -271,3 +271,82 @@ def test_non_ascii_filename_is_encoded_not_dropped(client: TestClient):
     # The plain fallback must stay ASCII so the header itself remains valid.
     plain = disposition.split('filename="')[1].split('"')[0]
     assert plain.isascii()
+
+
+def _create_tiny_png(path) -> None:
+    from PIL import Image
+
+    img = Image.new("RGB", (120, 80), color=(77, 150, 255))
+    img.save(path, format="PNG")
+
+
+def test_docx_embeds_inline_images_at_contextual_position(tmp_path):
+    """Embedded diagram image & analysis appear inline where referenced, not as raw brackets."""
+    img_dir = tmp_path / "embedded"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    _create_tiny_png(img_dir / "img_1.png")
+
+    raw = (
+        "## Decorator Pattern\n\n"
+        "Let's understand this with the help of diagram:\n\n"
+        "## Key Components\n\n"
+        "- **Component:** Base interface\n\n"
+        "[Embedded image 1: Oval diagram showing Pizza inside Capsicum. "
+        'Text inside image: "Pizza getCost()"]'
+    )
+    doc = _open(
+        document_export.markdown_to_docx(
+            raw, title="Decorator Notes", embedded_images_dir=img_dir
+        )
+    )
+    texts = _texts(doc)
+    joined = "\n".join(texts)
+
+    assert len(doc.inline_shapes) == 1
+    assert "[Embedded image" not in joined
+    assert "AI Visual Analysis:" in joined
+    assert 'Text Inside Diagram: "Pizza getCost()"' in joined
+
+    diag_idx = next(i for i, t in enumerate(texts) if "Diagram / Image 1" in t)
+    next_sec_idx = next(i for i, t in enumerate(texts) if "Key Components" in t)
+    assert diag_idx < next_sec_idx
+
+
+def test_clipboard_payload_includes_word_rtf_html_and_inline_image(tmp_path):
+    img_dir = tmp_path / "embedded_clip"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    _create_tiny_png(img_dir / "img_1.png")
+
+    raw = (
+        "## Overview\n\n"
+        "See the diagram below:\n\n"
+        "- **Bold item** and *italic*\n\n"
+        "[Embedded image 1: Flow diagram connecting nodes.]"
+    )
+    payload = document_export.markdown_to_clipboard_payload(
+        raw, title="Overview Doc", embedded_images_dir=img_dir
+    )
+
+    assert "\\stylesheet" in payload["rtf"]
+    assert "\\s2\\sb" in payload["rtf"]
+    assert "{\\b Bold item}" in payload["rtf"]
+    assert "\\pict\\pngblip" in payload["rtf"]
+
+    assert "<h2" in payload["html"]
+    assert "<strong>Bold item</strong>" in payload["html"]
+    assert "data:image/png;base64," in payload["html"]
+
+    assert "[Embedded image" not in payload["text"]
+    assert "AI Visual Analysis: Flow diagram connecting nodes." in payload["text"]
+
+
+def test_export_clipboard_endpoint_returns_rtf_html_text(client: TestClient):
+    headers = _auth(client, "clip@x.com")
+    fid = _uploaded(client, headers, "## Heading One\n\nA **bold** study point.")
+
+    res = client.get(f"/api/files/{fid}/export/full_text/clipboard", headers=headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert "\\stylesheet" in body["rtf"]
+    assert "<strong>bold</strong>" in body["html"]
+    assert "A bold study point." in body["text"]

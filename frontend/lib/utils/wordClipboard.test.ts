@@ -4,10 +4,11 @@ import {
   formatDocumentForClipboard,
   markdownToPlainText,
   markdownToWordHtml,
+  markdownToWordRtf,
 } from './wordClipboard';
 
 describe('wordClipboard', () => {
-  it('renders Word-friendly HTML with light-page colors, headings, lists, and bordered tables', () => {
+  it('renders Word-friendly HTML matching docx typography, headings, lists, and bordered tables', () => {
     const md = [
       '## Decorator Pattern',
       '',
@@ -23,12 +24,36 @@ describe('wordClipboard', () => {
     ].join('\n');
 
     const html = markdownToWordHtml(md);
-    expect(html).toContain('color:#1e293b;');
+    expect(html).toContain('color:#000000;');
     expect(html).toContain('<h2 style=');
-    expect(html).toContain('font-weight:700;color:#0f172a;');
+    expect(html).toContain('font-weight:700;color:#000000;');
     expect(html).toContain('wrapped lines that should reflow.');
     expect(html).toContain('<ul style=');
     expect(html).toContain('border:1px solid #cbd5e1');
+  });
+
+  it('builds valid Microsoft Word RTF with stylesheet, bold headings, Unicode escapes, and tables', () => {
+    const md = [
+      '# Overview — Notes',
+      '',
+      'Use **Decorator** with `getCost()`.',
+      '',
+      '- Item one',
+      '',
+      '| Name | Role |',
+      '| --- | --- |',
+      '| Pizza | Base |',
+    ].join('\n');
+
+    const rtf = markdownToWordRtf(md);
+    expect(rtf).toContain('{\\rtf1\\ansi');
+    expect(rtf).toContain('{\\stylesheet');
+    expect(rtf).toContain('\\s1\\sb');
+    expect(rtf).toContain('\\u8212?');
+    expect(rtf).toContain('{\\b Decorator}');
+    expect(rtf).toContain('\\f1\\fs22 getCost()');
+    expect(rtf).toContain('\\trowd');
+    expect(rtf).toContain('\\cell\\row');
   });
 
   it('strips raw Markdown syntax when generating clean plain text', () => {

@@ -21,10 +21,37 @@ database nor the filesystem.
 
 from __future__ import annotations
 
+import base64
+import html as html_lib
 import io
+from pathlib import Path
 import re
 
 from app.services.text_reflow import unwrap_wrapped_lines
+
+_EMBEDDED_MARKER = re.compile(r"\[Embedded image\s+(\d+)\s*:\s*")
+_TEXT_IN_IMAGE_PATTERNS = (
+    re.compile(
+        r'(?:visible\s+)?text(?:\s+(?:in\s+the\s+|inside\s+(?:the\s+)?)?image)?\s*(?:reads|says|:)\s*["“]([^"”]+)["”]',
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"the\s+(?:visible\s+)?text\s+(?:reads|says)\s*:?\s*(.+)$",
+        re.IGNORECASE,
+    ),
+)
+_IMG_HIGH_PRIORITY = re.compile(
+    r"\b(?:diagram|figure|illustration|flowchart|shown\s+below|image\s+below|pictured\s+below)\b",
+    re.IGNORECASE,
+)
+_IMG_STRUCT_HEADING = re.compile(
+    r"\b(?:structure|architecture|diagram|figure|overview|workflow|visual|report|attack|breach|malware|policy|outline)\b",
+    re.IGNORECASE,
+)
+_IMG_MED_PRIORITY = re.compile(
+    r"\b(?:structure|components|architecture|consists\s+of|illustrated|following\s+example|report|attacks?|malware|statistics)\b",
+    re.IGNORECASE,
+)
 
 # --- block-level patterns (mirrors audio/speech_text.py, different output) --- #
 _HEADING = re.compile(r"^[ \t]{0,3}(?P<hashes>#{1,6})[ \t]+(?P<text>.+?)[ \t]*#*$")
@@ -93,7 +120,281 @@ _TITLE_PT = 20
 _INK = (0x00, 0x00, 0x00)
 
 
-def markdown_to_docx(text: str, *, title: str | None = None) -> bytes:
+def parse_extracted_text_images(text: str | None) -> tuple[str, list[dict], bool]:
+    """Split ``[Embedded image N: ...]`` blocks out of ``extracted_text``."""
+    if not text:
+        return "", [], False
+
+    markers: list[tuple[int, int, int]] = []
+    for match in _EMBEDDED_MARKER.finditer(text):
+        markers.append((match.start(), match.end(), int(match.group(1))))
+
+    if not markers:
+        return text.strip(), [], False
+
+    images: list[dict] = []
+    for i, (_start, content_start, idx) in enumerate(markers):
+        end = markers[i + 1][0] if i + 1 < len(markers) else len(text)
+        raw_desc = text[content_start:end].strip()
+        if raw_desc.endswith("]"):
+            raw_desc = raw_desc[:-1].strip()
+        images.append({"index": idx, "description": raw_desc})
+
+    body = text[: markers[0][0]].strip()
+    return body, images, len(images) > 0
+
+
+def _split_image_text(description: str) -> tuple[str, str | None]:
+    for pat in _TEXT_IN_IMAGE_PATTERNS:
+        m = pat.search(description)
+        if m and m.group(1):
+            prose = (description[: m.start()] + description[m.end() :]).strip()
+            return prose, m.group(1).strip()
+    return description.strip(), None
+
+
+def compute_inline_image_placements(
+    source: str,
+    images: list[dict],
+) -> dict[int, list[dict]]:
+    """Mirror frontend ``computeInlineImagePlacements`` for Word/clipboard exports."""
+    placements: dict[int, list[dict]] = {}
+    if not source or not images:
+        return placements
+
+    raw_lines = source.split("\n")
+    blocks: list[dict] = []
+    in_fence = False
+    i = 0
+
+    while i < len(raw_lines):
+        trimmed = raw_lines[i].strip()
+        if trimmed.startswith("`"):
+            in_fence = not in_fence
+            i += 1
+            continue
+        if in_fence or not trimmed or trimmed.startswith("|"):
+            i += 1
+            continue
+
+        if re.match(r"^#{1,4}\s+", trimmed):
+            blocks.append(
+                {
+                    "start_line": i + 1,
+                    "end_line": i + 1,
+                    "text": trimmed,
+                    "is_heading": True,
+                }
+            )
+            i += 1
+            continue
+
+        is_list = bool(re.match(r"^(?:[-*+]\s|\d+\.\s)", trimmed))
+        text_parts = [trimmed]
+        while i + 1 < len(raw_lines):
+            nxt = raw_lines[i + 1].strip()
+            if (
+                not nxt
+                or nxt.startswith("`")
+                or re.match(r"^#{1,4}\s+", nxt)
+                or nxt.startswith("|")
+            ):
+                break
+            if is_list != bool(re.match(r"^(?:[-*+]\s|\d+\.\s)", nxt)):
+                break
+            text_parts.append(nxt)
+            i += 1
+
+        blocks.append(
+            {
+                "start_line": i + 1 - len(text_parts) + 1,
+                "end_line": i + 1,
+                "text": " ".join(text_parts),
+                "is_heading": False,
+            }
+        )
+        i += 1
+
+    if not blocks:
+        return placements
+
+    scored: list[tuple[int, int]] = []
+    for idx, b in enumerate(blocks):
+        if b["is_heading"]:
+            continue
+        prev = blocks[idx - 1] if idx > 0 else None
+        prev_struct = bool(
+            prev and prev["is_heading"] and _IMG_STRUCT_HEADING.search(prev["text"])
+        )
+        txt = b["text"]
+        if _IMG_HIGH_PRIORITY.search(txt):
+            score = 3
+        elif prev_struct or (
+            _IMG_MED_PRIORITY.search(txt)
+            and (txt.endswith(":") or txt.startswith("**") or txt.startswith("http"))
+        ):
+            score = 2
+        else:
+            score = 1
+        scored.append((b["end_line"], score))
+
+    if not scored:
+        scored = [(b["end_line"], 1) for b in blocks]
+
+    chosen: list[int] = []
+
+    def try_pick(end_line: int) -> None:
+        if len(chosen) >= len(images):
+            return
+        if any(abs(line - end_line) < 2 for line in chosen):
+            return
+        chosen.append(end_line)
+
+    for end_line, score in scored:
+        if score == 3:
+            try_pick(end_line)
+    for end_line, score in scored:
+        if score == 2:
+            try_pick(end_line)
+
+    if len(chosen) < len(images):
+        remaining = [end_line for end_line, _ in scored if end_line not in chosen]
+        needed = len(images) - len(chosen)
+        for k in range(needed):
+            if not remaining:
+                break
+            pick_idx = min(
+                len(remaining) - 1,
+                ((k + 1) * len(remaining)) // (needed + 1),
+            )
+            cand = remaining[pick_idx]
+            if cand not in chosen:
+                chosen.append(cand)
+
+    cycle = 0
+    while len(chosen) < len(images) and scored:
+        chosen.append(scored[cycle % len(scored)][0])
+        cycle += 1
+
+    chosen.sort()
+    for idx, end_line in enumerate(chosen):
+        if idx >= len(images):
+            break
+        placements.setdefault(end_line, []).append(images[idx])
+
+    return placements
+
+
+def _resolve_embedded_image_path(images_dir: Path | None, index: int) -> Path | None:
+    if images_dir is None or not images_dir.is_dir():
+        return None
+    for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        candidate = images_dir / f"img_{index}{ext}"
+        if candidate.is_file():
+            return candidate
+    matches = sorted(images_dir.glob(f"img_{index}.*"))
+    return matches[0] if matches and matches[0].is_file() else None
+
+
+def _prepare_png_bytes(
+    image_path: Path | None,
+    *,
+    max_width_px: int = 1000,
+) -> tuple[bytes, int, int] | None:
+    if image_path is None or not image_path.is_file():
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(image_path) as im:
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+            w, h = im.size
+            if w <= 0 or h <= 0:
+                return None
+            if w > max_width_px:
+                new_h = max(1, round(h * (max_width_px / w)))
+                resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+                im = im.resize((max_width_px, new_h), resampling)
+                w, h = im.size
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            return buf.getvalue(), w, h
+    except Exception:
+        return None
+
+
+def _fit_picture_inches(w_px: int, h_px: int) -> tuple[float, float]:
+    max_w_in = 5.4
+    max_h_in = 4.2
+    w_in = max(1.6, w_px / 96.0)
+    h_in = max(0.6, h_px / 96.0)
+    scale = min(1.0, max_w_in / w_in, max_h_in / h_in)
+    return w_in * scale, h_in * scale
+
+
+def _build_document_blocks(
+    text: str,
+    embedded_images_dir: Path | None = None,
+) -> list[dict]:
+    """Parse text into structured blocks with analyzed diagrams placed inline."""
+    body, images, parse_ok = parse_extracted_text_images(text)
+    if not parse_ok or not images:
+        return _blocks(_with_inferred_structure(text or ""))
+
+    placements = compute_inline_image_placements(body, images)
+    if not placements:
+        out = _blocks(_with_inferred_structure(body)) if body else []
+        for img in images:
+            out.append(_make_image_block(img, embedded_images_dir))
+        return out
+
+    lines = body.split("\n")
+    target_lines = sorted(placements.keys())
+    placed_indices: set[int] = set()
+    out: list[dict] = []
+    cursor = 0
+
+    for end_line in target_lines:
+        clamped_end = min(len(lines), max(cursor, end_line))
+        chunk = "\n".join(lines[cursor:clamped_end]).strip()
+        if chunk:
+            out.extend(_blocks(_with_inferred_structure(chunk)))
+        for img in placements[end_line]:
+            placed_indices.add(img["index"])
+            out.append(_make_image_block(img, embedded_images_dir))
+        cursor = clamped_end
+
+    if cursor < len(lines):
+        tail = "\n".join(lines[cursor:]).strip()
+        if tail:
+            out.extend(_blocks(_with_inferred_structure(tail)))
+
+    for img in images:
+        if img["index"] not in placed_indices:
+            out.append(_make_image_block(img, embedded_images_dir))
+
+    return out
+
+
+def _make_image_block(img: dict, embedded_images_dir: Path | None) -> dict:
+    prose, image_text = _split_image_text(img["description"])
+    image_path = _resolve_embedded_image_path(embedded_images_dir, img["index"])
+    return {
+        "kind": "embedded_image",
+        "index": img["index"],
+        "prose": prose,
+        "image_text": image_text,
+        "image_path": image_path,
+    }
+
+
+def markdown_to_docx(
+    text: str,
+    *,
+    title: str | None = None,
+    embedded_images_dir: Path | None = None,
+) -> bytes:
     """Render Markdown ``text`` as a .docx file and return its bytes."""
     from docx import Document
 
@@ -103,12 +404,34 @@ def markdown_to_docx(text: str, *, title: str | None = None) -> bytes:
     if title:
         document.add_heading(title, level=0)
 
-    for block in _blocks(_with_inferred_structure(text or "")):
+    for block in _build_document_blocks(text or "", embedded_images_dir):
         _render(document, block)
 
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def markdown_to_clipboard_payload(
+    text: str,
+    *,
+    title: str | None = None,
+    embedded_images_dir: Path | None = None,
+) -> dict[str, str]:
+    """Build Word-identical RTF, HTML, and clean plain-text clipboard payloads."""
+    blocks = _build_document_blocks(text or "", embedded_images_dir)
+    prepared_images: dict[int, tuple[bytes, int, int] | None] = {}
+    for block in blocks:
+        if block["kind"] == "embedded_image":
+            idx = block["index"]
+            if idx not in prepared_images:
+                prepared_images[idx] = _prepare_png_bytes(block.get("image_path"))
+
+    return {
+        "rtf": _render_clipboard_rtf(blocks, title=title, prepared_images=prepared_images),
+        "html": _render_clipboard_html(blocks, title=title, prepared_images=prepared_images),
+        "text": _render_clipboard_plain(blocks, title=title),
+    }
 
 
 def _apply_theme(document) -> None:
@@ -412,6 +735,48 @@ def _render(document, block: dict) -> None:
         run.font.name = "Consolas"
         return
 
+    if kind == "embedded_image":
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.shared import Inches, Pt
+
+        label_p = document.add_paragraph()
+        label_p.paragraph_format.space_before = Pt(8)
+        label_p.paragraph_format.space_after = Pt(4)
+        label_run = label_p.add_run(f"Diagram / Image {block['index']}")
+        label_run.bold = True
+        label_run.font.size = Pt(11)
+
+        prepared = _prepare_png_bytes(block.get("image_path"))
+        if prepared is not None:
+            png_bytes, w_px, h_px = prepared
+            w_in, _ = _fit_picture_inches(w_px, h_px)
+            pic_p = document.add_paragraph()
+            pic_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            pic_p.paragraph_format.space_after = Pt(6)
+            pic_p.add_run().add_picture(io.BytesIO(png_bytes), width=Inches(w_in))
+
+        if block.get("prose"):
+            cap_p = document.add_paragraph()
+            cap_p.paragraph_format.left_indent = Inches(0.25)
+            cap_p.paragraph_format.space_after = Pt(6)
+            k_run = cap_p.add_run("AI Visual Analysis: ")
+            k_run.bold = True
+            k_run.font.size = Pt(10.5)
+            v_run = cap_p.add_run(block["prose"])
+            v_run.font.size = Pt(10.5)
+
+        if block.get("image_text"):
+            txt_p = document.add_paragraph()
+            txt_p.paragraph_format.left_indent = Inches(0.25)
+            txt_p.paragraph_format.space_after = Pt(6)
+            tk_run = txt_p.add_run("Text Inside Diagram: ")
+            tk_run.bold = True
+            tk_run.font.size = Pt(10)
+            tv_run = txt_p.add_run(f'"{block["image_text"]}"')
+            tv_run.italic = True
+            tv_run.font.size = Pt(10)
+        return
+
     paragraph = document.add_paragraph()
     _add_runs(paragraph, block["text"])
 
@@ -492,3 +857,397 @@ def _add_runs(paragraph, text: str) -> None:
 
     if position < len(text):
         paragraph.add_run(_literal(text[position:]))
+
+
+# --------------------------------------------------------------------------- #
+# Clipboard renderers (RTF + HTML + plain text mirroring the .docx layout)
+# --------------------------------------------------------------------------- #
+def _rtf_escape(text: str) -> str:
+    out: list[str] = []
+    for ch in text:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "{":
+            out.append("\\{")
+        elif ch == "}":
+            out.append("\\}")
+        elif ch == "\n":
+            out.append("\\line ")
+        elif ch == "\t":
+            out.append("\\tab ")
+        elif ord(ch) > 127:
+            code = ord(ch)
+            if code <= 0xFFFF:
+                signed = code if code <= 32767 else code - 65536
+                out.append(f"\\u{signed}?")
+            else:
+                cp = code - 0x10000
+                hi = 0xD800 + (cp >> 10)
+                lo = 0xDC00 + (cp & 0x3FF)
+                out.append(f"\\u{hi - 65536}?\\u{lo - 65536}?")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _rtf_runs(text: str, *, base_fs: int = 24) -> str:
+    parts: list[str] = []
+    position = 0
+    for match in _INLINE.finditer(text):
+        if match.start() > position:
+            parts.append(_rtf_escape(_literal(text[position : match.start()])))
+
+        if match.group("bold_italic"):
+            parts.append(f"{{\\b\\i {_rtf_escape(_literal(match.group('bi')))}}}")
+        elif match.group("bold"):
+            val = match.group("b") or match.group("b2")
+            parts.append(f"{{\\b {_rtf_escape(_literal(val))}}}")
+        elif match.group("italic"):
+            val = match.group("i") or match.group("i2")
+            parts.append(f"{{\\i {_rtf_escape(_literal(val))}}}")
+        elif match.group("code"):
+            parts.append(
+                f"{{\\f1\\fs{max(18, base_fs - 2)} {_rtf_escape(match.group('c'))}}}"
+            )
+        elif match.group("link"):
+            parts.append(_rtf_escape(_literal(match.group("label"))))
+        position = match.end()
+
+    if position < len(text):
+        parts.append(_rtf_escape(_literal(text[position:])))
+    return "".join(parts)
+
+
+def _render_clipboard_rtf(
+    blocks: list[dict],
+    *,
+    title: str | None,
+    prepared_images: dict[int, tuple[bytes, int, int] | None],
+) -> str:
+    header = (
+        "{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\\uc1\n"
+        "{\\fonttbl{\\f0\\fswiss\\fcharset0 Calibri;}{\\f1\\fmodern\\fcharset0 Consolas;}}\n"
+        "{\\colortbl ;\\red0\\green0\\blue0;\\red75\\green85\\blue99;\\red241\\green245\\blue249;\\red203\\green213\\blue225;}\n"
+        "{\\stylesheet\n"
+        "{\\s0\\sa120\\f0\\fs24\\cf1 Normal;}\n"
+        "{\\s1\\sb180\\sa100\\b\\f0\\fs36\\cf1\\keepn\\outlinelevel0 Heading 1;}\n"
+        "{\\s2\\sb160\\sa80\\b\\f0\\fs30\\cf1\\keepn\\outlinelevel1 Heading 2;}\n"
+        "{\\s3\\sb120\\sa60\\b\\f0\\fs26\\cf1\\keepn\\outlinelevel2 Heading 3;}\n"
+        "{\\s4\\sb100\\sa40\\b\\f0\\fs24\\cf1\\keepn\\outlinelevel3 Heading 4;}\n"
+        "{\\s5\\sa160\\b\\f0\\fs40\\cf1 Title;}\n"
+        "}\n"
+    )
+    body_parts: list[str] = []
+    if title:
+        body_parts.append(f"\\pard\\s5\\sa160\\b\\f0\\fs40\\cf1 {_rtf_escape(title)}\\par")
+
+    list_counter = 0
+    for block in blocks:
+        kind = block["kind"]
+        if kind != "ol":
+            list_counter = 0
+
+        if kind == "h":
+            lvl = min(block["level"], 4)
+            fs = _HEADING_PT.get(lvl, 12) * 2
+            body_parts.append(
+                f"\\pard\\s{lvl}\\sb160\\sa80\\b\\f0\\fs{fs}\\cf1\\keepn "
+                f"{_rtf_escape(_literal(block['text']))}\\par"
+            )
+        elif kind == "ul":
+            indent = 360 + block["level"] * 360
+            body_parts.append(
+                f"\\pard\\s0\\fi-220\\li{indent}\\sa60\\f0\\fs24\\cf1 "
+                f"\\u8226?\\tab {_rtf_runs(block['text'])}\\par"
+            )
+        elif kind == "ol":
+            list_counter += 1
+            indent = 360 + block["level"] * 360
+            body_parts.append(
+                f"\\pard\\s0\\fi-260\\li{indent}\\sa60\\f0\\fs24\\cf1 "
+                f"{list_counter}.\\tab {_rtf_runs(block['text'])}\\par"
+            )
+        elif kind == "quote":
+            body_parts.append(
+                f"\\pard\\s0\\li480\\ri240\\sa100\\i\\f0\\fs24\\cf2 "
+                f"{_rtf_runs(block['text'])}\\par"
+            )
+        elif kind == "code":
+            body_parts.append(
+                f"\\pard\\s0\\li240\\sa40\\f1\\fs20\\cf1 {_rtf_escape(block['text'])}\\par"
+            )
+        elif kind == "table":
+            rows = block["rows"]
+            if not rows:
+                continue
+            cols = max(len(r) for r in rows)
+            total_twips = 9000
+            col_w = max(900, total_twips // max(1, cols))
+            for r_idx, row in enumerate(rows):
+                trow = "\\trowd\\trgaph108\\trleft0"
+                borders = (
+                    "\\clbrdrt\\brdrs\\brdrw10\\brdrcf4"
+                    "\\clbrdrl\\brdrs\\brdrw10\\brdrcf4"
+                    "\\clbrdrb\\brdrs\\brdrw10\\brdrcf4"
+                    "\\clbrdrr\\brdrs\\brdrw10\\brdrcf4"
+                )
+                shade = "\\clcbpat3" if r_idx == 0 else ""
+                for c_idx in range(cols):
+                    trow += f"{borders}{shade}\\cellx{(c_idx + 1) * col_w}"
+                row_cells: list[str] = []
+                for c_idx in range(cols):
+                    val = row[c_idx] if c_idx < len(row) else ""
+                    runs = _rtf_runs(val, base_fs=22)
+                    if r_idx == 0:
+                        runs = f"\\b {runs}\\b0"
+                    row_cells.append(f"\\pard\\intbl\\sa40\\f0\\fs22\\cf1 {runs}\\cell")
+                body_parts.append(f"{trow}{''.join(row_cells)}\\row")
+        elif kind == "embedded_image":
+            idx = block["index"]
+            body_parts.append(
+                f"\\pard\\s0\\sb120\\sa60\\b\\f0\\fs22\\cf1 "
+                f"{_rtf_escape(f'Diagram / Image {idx}')}\\par"
+            )
+            prepared = prepared_images.get(idx)
+            if prepared is not None:
+                png_bytes, w_px, h_px = prepared
+                w_in, h_in = _fit_picture_inches(w_px, h_px)
+                picwgoal = round(w_in * 1440)
+                pichgoal = round(h_in * 1440)
+                body_parts.append(
+                    f"\\pard\\qc\\sa80{{\\pict\\pngblip\\picw{w_px}\\pich{h_px}"
+                    f"\\picwgoal{picwgoal}\\pichgoal{pichgoal} {png_bytes.hex()}}}\\par"
+                )
+            if block.get("prose"):
+                body_parts.append(
+                    f"\\pard\\s0\\li360\\sa80\\f0\\fs21\\cf1 "
+                    f"{{\\b AI Visual Analysis: }}{_rtf_escape(block['prose'])}\\par"
+                )
+            if block.get("image_text"):
+                body_parts.append(
+                    f"\\pard\\s0\\li360\\sa80\\f0\\fs20\\cf2 "
+                    f"{{\\b Text Inside Diagram: }}{{\\i {_rtf_escape('\"' + block['image_text'] + '\"')}}}\\par"
+                )
+        else:
+            body_parts.append(
+                f"\\pard\\s0\\sa120\\f0\\fs24\\cf1 {_rtf_runs(block['text'])}\\par"
+            )
+
+    return header + "\n".join(body_parts) + "\n}"
+
+
+def _html_runs(text: str) -> str:
+    parts: list[str] = []
+    position = 0
+    for match in _INLINE.finditer(text):
+        if match.start() > position:
+            parts.append(html_lib.escape(_literal(text[position : match.start()])))
+
+        if match.group("bold_italic"):
+            val = html_lib.escape(_literal(match.group("bi")))
+            parts.append(f"<strong><em>{val}</em></strong>")
+        elif match.group("bold"):
+            val = html_lib.escape(_literal(match.group("b") or match.group("b2")))
+            parts.append(f"<strong>{val}</strong>")
+        elif match.group("italic"):
+            val = html_lib.escape(_literal(match.group("i") or match.group("i2")))
+            parts.append(f"<em>{val}</em>")
+        elif match.group("code"):
+            val = html_lib.escape(match.group("c"))
+            parts.append(
+                '<code style="font-family:Consolas,\'Courier New\',monospace;'
+                'font-size:10.5pt;background-color:#f1f5f9;color:#000000;padding:1pt 3pt;">'
+                f"{val}</code>"
+            )
+        elif match.group("link"):
+            parts.append(html_lib.escape(_literal(match.group("label"))))
+        position = match.end()
+
+    if position < len(text):
+        parts.append(html_lib.escape(_literal(text[position:])))
+    return "".join(parts)
+
+
+def _render_clipboard_html(
+    blocks: list[dict],
+    *,
+    title: str | None,
+    prepared_images: dict[int, tuple[bytes, int, int] | None],
+) -> str:
+    out: list[str] = []
+    if title:
+        out.append(
+            f'<h1 style="font-size:20pt;font-weight:700;color:#000000;margin:0 0 10pt 0;">'
+            f"{html_lib.escape(title)}</h1>"
+        )
+
+    i = 0
+    while i < len(blocks):
+        block = blocks[i]
+        kind = block["kind"]
+        if kind in ("ul", "ol"):
+            tag = "ul" if kind == "ul" else "ol"
+            items: list[str] = []
+            while i < len(blocks) and blocks[i]["kind"] == kind:
+                lvl = blocks[i]["level"]
+                pad = f"margin:2pt 0 2pt {lvl * 14}pt;"
+                items.append(
+                    f'<li style="{pad}color:#000000;">{_html_runs(blocks[i]["text"])}</li>'
+                )
+                i += 1
+            out.append(
+                f'<{tag} style="margin:4pt 0 8pt 18pt;padding:0;color:#000000;">'
+                + "".join(items)
+                + f"</{tag}>"
+            )
+            continue
+
+        if kind == "h":
+            lvl = min(block["level"], 4)
+            pt = _HEADING_PT.get(lvl, 12)
+            out.append(
+                f'<h{lvl} style="font-size:{pt}pt;font-weight:700;color:#000000;'
+                f'margin:12pt 0 5pt 0;">{html_lib.escape(_literal(block["text"]))}</h{lvl}>'
+            )
+        elif kind == "quote":
+            out.append(
+                '<blockquote style="margin:6pt 0 8pt 0;padding:4pt 0 4pt 10pt;'
+                'border-left:3px solid #94a3b8;color:#374151;">'
+                f"{_html_runs(block['text'])}</blockquote>"
+            )
+        elif kind == "code":
+            code_lines: list[str] = []
+            while i < len(blocks) and blocks[i]["kind"] == "code":
+                code_lines.append(html_lib.escape(blocks[i]["text"]))
+                i += 1
+            out.append(
+                '<pre style="background-color:#f8fafc;border:1px solid #e2e8f0;'
+                'padding:8pt 10pt;margin:6pt 0 8pt 0;font-family:Consolas,\'Courier New\',monospace;'
+                'font-size:10pt;color:#000000;white-space:pre-wrap;">'
+                + "\n".join(code_lines)
+                + "</pre>"
+            )
+            continue
+        elif kind == "table":
+            rows = block["rows"]
+            row_html: list[str] = []
+            for r_idx, row in enumerate(rows):
+                cell_tag = "th" if r_idx == 0 else "td"
+                cell_style = (
+                    "border:1px solid #cbd5e1;background-color:#f1f5f9;color:#000000;"
+                    "font-weight:700;padding:5pt 8pt;text-align:left;"
+                    if r_idx == 0
+                    else "border:1px solid #cbd5e1;color:#000000;padding:5pt 8pt;vertical-align:top;"
+                )
+                cells = "".join(
+                    f'<{cell_tag} style="{cell_style}">{_html_runs(val)}</{cell_tag}>'
+                    for val in row
+                )
+                row_html.append(f"<tr>{cells}</tr>")
+            out.append(
+                '<table style="border-collapse:collapse;width:100%;margin:8pt 0;font-size:11pt;">'
+                + "".join(row_html)
+                + "</table>"
+            )
+        elif kind == "embedded_image":
+            idx = block["index"]
+            parts = [
+                '<div style="margin:10pt 0;padding:8pt 10pt;border:1px solid #cbd5e1;background-color:#f8fafc;">',
+                f'<p style="margin:0 0 6pt 0;font-size:11pt;font-weight:700;color:#000000;">Diagram / Image {idx}</p>',
+            ]
+            prepared = prepared_images.get(idx)
+            if prepared is not None:
+                png_bytes, w_px, h_px = prepared
+                w_in, h_in = _fit_picture_inches(w_px, h_px)
+                disp_w = round(w_in * 96)
+                disp_h = round(h_in * 96)
+                b64 = base64.b64encode(png_bytes).decode("ascii")
+                parts.append(
+                    f'<p style="margin:0 0 6pt 0;text-align:center;">'
+                    f'<img src="data:image/png;base64,{b64}" width="{disp_w}" height="{disp_h}" '
+                    f'alt="Diagram / Image {idx}" /></p>'
+                )
+            if block.get("prose"):
+                parts.append(
+                    '<p style="margin:4pt 0;font-size:10.5pt;color:#000000;">'
+                    f'<strong>AI Visual Analysis:</strong> {html_lib.escape(block["prose"])}</p>'
+                )
+            if block.get("image_text"):
+                parts.append(
+                    '<p style="margin:4pt 0 0 0;font-size:10pt;color:#374151;">'
+                    f'<strong>Text Inside Diagram:</strong> <em>"{html_lib.escape(block["image_text"])}"</em></p>'
+                )
+            parts.append("</div>")
+            out.append("".join(parts))
+        else:
+            out.append(f'<p style="margin:0 0 8pt 0;color:#000000;">{_html_runs(block["text"])}</p>')
+        i += 1
+
+    inner = "".join(out)
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'
+        "<!--StartFragment-->"
+        '<div style="font-family:Calibri,\'Segoe UI\',Arial,sans-serif;'
+        f'font-size:12pt;line-height:1.45;color:#000000;">{inner}</div>'
+        "<!--EndFragment--></body></html>"
+    )
+
+
+def _plain_runs(text: str) -> str:
+    parts: list[str] = []
+    position = 0
+    for match in _INLINE.finditer(text):
+        if match.start() > position:
+            parts.append(_literal(text[position : match.start()]))
+        if match.group("bold_italic"):
+            parts.append(_literal(match.group("bi")))
+        elif match.group("bold"):
+            parts.append(_literal(match.group("b") or match.group("b2")))
+        elif match.group("italic"):
+            parts.append(_literal(match.group("i") or match.group("i2")))
+        elif match.group("code"):
+            parts.append(match.group("c"))
+        elif match.group("link"):
+            parts.append(_literal(match.group("label")))
+        position = match.end()
+    if position < len(text):
+        parts.append(_literal(text[position:]))
+    return "".join(parts)
+
+
+def _render_clipboard_plain(blocks: list[dict], *, title: str | None) -> str:
+    lines: list[str] = []
+    if title:
+        lines.extend([title, ""])
+    list_counter = 0
+    for block in blocks:
+        kind = block["kind"]
+        if kind != "ol":
+            list_counter = 0
+        if kind == "h":
+            lines.extend([_literal(block["text"]), ""])
+        elif kind == "ul":
+            indent = "  " * block["level"]
+            lines.append(f"{indent}• {_plain_runs(block['text'])}")
+        elif kind == "ol":
+            list_counter += 1
+            indent = "  " * block["level"]
+            lines.append(f"{indent}{list_counter}. {_plain_runs(block['text'])}")
+        elif kind == "quote":
+            lines.extend([_plain_runs(block["text"]), ""])
+        elif kind == "code":
+            lines.append(block["text"])
+        elif kind == "table":
+            for row in block["rows"]:
+                lines.append("\t".join(_plain_runs(cell) for cell in row))
+            lines.append("")
+        elif kind == "embedded_image":
+            lines.append(f"Diagram / Image {block['index']}")
+            if block.get("prose"):
+                lines.append(f"AI Visual Analysis: {block['prose']}")
+            if block.get("image_text"):
+                lines.append(f'Text Inside Diagram: "{block["image_text"]}"')
+            lines.append("")
+        else:
+            lines.extend([_plain_runs(block["text"]), ""])
+    return "\n".join(lines).strip()

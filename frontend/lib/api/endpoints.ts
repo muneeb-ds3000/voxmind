@@ -537,6 +537,10 @@ export const exportApi = {
    */
   docxUrl: (id: number, mode: OutputMode) =>
     api.blobUrl(`/api/files/${id}/export/${mode}`),
+  clipboardPayload: (id: number, mode: OutputMode) =>
+    api.get<{ html: string; rtf: string; text: string }>(
+      `/api/files/${id}/export/${mode}/clipboard`,
+    ),
 };
 
 

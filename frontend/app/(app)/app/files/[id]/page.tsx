@@ -103,6 +103,7 @@ import {
 import {
   copyFormattedForWord,
   formatDocumentForClipboard,
+  writeRichClipboardPayload,
 } from '@/lib/utils/wordClipboard';
 import {
   canEnrichWithImages,
@@ -1793,12 +1794,20 @@ export default function FileDetailPage({
                     size="sm"
                     leadingIcon={<Copy className="size-4" aria-hidden="true" />}
                     onClick={() => {
-                      const prepared = formatDocumentForClipboard(content, mode === 'full_text');
-                      void copyFormattedForWord(prepared)
-                        .then(() => toast.success('Copied — ready to paste into Word.'))
+                      void exportApi
+                        .clipboardPayload(fileId, mode)
+                        .then((payload) => writeRichClipboardPayload(payload))
+                        .catch(() =>
+                          copyFormattedForWord(
+                            formatDocumentForClipboard(content, mode === 'full_text'),
+                          ),
+                        )
+                        .then(() =>
+                          toast.success('Copied with Word formatting & diagrams.'),
+                        )
                         .catch(() => toast.error('Clipboard access denied.'));
                     }}
-                    title="Copy formatted document text (ready to paste into Word)"
+                    title="Copy document with full Word formatting & inline images"
                   >
                     Copy
                   </Button>

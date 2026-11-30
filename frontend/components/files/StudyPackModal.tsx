@@ -370,12 +370,12 @@ export function StudyPackModal({
                 onChange={(e) => setNumCards(Number(e.target.value))}
                 disabled={loading}
                 aria-label="Number of flashcards"
-                className="bg-transparent font-bold text-ink focus:outline-none cursor-pointer"
+                className="rounded bg-card px-1 py-0.5 font-bold text-ink focus:outline-none cursor-pointer"
               >
-                <option value={3}>3</option>
-                <option value={5}>5</option>
-                <option value={8}>8</option>
-                <option value={10}>10</option>
+                <option value={3} className="bg-card text-ink">3</option>
+                <option value={5} className="bg-card text-ink">5</option>
+                <option value={8} className="bg-card text-ink">8</option>
+                <option value={10} className="bg-card text-ink">10</option>
               </select>
               <span className="text-line mx-0.5">|</span>
               <span className="text-muted">Quiz:</span>
@@ -384,12 +384,12 @@ export function StudyPackModal({
                 onChange={(e) => setNumQuiz(Number(e.target.value))}
                 disabled={loading}
                 aria-label="Number of quiz questions"
-                className="bg-transparent font-bold text-ink focus:outline-none cursor-pointer"
+                className="rounded bg-card px-1 py-0.5 font-bold text-ink focus:outline-none cursor-pointer"
               >
-                <option value={3}>3</option>
-                <option value={5}>5</option>
-                <option value={8}>8</option>
-                <option value={10}>10</option>
+                <option value={3} className="bg-card text-ink">3</option>
+                <option value={5} className="bg-card text-ink">5</option>
+                <option value={8} className="bg-card text-ink">8</option>
+                <option value={10} className="bg-card text-ink">10</option>
               </select>
             </div>
 

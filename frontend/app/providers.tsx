@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 
 import { ApiError, setUnauthorizedHandler } from '@/lib/api/client';
+import { OverlayScrollbar } from '@/components/layout/OverlayScrollbar';
 import { useAuthStore } from '@/lib/stores/auth';
 import { initPrefs, usePrefs } from '@/lib/stores/prefs';
 
@@ -66,6 +67,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <MotionConfig reducedMotion={reduceMotion === 'reduced' ? 'always' : 'user'}>
       <QueryClientProvider client={queryClient}>
         {children}
+        <OverlayScrollbar />
         <Toaster
         position="bottom-right"
         // Errors persist until dismissed; everything else auto-dismisses (§10.2).

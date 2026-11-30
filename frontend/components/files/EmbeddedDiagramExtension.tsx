@@ -6,7 +6,8 @@ import {
   ReactNodeViewRenderer,
   type ReactNodeViewProps,
 } from '@tiptap/react';
-import { Image as ImageIcon, RotateCcw } from 'lucide-react';
+import { Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 
 import { filesApi } from '@/lib/api/endpoints';
 
@@ -23,7 +24,24 @@ function EmbeddedDiagramNodeView({
       ? rawFileId
       : null;
 
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const changed = description.trim() !== originalDescription.trim();
+
+  const autoSize = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+
+  useLayoutEffect(() => {
+    autoSize(textareaRef.current);
+  }, [description]);
+
+  useLayoutEffect(() => {
+    const onResize = () => autoSize(textareaRef.current);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const updateDescription = (next: string) => {
     updateAttributes({ description: next });
@@ -82,21 +100,26 @@ function EmbeddedDiagramNodeView({
             </div>
           )}
 
-          <div className="min-w-0 space-y-1.5 rounded-lg border border-line/60 bg-card p-3.5 shadow-2xs">
-            <label
-              htmlFor={`inline-diagram-desc-${index}`}
-              className="block text-[10px] font-bold uppercase tracking-wider text-muted"
-            >
-              AI Visual Analysis (editable)
-            </label>
-            <textarea
-              id={`inline-diagram-desc-${index}`}
-              rows={6}
-              value={description}
-              onChange={(e) => updateDescription(e.target.value)}
-              aria-label={`Description for diagram ${index}`}
-              className="w-full resize-y rounded-lg border border-line bg-paper-alt/60 px-3 py-2 text-xs leading-relaxed text-ink focus:border-blue focus:outline-none"
-            />
+          <div className="flex flex-col justify-center">
+            <div className="min-w-0 rounded-lg border border-line/60 bg-card p-3.5 shadow-2xs transition-colors focus-within:border-blue/60">
+              <label
+                htmlFor={`inline-diagram-desc-${index}`}
+                className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted"
+              >
+                <Sparkles className="size-3 text-sunny" aria-hidden="true" />
+                <span>AI Visual Analysis:</span>
+              </label>
+              <textarea
+                ref={textareaRef}
+                id={`inline-diagram-desc-${index}`}
+                rows={1}
+                value={description}
+                onChange={(e) => updateDescription(e.target.value)}
+                onInput={(e) => autoSize(e.currentTarget)}
+                aria-label={`Description for diagram ${index}`}
+                className="mt-1.5 block w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-xs leading-relaxed text-ink/90 focus:outline-none"
+              />
+            </div>
           </div>
         </div>
       </div>

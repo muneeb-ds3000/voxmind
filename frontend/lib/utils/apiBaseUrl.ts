@@ -40,6 +40,11 @@ export interface VoxMindDesktopBridge {
   platform?: string;
   systemRamGb?: number | null;
   setTheme?: (theme: string) => Promise<boolean> | void;
+  writeClipboard?: (payload: {
+    text?: string;
+    html?: string;
+    rtf?: string;
+  }) => Promise<boolean>;
   openExternal?: (url: string) => Promise<void> | void;
   openDataFolder?: () => Promise<void> | void;
   openLogsFolder?: () => Promise<void> | void;
