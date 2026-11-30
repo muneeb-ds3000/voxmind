@@ -1383,7 +1383,12 @@ export default function FileDetailPage({
               `top-16` clears the navbar (h-16, sticky top-0); the negative margin
               plus matching padding lets the background bleed to the container
               edges so text does not slide visibly under a half-width strip. */}
-          <div className="sticky top-16 z-10 -mx-4 mt-8 border-b-[1.5px] border-line bg-paper/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+          <div
+            className={cn(
+              '-mx-4 mt-8 border-b-[1.5px] border-line bg-paper/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6',
+              !isEditingAny && 'sticky top-14 z-10',
+            )}
+          >
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
               <div className="flex flex-wrap items-center gap-1.5 rounded-full border border-line bg-paper-alt p-1">
                 {MODES.map(({ mode: m, label }) => {
@@ -1825,7 +1830,14 @@ export default function FileDetailPage({
               </Card>
             )}
 
-            <Card id="document-reading-card" key={mode} className="animate-rise mt-0 p-5 sm:p-8">
+            <Card
+              id="document-reading-card"
+              key={mode}
+              className={cn(
+                'animate-rise mt-0',
+                editing ? 'border-0 bg-transparent p-0 shadow-none' : 'p-5 sm:p-8',
+              )}
+            >
             {/* Live text wins over the empty state while a job runs: there is
                 something real to read, so showing "No summary yet" beside it
                 would be both wrong and disheartening. */}

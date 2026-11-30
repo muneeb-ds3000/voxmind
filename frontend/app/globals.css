@@ -443,6 +443,27 @@
     padding: 0;
   }
 
+  /* Reflow soft newlines parsed with preserveWhitespace:'full' across the full
+     reading width while still keeping consecutive typed spaces and code fences. */
+  .rich-editor p,
+  .rich-editor li,
+  .rich-editor h1,
+  .rich-editor h2,
+  .rich-editor h3,
+  .rich-editor h4,
+  .rich-editor h5,
+  .rich-editor h6,
+  .rich-editor blockquote {
+    white-space-collapse: preserve-spaces;
+    text-wrap: wrap;
+  }
+
+  .rich-editor pre,
+  .rich-editor pre code {
+    white-space: pre;
+    white-space-collapse: preserve;
+  }
+
   .rich-editor hr {
     margin-block: 1.5rem;
     border: 0;

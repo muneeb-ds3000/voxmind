@@ -52,10 +52,16 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 
+import { EmbeddedDiagramExtension } from '@/components/files/EmbeddedDiagramExtension';
 import { Button } from '@/components/ui/Button';
 import { filesApi } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
+import {
+  buildEditorHtmlWithDiagrams,
+  stripDiagramPlaceholders,
+} from '@/lib/utils/editorDiagrams';
 import {
   EDITOR_PARSE_OPTIONS,
   htmlToMarkdown,
@@ -223,6 +229,31 @@ function collectVisualMatches(
   return matches;
 }
 
+function syncImagesFromDoc(doc: PmNode, current: ParsedImage[]): ParsedImage[] {
+  if (current.length === 0) return current;
+  const byIndex = new Map<number, string>();
+  doc.descendants((node) => {
+    if (node.type.name === 'embeddedDiagram') {
+      const idx = Number(node.attrs.index);
+      if (Number.isFinite(idx)) {
+        byIndex.set(idx, String(node.attrs.description ?? ''));
+      }
+    }
+    return true;
+  });
+  if (byIndex.size === 0) return current;
+  let changed = false;
+  const next = current.map((img) => {
+    const updated = byIndex.get(img.index);
+    if (updated !== undefined && updated !== img.description) {
+      changed = true;
+      return { ...img, description: updated };
+    }
+    return img;
+  });
+  return changed ? next : current;
+}
+
 function collectSourceMatches(
   text: string,
   query: string,
@@ -256,7 +287,16 @@ export function RichEditor({
   canAiRewrite = false,
   onAiRewrite,
 }: RichEditorProps) {
-  const initialHtml = useMemo(() => markdownToHtml(initialText), [initialText]);
+  const baselineRef = useRef(initialText);
+  const [initialWords, setInitialWords] = useState(() => countWords(initialText));
+  const initialImages = useMemo(
+    () => embeddedImages?.map((img) => ({ ...img })) ?? [],
+    [embeddedImages],
+  );
+  const initialHtml = useMemo(
+    () => buildEditorHtmlWithDiagrams(initialText, initialImages, fileId, initialImages),
+    [initialText, initialImages, fileId],
+  );
 
   const [viewMode, setViewMode] = useState<'visual' | 'markdown'>('visual');
   const [sourceText, setSourceText] = useState(initialText);
@@ -287,12 +327,6 @@ export function RichEditor({
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiResult, setAiResult] = useState<string | null>(null);
 
-  const baselineRef = useRef(initialText);
-  const [initialWords, setInitialWords] = useState(() => countWords(initialText));
-  const initialImages = useMemo(
-    () => embeddedImages?.map((img) => ({ ...img })) ?? [],
-    [embeddedImages],
-  );
   const lastSyncedHtmlRef = useRef<string | null>(null);
   const dirtyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewModeRef = useRef(viewMode);
@@ -322,7 +356,11 @@ export function RichEditor({
   );
 
   const editor = useEditor({
-    extensions: [StarterKit, TableKit.configure({ table: { resizable: true } })],
+    extensions: [
+      StarterKit,
+      TableKit.configure({ table: { resizable: true } }),
+      EmbeddedDiagramExtension,
+    ],
     content: initialHtml,
     immediatelyRender: false,
     parseOptions: EDITOR_PARSE_OPTIONS,
@@ -339,8 +377,13 @@ export function RichEditor({
       if (dirtyTimerRef.current) clearTimeout(dirtyTimerRef.current);
       dirtyTimerRef.current = setTimeout(() => {
         if (viewModeRef.current === 'visual') {
-          const currentMd = htmlToMarkdown(ed.getHTML());
-          evaluateMetrics(currentMd, imagesStateRef.current);
+          const currentMd = htmlToMarkdown(stripDiagramPlaceholders(ed.getHTML()));
+          const nextImages = syncImagesFromDoc(ed.state.doc, imagesStateRef.current);
+          if (nextImages !== imagesStateRef.current) {
+            imagesStateRef.current = nextImages;
+            setImagesState(nextImages);
+          }
+          evaluateMetrics(currentMd, nextImages);
         }
       }, 150);
     },
@@ -389,7 +432,7 @@ export function RichEditor({
       emitUpdate: false,
       parseOptions: EDITOR_PARSE_OPTIONS,
     });
-    const canonical = htmlToMarkdown(editor.getHTML());
+    const canonical = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
     baselineRef.current = canonical;
     const nextInitialWords = countWords(canonical);
     let cancelled = false;
@@ -403,6 +446,15 @@ export function RichEditor({
       cancelled = true;
     };
   }, [editor, initialHtml, initialText, dirty]);
+
+  useEffect(() => {
+    if (!expanded || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [expanded]);
 
   useEffect(() => {
     if (dirty) return;
@@ -438,7 +490,7 @@ export function RichEditor({
   const currentMarkdown = useCallback(() => {
     if (viewMode === 'markdown') return sourceText;
     if (!editor) return initialText;
-    return htmlToMarkdown(editor.getHTML());
+    return htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
   }, [editor, initialText, sourceText, viewMode]);
 
   const handleImageDescriptionChange = (index: number, nextDescription: string) => {
@@ -462,18 +514,32 @@ export function RichEditor({
     setSelection(null);
 
     if (nextMode === 'markdown') {
-      const md = editor ? htmlToMarkdown(editor.getHTML()) : sourceText;
+      const md = editor
+        ? htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()))
+        : sourceText;
+      const latestImages = editor
+        ? syncImagesFromDoc(editor.state.doc, imagesState)
+        : imagesState;
+      if (latestImages !== imagesState) {
+        imagesStateRef.current = latestImages;
+        setImagesState(latestImages);
+      }
       setSourceText(md);
       setViewMode('markdown');
-      evaluateMetrics(md, imagesState);
+      evaluateMetrics(md, latestImages);
     } else {
       if (editor) {
-        const html = markdownToHtml(sourceText);
+        const html = buildEditorHtmlWithDiagrams(
+          sourceText,
+          imagesState,
+          fileId,
+          initialImages,
+        );
         editor.commands.setContent(html, {
           emitUpdate: false,
           parseOptions: EDITOR_PARSE_OPTIONS,
         });
-        const normalized = htmlToMarkdown(editor.getHTML());
+        const normalized = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
         evaluateMetrics(normalized, imagesState);
       }
       setViewMode('visual');
@@ -481,20 +547,27 @@ export function RichEditor({
   };
 
   const handleTriggerSave = useCallback(() => {
-    if (saving || !dirty) return;
+    const liveImages =
+      viewMode === 'visual' && editor
+        ? syncImagesFromDoc(editor.state.doc, imagesState)
+        : imagesState;
+    const isActuallyDirty = dirty || imagesHaveChanges(liveImages);
+    if (saving || !isActuallyDirty) return;
     const md = currentMarkdown();
     const shouldIncludeImages = Boolean(
-      embeddedImages && embeddedImages.length > 0 && imagesHaveChanges(imagesState),
+      embeddedImages && embeddedImages.length > 0 && imagesHaveChanges(liveImages),
     );
-    onSave(md, shouldIncludeImages ? imagesState : undefined);
+    onSave(md, shouldIncludeImages ? liveImages : undefined);
   }, [
     currentMarkdown,
     dirty,
+    editor,
     embeddedImages,
     imagesHaveChanges,
     imagesState,
     onSave,
     saving,
+    viewMode,
   ]);
 
   // --------------------------------------------------------------------------
@@ -557,7 +630,7 @@ export function RichEditor({
 
     if (!editor) return;
     editor.chain().focus().insertContentAt(target, replaceQuery).run();
-    const updatedMd = htmlToMarkdown(editor.getHTML());
+    const updatedMd = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
     evaluateMetrics(updatedMd, imagesState);
   };
 
@@ -583,7 +656,7 @@ export function RichEditor({
       tr.insertText(replaceQuery, m.from, m.to);
     }
     editor.view.dispatch(tr);
-    const updatedMd = htmlToMarkdown(editor.getHTML());
+    const updatedMd = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
     evaluateMetrics(updatedMd, imagesState);
     setActiveMatchIdx(0);
   };
@@ -657,7 +730,7 @@ export function RichEditor({
         .focus()
         .insertContentAt({ from: selection.from, to: selection.to }, htmlToInsert)
         .run();
-      const updatedMd = htmlToMarkdown(editor.getHTML());
+      const updatedMd = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
       evaluateMetrics(updatedMd, imagesState);
     }
 
@@ -697,6 +770,9 @@ export function RichEditor({
       } else if (showFind) {
         e.preventDefault();
         setShowFind(false);
+      } else if (expanded) {
+        e.preventDefault();
+        setExpanded(false);
       } else {
         e.preventDefault();
         onCancel();
@@ -715,26 +791,90 @@ export function RichEditor({
     onAiRewrite &&
     (aiDrawerOpen || Boolean(selection) || aiLoading || aiResult !== null || Boolean(aiError));
 
-  return (
+  const editorShell = (
     <div
       onKeyDown={handleContainerKeyDown}
       className={cn(
-        'rounded-lg border bg-card shadow-card transition-colors',
-        sectionLabel ? 'border-blue/40 ring-1 ring-blue/15' : 'border-line',
+        expanded
+          ? 'fixed inset-0 z-50 flex flex-col bg-paper'
+          : 'rounded-lg border bg-card shadow-card transition-colors',
+        !expanded && (sectionLabel ? 'border-blue/40 ring-1 ring-blue/15' : 'border-line'),
       )}
     >
-      {/* Top Sticky Formatting & Mode Toolbar */}
-      <div className="sticky top-0 z-10 rounded-t-lg border-b border-line bg-card/95 backdrop-blur-xs">
-        {sectionLabel && (
-          <div className="flex items-center justify-between border-b border-blue/15 bg-blue-wash/40 px-4 py-1.5 text-[11px]">
-            <span className="font-semibold text-blue-ink">
-              Quick Section Edit · {sectionLabel}
-            </span>
-            <span className="text-muted">
-              Only this section is modified — all other sections stay intact
-            </span>
-          </div>
+      {/* Top Sticky Save/Telemetry, Formatting & Drawer Header */}
+      <div
+        className={cn(
+          'border-b border-line bg-card/95 backdrop-blur-xs',
+          expanded ? 'shrink-0' : 'sticky top-14 z-20 rounded-t-lg',
         )}
+      >
+        {/* Top Action & Telemetry Bar (Cancel / Save pinned at top) */}
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2.5 border-b px-4 py-2',
+            sectionLabel ? 'border-blue/15 bg-blue-wash/40' : 'border-line/70 bg-paper-alt/80',
+            !expanded && 'rounded-t-lg',
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
+            {sectionLabel ? (
+              <span className="font-semibold text-blue-ink">
+                Quick Section Edit · {sectionLabel}
+              </span>
+            ) : (
+              <span className="font-semibold text-ink">
+                {expanded ? 'Focus Editor' : 'Editing document'}
+              </span>
+            )}
+            <span aria-hidden="true">·</span>
+            <span className="font-mono font-medium text-ink">
+              {wordCount.toLocaleString()} {wordCount === 1 ? 'word' : 'words'}
+            </span>
+            {wordDelta !== 0 && (
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                  wordDelta > 0
+                    ? 'bg-mint-wash text-mint-ink'
+                    : 'bg-sunny-wash text-amber-ink',
+                )}
+              >
+                {wordDelta > 0 ? `+${wordDelta}` : wordDelta}
+              </span>
+            )}
+            <span className="hidden sm:inline" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden sm:inline">
+              ~{formatAudioEstimate(wordCount)} narration
+            </span>
+            <span className="hidden lg:inline" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden text-[11px] lg:inline">
+              Ctrl+S save · Ctrl+F find · {expanded ? 'Esc exit focus' : 'Esc cancel'}
+            </span>
+            {dirty && (
+              <span className="rounded-full bg-sunny-wash px-2 py-0.5 text-[10px] font-semibold text-amber-ink">
+                Unsaved
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              loading={saving}
+              disabled={!dirty || saving}
+              onClick={handleTriggerSave}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
 
         <Toolbar
           editor={editor}
@@ -1017,41 +1157,39 @@ export function RichEditor({
       {/* Main Writing Surface: Visual TipTap OR Raw Markdown Source */}
       <div
         className={cn(
-          'overflow-y-auto px-6 py-5 sm:px-8',
-          compact
-            ? expanded
-              ? 'min-h-[32vh] max-h-[65vh]'
-              : 'min-h-[16rem] max-h-[45vh]'
-            : expanded
-            ? 'min-h-[68vh] max-h-[82vh]'
-            : 'max-h-[60vh]',
+          expanded
+            ? 'flex-1 overflow-y-auto px-6 py-8 sm:px-12'
+            : 'px-6 py-6 sm:px-8',
         )}
       >
-        {viewMode === 'visual' ? (
-          <EditorContent editor={editor} />
-        ) : (
-          <textarea
-            ref={sourceTextareaRef}
-            value={sourceText}
-            onChange={(e) => {
-              const next = e.target.value;
-              setSourceText(next);
-              evaluateMetrics(next, imagesState);
-            }}
-            onMouseUp={captureSourceSelection}
-            onKeyUp={captureSourceSelection}
-            spellCheck
-            aria-label="Raw Markdown source editor"
-            className={cn(
-              'w-full resize-none border-0 bg-transparent font-mono text-[13px] leading-relaxed text-ink focus:outline-none',
-              compact ? 'min-h-[12rem]' : expanded ? 'min-h-[62vh]' : 'min-h-[24rem]',
-            )}
-          />
-        )}
+        <div className={cn(expanded && 'mx-auto w-full max-w-5xl rounded-xl border border-line bg-card px-6 py-6 shadow-card sm:px-10')}>
+          {viewMode === 'visual' ? (
+            <EditorContent editor={editor} />
+          ) : (
+            <textarea
+              ref={sourceTextareaRef}
+              value={sourceText}
+              rows={expanded ? undefined : Math.max(24, sourceText.split('\n').length + 3)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSourceText(next);
+                evaluateMetrics(next, imagesState);
+              }}
+              onMouseUp={captureSourceSelection}
+              onKeyUp={captureSourceSelection}
+              spellCheck
+              aria-label="Raw Markdown source editor"
+              className={cn(
+                'w-full resize-none border-0 bg-transparent font-mono text-[13px] leading-relaxed text-ink focus:outline-none',
+                expanded ? 'min-h-[65vh]' : compact ? 'min-h-[12rem]' : 'min-h-[24rem]',
+              )}
+            />
+          )}
+        </div>
       </div>
 
-      {/* Embedded Images Visual Description Panel (when editing full_text) */}
-      {imagesState.length > 0 && (
+      {/* Fallback Embedded Images Panel in Raw Markdown Mode */}
+      {viewMode === 'markdown' && imagesState.length > 0 && (
         <div className="border-t border-line bg-paper/70 px-4 py-2">
           <button
             type="button"
@@ -1150,56 +1288,14 @@ export function RichEditor({
           )}
         </div>
       )}
-
-      {/* Telemetry & Save Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-line bg-paper-alt px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
-          <span className="font-mono font-medium text-ink">
-            {wordCount.toLocaleString()} {wordCount === 1 ? 'word' : 'words'}
-          </span>
-          {wordDelta !== 0 && (
-            <span
-              className={cn(
-                'rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold',
-                wordDelta > 0
-                  ? 'bg-mint-wash text-mint-ink'
-                  : 'bg-sunny-wash text-amber-ink',
-              )}
-            >
-              {wordDelta > 0 ? `+${wordDelta}` : wordDelta}
-            </span>
-          )}
-          <span aria-hidden="true">·</span>
-          <span>~{formatAudioEstimate(wordCount)} narration</span>
-          <span className="hidden md:inline" aria-hidden="true">
-            ·
-          </span>
-          <span className="hidden text-[11px] md:inline">
-            Ctrl+S save · Ctrl+F find · Esc cancel
-          </span>
-          {dirty && (
-            <span className="rounded-full bg-sunny-wash px-2 py-0.5 text-[10px] font-semibold text-amber-ink">
-              Unsaved
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            loading={saving}
-            disabled={!dirty || saving}
-            onClick={handleTriggerSave}
-          >
-            Save
-          </Button>
-        </div>
-      </div>
     </div>
   );
+
+  if (expanded && typeof document !== 'undefined') {
+    return createPortal(editorShell, document.body);
+  }
+
+  return editorShell;
 }
 
 /* ==========================================================================
@@ -1477,7 +1573,7 @@ function Toolbar({
         </div>
 
         <Tool
-          label={expanded ? 'Restore normal height' : 'Expand editor height'}
+          label={expanded ? 'Exit full-screen focus (Esc)' : 'Full-screen focus mode'}
           pressed={expanded}
           disabled={false}
           onClick={onToggleExpanded}
