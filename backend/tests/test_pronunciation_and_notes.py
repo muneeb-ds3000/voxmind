@@ -299,7 +299,22 @@ def test_study_notes_crud_validation_and_isolation(client: TestClient):
     )
     assert client.delete(f"/api/files/{fid}/notes/{note_id}", headers=auth_b).status_code == 404
 
-    # Export DOCX includes notes + audio bookmarks
+    # Add a highlight-only record (empty note): should NOT appear in default Notes DOCX export
+    hl_only = client.post(
+        f"/api/files/{fid}/notes",
+        headers=auth_a,
+        json={
+            "mode": "full_text",
+            "quote": "Component interface wraps objects",
+            "note": "",
+            "color": "blue",
+            "block_line": 4,
+        },
+    )
+    assert hl_only.status_code == 201
+    hl_only_id = hl_only.json()["id"]
+
+    # Export DOCX includes saved notes + audio bookmarks, omitting highlight-only rows by default
     exported = client.post(
         f"/api/files/{fid}/notes/export",
         headers=auth_a,
@@ -319,10 +334,22 @@ def test_study_notes_crud_validation_and_isolation(client: TestClient):
     assert "Attaches responsibilities dynamically" in full_docx_text
     assert "Updated study note" in full_docx_text
     assert "Revisit UML diagram before midterm." in full_docx_text
+    assert "Component interface wraps objects" not in full_docx_text
     assert "1:42" in full_docx_text
     assert "Key definition" in full_docx_text
 
-    # Delete both notes and verify empty export returns 400
+    # When include_highlights_only=True, highlight-only rows are included
+    exported_with_hl = client.post(
+        f"/api/files/{fid}/notes/export",
+        headers=auth_a,
+        json={"include_bookmarks": False, "include_highlights_only": True, "bookmarks": []},
+    )
+    assert exported_with_hl.status_code == 200
+    parsed_with_hl = docx.Document(io.BytesIO(exported_with_hl.content))
+    assert "Component interface wraps objects" in "\n".join(p.text for p in parsed_with_hl.paragraphs)
+
+    # Delete all notes and verify empty export returns 400
+    assert client.delete(f"/api/files/{fid}/notes/{hl_only_id}", headers=auth_a).status_code == 204
     assert client.delete(f"/api/files/{fid}/notes/{note_id}", headers=auth_a).status_code == 204
     assert client.delete(f"/api/files/{fid}/notes/{general_id}", headers=auth_a).status_code == 204
     assert client.delete(f"/api/files/{fid}/notes/{note_id}", headers=auth_a).status_code == 404

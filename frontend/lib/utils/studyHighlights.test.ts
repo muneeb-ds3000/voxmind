@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   collectFileBookmarks,
   compileStudyNotesMarkdown,
+  computeAnchoredHighlightIds,
+  findHighlightSpans,
   formatBookmarkSeconds,
+  isSavedStudyNote,
+  selectHighlightsForBlock,
   splitTextByHighlights,
   type HighlightableNote,
 } from './studyHighlights';
@@ -55,6 +59,78 @@ describe('splitTextByHighlights', () => {
     expect(segments.filter((s) => s.highlight !== null).map((s) => s.highlight?.id)).toEqual([
       'long',
     ]);
+  });
+
+  it('matches wrapped PDF lines and extra whitespace transparently', () => {
+    const hl = makeNote({
+      id: 'wrap',
+      quote: 'dynamically attach responsibilities to objects',
+      color: 'blue',
+    });
+    const segments = splitTextByHighlights(
+      'You can dynamically attach\nresponsibilities   to objects at runtime.',
+      [hl],
+    );
+    expect(segments.filter((s) => s.highlight !== null).map((s) => s.highlight?.id)).toEqual([
+      'wrap',
+    ]);
+  });
+
+  it('prefers the newer highlight when two highlights match the exact same quote', () => {
+    const older = makeNote({ id: 'old', quote: 'Decorator pattern', color: 'sunny' });
+    const newer = makeNote({ id: 'new', quote: 'Decorator pattern', color: 'blue' });
+    const segments = splitTextByHighlights('The Decorator pattern is structural.', [older, newer]);
+    expect(segments.filter((s) => s.highlight !== null).map((s) => s.highlight?.id)).toEqual([
+      'new',
+    ]);
+  });
+
+  it('supports multi-line quotes via allowLineParts across blocks', () => {
+    const multi = makeNote({
+      id: 'multi',
+      quote: 'First block statement\nSecond block follow-up',
+      color: 'blue',
+    });
+    const spans = findHighlightSpans(
+      'Second block follow-up appears inside this block.',
+      [multi],
+      { allowLineParts: true },
+    );
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.highlight.id).toBe('multi');
+  });
+});
+
+describe('isSavedStudyNote & block anchoring', () => {
+  it('distinguishes note-less highlights from saved study notes', () => {
+    expect(isSavedStudyNote(makeNote({ note: '' }))).toBe(false);
+    expect(isSavedStudyNote(makeNote({ note: '   \n  ' }))).toBe(false);
+    expect(isSavedStudyNote(makeNote({ note: 'Important definition' }))).toBe(true);
+  });
+
+  it('scopes anchored highlights to their target block and falls back when lines shift', () => {
+    const source = ['First paragraph here.', '', '**Core Concept:** Repeated phrase here.', '', 'Repeated phrase here again.'].join('\n');
+    const anchoredNote = makeNote({
+      id: 'anchored',
+      quote: 'Core Concept: Repeated phrase',
+      block_line: 3,
+      color: 'blue',
+    });
+    const shiftedNote = makeNote({
+      id: 'shifted',
+      quote: 'Repeated phrase',
+      block_line: 99,
+      color: 'mint',
+    });
+
+    const anchoredIds = computeAnchoredHighlightIds(source, [anchoredNote, shiftedNote]);
+    expect(anchoredIds.has('anchored')).toBe(true);
+    expect(anchoredIds.has('shifted')).toBe(false);
+
+    const block3 = selectHighlightsForBlock([anchoredNote, shiftedNote], anchoredIds, 3, 3);
+    const block5 = selectHighlightsForBlock([anchoredNote, shiftedNote], anchoredIds, 5, 5);
+    expect(block3.map((n) => n.id)).toEqual(['anchored', 'shifted']);
+    expect(block5.map((n) => n.id)).toEqual(['shifted']);
   });
 });
 

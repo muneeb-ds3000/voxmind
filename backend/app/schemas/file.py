@@ -301,4 +301,5 @@ class StudyNotesExportRequest(BaseModel):
     """Options for compiling Study Notes + Highlights + Audio Bookmarks into DOCX."""
 
     include_bookmarks: bool = True
+    include_highlights_only: bool = False
     bookmarks: list[AudioBookmarkExportItem] = Field(default_factory=list, max_length=200)

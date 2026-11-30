@@ -23,6 +23,7 @@ import {
   Play,
   Sparkles,
   StickyNote,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -30,6 +31,7 @@ import {
 import {
   cloneElement,
   createContext,
+  Fragment,
   isValidElement,
   useCallback,
   useContext,
@@ -59,9 +61,13 @@ import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
 import { audioApi, filesApi } from '@/lib/api/endpoints';
 import {
+  computeAnchoredHighlightIds,
+  findHighlightSpans,
+  isSavedStudyNote,
   NOTE_COLOR_META,
   NOTE_COLORS,
-  splitTextByHighlights,
+  selectHighlightsForBlock,
+  type HighlightSpan,
 } from '@/lib/utils/studyHighlights';
 import type { AudioTimingSpan, NoteColor, OutputMode, StudyNote } from '@/types/api';
 import {
@@ -97,7 +103,8 @@ interface MuteState {
   mutedPhrases: Set<string>;
   selectedIds: Set<string>;
   highlights: StudyNote[];
-  onClickHighlight?: (note: StudyNote) => void;
+  anchoredHighlightIds: Set<string>;
+  onSelectHighlightSpan?: (note: StudyNote, anchorEl: HTMLElement) => void;
   onToggle: (lines: string[], mute: boolean) => void;
   onTogglePhrase?: (phrase: string, mute: boolean) => void;
   onBlockClick: (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => void;
@@ -125,6 +132,7 @@ const MuteContext = createContext<MuteState>({
   mutedPhrases: new Set(),
   selectedIds: new Set(),
   highlights: [],
+  anchoredHighlightIds: new Set(),
   onToggle: () => {},
   onTogglePhrase: () => {},
   onBlockClick: () => {},
@@ -200,63 +208,201 @@ function renderPlainWithMutedPhrases(
 }
 
 /**
- * Recursively walk React children and wrap any muted phrase occurrences and
- * saved study highlights cleanly.
+ * Recursively walk React children and wrap any muted phrase occurrences.
  */
 function renderWithMutedPhrases(
   children: ReactNode,
   mutedPhrases: Set<string>,
   onTogglePhrase?: (phrase: string, mute: boolean) => void,
-  highlights: StudyNote[] = [],
-  onClickHighlight?: (note: StudyNote) => void,
 ): ReactNode {
-  if (!children || (mutedPhrases.size === 0 && highlights.length === 0)) return children;
+  if (!children || mutedPhrases.size === 0) return children;
 
   if (typeof children === 'string') {
-    const segments = splitTextByHighlights(children, highlights);
-    if (segments.length === 1 && !segments[0]?.highlight) {
-      return renderPlainWithMutedPhrases(children, mutedPhrases, onTogglePhrase);
-    }
-    return segments.map((seg, idx) => {
-      const inner = renderPlainWithMutedPhrases(seg.text, mutedPhrases, onTogglePhrase);
-      if (!seg.highlight) {
-        return <span key={`seg-${idx}`}>{inner}</span>;
-      }
-      const hl = seg.highlight;
-      const meta = NOTE_COLOR_META[hl.color] ?? NOTE_COLOR_META.sunny;
-      return (
-        <span
-          key={`hl-${hl.id}-${idx}`}
-          data-highlight-id={hl.id}
-          title={
-            hl.note
-              ? `Study note: ${hl.note}`
-              : 'Highlighted passage — click to view or add a note'
-          }
-          onClick={(e) => {
-            e.stopPropagation();
-            onClickHighlight?.(hl);
-          }}
-          className={cn(
-            'cursor-pointer transition-colors hover:brightness-95',
-            meta.markClass,
-          )}
-        >
-          {inner}
-        </span>
-      );
-    });
+    return renderPlainWithMutedPhrases(children, mutedPhrases, onTogglePhrase);
   }
 
   if (Array.isArray(children)) {
     return children.map((child, i) => (
-      <span key={i}>
-        {renderWithMutedPhrases(child, mutedPhrases, onTogglePhrase, highlights, onClickHighlight)}
-      </span>
+      <Fragment key={i}>
+        {renderWithMutedPhrases(child, mutedPhrases, onTogglePhrase)}
+      </Fragment>
     ));
   }
 
+  if (isValidElement<{ children?: ReactNode }>(children)) {
+    if (children.type === 'button' || children.type === CodeFenceRenderer || children.type === MermaidDiagram) {
+      return children;
+    }
+    const childKids = children.props?.children;
+    if (childKids !== undefined) {
+      return cloneElement(
+        children,
+        undefined,
+        renderWithMutedPhrases(childKids, mutedPhrases, onTogglePhrase),
+      );
+    }
+  }
+
   return children;
+}
+
+function isOpaqueHighlightElement(node: ReactNode): boolean {
+  if (!isValidElement<{ children?: ReactNode }>(node)) return false;
+  const props = node.props as Record<string, unknown> | undefined;
+  if (props && 'data-highlight-id' in props && props['data-highlight-id']) return true;
+  if (node.type === 'button' || node.type === 'pre') return true;
+  if (node.type === CodeFenceRenderer || node.type === MermaidDiagram) return true;
+  if (
+    typeof node.type === 'function' &&
+    Boolean((node.type as { __isMutableBlock?: boolean }).__isMutableBlock)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Walk an already-built block React tree (which may mix strings, <strong>, <em>,
+ * <code>, and read-along <mark> elements) and apply saved study highlights across
+ * element boundaries cleanly.
+ */
+function applyHighlightsToReactTree(
+  node: ReactNode,
+  highlights: StudyNote[],
+  onSelectHighlightSpan?: (note: StudyNote, anchorEl: HTMLElement) => void,
+  allowLineParts = false,
+): ReactNode {
+  if (!node || highlights.length === 0) return node;
+
+  const chunks: string[] = [];
+  const collectText = (curr: ReactNode): void => {
+    if (curr === null || curr === undefined || typeof curr === 'boolean') return;
+    if (typeof curr === 'string' || typeof curr === 'number') {
+      chunks.push(String(curr));
+      return;
+    }
+    if (Array.isArray(curr)) {
+      for (const item of curr) collectText(item);
+      return;
+    }
+    if (isValidElement<{ children?: ReactNode }>(curr)) {
+      if (isOpaqueHighlightElement(curr)) {
+        chunks.push('\u0000');
+        return;
+      }
+      if (curr.props?.children !== undefined) {
+        collectText(curr.props.children);
+      }
+    }
+  };
+  collectText(node);
+
+  const fullText = chunks.join('');
+  if (!fullText) return node;
+
+  const spans: HighlightSpan<StudyNote>[] = findHighlightSpans(fullText, highlights, {
+    allowLineParts,
+  });
+  if (spans.length === 0) return node;
+
+  let offset = 0;
+  let spanIdx = 0;
+  let keyCounter = 0;
+
+  const transformNode = (curr: ReactNode): ReactNode => {
+    if (curr === null || curr === undefined || typeof curr === 'boolean') return curr;
+    if (typeof curr === 'string' || typeof curr === 'number') {
+      const text = String(curr);
+      const nodeStart = offset;
+      const nodeEnd = offset + text.length;
+      offset = nodeEnd;
+
+      while (spanIdx < spans.length && spans[spanIdx].end <= nodeStart) {
+        spanIdx += 1;
+      }
+      if (spanIdx >= spans.length || spans[spanIdx].start >= nodeEnd) {
+        return curr;
+      }
+
+      const parts: ReactNode[] = [];
+      let localPos = 0;
+      let tempIdx = spanIdx;
+      while (tempIdx < spans.length && spans[tempIdx].start < nodeEnd) {
+        const sp = spans[tempIdx];
+        const ovStart = Math.max(nodeStart, sp.start) - nodeStart;
+        const ovEnd = Math.min(nodeEnd, sp.end) - nodeStart;
+        if (ovStart > localPos) {
+          parts.push(text.slice(localPos, ovStart));
+        }
+        if (ovEnd > ovStart) {
+          const hl = sp.highlight;
+          const meta = NOTE_COLOR_META[hl.color] ?? NOTE_COLOR_META.sunny;
+          const savedNote = isSavedStudyNote(hl);
+          parts.push(
+            <span
+              key={`hl-${hl.id}-${keyCounter++}`}
+              data-highlight-id={hl.id}
+              data-highlight-color={hl.color}
+              title={
+                savedNote
+                  ? `Note: ${hl.note}`
+                  : 'Highlighted passage — click to recolor, add a note, or remove'
+              }
+              onClick={(e) => {
+                if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+                  return;
+                }
+                e.stopPropagation();
+                onSelectHighlightSpan?.(hl, e.currentTarget);
+              }}
+              className={cn('cursor-pointer', meta.markClass)}
+            >
+              {text.slice(ovStart, ovEnd)}
+            </span>,
+          );
+        }
+        localPos = Math.max(localPos, ovEnd);
+        if (sp.end <= nodeEnd) {
+          tempIdx += 1;
+        } else {
+          break;
+        }
+      }
+      if (localPos < text.length) {
+        parts.push(text.slice(localPos));
+      }
+      spanIdx = tempIdx;
+      return <Fragment key={`hl-frag-${keyCounter++}`}>{parts}</Fragment>;
+    }
+
+    if (Array.isArray(curr)) {
+      let changed = false;
+      const next = curr.map((item) => {
+        const out = transformNode(item);
+        if (out !== item) changed = true;
+        return out;
+      });
+      return changed ? next : curr;
+    }
+
+    if (isValidElement<{ children?: ReactNode }>(curr)) {
+      if (isOpaqueHighlightElement(curr)) {
+        offset += 1;
+        return curr;
+      }
+      const childKids = curr.props?.children;
+      if (childKids !== undefined) {
+        const nextKids = transformNode(childKids);
+        if (nextKids !== childKids) {
+          return cloneElement(curr, undefined, nextKids);
+        }
+      }
+    }
+
+    return curr;
+  };
+
+  return transformNode(node);
 }
 
 /**
@@ -270,8 +416,6 @@ function renderWithMutedPhrasesAndHighlight(
   onTogglePhrase: ((phrase: string, mute: boolean) => void) | undefined,
   activeSentenceClean: string | null | undefined,
   isBlockActive: boolean,
-  highlights: StudyNote[] = [],
-  onClickHighlight?: (note: StudyNote) => void,
 ): ReactNode {
   if (!children) return children;
 
@@ -310,8 +454,6 @@ function renderWithMutedPhrasesAndHighlight(
                     chunk.sentence,
                     mutedPhrases,
                     onTogglePhrase,
-                    highlights,
-                    onClickHighlight,
                   )}
                 </mark>
                 {chunk.space}
@@ -325,8 +467,6 @@ function renderWithMutedPhrasesAndHighlight(
                 chunk.sentence,
                 mutedPhrases,
                 onTogglePhrase,
-                highlights,
-                onClickHighlight,
               )}
               {chunk.space}
             </span>
@@ -343,24 +483,20 @@ function renderWithMutedPhrasesAndHighlight(
       text,
       mutedPhrases,
       onTogglePhrase,
-      highlights,
-      onClickHighlight,
     );
   }
 
   if (Array.isArray(children)) {
     return children.map((child, i) => (
-      <span key={i}>
+      <Fragment key={i}>
         {renderWithMutedPhrasesAndHighlight(
           child,
           mutedPhrases,
           onTogglePhrase,
           activeSentenceClean,
           isBlockActive,
-          highlights,
-          onClickHighlight,
         )}
-      </span>
+      </Fragment>
     ));
   }
 
@@ -377,8 +513,6 @@ function renderWithMutedPhrasesAndHighlight(
           onTogglePhrase,
           activeSentenceClean,
           isBlockActive,
-          highlights,
-          onClickHighlight,
         ),
       );
     }
@@ -427,13 +561,14 @@ function linesFromBlockId(blockId: string, source: string): string[] {
  * Audio read-along highlighting is performed at the sentence level inline.
  */
 function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = false) {
-  return function Block({ children, node }: { children?: ReactNode; node?: unknown }) {
+  function Block({ children, node }: { children?: ReactNode; node?: unknown }) {
     const {
       muted,
       mutedPhrases,
       selectedIds,
       highlights,
-      onClickHighlight,
+      anchoredHighlightIds,
+      onSelectHighlightSpan,
       onToggle,
       onTogglePhrase,
       onBlockClick,
@@ -449,7 +584,15 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
     } = useContext(MuteContext);
     const range = getBlockRange(node, source);
 
-    if (!range) return <>{render(children)}</>;
+    if (!range) {
+      return (
+        <>
+          {render(
+            applyHighlightsToReactTree(children, highlights, onSelectHighlightSpan, true),
+          )}
+        </>
+      );
+    }
 
     const { id, startLine, endLine, lines } = range;
     const isMuted = lines.every((l) => muted.has(narrationKey(l)));
@@ -464,14 +607,24 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       ? inlineImagesByEndLine.get(endLine)
       : undefined;
 
-    const renderedContent = renderWithMutedPhrasesAndHighlight(
+    const blockHighlights = selectHighlightsForBlock(
+      highlights,
+      anchoredHighlightIds,
+      startLine,
+      endLine,
+    );
+    const renderedAudioAndMute = renderWithMutedPhrasesAndHighlight(
       children,
       mutedPhrases,
       onTogglePhrase,
       activeSentenceClean,
       isBlockActive,
-      highlights,
-      onClickHighlight,
+    );
+    const renderedContent = applyHighlightsToReactTree(
+      renderedAudioAndMute,
+      blockHighlights,
+      onSelectHighlightSpan,
+      true,
     );
 
     return (
@@ -575,7 +728,9 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
         )}
       </>
     );
-  };
+  }
+  (Block as { __isMutableBlock?: boolean }).__isMutableBlock = true;
+  return Block;
 }
 
 /**
@@ -701,7 +856,23 @@ function InlineDiagramCard({
   );
 }
 
-// Built once at module scope.
+function HighlightedTableHeader({ children }: { children?: ReactNode }) {
+  const { highlights, onSelectHighlightSpan } = useContext(MuteContext);
+  return (
+    <th className="border border-line bg-paper-alt px-3 py-1.5 text-left font-semibold">
+      {applyHighlightsToReactTree(children, highlights, onSelectHighlightSpan, true)}
+    </th>
+  );
+}
+
+function HighlightedTableCell({ children }: { children?: ReactNode }) {
+  const { highlights, onSelectHighlightSpan } = useContext(MuteContext);
+  return (
+    <td className="border border-line px-3 py-1.5 align-top">
+      {applyHighlightsToReactTree(children, highlights, onSelectHighlightSpan, true)}
+    </td>
+  );
+}
 const COMPONENTS = {
   h1: mutable(
     (k) => (
@@ -776,14 +947,36 @@ const COMPONENTS = {
     </div>
   ),
   th: ({ children }: { children?: ReactNode }) => (
-    <th className="border border-line bg-paper-alt px-3 py-1.5 text-left font-semibold">
-      {children}
-    </th>
+    <HighlightedTableHeader>{children}</HighlightedTableHeader>
   ),
   td: ({ children }: { children?: ReactNode }) => (
-    <td className="border border-line px-3 py-1.5 align-top">{children}</td>
+    <HighlightedTableCell>{children}</HighlightedTableCell>
   ),
 };
+
+function getSelectedTextInElement(domRange: Range, el: HTMLElement): string {
+  if (typeof document === 'undefined') return '';
+  try {
+    const elRange = document.createRange();
+    elRange.selectNodeContents(el);
+    if (
+      domRange.compareBoundaryPoints(Range.END_TO_START, elRange) <= 0 ||
+      domRange.compareBoundaryPoints(Range.START_TO_END, elRange) >= 0
+    ) {
+      return '';
+    }
+    const inter = elRange.cloneRange();
+    if (domRange.compareBoundaryPoints(Range.START_TO_START, elRange) > 0) {
+      inter.setStart(domRange.startContainer, domRange.startOffset);
+    }
+    if (domRange.compareBoundaryPoints(Range.END_TO_END, elRange) < 0) {
+      inter.setEnd(domRange.endContainer, domRange.endOffset);
+    }
+    return inter.toString();
+  } catch {
+    return '';
+  }
+}
 
 export function MutableMarkdown({
   children,
@@ -799,6 +992,8 @@ export function MutableMarkdown({
   onEditSectionAtLine,
   highlights,
   onAddHighlight,
+  onUpdateHighlight,
+  onDeleteHighlight,
   onClickHighlight,
   onMergeCodeBlocks,
 }: {
@@ -826,6 +1021,11 @@ export function MutableMarkdown({
     color: NoteColor;
     blockLine?: number;
   }) => Promise<void> | void;
+  onUpdateHighlight?: (
+    noteId: string,
+    payload: { note?: string; color?: NoteColor },
+  ) => Promise<void> | void;
+  onDeleteHighlight?: (noteId: string) => Promise<void> | void;
   onClickHighlight?: (note: StudyNote) => void;
   onMergeCodeBlocks?: (
     source: CodeBlockRange,
@@ -835,10 +1035,15 @@ export function MutableMarkdown({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const highlightPopoverRef = useRef<HTMLDivElement>(null);
   const { readingMode } = usePrefs();
   const modeHighlights = useMemo(
     () => (highlights ?? []).filter((h) => !activeMode || h.mode === activeMode),
     [highlights, activeMode],
+  );
+  const anchoredHighlightIds = useMemo(
+    () => computeAnchoredHighlightIds(children, modeHighlights),
+    [children, modeHighlights],
   );
   const {
     track,
@@ -1103,6 +1308,7 @@ export function MutableMarkdown({
   );
 
   const [selectedText, setSelectedText] = useState<string | null>(null);
+  const [selectedHighlightQuote, setSelectedHighlightQuote] = useState<string | null>(null);
   const [selectedPhrase, setSelectedPhrase] = useState<string | null>(null);
   const [selectedBlockIdsFromDrag, setSelectedBlockIdsFromDrag] = useState<string[]>([]);
   const [selectedBlockLine, setSelectedBlockLine] = useState<number | null>(null);
@@ -1112,8 +1318,47 @@ export function MutableMarkdown({
   const [noteDraft, setNoteDraft] = useState('');
   const [savingHighlight, setSavingHighlight] = useState(false);
 
+  const [activeHighlightPopover, setActiveHighlightPopover] = useState<{
+    highlightId: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [popoverNoteOpen, setPopoverNoteOpen] = useState(false);
+  const [popoverNoteDraft, setPopoverNoteDraft] = useState('');
+  const [popoverBusy, setPopoverBusy] = useState(false);
+
+  const activeHighlight = useMemo(
+    () =>
+      activeHighlightPopover
+        ? modeHighlights.find((h) => h.id === activeHighlightPopover.highlightId) ?? null
+        : null,
+    [activeHighlightPopover, modeHighlights],
+  );
+
+  useEffect(() => {
+    if (!activeHighlightPopover) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (highlightPopoverRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('[data-highlight-id]')) return;
+      setActiveHighlightPopover(null);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setActiveHighlightPopover(null);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeHighlightPopover]);
+
   const dismissSelectionToolbar = useCallback((clearDomSelection = false) => {
     setSelectedText(null);
+    setSelectedHighlightQuote(null);
     setSelectedPhrase(null);
     setSelectedBlockIdsFromDrag([]);
     setSelectedBlockLine(null);
@@ -1124,6 +1369,70 @@ export function MutableMarkdown({
       window.getSelection()?.removeAllRanges();
     }
   }, []);
+
+  const handleSelectHighlightSpan = useCallback(
+    (note: StudyNote, anchorEl: HTMLElement) => {
+      if (!containerRef.current) return;
+      dismissSelectionToolbar(false);
+      const rect = anchorEl.getBoundingClientRect();
+      const containerRect = containerRef.current.getBoundingClientRect();
+      const top = Math.min(
+        Math.max(8, rect.bottom - containerRect.top + 8),
+        Math.max(8, containerRect.height - 8),
+      );
+      const left = Math.max(
+        130,
+        Math.min(
+          Math.max(130, containerRect.width - 130),
+          rect.left - containerRect.left + rect.width / 2,
+        ),
+      );
+      setPopoverNoteOpen(false);
+      setPopoverNoteDraft(note.note);
+      setActiveHighlightPopover({ highlightId: note.id, top, left });
+    },
+    [dismissSelectionToolbar],
+  );
+
+  const handlePopoverColorChange = useCallback(
+    async (color: NoteColor) => {
+      if (!activeHighlight || !onUpdateHighlight || popoverBusy) return;
+      setPopoverBusy(true);
+      try {
+        await onUpdateHighlight(activeHighlight.id, { color });
+      } finally {
+        setPopoverBusy(false);
+      }
+    },
+    [activeHighlight, onUpdateHighlight, popoverBusy],
+  );
+
+  const handlePopoverSaveNote = useCallback(async () => {
+    const trimmedNote = popoverNoteDraft.trim();
+    if (!activeHighlight || !onUpdateHighlight || !trimmedNote || popoverBusy) return;
+    setPopoverBusy(true);
+    try {
+      await onUpdateHighlight(activeHighlight.id, {
+        note: trimmedNote,
+        color: activeHighlight.color,
+      });
+      setPopoverNoteOpen(false);
+      setActiveHighlightPopover(null);
+    } finally {
+      setPopoverBusy(false);
+    }
+  }, [activeHighlight, onUpdateHighlight, popoverBusy, popoverNoteDraft]);
+
+  const handlePopoverDelete = useCallback(async () => {
+    if (!activeHighlight || !onDeleteHighlight || popoverBusy) return;
+    setPopoverBusy(true);
+    try {
+      await onDeleteHighlight(activeHighlight.id);
+      setActiveHighlightPopover(null);
+    } finally {
+      setPopoverBusy(false);
+    }
+  }, [activeHighlight, onDeleteHighlight, popoverBusy]);
 
   const handleCopySelection = useCallback(async () => {
     const liveSel =
@@ -1141,11 +1450,11 @@ export function MutableMarkdown({
 
   const handleSaveHighlight = useCallback(
     async (color: NoteColor, noteText: string) => {
-      if (!selectedPhrase || !onAddHighlight || savingHighlight) return;
+      if (!selectedHighlightQuote || !onAddHighlight || savingHighlight) return;
       setSavingHighlight(true);
       try {
         await onAddHighlight({
-          quote: selectedPhrase,
+          quote: selectedHighlightQuote,
           note: noteText.trim(),
           color,
           blockLine: selectedBlockLine ?? undefined,
@@ -1155,14 +1464,25 @@ export function MutableMarkdown({
         setSavingHighlight(false);
       }
     },
-    [dismissSelectionToolbar, onAddHighlight, savingHighlight, selectedBlockLine, selectedPhrase],
+    [
+      dismissSelectionToolbar,
+      onAddHighlight,
+      savingHighlight,
+      selectedBlockLine,
+      selectedHighlightQuote,
+    ],
   );
 
   // Mouse text selection: keeps native drag-selection intact for copying, and surfaces
   // contextual Copy / Highlight / Note / Mute actions cleanly without stealing browser selection.
   const handleMouseUp = useCallback(
     (e: ReactMouseEvent<HTMLDivElement>) => {
-      if (toolbarRef.current?.contains(e.target as Node)) return;
+      if (
+        toolbarRef.current?.contains(e.target as Node) ||
+        highlightPopoverRef.current?.contains(e.target as Node)
+      ) {
+        return;
+      }
       if (typeof window === 'undefined' || !containerRef.current) return;
       const sel = window.getSelection();
       const rawText = sel?.toString() ?? '';
@@ -1179,21 +1499,29 @@ export function MutableMarkdown({
         return;
       }
 
+      setActiveHighlightPopover(null);
+
       const nodes = containerRef.current.querySelectorAll<HTMLElement>(
         '[data-mutable-block]',
       );
       const matched: string[] = [];
       const matchedLines: number[] = [];
+      const matchedSlices: string[] = [];
       nodes.forEach((el) => {
         if (el.querySelector('[data-mutable-block]')) return;
         const id = el.dataset.mutableBlock;
-        if (id && domRange.intersectsNode(el)) {
+        if (!id) return;
+        const slice = getSelectedTextInElement(domRange, el).trim();
+        if (slice.length > 0) {
           matched.push(id);
+          matchedSlices.push(slice);
           const ln = Number.parseInt(el.dataset.startLine ?? '', 10);
           if (!Number.isNaN(ln)) matchedLines.push(ln);
         }
       });
 
+      const quoteCandidate =
+        matchedSlices.length > 1 ? matchedSlices.join('\n') : trimmed;
       const rect = domRange.getBoundingClientRect();
       const containerRect = containerRef.current.getBoundingClientRect();
       setSelectedText(rawText);
@@ -1201,8 +1529,13 @@ export function MutableMarkdown({
       setSelectedBlockLine(matchedLines[0] ?? null);
       setNoteComposerOpen(false);
       setNoteDraft('');
+      setSelectedHighlightQuote(
+        quoteCandidate.length >= 2 && quoteCandidate.length <= 1500
+          ? quoteCandidate
+          : null,
+      );
       setSelectedPhrase(
-        matched.length <= 1 && trimmed.length > 0 && trimmed.length < 300
+        matched.length <= 1 && trimmed.length >= 2 && trimmed.length < 300
           ? trimmed
           : null,
       );
@@ -1258,7 +1591,8 @@ export function MutableMarkdown({
       mutedPhrases,
       selectedIds,
       highlights: modeHighlights,
-      onClickHighlight,
+      anchoredHighlightIds,
+      onSelectHighlightSpan: handleSelectHighlightSpan,
       onToggle,
       onTogglePhrase,
       onBlockClick,
@@ -1279,7 +1613,8 @@ export function MutableMarkdown({
       mutedPhrases,
       selectedIds,
       modeHighlights,
-      onClickHighlight,
+      anchoredHighlightIds,
+      handleSelectHighlightSpan,
       onToggle,
       onTogglePhrase,
       onBlockClick,
@@ -1354,10 +1689,10 @@ export function MutableMarkdown({
                 <Copy className="size-3" aria-hidden="true" />
                 Copy
               </button>
-              {selectedPhrase && onAddHighlight && (
+              {selectedHighlightQuote && onAddHighlight && (
                 <>
                   <div className="h-3.5 w-px bg-line" aria-hidden="true" />
-                  <div className="flex items-center gap-1" title="Quick highlight">
+                  <div className="flex items-center gap-1" title="Highlight passage">
                     {NOTE_COLORS.map((c) => {
                       const meta = NOTE_COLOR_META[c];
                       return (
@@ -1435,7 +1770,7 @@ export function MutableMarkdown({
               </button>
             </div>
 
-            {selectedPhrase && onAddHighlight && noteComposerOpen && (
+            {selectedHighlightQuote && onAddHighlight && noteComposerOpen && (
               <div className="flex items-center gap-1.5 border-t border-line/70 pt-1.5">
                 <div className="flex items-center gap-1">
                   {NOTE_COLORS.map((c) => {
@@ -1465,24 +1800,26 @@ export function MutableMarkdown({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      void handleSaveHighlight(highlightColor, noteDraft);
+                      if (noteDraft.trim()) {
+                        void handleSaveHighlight(highlightColor, noteDraft);
+                      }
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
                       dismissSelectionToolbar(false);
                     }
                   }}
-                  placeholder="Add study note…"
+                  placeholder="Write a study note to save…"
                   maxLength={500}
                   className="h-7 min-w-[180px] flex-1 rounded-md border border-line bg-card px-2 text-[12px] text-ink placeholder:text-muted/60 focus:border-blue focus:outline-none"
                 />
                 <button
                   type="button"
-                  disabled={savingHighlight}
+                  disabled={savingHighlight || !noteDraft.trim()}
                   onClick={() => void handleSaveHighlight(highlightColor, noteDraft)}
-                  className="inline-flex h-7 items-center gap-1 rounded-md bg-ink px-2.5 text-[11px] font-semibold text-paper hover:opacity-90 disabled:opacity-50"
+                  className="inline-flex h-7 items-center gap-1 rounded-md bg-ink px-2.5 text-[11px] font-semibold text-paper hover:opacity-90 disabled:opacity-45"
                 >
                   <Check className="size-3" aria-hidden="true" />
-                  Save
+                  Save Note
                 </button>
                 <button
                   type="button"
@@ -1490,6 +1827,143 @@ export function MutableMarkdown({
                   className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:text-ink"
                 >
                   Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeHighlight && activeHighlightPopover && (
+          <div
+            ref={highlightPopoverRef}
+            onMouseDown={(e) => {
+              const target = e.target as HTMLElement;
+              if (target.tagName !== 'INPUT') {
+                e.preventDefault();
+              }
+            }}
+            style={{
+              top: `${activeHighlightPopover.top}px`,
+              left: `${activeHighlightPopover.left}px`,
+            }}
+            className="absolute -translate-x-1/2 z-30 flex min-w-[230px] max-w-[340px] flex-col gap-1.5 rounded-2xl border border-line bg-paper/95 px-3 py-2 shadow-md backdrop-blur-xs animate-rise"
+          >
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1" title="Change highlight color">
+                {NOTE_COLORS.map((c) => {
+                  const meta = NOTE_COLOR_META[c];
+                  const isCurrent = activeHighlight.color === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={popoverBusy || !onUpdateHighlight}
+                      onClick={() => void handlePopoverColorChange(c)}
+                      title={meta.label}
+                      aria-label={`Change highlight to ${meta.label}`}
+                      className={cn(
+                        'size-4 rounded-full border transition-transform hover:scale-115',
+                        meta.dotClass,
+                        isCurrent ? 'border-ink ring-2 ring-ink/30 scale-110' : 'border-paper ring-1 ring-line opacity-80 hover:opacity-100',
+                      )}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+
+              {!isSavedStudyNote(activeHighlight) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopoverNoteDraft('');
+                    setPopoverNoteOpen((v) => !v);
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-all',
+                    popoverNoteOpen
+                      ? 'bg-sunny-wash text-amber-ink ring-1 ring-sunny/50'
+                      : 'bg-blue-wash text-blue-ink hover:brightness-95',
+                  )}
+                >
+                  <StickyNote className="size-3" aria-hidden="true" />
+                  + Add Note
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = activeHighlight;
+                    setActiveHighlightPopover(null);
+                    onClickHighlight?.(target);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-sunny-wash px-2 py-0.5 text-[11px] font-semibold text-amber-ink hover:brightness-95"
+                >
+                  <StickyNote className="size-3" aria-hidden="true" />
+                  Open in Notes
+                </button>
+              )}
+
+              {onDeleteHighlight && (
+                <button
+                  type="button"
+                  disabled={popoverBusy}
+                  onClick={() => void handlePopoverDelete()}
+                  title="Remove highlight"
+                  aria-label="Remove highlight"
+                  className="ml-auto rounded-full p-1 text-muted hover:bg-coral-wash hover:text-coral-ink transition-colors"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setActiveHighlightPopover(null)}
+                className="rounded-full p-0.5 text-muted hover:text-ink"
+                aria-label="Close highlight options"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+
+            {isSavedStudyNote(activeHighlight) && (
+              <p className="line-clamp-3 rounded-lg border border-line/70 bg-card px-2.5 py-1.5 text-[12px] leading-snug text-ink">
+                {activeHighlight.note}
+              </p>
+            )}
+
+            {!isSavedStudyNote(activeHighlight) && popoverNoteOpen && (
+              <div className="flex items-center gap-1.5 border-t border-line/70 pt-1.5">
+                <input
+                  type="text"
+                  autoFocus
+                  value={popoverNoteDraft}
+                  onChange={(e) => setPopoverNoteDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (popoverNoteDraft.trim()) {
+                        void handlePopoverSaveNote();
+                      }
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setPopoverNoteOpen(false);
+                    }
+                  }}
+                  placeholder="Write a study note…"
+                  maxLength={500}
+                  className="h-7 min-w-[160px] flex-1 rounded-md border border-line bg-card px-2 text-[12px] text-ink placeholder:text-muted/60 focus:border-blue focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={popoverBusy || !popoverNoteDraft.trim()}
+                  onClick={() => void handlePopoverSaveNote()}
+                  className="inline-flex h-7 items-center gap-1 rounded-md bg-ink px-2.5 text-[11px] font-semibold text-paper hover:opacity-90 disabled:opacity-45"
+                >
+                  <Check className="size-3" aria-hidden="true" />
+                  Save
                 </button>
               </div>
             )}

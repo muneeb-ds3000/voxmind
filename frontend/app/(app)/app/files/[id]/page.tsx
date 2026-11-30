@@ -47,12 +47,14 @@ import {
   queryKeys,
   useAddStudyNote,
   useAudioInfo,
+  useDeleteStudyNote,
   useFileDetail,
   useJobProgress,
   useOptimisticJob,
   useRewriteSelection,
   useStudyNotes,
   useTierValue,
+  useUpdateStudyNote,
 } from '@/lib/hooks/queries';
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
@@ -94,6 +96,10 @@ import {
   parseExtractedText,
   type ParsedImage,
 } from '@/lib/utils/parseExtractedText';
+import {
+  isSavedStudyNote,
+  normalizeHighlightText,
+} from '@/lib/utils/studyHighlights';
 import {
   canEnrichWithImages,
   canExplain,
@@ -176,7 +182,13 @@ export default function FileDetailPage({
   const [isListenChoiceOpen, setIsListenChoiceOpen] = useState(false);
   const { data: studyNotesData } = useStudyNotes(fileId, Number.isFinite(fileId));
   const addStudyNoteMutation = useAddStudyNote(fileId);
+  const updateStudyNoteMutation = useUpdateStudyNote(fileId);
+  const deleteStudyNoteMutation = useDeleteStudyNote(fileId);
   const studyNotes = useMemo(() => studyNotesData?.notes ?? [], [studyNotesData?.notes]);
+  const savedNotesCount = useMemo(
+    () => studyNotes.filter(isSavedStudyNote).length,
+    [studyNotes],
+  );
   const [isSplitView, setIsSplitView] = useState(false);
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const displayPopoverRef = useRef<HTMLDivElement>(null);
@@ -939,20 +951,72 @@ export default function FileDetailPage({
       color: NoteColor;
       blockLine?: number;
     }) => {
+      const trimmedNote = note.trim();
+      const normQuote = normalizeHighlightText(quote);
+      const existing = studyNotes.find(
+        (n) =>
+          n.mode === mode &&
+          normalizeHighlightText(n.quote) === normQuote &&
+          (n.block_line === (blockLine ?? null) || n.block_line === null || blockLine === undefined),
+      );
+
       try {
+        if (existing) {
+          if (!trimmedNote) {
+            await updateStudyNoteMutation.mutateAsync({
+              noteId: existing.id,
+              payload: { color },
+            });
+            toast.success('Highlight color updated.');
+            return;
+          }
+          if (!isSavedStudyNote(existing)) {
+            await updateStudyNoteMutation.mutateAsync({
+              noteId: existing.id,
+              payload: { note: trimmedNote, color },
+            });
+            toast.success('Note saved to Notes.');
+            return;
+          }
+        }
+
         await addStudyNoteMutation.mutateAsync({
           mode,
           quote,
-          note,
+          note: trimmedNote,
           color,
           block_line: blockLine ?? null,
         });
-        toast.success(note ? 'Highlight & note saved.' : 'Passage highlighted.');
+        toast.success(trimmedNote ? 'Note saved to Notes.' : 'Passage highlighted.');
       } catch (err) {
         toast.error(err instanceof ApiError ? err.message : 'Could not save highlight.');
       }
     },
-    [addStudyNoteMutation, mode],
+    [addStudyNoteMutation, mode, studyNotes, updateStudyNoteMutation],
+  );
+
+  const handleUpdateHighlight = useCallback(
+    async (noteId: string, payload: { note?: string; color?: NoteColor }) => {
+      try {
+        await updateStudyNoteMutation.mutateAsync({ noteId, payload });
+        toast.success(payload.note !== undefined ? 'Note saved to Notes.' : 'Highlight color updated.');
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : 'Could not update highlight.');
+      }
+    },
+    [updateStudyNoteMutation],
+  );
+
+  const handleDeleteHighlight = useCallback(
+    async (noteId: string) => {
+      try {
+        await deleteStudyNoteMutation.mutateAsync(noteId);
+        toast.success('Highlight removed.');
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : 'Could not remove highlight.');
+      }
+    },
+    [deleteStudyNoteMutation],
   );
 
   const handleClickHighlight = useCallback((note: StudyNote) => {
@@ -1663,12 +1727,12 @@ export default function FileDetailPage({
                     size="sm"
                     leadingIcon={<StickyNote className="size-3.5 text-amber-ink" aria-hidden="true" />}
                     onClick={() => setIsNotesOpen(true)}
-                    title="Open highlights, study margin notes & audio bookmarks"
+                    title="Open study notes & audio bookmarks"
                   >
                     <span>Notes</span>
-                    {studyNotes.length > 0 && (
+                    {savedNotesCount > 0 && (
                       <span className="ml-1.5 rounded-full bg-sunny-wash px-1.5 py-0.5 text-[10px] font-semibold text-amber-ink">
-                        {studyNotes.length}
+                        {savedNotesCount}
                       </span>
                     )}
                   </Button>
@@ -1967,6 +2031,8 @@ export default function FileDetailPage({
                     onEditSectionAtLine={startQuickEditSection}
                     highlights={studyNotes}
                     onAddHighlight={handleAddHighlight}
+                    onUpdateHighlight={handleUpdateHighlight}
+                    onDeleteHighlight={handleDeleteHighlight}
                     onClickHighlight={handleClickHighlight}
                     onMergeCodeBlocks={handleMergeCodeBlocks}
                   >

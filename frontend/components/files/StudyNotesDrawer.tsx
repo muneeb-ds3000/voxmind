@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils/cn';
 import {
   collectFileBookmarks,
   compileStudyNotesMarkdown,
+  isSavedStudyNote,
   NOTE_COLOR_META,
   NOTE_COLORS,
   toBookmarkExportItems,
@@ -89,16 +90,19 @@ export function StudyNotesDrawer({
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  const allNotes = useMemo(() => data?.notes ?? [], [data?.notes]);
+  const savedNotes = useMemo(
+    () => (data?.notes ?? []).filter(isSavedStudyNote),
+    [data?.notes],
+  );
   const effectiveEditingId = editingId ?? initialEditNoteId ?? null;
 
   const filteredNotes = useMemo(() => {
     const base =
       modeFilter === 'all'
-        ? allNotes
-        : allNotes.filter((n) => n.mode === modeFilter);
+        ? savedNotes
+        : savedNotes.filter((n) => n.mode === modeFilter);
     return [...base].reverse();
-  }, [allNotes, modeFilter]);
+  }, [savedNotes, modeFilter]);
 
   const fileBookmarks = useMemo(
     () => collectFileBookmarks(fileId, bookmarksByTrack),
@@ -111,7 +115,7 @@ export function StudyNotesDrawer({
 
   if (!isOpen || typeof document === 'undefined') return null;
 
-  const hasAnyExportable = allNotes.length > 0 || fileBookmarks.length > 0;
+  const hasAnyExportable = savedNotes.length > 0 || fileBookmarks.length > 0;
 
   const startEditing = (note: StudyNote) => {
     onClearInitialEdit?.();
@@ -146,8 +150,8 @@ export function StudyNotesDrawer({
   const handleSaveEdit = async (note: StudyNote) => {
     const nextColor = editingId === note.id ? editColor : note.color;
     const nextText = editingId === note.id ? editDraft : note.note;
-    if (!note.quote.trim() && !nextText.trim()) {
-      toast.error('A standalone note cannot be empty.');
+    if (!nextText.trim()) {
+      toast.error('Study note text cannot be empty. Use Delete to remove this note.');
       return;
     }
     try {
@@ -166,7 +170,7 @@ export function StudyNotesDrawer({
     try {
       await deleteNote.mutateAsync(noteId);
       if (effectiveEditingId === noteId) cancelEditing();
-      toast.success('Highlight removed.');
+      toast.success('Study note deleted.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Could not delete note.');
     }
@@ -174,7 +178,7 @@ export function StudyNotesDrawer({
 
   const handleCopyMarkdown = async () => {
     if (!hasAnyExportable) return;
-    const md = compileStudyNotesMarkdown(filename, allNotes, bookmarkExportItems);
+    const md = compileStudyNotesMarkdown(filename, savedNotes, bookmarkExportItems);
     try {
       await navigator.clipboard.writeText(md);
       setCopied(true);
@@ -228,7 +232,7 @@ export function StudyNotesDrawer({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label="Study Notes & Highlights">
+    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label="Study Notes">
       <div
         className="fixed inset-0 bg-ink/25 backdrop-blur-[1px]"
         onClick={onClose}
@@ -241,10 +245,10 @@ export function StudyNotesDrawer({
             <div className="flex items-center gap-2">
               <StickyNote className="h-4 w-4 shrink-0 text-amber-ink" aria-hidden="true" />
               <h2 className="text-body font-semibold text-ink">
-                Highlights &amp; Study Notes
+                Study Notes
               </h2>
               <span className="rounded-full bg-paper-alt px-2 py-0.5 text-[11px] font-semibold text-muted ring-1 ring-line">
-                {allNotes.length + fileBookmarks.length}
+                {savedNotes.length + fileBookmarks.length}
               </span>
             </div>
             <p className="mt-0.5 truncate text-caption text-muted">{filename}</p>
@@ -355,8 +359,8 @@ export function StudyNotesDrawer({
             {(['all', 'full_text', 'summarize', 'explain'] as const).map((tab) => {
               const count =
                 tab === 'all'
-                  ? allNotes.length
-                  : allNotes.filter((n) => n.mode === tab).length;
+                  ? savedNotes.length
+                  : savedNotes.filter((n) => n.mode === tab).length;
               const active = modeFilter === tab;
               return (
                 <button
@@ -380,12 +384,12 @@ export function StudyNotesDrawer({
         {/* Scrollable Content */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {isLoading ? (
-            <p className="text-caption text-muted">Loading highlights and notes…</p>
+            <p className="text-caption text-muted">Loading study notes…</p>
           ) : filteredNotes.length === 0 ? (
             <div className="rounded-lg border border-dashed border-line bg-paper-alt/50 px-4 py-5 text-center">
-              <p className="text-label font-medium text-ink">No highlights here yet</p>
+              <p className="text-label font-medium text-ink">No study notes yet</p>
               <p className="mt-1 text-caption text-muted">
-                Select any text inside the document to highlight it with a color tag and attach a study note, or click &ldquo;Add note&rdquo; above.
+                Quick-highlighted passages stay in the document. Select text and click &ldquo;+ Note&rdquo;, click an existing highlight to attach a note, or click &ldquo;Add note&rdquo; above.
               </p>
             </div>
           ) : (
@@ -513,6 +517,7 @@ export function StudyNotesDrawer({
                             <Button
                               type="button"
                               size="sm"
+                              disabled={!currentEditText.trim()}
                               loading={updateNote.isPending}
                               onClick={() => void handleSaveEdit(entry)}
                             >

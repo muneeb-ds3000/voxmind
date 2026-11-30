@@ -23,6 +23,12 @@ export interface ExportBookmarkItem {
   label: string;
 }
 
+export interface HighlightSpan<T extends HighlightableNote = HighlightableNote> {
+  start: number;
+  end: number;
+  highlight: T;
+}
+
 export interface HighlightSegment<T extends HighlightableNote = HighlightableNote> {
   text: string;
   highlight: T | null;
@@ -40,29 +46,29 @@ export const NOTE_COLOR_META: Record<
 > = {
   sunny: {
     label: 'Key Idea',
-    dotClass: 'bg-sunny',
-    markClass: 'bg-sunny-wash text-ink border-b-2 border-sunny/80 rounded-[3px] px-0.5',
+    dotClass: 'study-hl-dot-sunny',
+    markClass: 'study-hl study-hl-sunny',
     badgeClass: 'bg-sunny-wash text-amber-ink border-sunny/45',
     borderClass: 'border-l-sunny',
   },
   blue: {
     label: 'Concept',
-    dotClass: 'bg-blue',
-    markClass: 'bg-blue-wash text-ink border-b-2 border-blue/70 rounded-[3px] px-0.5',
+    dotClass: 'study-hl-dot-blue',
+    markClass: 'study-hl study-hl-blue',
     badgeClass: 'bg-blue-wash text-blue-ink border-blue/40',
     borderClass: 'border-l-blue',
   },
   mint: {
     label: 'Example',
-    dotClass: 'bg-mint',
-    markClass: 'bg-mint-wash text-ink border-b-2 border-mint/70 rounded-[3px] px-0.5',
+    dotClass: 'study-hl-dot-mint',
+    markClass: 'study-hl study-hl-mint',
     badgeClass: 'bg-mint-wash text-mint-ink border-mint/40',
     borderClass: 'border-l-mint',
   },
   coral: {
     label: 'Review',
-    dotClass: 'bg-coral',
-    markClass: 'bg-coral-wash text-ink border-b-2 border-coral/70 rounded-[3px] px-0.5',
+    dotClass: 'study-hl-dot-coral',
+    markClass: 'study-hl study-hl-coral',
     badgeClass: 'bg-coral-wash text-coral-ink border-coral/40',
     borderClass: 'border-l-coral',
   },
@@ -76,6 +82,103 @@ const MODE_LABELS: Record<string, string> = {
   explain: 'Explanation',
 };
 
+/** Returns true when a record carries a user-authored study note (not just a quick highlight). */
+export function isSavedStudyNote(entry: Pick<HighlightableNote, 'note'>): boolean {
+  return entry.note.trim().length > 0;
+}
+
+/** Collapse line breaks and runs of whitespace so PDF wraps match browser selections. */
+export function normalizeHighlightText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ');
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildWhitespaceRegex(phrase: string): RegExp | null {
+  const tokens = normalizeHighlightText(phrase).split(' ').filter(Boolean);
+  if (tokens.length === 0) return null;
+  return new RegExp(tokens.map(escapeRegExp).join('\\s+'), 'g');
+}
+
+function findPatternMatches(text: string, pattern: string): Array<{ start: number; end: number }> {
+  const regex = buildWhitespaceRegex(pattern);
+  if (!regex) return [];
+  const matches: Array<{ start: number; end: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    if (!m[0]) break;
+    matches.push({ start: m.index, end: m.index + m[0].length });
+  }
+  return matches;
+}
+
+/**
+ * Find non-overlapping highlight spans inside `text`.
+ * Longest normalized quote wins, breaking ties in favor of newer entries
+ * (later index in `highlights`) so re-highlighting a phrase updates its color.
+ */
+export function findHighlightSpans<T extends HighlightableNote>(
+  text: string,
+  highlights: T[],
+  options?: { allowLineParts?: boolean },
+): HighlightSpan<T>[] {
+  if (!text || highlights.length === 0) {
+    return [];
+  }
+
+  const candidates = highlights
+    .map((highlight, index) => ({
+      highlight,
+      index,
+      normLen: normalizeHighlightText(highlight.quote).length,
+    }))
+    .filter((item) => item.normLen >= 2)
+    .sort((a, b) => b.normLen - a.normLen || b.index - a.index);
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const occupied: HighlightSpan<T>[] = [];
+  const tryClaim = (start: number, end: number, highlight: T): boolean => {
+    const overlaps = occupied.some((o) => !(end <= o.start || start >= o.end));
+    if (overlaps) return false;
+    occupied.push({ start, end, highlight });
+    return true;
+  };
+
+  for (const { highlight } of candidates) {
+    const rawQuote = highlight.quote.trim();
+    const wholeMatches = findPatternMatches(text, rawQuote);
+    let matchedAny = false;
+    for (const m of wholeMatches) {
+      if (tryClaim(m.start, m.end, highlight)) {
+        matchedAny = true;
+      }
+    }
+
+    if (!matchedAny && options?.allowLineParts && rawQuote.includes('\n')) {
+      const parts = rawQuote
+        .split('\n')
+        .map((p) => p.trim())
+        .filter((p) => normalizeHighlightText(p).length >= 2)
+        .sort((a, b) => b.length - a.length);
+
+      for (const part of parts) {
+        const partMatches = findPatternMatches(text, part);
+        for (const m of partMatches) {
+          tryClaim(m.start, m.end, highlight);
+        }
+      }
+    }
+  }
+
+  occupied.sort((a, b) => a.start - b.start);
+  return occupied;
+}
+
 /**
  * Split a plain text run into non-overlapping segments matched against saved
  * highlights. Longest quotes win when two highlights share an anchor index.
@@ -84,40 +187,11 @@ export function splitTextByHighlights<T extends HighlightableNote>(
   text: string,
   highlights: T[],
 ): HighlightSegment<T>[] {
-  if (!text || highlights.length === 0) {
-    return text ? [{ text, highlight: null }] : [];
-  }
-
-  const candidates = highlights
-    .filter((h) => h.quote.trim().length >= 2)
-    .sort((a, b) => b.quote.length - a.quote.length);
-
-  if (candidates.length === 0) {
-    return [{ text, highlight: null }];
-  }
-
-  const occupied: Array<{ start: number; end: number; highlight: T }> = [];
-
-  for (const hl of candidates) {
-    const quote = hl.quote.trim();
-    let searchFrom = 0;
-    while (searchFrom < text.length) {
-      const idx = text.indexOf(quote, searchFrom);
-      if (idx === -1) break;
-      const end = idx + quote.length;
-      const overlaps = occupied.some((o) => !(end <= o.start || idx >= o.end));
-      if (!overlaps) {
-        occupied.push({ start: idx, end, highlight: hl });
-      }
-      searchFrom = end;
-    }
-  }
-
+  if (!text) return [];
+  const occupied = findHighlightSpans(text, highlights);
   if (occupied.length === 0) {
     return [{ text, highlight: null }];
   }
-
-  occupied.sort((a, b) => a.start - b.start);
 
   const segments: HighlightSegment<T>[] = [];
   let cursor = 0;
@@ -132,6 +206,69 @@ export function splitTextByHighlights<T extends HighlightableNote>(
     segments.push({ text: text.slice(cursor), highlight: null });
   }
   return segments;
+}
+
+function stripInlineMarkdownForAnchor(text: string): string {
+  return normalizeHighlightText(
+    text
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '')
+      .replace(/^\s*>\s?/gm, '')
+      .replace(/[*_`~]/g, ''),
+  );
+}
+
+/**
+ * Identify which highlights still match source text near their recorded `block_line`
+ * so repeated phrases in other paragraphs aren't all highlighted simultaneously.
+ */
+export function computeAnchoredHighlightIds(
+  source: string,
+  highlights: HighlightableNote[],
+): Set<string> {
+  const anchored = new Set<string>();
+  if (!source || highlights.length === 0) return anchored;
+
+  const lines = source.split('\n');
+  for (const hl of highlights) {
+    if (hl.block_line === null || hl.block_line === undefined || hl.block_line < 1) {
+      continue;
+    }
+    const firstPart = hl.quote
+      .split('\n')
+      .map((p) => normalizeHighlightText(p))
+      .find((p) => p.length >= 2);
+    if (!firstPart) continue;
+
+    const startIdx = Math.max(0, hl.block_line - 1);
+    const endIdx = Math.min(lines.length, startIdx + 30);
+    const windowText = stripInlineMarkdownForAnchor(lines.slice(startIdx, endIdx).join(' '));
+    if (windowText.includes(firstPart)) {
+      anchored.add(hl.id);
+    }
+  }
+  return anchored;
+}
+
+/** Narrow block-level highlights when line anchoring succeeded, falling back globally otherwise. */
+export function selectHighlightsForBlock<T extends HighlightableNote>(
+  highlights: T[],
+  anchoredIds: Set<string>,
+  startLine: number,
+  endLine: number,
+): T[] {
+  return highlights.filter((hl) => {
+    if (hl.block_line === null || hl.block_line === undefined || !anchoredIds.has(hl.id)) {
+      return true;
+    }
+    if (hl.quote.includes('\n')) {
+      const lineCount = hl.quote.split('\n').filter((l) => l.trim().length > 0).length;
+      const spanLimit = hl.block_line + Math.max(12, lineCount * 6);
+      return startLine >= hl.block_line && startLine <= spanLimit;
+    }
+    return startLine <= hl.block_line && hl.block_line <= endLine;
+  });
 }
 
 export function formatBookmarkSeconds(seconds: number): string {

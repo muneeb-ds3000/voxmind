@@ -772,3 +772,88 @@ mark[data-active-sentence='true'] {
   background-color: var(--find-active-bg);
   color: var(--find-active-fg);
 }
+
+/* --- Study Passage Highlights (theme-tuned contrast across light & dark) --- */
+:root {
+  --hl-sunny-bg: rgba(250, 204, 21, 0.34);
+  --hl-sunny-border: rgba(217, 119, 6, 0.85);
+  --hl-sunny-dot: #FACC15;
+  --hl-blue-bg: rgba(59, 130, 246, 0.22);
+  --hl-blue-border: rgba(37, 99, 235, 0.85);
+  --hl-blue-dot: #3B82F6;
+  --hl-mint-bg: rgba(16, 185, 129, 0.24);
+  --hl-mint-border: rgba(5, 150, 105, 0.85);
+  --hl-mint-dot: #10B981;
+  --hl-coral-bg: rgba(244, 63, 94, 0.22);
+  --hl-coral-border: rgba(225, 29, 72, 0.82);
+  --hl-coral-dot: #F43F5E;
+}
+
+:root[data-theme='dark'],
+[data-theme='dark'],
+:root[data-theme='midnight'],
+[data-theme='midnight'],
+:root[data-theme='nord'],
+[data-theme='nord'] {
+  --hl-sunny-bg: rgba(251, 191, 36, 0.26);
+  --hl-sunny-border: rgba(251, 191, 36, 0.90);
+  --hl-sunny-dot: #FBBF24;
+  --hl-blue-bg: rgba(56, 189, 248, 0.28);
+  --hl-blue-border: rgba(56, 189, 248, 0.95);
+  --hl-blue-dot: #38BDF8;
+  --hl-mint-bg: rgba(52, 211, 153, 0.25);
+  --hl-mint-border: rgba(52, 211, 153, 0.90);
+  --hl-mint-dot: #34D399;
+  --hl-coral-bg: rgba(251, 113, 133, 0.26);
+  --hl-coral-border: rgba(251, 113, 133, 0.90);
+  --hl-coral-dot: #FB7185;
+}
+
+.study-hl {
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 0 0.125rem;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: filter var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.study-hl:hover {
+  filter: brightness(1.08);
+}
+
+.study-hl-sunny {
+  background-color: var(--hl-sunny-bg);
+  border-bottom: 2px solid var(--hl-sunny-border);
+}
+
+.study-hl-blue {
+  background-color: var(--hl-blue-bg);
+  border-bottom: 2px solid var(--hl-blue-border);
+}
+
+.study-hl-mint {
+  background-color: var(--hl-mint-bg);
+  border-bottom: 2px solid var(--hl-mint-border);
+}
+
+.study-hl-coral {
+  background-color: var(--hl-coral-bg);
+  border-bottom: 2px solid var(--hl-coral-border);
+}
+
+.study-hl-dot-sunny {
+  background-color: var(--hl-sunny-dot);
+}
+
+.study-hl-dot-blue {
+  background-color: var(--hl-blue-dot);
+}
+
+.study-hl-dot-mint {
+  background-color: var(--hl-mint-dot);
+}
+
+.study-hl-dot-coral {
+  background-color: var(--hl-coral-dot);
+}

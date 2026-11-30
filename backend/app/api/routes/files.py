@@ -2144,6 +2144,8 @@ def export_study_notes(
         raise _not_found()
 
     notes = narration_prefs.get_study_notes(uf.processed_content)
+    if not body.include_highlights_only:
+        notes = [n for n in notes if n.get("note", "").strip()]
     bookmarks = body.bookmarks if body.include_bookmarks else []
     if not notes and not bookmarks:
         raise HTTPException(
