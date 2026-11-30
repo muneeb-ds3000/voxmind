@@ -54,6 +54,7 @@ import {
   useTier,
 } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
+import { copyFormattedForWord } from '@/lib/utils/wordClipboard';
 import {
   appendDictatedTranscript,
   stripLastDictatedTranscript,
@@ -517,9 +518,9 @@ export function DocumentChatDrawer({
   };
 
   const handleCopy = (id: string, text: string) => {
-    void navigator.clipboard.writeText(text);
+    void copyFormattedForWord(text);
     setCopiedId(id);
-    toast.success('Copied to clipboard');
+    toast.success('Copied — ready to paste into Word.');
     setTimeout(() => setCopiedId(null), 2000);
   };
 

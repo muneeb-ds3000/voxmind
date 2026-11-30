@@ -101,6 +101,10 @@ import {
   normalizeHighlightText,
 } from '@/lib/utils/studyHighlights';
 import {
+  copyFormattedForWord,
+  formatDocumentForClipboard,
+} from '@/lib/utils/wordClipboard';
+import {
   canEnrichWithImages,
   canExplain,
   explanationStaleReason,
@@ -1789,9 +1793,12 @@ export default function FileDetailPage({
                     size="sm"
                     leadingIcon={<Copy className="size-4" aria-hidden="true" />}
                     onClick={() => {
-                      void navigator.clipboard.writeText(content);
-                      toast.success('Copied.');
+                      const prepared = formatDocumentForClipboard(content, mode === 'full_text');
+                      void copyFormattedForWord(prepared)
+                        .then(() => toast.success('Copied — ready to paste into Word.'))
+                        .catch(() => toast.error('Clipboard access denied.'));
                     }}
+                    title="Copy formatted document text (ready to paste into Word)"
                   >
                     Copy
                   </Button>
@@ -1898,8 +1905,8 @@ export default function FileDetailPage({
               id="document-reading-card"
               key={mode}
               className={cn(
-                'animate-rise mt-0',
-                editing ? 'border-0 bg-transparent p-0 shadow-none' : 'p-5 sm:p-8',
+                'animate-rise mt-0 p-5 sm:p-8 transition-colors',
+                editing && 'border-blue/40 ring-1 ring-blue/20',
               )}
             >
             {/* Live text wins over the empty state while a job runs: there is
@@ -1936,6 +1943,8 @@ export default function FileDetailPage({
                 return (
                   <RichEditor
                     key={`${mode}:${file.updated_at ?? ''}`}
+                    seamless
+                    documentHeading={mode === 'full_text' ? 'Document text' : undefined}
                     initialText={
                       parsedFull && parsedFull.parseOk ? parsedFull.body : content
                     }
@@ -2058,6 +2067,8 @@ export default function FileDetailPage({
                 onEditSectionAtLine={startQuickEditSection}
                 highlights={studyNotes}
                 onAddHighlight={handleAddHighlight}
+                onUpdateHighlight={handleUpdateHighlight}
+                onDeleteHighlight={handleDeleteHighlight}
                 onClickHighlight={handleClickHighlight}
                 onMergeCodeBlocks={handleMergeCodeBlocks}
               >
@@ -2130,6 +2141,7 @@ export default function FileDetailPage({
 
         <StudyPackModal
           fileId={fileId}
+          filename={file.original_filename}
           isOpen={isStudyPackOpen}
           onClose={() => setIsStudyPackOpen(false)}
           onAskCopilot={(question) => {

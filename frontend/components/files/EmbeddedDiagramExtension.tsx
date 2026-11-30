@@ -31,11 +31,11 @@ function EmbeddedDiagramNodeView({
 
   return (
     <NodeViewWrapper contentEditable={false} className="my-5 select-none">
-      <div className="rounded-xl border-[1.5px] border-blue/25 bg-blue-wash/15 p-3.5 text-xs text-ink shadow-xs">
+      <div className="w-full rounded-xl border-[1.5px] border-blue/25 bg-blue-wash/15 p-4 text-xs text-ink shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1.5 font-bold text-ink">
-              <ImageIcon className="size-3.5 text-blue" aria-hidden="true" />
+              <ImageIcon className="size-4 text-blue" aria-hidden="true" />
               <span>Diagram / Image {index}</span>
             </span>
             <span className="rounded-full border border-blue/20 bg-blue-wash px-2 py-0.5 text-[10px] font-semibold text-blue-ink">
@@ -56,14 +56,14 @@ function EmbeddedDiagramNodeView({
           )}
         </div>
 
-        <div className="mt-3 grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,240px)_1fr]">
-          {fileId && (
-            <div className="flex max-h-48 items-center justify-center overflow-hidden rounded-lg border border-line bg-card p-2">
+        <div className="mt-3.5 grid grid-cols-1 items-center gap-4 md:grid-cols-2">
+          {fileId ? (
+            <div className="flex min-h-[180px] max-h-[340px] items-center justify-center overflow-hidden rounded-lg border border-line bg-card p-3 shadow-2xs">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={filesApi.embeddedImageUrl(fileId, `img_${index}.png`)}
                 alt={`Diagram ${index}`}
-                className="max-h-44 w-auto max-w-full rounded object-contain"
+                className="h-auto max-h-[310px] w-auto max-w-full rounded object-contain"
                 onError={(e) => {
                   const target = e.currentTarget;
                   if (!target.dataset.triedJpeg) {
@@ -76,22 +76,26 @@ function EmbeddedDiagramNodeView({
                 }}
               />
             </div>
+          ) : (
+            <div className="flex h-36 items-center justify-center rounded-lg border border-line bg-paper text-muted">
+              <span className="text-[11px]">Visual source mapped</span>
+            </div>
           )}
 
-          <div className="min-w-0 space-y-1.5">
+          <div className="min-w-0 space-y-1.5 rounded-lg border border-line/60 bg-card p-3.5 shadow-2xs">
             <label
               htmlFor={`inline-diagram-desc-${index}`}
-              className="block text-[10px] font-semibold uppercase tracking-wider text-muted"
+              className="block text-[10px] font-bold uppercase tracking-wider text-muted"
             >
               AI Visual Analysis (editable)
             </label>
             <textarea
               id={`inline-diagram-desc-${index}`}
-              rows={4}
+              rows={6}
               value={description}
               onChange={(e) => updateDescription(e.target.value)}
               aria-label={`Description for diagram ${index}`}
-              className="w-full resize-y rounded-lg border border-line bg-card px-3 py-2 text-xs leading-relaxed text-ink focus:border-blue focus:outline-none"
+              className="w-full resize-y rounded-lg border border-line bg-paper-alt/60 px-3 py-2 text-xs leading-relaxed text-ink focus:border-blue focus:outline-none"
             />
           </div>
         </div>

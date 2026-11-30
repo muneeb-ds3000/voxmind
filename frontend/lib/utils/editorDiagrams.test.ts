@@ -59,4 +59,27 @@ describe('editorDiagrams', () => {
     expect(md).toContain('Closing paragraph.');
     expect(md).not.toContain('Box <div');
   });
+
+  it('reflows soft PDF line wraps in prose while preserving preformatted code and colon breaks', () => {
+    const wrapped = [
+      'Decorator Design Pattern is a structural pattern that lets you dynamically add behavior to',
+      'individual objects without changing other objects of the same class. It uses decorator classes to',
+      'wrap concrete components, making functionality more flexible and reusable.',
+      '',
+      'Diagram Important:',
+      'Producer and consumer share a buffer.',
+      '',
+      '```python',
+      'def get_cost(self):',
+      '    return 2.0',
+      '```',
+    ].join('\n');
+
+    const html = buildEditorHtmlWithDiagrams(wrapped);
+    expect(html).toContain(
+      'dynamically add behavior to individual objects without changing other objects of the same class. It uses decorator classes to wrap concrete components',
+    );
+    expect(html).toContain('Diagram Important:\nProducer and consumer share a buffer.');
+    expect(html).toContain('def get_cost(self):\n    return 2.0');
+  });
 });

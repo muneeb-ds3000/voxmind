@@ -37,6 +37,7 @@ import {
   toBookmarkExportItems,
   type NoteColorKey,
 } from '@/lib/utils/studyHighlights';
+import { copyFormattedForWord } from '@/lib/utils/wordClipboard';
 import type { NoteColor, OutputMode, StudyNote } from '@/types/api';
 
 const MODE_LABELS: Record<OutputMode, string> = {
@@ -176,13 +177,13 @@ export function StudyNotesDrawer({
     }
   };
 
-  const handleCopyMarkdown = async () => {
+  const handleCopyNotes = async () => {
     if (!hasAnyExportable) return;
     const md = compileStudyNotesMarkdown(filename, savedNotes, bookmarkExportItems);
     try {
-      await navigator.clipboard.writeText(md);
+      await copyFormattedForWord(md);
       setCopied(true);
-      toast.success('Study notes copied as Markdown.');
+      toast.success('Study notes copied — ready to paste into Word.');
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       toast.error('Clipboard access denied.');
@@ -278,12 +279,12 @@ export function StudyNotesDrawer({
               <button
                 type="button"
                 disabled={!hasAnyExportable}
-                onClick={() => void handleCopyMarkdown()}
-                title="Copy notes & audio bookmarks as Markdown"
+                onClick={() => void handleCopyNotes()}
+                title="Copy formatted study notes (ready to paste into Word)"
                 className="inline-flex items-center gap-1 rounded-md border border-line bg-paper px-2.5 py-1.5 text-caption font-medium text-ink hover:border-blue hover:text-blue-ink disabled:opacity-45"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-mint-ink" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? 'Copied' : 'Copy MD'}
+                {copied ? 'Copied' : 'Copy'}
               </button>
               <Button
                 type="button"

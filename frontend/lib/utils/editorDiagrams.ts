@@ -23,6 +23,45 @@ function buildDiagramPlaceholder(
 }
 
 /**
+ * Collapse PDF soft line wraps inside prose HTML blocks (`<p>`, `<li>`, headings,
+ * blockquotes, table cells) into single spaces so TipTap/ProseMirror
+ * (`white-space: pre-wrap`) reflows paragraphs edge-to-edge cleanly instead of
+ * wrapping at narrow source column widths.
+ *
+ * Preserves `<pre>...</pre>` code fences, HTML tags/attributes, inter-block
+ * whitespace nodes, `<br>` tags, and explicit colon breaks (`"Label:\n..."`).
+ */
+export function reflowSoftLineWrapsInHtml(html: string): string {
+  if (!html || !html.includes('\n')) return html;
+
+  const parts = html.split(/(<pre\b[^>]*>[\s\S]*?<\/pre>)/gi);
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      const tokens = part.split(/(<[^>]+>)/g);
+      return tokens
+        .map((tok, tIdx) => {
+          if (tIdx % 2 === 1 || !tok.includes('\n')) return tok;
+          if (/^\s+$/.test(tok)) return tok;
+          const nextTok = tokens[tIdx + 1] ?? '';
+          const nextIsClosingBlock = /^<\/(?:p|li|h[1-6]|blockquote|td|th|div)\b/i.test(nextTok);
+          return tok.replace(/[ \t]*\r?\n[ \t]*/g, (match, offset: number, full: string) => {
+            const before = full.slice(0, offset);
+            if (before.trimEnd().endsWith(':')) {
+              return match;
+            }
+            if (nextIsClosingBlock && offset + match.length === full.length) {
+              return '';
+            }
+            return ' ';
+          });
+        })
+        .join('');
+    })
+    .join('');
+}
+
+/**
  * Convert Markdown into editor HTML while weaving any analyzed diagrams
  * inline right after their matching contextual blocks — matching Reading Mode.
  */
@@ -33,12 +72,12 @@ export function buildEditorHtmlWithDiagrams(
   originalImages?: ParsedImage[],
 ): string {
   if (!images || images.length === 0) {
-    return markdownToHtml(markdownBody);
+    return reflowSoftLineWrapsInHtml(markdownToHtml(markdownBody));
   }
 
   const placements = computeInlineImagePlacements(markdownBody, images);
   if (placements.size === 0) {
-    const baseHtml = markdownToHtml(markdownBody);
+    const baseHtml = reflowSoftLineWrapsInHtml(markdownToHtml(markdownBody));
     const tail = images
       .map((img) => {
         const orig =
@@ -60,7 +99,7 @@ export function buildEditorHtmlWithDiagrams(
     const clampedEnd = Math.min(lines.length, Math.max(cursor, endLine));
     const chunk = lines.slice(cursor, clampedEnd).join('\n');
     if (chunk.trim()) {
-      htmlParts.push(markdownToHtml(chunk));
+      htmlParts.push(reflowSoftLineWrapsInHtml(markdownToHtml(chunk)));
     }
     const imgsHere = placements.get(endLine) ?? [];
     for (const img of imgsHere) {
@@ -76,7 +115,7 @@ export function buildEditorHtmlWithDiagrams(
   if (cursor < lines.length) {
     const tailChunk = lines.slice(cursor).join('\n');
     if (tailChunk.trim()) {
-      htmlParts.push(markdownToHtml(tailChunk));
+      htmlParts.push(reflowSoftLineWrapsInHtml(markdownToHtml(tailChunk)));
     }
   }
 

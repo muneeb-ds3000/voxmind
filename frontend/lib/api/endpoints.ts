@@ -625,7 +625,7 @@ export const studyApi = {
     api.put<StudyPackProgress>(`/api/files/${fileId}/study-pack/progress`, payload),
 
   studyPackExportUrl: (fileId: number) =>
-    api.blobUrl(`/api/files/${fileId}/study-pack/export?format=markdown`),
+    api.blobUrl(`/api/files/${fileId}/study-pack/export?format=docx`),
 
   generatePodcast: (fileId: number, options?: PodcastRequest) =>
     api.post<PodcastResponse>(`/api/files/${fileId}/podcast`, options ?? { depth: 'quick', duo: 'bella_michael' }),

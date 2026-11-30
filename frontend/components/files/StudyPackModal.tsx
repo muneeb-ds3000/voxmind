@@ -3,10 +3,12 @@
 import {
   AlertCircle,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  FileText,
+  Copy,
+  Download,
   Filter,
   HelpCircle,
   Loader2,
@@ -26,10 +28,12 @@ import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
 import { filesApi, studyApi, type StudyPackResponse } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
+import { copyFormattedForWord } from '@/lib/utils/wordClipboard';
 import type { JobProgress, StudyPackProgress } from '@/types/api';
 
 interface StudyPackModalProps {
   fileId: number;
+  filename?: string;
   isOpen: boolean;
   onClose: () => void;
   onAskCopilot?: (question: string) => void;
@@ -39,6 +43,7 @@ type Rating = 'again' | 'hard' | 'good' | 'easy';
 
 export function StudyPackModal({
   fileId,
+  filename,
   isOpen,
   onClose,
   onAskCopilot,
@@ -63,7 +68,8 @@ export function StudyPackModal({
 
   // Quiz state
   const [weakOnly, setWeakOnly] = useState(false);
-  const [exporting, setExporting] = useState<'markdown' | null>(null);
+  const [exporting, setExporting] = useState<'docx' | null>(null);
+  const [copiedPack, setCopiedPack] = useState(false);
 
   // Live backend progress polling while generating / loading study pack
   useEffect(() => {
@@ -225,18 +231,61 @@ export function StudyPackModal({
     }
   };
 
+  const compileStudyPackText = useCallback(() => {
+    const stem = filename ? filename.replace(/\.[^.]+$/, '') : `Document ${fileId}`;
+    const cardsList = data?.flashcards ?? [];
+    const quizList = data?.quiz ?? [];
+    const lines: string[] = [`# Study Pack — ${stem}`, ''];
+    if (cardsList.length > 0) {
+      lines.push('## Flashcards', '');
+      cardsList.forEach((c, i) => {
+        lines.push(`### ${i + 1}. [${c.tag || 'Concept'}] ${c.front}`);
+        lines.push(c.back, '');
+      });
+    }
+    if (quizList.length > 0) {
+      lines.push('## Self-Test Quiz', '');
+      quizList.forEach((q, i) => {
+        lines.push(`**Q${i + 1}. ${q.question}**`);
+        q.options.forEach((opt, idx) => {
+          const marker = idx === q.correct_index ? ' (Answer)' : '';
+          lines.push(`- ${String.fromCharCode(65 + idx)}. ${opt}${marker}`);
+        });
+        if (q.explanation) {
+          lines.push(`> Explanation: ${q.explanation}`);
+        }
+        lines.push('');
+      });
+    }
+    return lines.join('\n').trim();
+  }, [data?.flashcards, data?.quiz, fileId, filename]);
+
+  const handleCopyPack = async () => {
+    const compiled = compileStudyPackText();
+    if (!compiled) return;
+    try {
+      await copyFormattedForWord(compiled);
+      setCopiedPack(true);
+      toast.success('Study pack copied — ready to paste into Word.');
+      window.setTimeout(() => setCopiedPack(false), 1800);
+    } catch {
+      toast.error('Clipboard access denied.');
+    }
+  };
+
   const handleExport = async () => {
-    setExporting('markdown');
+    setExporting('docx');
+    const stem = filename ? filename.replace(/\.[^.]+$/, '') : `study-pack-${fileId}`;
     try {
       const url = await studyApi.studyPackExportUrl(fileId);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `study-pack-${fileId}.md`;
+      a.download = `${stem} - Study Pack.docx`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success('Exported Markdown sheet (.md)');
+      toast.success('Exported Word revision sheet (.docx).');
     } catch {
       toast.error('Export unavailable until Study Pack has cards or questions.');
     } finally {
@@ -346,16 +395,34 @@ export function StudyPackModal({
 
             <div className="flex flex-wrap items-center gap-2">
               {data && !data.is_fallback && (cards.length > 0 || (data.quiz?.length ?? 0) > 0) && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={exporting !== null}
-                  onClick={() => void handleExport()}
-                  leadingIcon={<FileText className="size-3.5" />}
-                  title="Download Markdown revision sheet"
-                >
-                  .md
-                </Button>
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleCopyPack()}
+                    leadingIcon={
+                      copiedPack ? (
+                        <Check className="size-3.5 text-mint-ink" />
+                      ) : (
+                        <Copy className="size-3.5" />
+                      )
+                    }
+                    title="Copy formatted flashcards & quiz (ready to paste into Word)"
+                  >
+                    {copiedPack ? 'Copied' : 'Copy'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={exporting !== null}
+                    loading={exporting === 'docx'}
+                    onClick={() => void handleExport()}
+                    leadingIcon={<Download className="size-3.5" />}
+                    title="Download formatted Word (.docx) revision sheet"
+                  >
+                    Export .docx
+                  </Button>
+                </>
               )}
 
               <Button

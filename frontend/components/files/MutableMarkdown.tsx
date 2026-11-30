@@ -69,6 +69,10 @@ import {
   selectHighlightsForBlock,
   type HighlightSpan,
 } from '@/lib/utils/studyHighlights';
+import {
+  copyFormattedForWord,
+  copySelectionForWord,
+} from '@/lib/utils/wordClipboard';
 import type { AudioTimingSpan, NoteColor, OutputMode, StudyNote } from '@/types/api';
 import {
   computeInlineImagePlacements,
@@ -1435,13 +1439,17 @@ export function MutableMarkdown({
   }, [activeHighlight, onDeleteHighlight, popoverBusy]);
 
   const handleCopySelection = useCallback(async () => {
-    const liveSel =
-      typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    const liveSel = sel?.toString() ?? '';
     const textToCopy = (liveSel && liveSel.trim() ? liveSel : selectedText) ?? '';
     if (!textToCopy) return;
     try {
-      await navigator.clipboard.writeText(textToCopy);
-      toast.success('Copied to clipboard');
+      if (sel && sel.rangeCount > 0 && containerRef.current?.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        await copySelectionForWord(sel.getRangeAt(0), textToCopy);
+      } else {
+        await copyFormattedForWord(textToCopy);
+      }
+      toast.success('Copied — ready to paste into Word.');
       dismissSelectionToolbar(true);
     } catch {
       toast.error('Could not copy automatically — press Ctrl+C.');
@@ -1988,8 +1996,8 @@ export function MutableMarkdown({
               onClick={async () => {
                 if (!selectedStats.lines.length) return;
                 try {
-                  await navigator.clipboard.writeText(selectedStats.lines.join('\n\n'));
-                  toast.success('Selected blocks copied');
+                  await copyFormattedForWord(selectedStats.lines.join('\n\n'));
+                  toast.success('Selected blocks copied — ready to paste into Word.');
                 } catch {
                   toast.error('Could not copy automatically.');
                 }

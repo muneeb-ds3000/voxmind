@@ -1698,14 +1698,14 @@ def update_study_pack_progress(
 
 @router.get(
     "/{file_id}/study-pack/export",
-    summary="Download cached study flashcards and quiz as Markdown revision notes",
+    summary="Download cached study flashcards and quiz as Word (.docx) or Markdown",
     response_class=Response,
 )
 def export_study_pack(
     file_id: int,
     current_user: CurrentUser,
     db: DbSession,
-    format: str = Query("markdown", pattern="^markdown$"),
+    format: str = Query("docx", pattern="^(docx|markdown)$"),
 ) -> Response:
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
@@ -1713,7 +1713,7 @@ def export_study_pack(
 
     labels_dict = _load_labels_dict(uf.processed_content)
     pack = labels_dict.get("study_pack")
-    if not isinstance(pack, dict) or not pack.get("flashcards"):
+    if not isinstance(pack, dict) or not (pack.get("flashcards") or pack.get("quiz")):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No generated study pack to export yet.",
@@ -1723,12 +1723,14 @@ def export_study_pack(
     cards = pack.get("flashcards") or []
     quiz = pack.get("quiz") or []
 
-    lines = [f"# Study Pack — {stem}", "", "## Flashcards", ""]
-    for i, c in enumerate(cards, 1):
-        tag = c.get("tag") or "Concept"
-        lines.append(f"### {i}. [{tag}] {c.get('front', '')}")
-        lines.append(f"{c.get('back', '')}")
-        lines.append("")
+    lines = [f"# Study Pack — {stem}", ""]
+    if cards:
+        lines.extend(["## Flashcards", ""])
+        for i, c in enumerate(cards, 1):
+            tag = c.get("tag") or "Concept"
+            lines.append(f"### {i}. [{tag}] {c.get('front', '')}")
+            lines.append(f"{c.get('back', '')}")
+            lines.append("")
     if quiz:
         lines.extend(["## Self-Test Quiz", ""])
         for i, q in enumerate(quiz, 1):
@@ -1740,13 +1742,30 @@ def export_study_pack(
             if q.get("explanation"):
                 lines.append(f"  > Explanation: {q['explanation']}")
             lines.append("")
-    content = "\n".join(lines)
+    raw_markdown = "\n".join(lines).strip()
+
+    if format == "docx":
+        docx_bytes = document_export.markdown_to_docx(
+            raw_markdown, title=f"{stem} — Study Pack"
+        )
+        fname = f"{stem} - Study Pack.docx"
+        return Response(
+            content=docx_bytes,
+            media_type=_DOCX_MEDIA_TYPE,
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{_ascii_filename(stem, "Study Pack")}"; '
+                    f"filename*=UTF-8''{quote(fname)}"
+                )
+            },
+        )
+
     fname = f"{stem}_study_pack.md"
     media_type = "text/markdown; charset=utf-8"
 
     safe_ascii = "".join(ch for ch in fname if ch.isascii() and (ch.isalnum() or ch in "._- ")) or "study_pack.md"
     return Response(
-        content=content.encode("utf-8"),
+        content=(raw_markdown + "\n").encode("utf-8"),
         media_type=media_type,
         headers={
             "Content-Disposition": (

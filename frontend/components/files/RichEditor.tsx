@@ -12,17 +12,13 @@
 import {
   Bold,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Code,
   Code2,
-  FileCode2,
   Heading1,
   Heading2,
   Heading3,
-  Image as ImageIcon,
   Italic,
   List,
   ListOrdered,
@@ -56,7 +52,6 @@ import { createPortal } from 'react-dom';
 
 import { EmbeddedDiagramExtension } from '@/components/files/EmbeddedDiagramExtension';
 import { Button } from '@/components/ui/Button';
-import { filesApi } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
 import {
   buildEditorHtmlWithDiagrams,
@@ -99,6 +94,10 @@ export interface RichEditorProps {
   sectionLabel?: string | null;
   /** Compact height preset for inline section editing. */
   compact?: boolean;
+  /** Render seamlessly inside the active `#document-reading-card` without a nested frame. */
+  seamless?: boolean;
+  /** Optional heading rendered above the body in seamless mode (e.g. "Document text"). */
+  documentHeading?: string;
   /** Whether local Ollama Gemma selection rewrite is available on this tier. */
   canAiRewrite?: boolean;
   /** Callback invoking `/api/files/{id}/rewrite-selection`. */
@@ -116,7 +115,6 @@ interface CapturedSelection {
   text: string;
   contextBefore: string;
   contextAfter: string;
-  viewMode: 'visual' | 'markdown';
   isInlineSlice: boolean;
 }
 
@@ -254,25 +252,6 @@ function syncImagesFromDoc(doc: PmNode, current: ParsedImage[]): ParsedImage[] {
   return changed ? next : current;
 }
 
-function collectSourceMatches(
-  text: string,
-  query: string,
-  caseSensitive: boolean,
-): TextMatch[] {
-  if (!query) return [];
-  const haystack = caseSensitive ? text : text.toLowerCase();
-  const needle = caseSensitive ? query : query.toLowerCase();
-  const matches: TextMatch[] = [];
-  let idx = 0;
-  while (idx <= haystack.length - needle.length) {
-    const found = haystack.indexOf(needle, idx);
-    if (found === -1) break;
-    matches.push({ from: found, to: found + needle.length });
-    idx = found + Math.max(1, needle.length);
-  }
-  return matches;
-}
-
 export function RichEditor({
   initialText,
   saving,
@@ -284,6 +263,8 @@ export function RichEditor({
   mode = 'full_text',
   sectionLabel = null,
   compact = false,
+  seamless = false,
+  documentHeading,
   canAiRewrite = false,
   onAiRewrite,
 }: RichEditorProps) {
@@ -298,12 +279,9 @@ export function RichEditor({
     [initialText, initialImages, fileId],
   );
 
-  const [viewMode, setViewMode] = useState<'visual' | 'markdown'>('visual');
-  const [sourceText, setSourceText] = useState(initialText);
   const [imagesState, setImagesState] = useState<ParsedImage[]>(
     () => embeddedImages?.map((img) => ({ ...img })) ?? [],
   );
-  const [imagesOpen, setImagesOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   const [dirty, setDirty] = useState(false);
@@ -316,7 +294,6 @@ export function RichEditor({
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const findInputRef = useRef<HTMLInputElement | null>(null);
-  const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Inline AI Selection Rewrite state
   const [selection, setSelection] = useState<CapturedSelection | null>(null);
@@ -329,13 +306,11 @@ export function RichEditor({
 
   const lastSyncedHtmlRef = useRef<string | null>(null);
   const dirtyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const viewModeRef = useRef(viewMode);
   const imagesStateRef = useRef(imagesState);
 
   useEffect(() => {
-    viewModeRef.current = viewMode;
     imagesStateRef.current = imagesState;
-  }, [viewMode, imagesState]);
+  }, [imagesState]);
 
   const imagesHaveChanges = useCallback(
     (imgs: ParsedImage[]) => {
@@ -367,7 +342,7 @@ export function RichEditor({
     editorProps: {
       attributes: {
         class: cn(
-          'reading-column rich-editor focus:outline-none',
+          'reading-column rich-editor w-full focus:outline-none',
           compact ? 'min-h-[12rem]' : 'min-h-[24rem]',
         ),
         'aria-label': sectionLabel ? `Section editor: ${sectionLabel}` : 'Document text',
@@ -376,19 +351,17 @@ export function RichEditor({
     onUpdate: ({ editor: ed }) => {
       if (dirtyTimerRef.current) clearTimeout(dirtyTimerRef.current);
       dirtyTimerRef.current = setTimeout(() => {
-        if (viewModeRef.current === 'visual') {
-          const currentMd = htmlToMarkdown(stripDiagramPlaceholders(ed.getHTML()));
-          const nextImages = syncImagesFromDoc(ed.state.doc, imagesStateRef.current);
-          if (nextImages !== imagesStateRef.current) {
-            imagesStateRef.current = nextImages;
-            setImagesState(nextImages);
-          }
-          evaluateMetrics(currentMd, nextImages);
+        const currentMd = htmlToMarkdown(stripDiagramPlaceholders(ed.getHTML()));
+        const nextImages = syncImagesFromDoc(ed.state.doc, imagesStateRef.current);
+        if (nextImages !== imagesStateRef.current) {
+          imagesStateRef.current = nextImages;
+          setImagesState(nextImages);
         }
+        evaluateMetrics(currentMd, nextImages);
       }, 150);
     },
     onSelectionUpdate: ({ editor: ed }) => {
-      if (viewModeRef.current !== 'visual' || !canAiRewrite || !onAiRewrite) return;
+      if (!canAiRewrite || !onAiRewrite) return;
       const { from, to, empty } = ed.state.selection;
       if (empty || to - from < 3) {
         if (!aiLoading && aiResult === null) {
@@ -416,7 +389,6 @@ export function RichEditor({
         text: selected,
         contextBefore: ed.state.doc.textBetween(beforeFrom, from, '\n'),
         contextAfter: ed.state.doc.textBetween(to, afterTo, '\n'),
-        viewMode: 'visual',
         isInlineSlice,
       });
       setAiError(null);
@@ -440,12 +412,11 @@ export function RichEditor({
       if (cancelled) return;
       setInitialWords(nextInitialWords);
       setWordCount(nextInitialWords);
-      setSourceText(initialText);
     });
     return () => {
       cancelled = true;
     };
-  }, [editor, initialHtml, initialText, dirty]);
+  }, [editor, initialHtml, dirty]);
 
   useEffect(() => {
     if (!expanded || typeof document === 'undefined') return;
@@ -488,69 +459,14 @@ export function RichEditor({
   }, [dirty]);
 
   const currentMarkdown = useCallback(() => {
-    if (viewMode === 'markdown') return sourceText;
     if (!editor) return initialText;
     return htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
-  }, [editor, initialText, sourceText, viewMode]);
-
-  const handleImageDescriptionChange = (index: number, nextDescription: string) => {
-    const next = imagesState.map((img) =>
-      img.index === index ? { ...img, description: nextDescription } : img,
-    );
-    setImagesState(next);
-    evaluateMetrics(currentMarkdown(), next);
-  };
-
-  const handleResetImage = (index: number) => {
-    const orig = initialImages.find((img) => img.index === index);
-    if (!orig) return;
-    handleImageDescriptionChange(index, orig.description);
-  };
-
-  const switchViewMode = (nextMode: 'visual' | 'markdown') => {
-    if (nextMode === viewMode) return;
-    setAiResult(null);
-    setAiError(null);
-    setSelection(null);
-
-    if (nextMode === 'markdown') {
-      const md = editor
-        ? htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()))
-        : sourceText;
-      const latestImages = editor
-        ? syncImagesFromDoc(editor.state.doc, imagesState)
-        : imagesState;
-      if (latestImages !== imagesState) {
-        imagesStateRef.current = latestImages;
-        setImagesState(latestImages);
-      }
-      setSourceText(md);
-      setViewMode('markdown');
-      evaluateMetrics(md, latestImages);
-    } else {
-      if (editor) {
-        const html = buildEditorHtmlWithDiagrams(
-          sourceText,
-          imagesState,
-          fileId,
-          initialImages,
-        );
-        editor.commands.setContent(html, {
-          emitUpdate: false,
-          parseOptions: EDITOR_PARSE_OPTIONS,
-        });
-        const normalized = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
-        evaluateMetrics(normalized, imagesState);
-      }
-      setViewMode('visual');
-    }
-  };
+  }, [editor, initialText]);
 
   const handleTriggerSave = useCallback(() => {
-    const liveImages =
-      viewMode === 'visual' && editor
-        ? syncImagesFromDoc(editor.state.doc, imagesState)
-        : imagesState;
+    const liveImages = editor
+      ? syncImagesFromDoc(editor.state.doc, imagesState)
+      : imagesState;
     const isActuallyDirty = dirty || imagesHaveChanges(liveImages);
     if (saving || !isActuallyDirty) return;
     const md = currentMarkdown();
@@ -567,37 +483,25 @@ export function RichEditor({
     imagesState,
     onSave,
     saving,
-    viewMode,
   ]);
 
   // --------------------------------------------------------------------------
-  // Find & Replace Logic (Visual ProseMirror & Markdown Source)
+  // Find & Replace Logic (Visual ProseMirror)
   // --------------------------------------------------------------------------
   const matches = useMemo(() => {
-    if (!showFind || !findQuery) return [];
-    if (viewMode === 'markdown') {
-      return collectSourceMatches(sourceText, findQuery, caseSensitive);
-    }
-    if (!editor) return [];
+    if (!showFind || !findQuery || !editor) return [];
     return collectVisualMatches(editor.state.doc, findQuery, caseSensitive);
-  }, [caseSensitive, editor, findQuery, showFind, sourceText, viewMode]);
+  }, [caseSensitive, editor, findQuery, showFind]);
 
   const safeMatchIdx =
     matches.length > 0 ? Math.min(activeMatchIdx, matches.length - 1) : 0;
 
   const focusMatch = useCallback(
     (match: TextMatch) => {
-      if (viewMode === 'markdown') {
-        const ta = sourceTextareaRef.current;
-        if (!ta) return;
-        ta.focus();
-        ta.setSelectionRange(match.from, match.to);
-        return;
-      }
       if (!editor) return;
       editor.chain().focus().setTextSelection(match).scrollIntoView().run();
     },
-    [editor, viewMode],
+    [editor],
   );
 
   const stepMatch = (delta: 1 | -1) => {
@@ -608,48 +512,18 @@ export function RichEditor({
   };
 
   const handleReplaceCurrent = () => {
-    if (matches.length === 0) return;
+    if (matches.length === 0 || !editor) return;
     const target = matches[safeMatchIdx];
     if (!target) return;
 
-    if (viewMode === 'markdown') {
-      const next =
-        sourceText.slice(0, target.from) + replaceQuery + sourceText.slice(target.to);
-      setSourceText(next);
-      evaluateMetrics(next, imagesState);
-      setTimeout(() => {
-        const ta = sourceTextareaRef.current;
-        if (ta) {
-          ta.focus();
-          const pos = target.from + replaceQuery.length;
-          ta.setSelectionRange(pos, pos);
-        }
-      }, 0);
-      return;
-    }
-
-    if (!editor) return;
     editor.chain().focus().insertContentAt(target, replaceQuery).run();
     const updatedMd = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
     evaluateMetrics(updatedMd, imagesState);
   };
 
   const handleReplaceAll = () => {
-    if (matches.length === 0) return;
+    if (matches.length === 0 || !editor) return;
 
-    if (viewMode === 'markdown') {
-      let next = sourceText;
-      for (let i = matches.length - 1; i >= 0; i -= 1) {
-        const m = matches[i];
-        next = next.slice(0, m.from) + replaceQuery + next.slice(m.to);
-      }
-      setSourceText(next);
-      evaluateMetrics(next, imagesState);
-      setActiveMatchIdx(0);
-      return;
-    }
-
-    if (!editor) return;
     const tr = editor.state.tr;
     for (let i = matches.length - 1; i >= 0; i -= 1) {
       const m = matches[i];
@@ -664,29 +538,6 @@ export function RichEditor({
   // --------------------------------------------------------------------------
   // Inline Selection AI Rewrite
   // --------------------------------------------------------------------------
-  const captureSourceSelection = () => {
-    const ta = sourceTextareaRef.current;
-    if (!ta || !canAiRewrite || !onAiRewrite) return;
-    const from = ta.selectionStart;
-    const to = ta.selectionEnd;
-    if (to - from < 3) {
-      if (!aiLoading && aiResult === null) setSelection(null);
-      return;
-    }
-    const text = sourceText.slice(from, to).trim();
-    if (text.length < 3) return;
-    setSelection({
-      from,
-      to,
-      text,
-      contextBefore: sourceText.slice(Math.max(0, from - 400), from),
-      contextAfter: sourceText.slice(to, Math.min(sourceText.length, to + 400)),
-      viewMode: 'markdown',
-      isInlineSlice: !text.includes('\n'),
-    });
-    setAiError(null);
-  };
-
   const runAiRewrite = async (instruction: string) => {
     if (!selection || !onAiRewrite || !instruction.trim()) return;
     setAiLoading(true);
@@ -708,31 +559,22 @@ export function RichEditor({
   };
 
   const applyAiResult = () => {
-    if (!selection || aiResult === null) return;
+    if (!selection || aiResult === null || !editor) return;
 
-    if (selection.viewMode === 'markdown' || viewMode === 'markdown') {
-      const next =
-        sourceText.slice(0, selection.from) +
-        aiResult +
-        sourceText.slice(selection.to);
-      setSourceText(next);
-      evaluateMetrics(next, imagesState);
-    } else if (editor) {
-      let htmlToInsert = markdownToHtml(aiResult).trim();
-      const singleParagraphMatch = /^<p>([\s\S]*)<\/p>$/i.exec(htmlToInsert);
-      const hasBlockTag =
-        /<(?:h[1-6]|ul|ol|li|blockquote|pre|table|hr)\b/i.test(htmlToInsert);
-      if (selection.isInlineSlice && singleParagraphMatch && !hasBlockTag) {
-        htmlToInsert = singleParagraphMatch[1];
-      }
-      editor
-        .chain()
-        .focus()
-        .insertContentAt({ from: selection.from, to: selection.to }, htmlToInsert)
-        .run();
-      const updatedMd = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
-      evaluateMetrics(updatedMd, imagesState);
+    let htmlToInsert = markdownToHtml(aiResult).trim();
+    const singleParagraphMatch = /^<p>([\s\S]*)<\/p>$/i.exec(htmlToInsert);
+    const hasBlockTag =
+      /<(?:h[1-6]|ul|ol|li|blockquote|pre|table|hr)\b/i.test(htmlToInsert);
+    if (selection.isInlineSlice && singleParagraphMatch && !hasBlockTag) {
+      htmlToInsert = singleParagraphMatch[1];
     }
+    editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: selection.from, to: selection.to }, htmlToInsert)
+      .run();
+    const updatedMd = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
+    evaluateMetrics(updatedMd, imagesState);
 
     setAiResult(null);
     setAiError(null);
@@ -797,23 +639,30 @@ export function RichEditor({
       className={cn(
         expanded
           ? 'fixed inset-0 z-50 flex flex-col bg-paper'
+          : seamless
+          ? 'relative'
           : 'rounded-lg border bg-card shadow-card transition-colors',
-        !expanded && (sectionLabel ? 'border-blue/40 ring-1 ring-blue/15' : 'border-line'),
+        !expanded && !seamless && (sectionLabel ? 'border-blue/40 ring-1 ring-blue/15' : 'border-line'),
       )}
     >
       {/* Top Sticky Save/Telemetry, Formatting & Drawer Header */}
       <div
         className={cn(
           'border-b border-line bg-card/95 backdrop-blur-xs',
-          expanded ? 'shrink-0' : 'sticky top-14 z-20 rounded-t-lg',
+          expanded
+            ? 'shrink-0'
+            : seamless
+            ? 'sticky top-14 z-20 -mx-5 sm:-mx-8 -mt-5 sm:-mt-8 mb-6 rounded-t-xl'
+            : 'sticky top-14 z-20 rounded-t-lg',
         )}
       >
         {/* Top Action & Telemetry Bar (Cancel / Save pinned at top) */}
         <div
           className={cn(
-            'flex flex-wrap items-center justify-between gap-2.5 border-b px-4 py-2',
+            'flex flex-wrap items-center justify-between gap-2.5 border-b py-2',
+            seamless && !expanded ? 'px-5 sm:px-8' : 'px-4',
             sectionLabel ? 'border-blue/15 bg-blue-wash/40' : 'border-line/70 bg-paper-alt/80',
-            !expanded && 'rounded-t-lg',
+            !expanded && (seamless ? 'rounded-t-xl' : 'rounded-t-lg'),
           )}
         >
           <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
@@ -822,8 +671,8 @@ export function RichEditor({
                 Quick Section Edit · {sectionLabel}
               </span>
             ) : (
-              <span className="font-semibold text-ink">
-                {expanded ? 'Focus Editor' : 'Editing document'}
+              <span className="font-semibold text-blue-ink">
+                {expanded ? 'Focus Editing' : 'Editing in place'}
               </span>
             )}
             <span aria-hidden="true">·</span>
@@ -878,8 +727,6 @@ export function RichEditor({
 
         <Toolbar
           editor={editor}
-          viewMode={viewMode}
-          onToggleViewMode={switchViewMode}
           showFind={showFind}
           onToggleFind={() => {
             setShowFind((v) => !v);
@@ -1154,140 +1001,34 @@ export function RichEditor({
         )}
       </div>
 
-      {/* Main Writing Surface: Visual TipTap OR Raw Markdown Source */}
+      {/* Main In-Place Writing Surface */}
       <div
         className={cn(
           expanded
             ? 'flex-1 overflow-y-auto px-6 py-8 sm:px-12'
+            : seamless
+            ? ''
             : 'px-6 py-6 sm:px-8',
         )}
       >
-        <div className={cn(expanded && 'mx-auto w-full max-w-5xl rounded-xl border border-line bg-card px-6 py-6 shadow-card sm:px-10')}>
-          {viewMode === 'visual' ? (
-            <EditorContent editor={editor} />
-          ) : (
-            <textarea
-              ref={sourceTextareaRef}
-              value={sourceText}
-              rows={expanded ? undefined : Math.max(24, sourceText.split('\n').length + 3)}
-              onChange={(e) => {
-                const next = e.target.value;
-                setSourceText(next);
-                evaluateMetrics(next, imagesState);
-              }}
-              onMouseUp={captureSourceSelection}
-              onKeyUp={captureSourceSelection}
-              spellCheck
-              aria-label="Raw Markdown source editor"
-              className={cn(
-                'w-full resize-none border-0 bg-transparent font-mono text-[13px] leading-relaxed text-ink focus:outline-none',
-                expanded ? 'min-h-[65vh]' : compact ? 'min-h-[12rem]' : 'min-h-[24rem]',
-              )}
-            />
+        <div
+          className={cn(
+            expanded &&
+              'mx-auto w-full max-w-5xl rounded-xl border border-line bg-card px-6 py-6 shadow-card sm:px-10',
           )}
-        </div>
-      </div>
-
-      {/* Fallback Embedded Images Panel in Raw Markdown Mode */}
-      {viewMode === 'markdown' && imagesState.length > 0 && (
-        <div className="border-t border-line bg-paper/70 px-4 py-2">
-          <button
-            type="button"
-            onClick={() => setImagesOpen((v) => !v)}
-            className="flex w-full items-center justify-between text-left text-xs font-semibold text-ink hover:text-blue"
-          >
-            <span className="flex items-center gap-1.5">
-              <ImageIcon className="size-3.5 text-blue" />
-              <span>
-                Embedded Diagram Descriptions ({imagesState.length})
-              </span>
-              {imagesHaveChanges(imagesState) && (
-                <span className="rounded-full bg-sunny-wash px-1.5 py-0.5 text-[10px] font-medium text-amber-ink">
-                  Edited
-                </span>
-              )}
-            </span>
-            {imagesOpen ? (
-              <ChevronUp className="size-3.5 text-muted" />
-            ) : (
-              <ChevronDown className="size-3.5 text-muted" />
-            )}
-          </button>
-
-          {imagesOpen && (
-            <div className="mt-2.5 max-h-60 space-y-2.5 overflow-y-auto pr-1">
-              {imagesState.map((img) => {
-                const orig = initialImages.find(
-                  (o) => o.index === img.index,
-                );
-                const changed =
-                  orig && img.description.trim() !== orig.description.trim();
-                return (
-                  <div
-                    key={img.index}
-                    className="flex flex-col gap-2.5 rounded-lg border border-line bg-card p-2.5 sm:flex-row sm:items-start"
-                  >
-                    {fileId && (
-                      <div className="flex h-20 w-28 shrink-0 items-center justify-center overflow-hidden rounded border border-line bg-paper p-1">
-                        <img
-                          src={filesApi.embeddedImageUrl(
-                            fileId,
-                            `img_${img.index}.png`,
-                          )}
-                          alt={`Diagram ${img.index}`}
-                          className="max-h-full max-w-full object-contain"
-                          onError={(e) => {
-                            const target = e.currentTarget;
-                            if (!target.dataset.triedJpeg) {
-                              target.dataset.triedJpeg = 'true';
-                              target.src = filesApi.embeddedImageUrl(
-                                fileId,
-                                `img_${img.index}.jpeg`,
-                              );
-                            } else if (!target.dataset.triedJpg) {
-                              target.dataset.triedJpg = 'true';
-                              target.src = filesApi.embeddedImageUrl(
-                                fileId,
-                                `img_${img.index}.jpg`,
-                              );
-                            }
-                          }}
-                        />
-                      </div>
-                    )}
-                    <div className="flex-1 space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold text-ink">
-                          Diagram / Image {img.index}
-                        </span>
-                        {changed && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetImage(img.index)}
-                            className="inline-flex items-center gap-1 text-[10px] font-medium text-muted hover:text-ink"
-                          >
-                            <RotateCcw className="size-3" />
-                            Reset
-                          </button>
-                        )}
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={img.description}
-                        onChange={(e) =>
-                          handleImageDescriptionChange(img.index, e.target.value)
-                        }
-                        aria-label={`Description for diagram ${img.index}`}
-                        className="w-full rounded-md border border-line bg-paper-alt px-2.5 py-1.5 text-xs text-ink focus:border-blue focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+        >
+          {documentHeading && (
+            <div className="mb-4 flex w-full items-center gap-2 border-b-[1.5px] border-line pb-2 text-left">
+              <h2 className="flex-1 font-display text-h2 font-bold text-ink">
+                {documentHeading}
+              </h2>
             </div>
           )}
+          <div className={cn(seamless && !expanded && 'pl-2')}>
+            <EditorContent editor={editor} />
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 
@@ -1304,8 +1045,6 @@ export function RichEditor({
 
 interface ToolbarProps {
   editor: Editor | null;
-  viewMode: 'visual' | 'markdown';
-  onToggleViewMode: (next: 'visual' | 'markdown') => void;
   showFind: boolean;
   onToggleFind: () => void;
   expanded: boolean;
@@ -1318,8 +1057,6 @@ interface ToolbarProps {
 
 function Toolbar({
   editor,
-  viewMode,
-  onToggleViewMode,
   showFind,
   onToggleFind,
   expanded,
@@ -1353,19 +1090,18 @@ function Toolbar({
     },
   });
 
-  const inVisual = viewMode === 'visual';
-  const formatDisabled = !editor || !inVisual;
+  const formatDisabled = !editor;
 
   return (
     <div
       role="toolbar"
       aria-label="Formatting"
-      className="flex flex-wrap items-center gap-1 px-3 py-2"
+      className="flex flex-wrap items-center gap-1 px-4 py-2 sm:px-6"
     >
       {/* Text hierarchy */}
       <Tool
         label="Heading 1"
-        pressed={Boolean(inVisual && active?.h1)}
+        pressed={Boolean(active?.h1)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
       >
@@ -1373,7 +1109,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Heading 2"
-        pressed={Boolean(inVisual && active?.h2)}
+        pressed={Boolean(active?.h2)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
       >
@@ -1381,7 +1117,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Heading 3"
-        pressed={Boolean(inVisual && active?.h3)}
+        pressed={Boolean(active?.h3)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
       >
@@ -1393,7 +1129,7 @@ function Toolbar({
       {/* Inline styling */}
       <Tool
         label="Bold (Ctrl+B)"
-        pressed={Boolean(inVisual && active?.bold)}
+        pressed={Boolean(active?.bold)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleBold().run()}
       >
@@ -1401,7 +1137,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Italic (Ctrl+I)"
-        pressed={Boolean(inVisual && active?.italic)}
+        pressed={Boolean(active?.italic)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleItalic().run()}
       >
@@ -1409,7 +1145,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Strikethrough"
-        pressed={Boolean(inVisual && active?.strike)}
+        pressed={Boolean(active?.strike)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleStrike().run()}
       >
@@ -1417,7 +1153,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Inline Code"
-        pressed={Boolean(inVisual && active?.code)}
+        pressed={Boolean(active?.code)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleCode().run()}
       >
@@ -1429,7 +1165,7 @@ function Toolbar({
       {/* Lists & structured blocks */}
       <Tool
         label="Bullet list"
-        pressed={Boolean(inVisual && active?.bulletList)}
+        pressed={Boolean(active?.bulletList)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleBulletList().run()}
       >
@@ -1437,7 +1173,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Numbered list"
-        pressed={Boolean(inVisual && active?.orderedList)}
+        pressed={Boolean(active?.orderedList)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleOrderedList().run()}
       >
@@ -1445,7 +1181,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Blockquote"
-        pressed={Boolean(inVisual && active?.blockquote)}
+        pressed={Boolean(active?.blockquote)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleBlockquote().run()}
       >
@@ -1453,7 +1189,7 @@ function Toolbar({
       </Tool>
       <Tool
         label="Code block"
-        pressed={Boolean(inVisual && active?.codeBlock)}
+        pressed={Boolean(active?.codeBlock)}
         disabled={formatDisabled}
         onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
       >
@@ -1468,7 +1204,7 @@ function Toolbar({
         <Minus className="size-4" aria-hidden="true" />
       </Tool>
 
-      {inVisual && editor && (
+      {editor && (
         active?.inTable ? (
           <TableTools editor={editor} />
         ) : (
@@ -1489,27 +1225,23 @@ function Toolbar({
         )
       )}
 
-      {inVisual && (
-        <>
-          <Divider />
-          <Tool
-            label="Undo (Ctrl+Z)"
-            pressed={false}
-            disabled={!editor || !active?.canUndo}
-            onClick={() => editor?.chain().focus().undo().run()}
-          >
-            <Undo2 className="size-4" aria-hidden="true" />
-          </Tool>
-          <Tool
-            label="Redo (Ctrl+Y)"
-            pressed={false}
-            disabled={!editor || !active?.canRedo}
-            onClick={() => editor?.chain().focus().redo().run()}
-          >
-            <Redo2 className="size-4" aria-hidden="true" />
-          </Tool>
-        </>
-      )}
+      <Divider />
+      <Tool
+        label="Undo (Ctrl+Z)"
+        pressed={false}
+        disabled={!editor || !active?.canUndo}
+        onClick={() => editor?.chain().focus().undo().run()}
+      >
+        <Undo2 className="size-4" aria-hidden="true" />
+      </Tool>
+      <Tool
+        label="Redo (Ctrl+Y)"
+        pressed={false}
+        disabled={!editor || !active?.canRedo}
+        onClick={() => editor?.chain().focus().redo().run()}
+      >
+        <Redo2 className="size-4" aria-hidden="true" />
+      </Tool>
 
       {/* Right utility group */}
       <div className="ml-auto flex flex-wrap items-center gap-1">
@@ -1538,39 +1270,6 @@ function Toolbar({
         >
           <Search className="size-4" aria-hidden="true" />
         </Tool>
-
-        {/* Visual / Markdown Source toggle */}
-        <div
-          className="inline-flex rounded-md border border-line bg-paper-alt p-0.5 text-[11px]"
-          role="group"
-          aria-label="Editor view mode"
-        >
-          <button
-            type="button"
-            onClick={() => onToggleViewMode('visual')}
-            className={cn(
-              'rounded px-2 py-1 font-medium transition-colors',
-              inVisual
-                ? 'bg-card text-ink shadow-2xs'
-                : 'text-muted hover:text-ink',
-            )}
-          >
-            Visual
-          </button>
-          <button
-            type="button"
-            onClick={() => onToggleViewMode('markdown')}
-            className={cn(
-              'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors',
-              !inVisual
-                ? 'bg-card text-blue-ink shadow-2xs'
-                : 'text-muted hover:text-ink',
-            )}
-          >
-            <FileCode2 className="size-3" />
-            <span>Markdown</span>
-          </button>
-        </div>
 
         <Tool
           label={expanded ? 'Exit full-screen focus (Esc)' : 'Full-screen focus mode'}

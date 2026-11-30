@@ -414,6 +414,11 @@ def test_study_progress_export_concept_map_code_study_audio_timings_and_stt(
     assert md_res.status_code == 200
     assert "# Study Pack — algo" in md_res.text
 
+    docx_res = tc.get(f"/api/files/{fid}/study-pack/export?format=docx", headers=headers)
+    assert docx_res.status_code == 200
+    assert "wordprocessingml.document" in docx_res.headers["content-type"]
+    assert docx_res.content[:2] == b"PK"
+
     # Audio read-along timing capture + endpoint
     class _ChunkFakeTTS:
         name = "kokoro"
