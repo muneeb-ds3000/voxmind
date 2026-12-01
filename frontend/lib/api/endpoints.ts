@@ -631,9 +631,16 @@ export type DiagramEdgeMarkerKind =
   | 'none'
   | 'arrowclosed'
   | 'arrow'
+  | 'triangle'
+  | 'trianglefilled'
   | 'diamond'
   | 'diamondfilled'
   | 'circle'
+  | 'cross'
+  | 'crow_one'
+  | 'crow_zero_one'
+  | 'crow_one_many'
+  | 'crow_zero_many'
   | 'crowfoot';
 
 export interface DiagramNodeStyleProps {

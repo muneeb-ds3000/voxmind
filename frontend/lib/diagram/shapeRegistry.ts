@@ -14,13 +14,9 @@ import type {
   ShapeSearchHit,
 } from './types';
 
-const ENABLED_PACKS_KEY = 'voxmind.diagram.packs.v2';
+const ENABLED_PACKS_KEY = 'voxmind.diagram.packs.v3';
 
 export const DEFAULT_ENABLED_PACK_IDS = [
-  'flowchart-basic',
-  'database-erd',
-  'uml-bpmn',
-  'architecture',
   'aws',
   'azure',
   'gcp-cloud',
@@ -28,6 +24,7 @@ export const DEFAULT_ENABLED_PACK_IDS = [
   'networking',
   'engineering',
   'ui-icons',
+  'stencils-extended',
 ] as const;
 
 const loadedShapes = new Map<string, DiagramShapeDefinition>();
@@ -64,7 +61,7 @@ export function useShapeRegistryVersion(): number {
   );
 }
 
-/** Resolve retired custom shape IDs onto official compiled or core IDs. */
+/** Resolve retired custom shape IDs onto canonical Shape or compiled Icon IDs. */
 export function resolveShapeId(shapeId?: string | null): string | undefined {
   if (!shapeId) return undefined;
   return RETIRED_SHAPE_ALIASES[shapeId] ?? shapeId;
@@ -189,7 +186,7 @@ export async function ensureShapeLoaded(
   return loadedShapes.get(resolved);
 }
 
-/** Filter shapes inside an expanded sidebar group by inline query and optional subcategory. */
+/** Filter items inside an expanded sidebar group by inline query and optional subcategory. */
 export function filterShapesLocally(
   shapes: DiagramShapeDefinition[],
   query: string,
@@ -209,26 +206,30 @@ export function filterShapesLocally(
 }
 
 /**
- * Search across all Core shapes + loaded or indexed pack shapes.
+ * Search across diagram Shapes (core 10 categories) and/or Icons (8 compiled packs).
  */
 export function searchAllShapes(
   query: string,
   options?: {
     limit?: number;
+    kind?: 'all' | 'shape' | 'icon';
     enabledPackIds?: Set<string>;
     includeUnloadedPacks?: boolean;
   },
 ): ShapeSearchHit[] {
   const q = query.trim().toLowerCase();
   const limit = options?.limit ?? 80;
+  const kind = options?.kind ?? 'all';
   const includeUnloaded = options?.includeUnloadedPacks ?? true;
   const enabledSet = options?.enabledPackIds;
 
   if (!q) {
+    if (kind === 'icon') return [];
     return CORE_SHAPES.slice(0, limit).map((s) => ({
       id: s.id,
       name: s.name,
       packId: 'core',
+      kind: 'shape',
       category: s.category,
       subcategory: s.subcategory ?? '',
       tags: s.tags,
@@ -246,11 +247,11 @@ export function searchAllShapes(
     idLower: string,
     catLower: string,
     tagsLower: string,
-    isCore: boolean,
+    isShape: boolean,
   ): number => {
     const haystack = `${nameLower} ${idLower} ${catLower} ${tagsLower}`;
     if (!matchesTokens(haystack)) return -1;
-    let score = isCore ? 40 : 10;
+    let score = isShape ? 45 : 10;
     if (nameLower === q) score += 100;
     else if (nameLower.startsWith(q)) score += 60;
     else if (nameLower.includes(q)) score += 35;
@@ -258,30 +259,33 @@ export function searchAllShapes(
     return score;
   };
 
-  for (const s of CORE_SHAPES) {
-    const sc = scoreItem(
-      s.name.toLowerCase(),
-      s.id.toLowerCase(),
-      s.category.toLowerCase(),
-      s.tags.toLowerCase(),
-      true,
-    );
-    if (sc >= 0) {
-      scored.push({
-        score: sc,
-        hit: {
-          id: s.id,
-          name: s.name,
-          packId: 'core',
-          category: s.category,
-          subcategory: s.subcategory ?? '',
-          tags: s.tags,
-        },
-      });
+  if (kind === 'all' || kind === 'shape') {
+    for (const s of CORE_SHAPES) {
+      const sc = scoreItem(
+        s.name.toLowerCase(),
+        s.id.toLowerCase(),
+        `${s.category} ${s.subcategory || ''}`.toLowerCase(),
+        s.tags.toLowerCase(),
+        true,
+      );
+      if (sc >= 0) {
+        scored.push({
+          score: sc,
+          hit: {
+            id: s.id,
+            name: s.name,
+            packId: 'core',
+            kind: 'shape',
+            category: s.category,
+            subcategory: s.subcategory ?? '',
+            tags: s.tags,
+          },
+        });
+      }
     }
   }
 
-  if (searchIndexCache) {
+  if ((kind === 'all' || kind === 'icon') && searchIndexCache) {
     for (const [id, name, packId, category, subcategory, tags] of searchIndexCache) {
       if (!includeUnloaded && enabledSet && !enabledSet.has(packId)) {
         continue;
@@ -296,7 +300,7 @@ export function searchAllShapes(
       if (sc >= 0) {
         scored.push({
           score: sc,
-          hit: { id, name, packId, category, subcategory, tags },
+          hit: { id, name, packId, kind: 'icon', category, subcategory, tags },
         });
       }
     }

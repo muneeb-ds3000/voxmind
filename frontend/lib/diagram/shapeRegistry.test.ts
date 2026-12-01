@@ -16,23 +16,62 @@ import {
 } from './shapeRegistry';
 
 describe('coreShapes & shapeRegistry', () => {
-  it('defines lean built-in core categories with valid ports and retired shape aliases', () => {
-    expect(CORE_CATEGORIES).toEqual(['General', 'UML & ER Cards']);
-    expect(CORE_SHAPES).toHaveLength(16);
+  it('defines all 10 authoritative diagram shape categories with valid ports and aliases', () => {
+    expect(CORE_CATEGORIES).toEqual([
+      'Flowchart (ISO 5807)',
+      'ERD / Database Schema',
+      'BPMN 2.0',
+      'C4 Model',
+      'Data Flow Diagrams (DFD)',
+      'UML 2.5 — Structural',
+      'UML 2.5 — Behavioral',
+      'Network, Cloud & Infrastructure',
+      'UI Wireframes & Mockups',
+      'Enterprise & Systems (ArchiMate, SysML, EIP)',
+    ]);
+    expect(CORE_SHAPES.length).toBeGreaterThanOrEqual(160);
     expect(CORE_SHAPE_MAP.size).toBe(CORE_SHAPES.length);
 
-    expect(resolveShapeId('db.graph_db')).toBe('drawio.office_databases.database_cube');
-    expect(resolveShapeId('flowchart.decision')).toBe('drawio.flowchart.decision');
-    expect(resolveShapeId('cs.folder')).toBe('drawio.aws4.folder');
-    expect(resolveShapeId('uml.component')).toBe('excali.uml_component_diagram.component');
+    // Key authoritative domain shapes across all 10 groups
+    const requiredIds = [
+      'flowchart.process',
+      'flowchart.loop_start',
+      'flowchart.internal_storage',
+      'erd.table',
+      'erd.weak_entity',
+      'erd.identifying_relationship',
+      'bpmn.task_user',
+      'bpmn.gateway_event',
+      'c4.person',
+      'c4.system_boundary',
+      'dfd.process_gs',
+      'dfd.datastore_gs',
+      'uml.template_class',
+      'uml.object',
+      'uml.provided_interface',
+      'uml.combined_fragment',
+      'uml.timing_waveform',
+      'net.router',
+      'net.k8s_pod',
+      'ui.browser',
+      'ui.search_bar',
+      'archi.app_component',
+      'sysml.requirement',
+      'eip.router',
+    ];
+    for (const id of requiredIds) {
+      expect(getShapeDefinition(id)).toBeDefined();
+    }
 
-    expect(getShapeDefinition('db.cylinder')).toBeDefined();
-    expect(getShapeDefinition('uml.class')).toBeDefined();
-    expect(getShapeDefinition('erd.entity')).toBeDefined();
+    // Backward-compatible retired alias resolution
+    expect(resolveShapeId('basic.rect')).toBe('flowchart.process');
+    expect(resolveShapeId('db.graph_db')).toBe('drawio.office_databases.database_cube');
+    expect(resolveShapeId('cs.folder')).toBe('drawio.aws4.folder');
+    expect(resolveShapeId('arch.system')).toBe('c4.system');
 
     for (const s of CORE_SHAPES) {
-      expect(s.defaultWidth).toBeGreaterThan(20);
-      expect(s.defaultHeight).toBeGreaterThan(20);
+      expect(s.defaultWidth).toBeGreaterThan(15);
+      expect(s.defaultHeight).toBeGreaterThan(15);
       expect(s.ports.length).toBeGreaterThanOrEqual(2);
       for (const p of s.ports) {
         expect(p.x).toBeGreaterThanOrEqual(0);
@@ -43,23 +82,24 @@ describe('coreShapes & shapeRegistry', () => {
     }
   });
 
-  it('maps legacy shapes, supports per-group filtering, and ranks search hits', () => {
+  it('maps legacy shapes, supports per-group subcategory filters, and scopes kind search', () => {
     expect(legacyShapeToCoreId('database')).toBe('db.cylinder');
-    expect(legacyShapeToCoreId('decision')).toBe('basic.diamond');
-    expect(legacyShapeToCoreId('terminal')).toBe('basic.pill');
+    expect(legacyShapeToCoreId('decision')).toBe('flowchart.decision');
+    expect(legacyShapeToCoreId('terminal')).toBe('flowchart.terminator');
     expect(legacyShapeToCoreId('class')).toBe('uml.class');
-    expect(legacyShapeToCoreId('note')).toBe('basic.sticky_note');
-    expect(legacyShapeToCoreId('process')).toBe('basic.rounded');
+    expect(legacyShapeToCoreId('note')).toBe('uml.note');
+    expect(legacyShapeToCoreId('process')).toBe('flowchart.process');
 
-    const diamondHits = searchAllShapes('diamond');
-    expect(diamondHits.length).toBeGreaterThanOrEqual(1);
-    expect(diamondHits[0]?.id).toBe('basic.diamond');
+    const bpmnHits = searchAllShapes('gateway', { kind: 'shape' });
+    expect(bpmnHits.length).toBeGreaterThanOrEqual(5);
+    expect(bpmnHits.every((h) => h.kind === 'shape')).toBe(true);
 
-    const localFiltered = filterShapesLocally(CORE_SHAPES, 'cylinder', 'Primitives');
-    expect(localFiltered).toHaveLength(1);
-    expect(localFiltered[0]?.id).toBe('db.cylinder');
+    const erdTables = filterShapesLocally(CORE_SHAPES, '', 'ER Tables');
+    expect(erdTables).toHaveLength(1);
+    expect(erdTables[0]?.id).toBe('erd.table');
 
-    const umlFiltered = filterShapesLocally(CORE_SHAPES, '', 'Structural Cards');
-    expect(umlFiltered).toHaveLength(5);
+    const classDiagramShapes = filterShapesLocally(CORE_SHAPES, 'template', '1. Class Diagram');
+    expect(classDiagramShapes).toHaveLength(1);
+    expect(classDiagramShapes[0]?.id).toBe('uml.template_class');
   });
 });

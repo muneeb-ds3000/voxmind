@@ -993,9 +993,9 @@ def _sanitize_diagram_graph(
                     shape = "class" if diagram_type == "class" else "process"
             else:
                 shape = "class" if diagram_type == "class" else "process"
-        color = str(entry.get("color") or "blue").strip().lower()
+        color = str(entry.get("color") or "slate").strip().lower()
         if color not in _VALID_DIAGRAM_COLORS:
-            color = "blue"
+            color = "slate"
 
         node_entry: dict[str, Any] = {
             "id": safe_id,
@@ -1125,7 +1125,7 @@ JSON SCHEMA & RULES:
         "label": "Short Node Title (2-5 words)",
         "subtitle": "Concise detail, members (`a | b`), or role",
         "shape": "process | decision | database | terminal | class | note",
-        "shape_id": "optional canonical ID such as basic.rounded, basic.diamond, basic.pill, basic.circle, basic.hexagon, basic.cloud, db.cylinder, uml.class, uml.interface, erd.entity, drawio.flowchart.process, drawio.flowchart.decision, drawio.flowchart.terminator, drawio.flowchart.document, drawio.office_databases.database, excali.data_platform.s3_bucket, excali.mq.queue, excali.uml_component_diagram.component",
+        "shape_id": "optional canonical ID such as flowchart.process, flowchart.decision, flowchart.terminator, flowchart.document, db.cylinder, erd.table, erd.entity, bpmn.start, bpmn.task_user, bpmn.gateway_xor, c4.person, c4.system, c4.container, c4.database, dfd.process_gs, dfd.datastore_gs, uml.class, uml.interface, uml.actor, uml.component, net.router, net.load_balancer, sysml.block",
         "color": "blue | mint | amber | coral | purple | slate"
       }}
     ],

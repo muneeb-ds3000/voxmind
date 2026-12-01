@@ -44,20 +44,20 @@ function renderMarkerDef(
   return (
     <marker
       id={markerId}
-      viewBox="0 0 12 12"
-      markerWidth={size}
-      markerHeight={size}
-      refX="10"
-      refY="6"
+      viewBox="0 0 16 14"
+      markerWidth={size + 4}
+      markerHeight={size + 2}
+      refX="14"
+      refY="7"
       orient="auto-start-reverse"
       markerUnits="userSpaceOnUse"
     >
       {kind === 'arrowclosed' && (
-        <path d="M 1 2 L 11 6 L 1 10 z" fill={color} stroke="none" />
+        <path d="M 3 2.5 L 14 7 L 3 11.5 z" fill={color} stroke="none" />
       )}
       {kind === 'arrow' && (
         <path
-          d="M 2 2 L 10 6 L 2 10"
+          d="M 4 2.5 L 13 7 L 4 11.5"
           fill="none"
           stroke={color}
           strokeWidth="1.6"
@@ -65,35 +65,74 @@ function renderMarkerDef(
           strokeLinejoin="round"
         />
       )}
+      {kind === 'triangle' && (
+        <path
+          d="M 3 2 L 14 7 L 3 12 z"
+          fill="var(--card)"
+          stroke={color}
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+      )}
+      {kind === 'trianglefilled' && (
+        <path d="M 3 2 L 14 7 L 3 12 z" fill={color} stroke="none" />
+      )}
       {kind === 'diamond' && (
         <path
-          d="M 1 6 L 6 2 L 11 6 L 6 10 z"
+          d="M 2 7 L 8 2.5 L 14 7 L 8 11.5 z"
           fill="var(--card)"
           stroke={color}
           strokeWidth="1.5"
         />
       )}
       {kind === 'diamondfilled' && (
-        <path d="M 1 6 L 6 2 L 11 6 L 6 10 z" fill={color} stroke="none" />
+        <path d="M 2 7 L 8 2.5 L 14 7 L 8 11.5 z" fill={color} stroke="none" />
       )}
       {kind === 'circle' && (
         <circle
-          cx="6"
-          cy="6"
-          r="3.5"
+          cx="8"
+          cy="7"
+          r="3.8"
           fill="var(--card)"
           stroke={color}
           strokeWidth="1.6"
         />
       )}
-      {kind === 'crowfoot' && (
+      {kind === 'cross' && (
         <path
-          d="M 1 2 L 10 6 M 1 6 L 10 6 M 1 10 L 10 6"
+          d="M 4 3 L 12 11 M 12 3 L 4 11"
           fill="none"
           stroke={color}
-          strokeWidth="1.5"
+          strokeWidth="1.8"
           strokeLinecap="round"
         />
+      )}
+      {kind === 'crow_one' && (
+        <path
+          d="M 10 2 L 10 12"
+          fill="none"
+          stroke={color}
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      )}
+      {kind === 'crow_zero_one' && (
+        <g fill="none" stroke={color} strokeWidth="1.6">
+          <circle cx="5.5" cy="7" r="2.8" fill="var(--card)" />
+          <line x1="11.5" y1="2" x2="11.5" y2="12" strokeWidth="1.8" strokeLinecap="round" />
+        </g>
+      )}
+      {(kind === 'crow_one_many' || kind === 'crowfoot') && (
+        <g fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round">
+          <line x1="6.5" y1="2" x2="6.5" y2="12" />
+          <path d="M 6.5 7 L 14.5 2 M 6.5 7 L 14.5 7 M 6.5 7 L 14.5 12" />
+        </g>
+      )}
+      {kind === 'crow_zero_many' && (
+        <g fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round">
+          <circle cx="4" cy="7" r="2.6" fill="var(--card)" />
+          <path d="M 7 7 L 14.5 2 M 7 7 L 14.5 7 M 7 7 L 14.5 12" />
+        </g>
       )}
     </marker>
   );

@@ -153,7 +153,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     );
     const [showMiniMap, setShowMiniMap] = useState(true);
 
-    // Searchable Multi-Pack Shape Library State
+    // Searchable Palette State: Strict `Shapes` (10 categories) vs `Icons` (8 libraries)
+    const [paletteTab, setPaletteTab] = useState<'shapes' | 'icons'>('shapes');
     const [searchQuery, setSearchQuery] = useState('');
     const [manifest, setManifest] = useState<DiagramPackMeta[]>([]);
     const [enabledPackIds, setEnabledPackIds] = useState<string[]>(() =>
@@ -161,8 +162,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     );
     const [packsModalOpen, setPacksModalOpen] = useState(false);
     const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({
-      General: true,
-      'UML & ER Cards': true,
+      'Flowchart (ISO 5807)': true,
     });
     const [groupFilterByKey, setGroupFilterByKey] = useState<Record<string, string>>({});
     const [groupSubcatByKey, setGroupSubcatByKey] = useState<Record<string, string>>({});
@@ -390,27 +390,20 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           y: 120 + (count % 4) * 45,
         };
         const defStyle = defaultNodeStyleRef.current;
-        const defaultColor: DiagramNodeColor =
-          defStyle?.color ??
-          (def.legacyShape === 'decision'
-            ? 'amber'
-            : def.legacyShape === 'database'
-              ? 'mint'
-              : def.legacyShape === 'class'
-                ? 'purple'
-                : def.legacyShape === 'note'
-                  ? 'slate'
-                  : 'blue');
+        const defaultColor: DiagramNodeColor = defStyle?.color ?? 'slate';
 
         const nextSpec: DiagramNodeSpec = {
           id,
           label: def.name.replace(/\s*\([^)]*\)$/, ''),
-          subtitle: def.supportsCompartments ? '+field: Type | +method()' : '',
+          subtitle:
+            def.defaultSubtitle ??
+            (def.supportsCompartments ? '+field: Type | +method()' : ''),
           shape: def.legacyShape,
           shape_id: def.id,
           color: defaultColor,
           width: def.defaultWidth,
           height: def.defaultHeight,
+          ...(def.isContainer ? { z_index: -5 } : {}),
           ...(defStyle?.styleProps ? { style_props: { ...defStyle.styleProps } } : {}),
           position: {
             x: Math.round(pos.x),
@@ -1077,17 +1070,30 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       });
     };
 
-    // Lean Core categories (`General` & `UML & ER Cards`)
+    // 10 Authoritative Shape Categories with subcategory lists
     const coreByCategory = useMemo(() => {
-      const map = new Map<string, DiagramShapeDefinition[]>();
-      for (const c of CORE_CATEGORIES) map.set(c, []);
+      const map = new Map<
+        string,
+        { items: DiagramShapeDefinition[]; subcats: Array<[string, number]> }
+      >();
+      for (const c of CORE_CATEGORIES) {
+        map.set(c, { items: [], subcats: [] });
+      }
       for (const s of CORE_SHAPES) {
-        map.get(s.category)?.push(s);
+        map.get(s.category)?.items.push(s);
+      }
+      for (const entry of map.values()) {
+        const subMap = new Map<string, number>();
+        for (const s of entry.items) {
+          const sub = s.subcategory || s.category;
+          subMap.set(sub, (subMap.get(sub) ?? 0) + 1);
+        }
+        entry.subcats = [...subMap.entries()];
       }
       return map;
     }, []);
 
-    // All 11 Official Library Sections
+    // All 8 Official Icon & Stencil Libraries
     const enabledPackSections = useMemo(() => {
       return enabledPackIds
         .map((packId) => {
@@ -1111,12 +1117,26 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [enabledPackIds, manifest, registryVersion]);
 
-    // Global multi-library search results (lazy-loads matched packs on demand)
+    // Tab-scoped Search Hits (`Shapes` vs `Icons`)
     const searchHits = useMemo(() => {
       if (!searchQuery.trim()) return [];
-      return searchAllShapes(searchQuery, { limit: 72, includeUnloadedPacks: true });
+      return searchAllShapes(searchQuery, {
+        limit: 72,
+        kind: paletteTab === 'shapes' ? 'shape' : 'icon',
+        includeUnloadedPacks: true,
+      });
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchQuery, registryVersion]);
+    }, [paletteTab, searchQuery, registryVersion]);
+
+    const otherTabHitCount = useMemo(() => {
+      if (!searchQuery.trim()) return 0;
+      return searchAllShapes(searchQuery, {
+        limit: 20,
+        kind: paletteTab === 'shapes' ? 'icon' : 'shape',
+        includeUnloadedPacks: true,
+      }).length;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [paletteTab, searchQuery, registryVersion]);
 
     useEffect(() => {
       if (searchHits.length === 0) return;
@@ -1131,10 +1151,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       }
     }, [searchHits]);
 
-    const totalCatalogCount = useMemo(
-      () =>
-        CORE_SHAPES.length +
-        manifest.reduce((acc, row) => acc + (row.count || 0), 0),
+    const totalIconsCount = useMemo(
+      () => manifest.reduce((acc, row) => acc + (row.count || 0), 0),
       [manifest],
     );
 
@@ -1173,10 +1191,45 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
 
     return (
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Searchable Official Multi-Library Palette */}
+        {/* Left Palette: Strict Separation of Diagram `Shapes` (10 Categories) vs `Icons` (8 Libraries) */}
         <aside className="flex w-72 shrink-0 flex-col border-r border-line bg-paper-alt/85">
-          {/* Global Search Input */}
-          <div className="border-b border-line/70 p-2.5">
+          {/* Shapes / Icons Segmented Switcher */}
+          <div className="border-b border-line/70 p-2.5 pb-2">
+            <div
+              role="tablist"
+              aria-label="Palette mode"
+              className="mb-2 grid grid-cols-2 gap-1 rounded-lg border border-line bg-paper p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={paletteTab === 'shapes'}
+                onClick={() => setPaletteTab('shapes')}
+                className={cn(
+                  'rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
+                  paletteTab === 'shapes'
+                    ? 'bg-card text-blue-ink shadow-xs'
+                    : 'text-muted hover:text-ink',
+                )}
+              >
+                Shapes ({CORE_CATEGORIES.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={paletteTab === 'icons'}
+                onClick={() => setPaletteTab('icons')}
+                className={cn(
+                  'rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
+                  paletteTab === 'icons'
+                    ? 'bg-card text-blue-ink shadow-xs'
+                    : 'text-muted hover:text-ink',
+                )}
+              >
+                Icons ({manifest.length || 8})
+              </button>
+            </div>
+
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted"
@@ -1186,14 +1239,18 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Search all ${totalCatalogCount.toLocaleString()} shapes…`}
+                placeholder={
+                  paletteTab === 'shapes'
+                    ? `Search ${CORE_SHAPES.length} diagram shapes…`
+                    : `Search ${totalIconsCount.toLocaleString()} icons…`
+                }
                 className="w-full rounded-lg border border-line bg-card py-1.5 pl-8 pr-7 text-[12px] text-ink placeholder:text-muted focus:border-blue focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  aria-label="Clear global shape search"
+                  aria-label="Clear search"
                   className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted hover:text-ink"
                 >
                   <X className="size-3" aria-hidden="true" />
@@ -1202,16 +1259,29 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             </div>
           </div>
 
-          {/* Scrollable Catalog Tree or Search Results */}
+          {/* Scrollable Catalog Tree or Tab-Scoped Search Results */}
           <div className="min-h-0 flex-1 overflow-y-auto p-2.5 [scrollbar-width:thin]">
             {searchQuery.trim() ? (
               <div className="space-y-2">
-                <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-muted">
-                  Global Search Results ({searchHits.length})
-                </p>
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                    {paletteTab === 'shapes' ? 'Shape' : 'Icon'} Matches ({searchHits.length})
+                  </p>
+                  {otherTabHitCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPaletteTab(paletteTab === 'shapes' ? 'icons' : 'shapes')
+                      }
+                      className="text-[10px] font-semibold text-blue-ink hover:underline"
+                    >
+                      {otherTabHitCount}+ in {paletteTab === 'shapes' ? 'Icons' : 'Shapes'} →
+                    </button>
+                  )}
+                </div>
                 {searchHits.length === 0 ? (
                   <p className="px-2 py-6 text-center text-[11px] text-muted">
-                    No matching shapes found. Try database, folder, aws, lambda, gate, uml, or router.
+                    No matching {paletteTab === 'shapes' ? 'diagram shapes' : 'icons'} found.
                   </p>
                 ) : (
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1246,14 +1316,16 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                   </div>
                 )}
               </div>
-            ) : (
+            ) : paletteTab === 'shapes' ? (
               <div className="space-y-1.5">
-                {/* Lean Built-in Primitives & UML/ER Compartment Cards */}
                 {CORE_CATEGORIES.map((category) => {
-                  const allInCat = coreByCategory.get(category) ?? [];
+                  const group = coreByCategory.get(category);
+                  const allInCat = group?.items ?? [];
+                  const subcats = group?.subcats ?? [];
                   const expanded = Boolean(expandedCats[category]);
                   const q = groupFilterByKey[category] ?? '';
-                  const filtered = filterShapesLocally(allInCat, q);
+                  const activeSub = groupSubcatByKey[category] ?? 'ALL';
+                  const filtered = filterShapesLocally(allInCat, q, activeSub);
                   return (
                     <div
                       key={category}
@@ -1278,6 +1350,49 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                       {expanded && (
                         <div className="border-t border-line/60 bg-paper/45 p-2">
                           {renderGroupFilterInput(category, category)}
+
+                          {subcats.length > 1 && (
+                            <div className="mb-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setGroupSubcatByKey((prev) => ({
+                                    ...prev,
+                                    [category]: 'ALL',
+                                  }))
+                                }
+                                className={cn(
+                                  'shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-medium',
+                                  activeSub === 'ALL'
+                                    ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                                    : 'border-line bg-card text-muted hover:text-ink',
+                                )}
+                              >
+                                All ({allInCat.length})
+                              </button>
+                              {subcats.map(([sub, cnt]) => (
+                                <button
+                                  key={sub}
+                                  type="button"
+                                  onClick={() =>
+                                    setGroupSubcatByKey((prev) => ({
+                                      ...prev,
+                                      [category]: sub,
+                                    }))
+                                  }
+                                  className={cn(
+                                    'shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-medium',
+                                    activeSub === sub
+                                      ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                                      : 'border-line bg-card text-muted hover:text-ink',
+                                  )}
+                                >
+                                  {sub} ({cnt})
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
                           {filtered.length === 0 ? (
                             <p className="py-3 text-center text-[10.5px] text-muted">
                               No matches in {category}.
@@ -1291,12 +1406,12 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                                   draggable
                                   onDragStart={(e) => handleDragStartShape(e, shape.id)}
                                   onClick={() => void insertShapeAt(shape.id)}
-                                  title={`Click or drag: ${shape.name}`}
+                                  title={`Click or drag: ${shape.name} (${shape.subcategory})`}
                                   className="flex flex-col items-center gap-1 rounded-lg border border-line/80 bg-card p-1.5 text-center transition-colors hover:border-blue/60 hover:bg-blue-wash/35"
                                 >
                                   <ShapeThumbnail
                                     shape={shape}
-                                    className="size-8 text-blue-ink"
+                                    className="size-8 text-slate-500 dark:text-slate-300"
                                   />
                                   <span className="line-clamp-2 w-full text-[9.5px] leading-tight text-ink">
                                     {shape.name.replace(/\s*\([^)]*\)$/, '')}
@@ -1310,165 +1425,168 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     </div>
                   );
                 })}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {enabledPackSections.map((sec) => {
+                  const groupKey = `pack:${sec.packId}`;
+                  const expanded = Boolean(expandedCats[groupKey]);
+                  const q = groupFilterByKey[groupKey] ?? '';
+                  const activeSub = groupSubcatByKey[groupKey] ?? 'ALL';
+                  const filtered = filterShapesLocally(sec.items, q, activeSub);
+                  const limit = packLimitByCat[sec.packId] ?? 60;
+                  const visible = filtered.slice(0, limit);
 
-                {/* Official Domain & Cloud Libraries */}
-                {enabledPackSections.length > 0 && (
-                  <div className="pt-2">
-                    <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-muted">
-                      Official Libraries
-                    </p>
-                    <div className="space-y-1.5">
-                      {enabledPackSections.map((sec) => {
-                        const groupKey = `pack:${sec.packId}`;
-                        const expanded = Boolean(expandedCats[groupKey]);
-                        const q = groupFilterByKey[groupKey] ?? '';
-                        const activeSub = groupSubcatByKey[groupKey] ?? 'ALL';
-                        const filtered = filterShapesLocally(sec.items, q, activeSub);
-                        const limit = packLimitByCat[sec.packId] ?? 60;
-                        const visible = filtered.slice(0, limit);
+                  return (
+                    <div
+                      key={sec.packId}
+                      className="overflow-hidden rounded-lg border border-line/70 bg-card/70"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleCategory(groupKey, sec.packId)}
+                        className="flex w-full items-center justify-between gap-1.5 px-2.5 py-2 text-left text-[11px] font-semibold text-ink hover:bg-paper-alt/70"
+                      >
+                        <span className="truncate">{sec.label}</span>
+                        <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted">
+                          <span>{sec.count}</span>
+                          {expanded ? (
+                            <ChevronDown className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronRight className="size-3.5" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
 
-                        return (
-                          <div
-                            key={sec.packId}
-                            className="overflow-hidden rounded-lg border border-line/70 bg-card/70"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => toggleCategory(groupKey, sec.packId)}
-                              className="flex w-full items-center justify-between gap-1.5 px-2.5 py-2 text-left text-[11px] font-semibold text-ink hover:bg-paper-alt/70"
-                            >
-                              <span className="truncate">{sec.label}</span>
-                              <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted">
-                                <span>{sec.count}</span>
-                                {expanded ? (
-                                  <ChevronDown className="size-3.5" aria-hidden="true" />
-                                ) : (
-                                  <ChevronRight className="size-3.5" aria-hidden="true" />
-                                )}
-                              </span>
-                            </button>
+                      {expanded && (
+                        <div className="border-t border-line/60 bg-paper/45 p-2">
+                          {sec.items.length === 0 ? (
+                            <p className="py-3 text-center text-[11px] text-muted">
+                              Loading icon library…
+                            </p>
+                          ) : (
+                            <>
+                              {renderGroupFilterInput(groupKey, sec.label)}
 
-                            {expanded && (
-                              <div className="border-t border-line/60 bg-paper/45 p-2">
-                                {sec.items.length === 0 ? (
-                                  <p className="py-3 text-center text-[11px] text-muted">
-                                    Loading library…
-                                  </p>
-                                ) : (
-                                  <>
-                                    {renderGroupFilterInput(groupKey, sec.label)}
-
-                                    {sec.subcats.length > 1 && (
-                                      <div className="mb-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setGroupSubcatByKey((prev) => ({
-                                              ...prev,
-                                              [groupKey]: 'ALL',
-                                            }))
-                                          }
-                                          className={cn(
-                                            'shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-medium',
-                                            activeSub === 'ALL'
-                                              ? 'border-blue bg-blue-wash/70 text-blue-ink'
-                                              : 'border-line bg-card text-muted hover:text-ink',
-                                          )}
-                                        >
-                                          All ({sec.items.length})
-                                        </button>
-                                        {sec.subcats.slice(0, 18).map(([sub, cnt]) => (
-                                          <button
-                                            key={sub}
-                                            type="button"
-                                            onClick={() =>
-                                              setGroupSubcatByKey((prev) => ({
-                                                ...prev,
-                                                [groupKey]: sub,
-                                              }))
-                                            }
-                                            className={cn(
-                                              'shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-medium',
-                                              activeSub === sub
-                                                ? 'border-blue bg-blue-wash/70 text-blue-ink'
-                                                : 'border-line bg-card text-muted hover:text-ink',
-                                            )}
-                                          >
-                                            {sub} ({cnt})
-                                          </button>
-                                        ))}
-                                      </div>
+                              {sec.subcats.length > 1 && (
+                                <div className="mb-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setGroupSubcatByKey((prev) => ({
+                                        ...prev,
+                                        [groupKey]: 'ALL',
+                                      }))
+                                    }
+                                    className={cn(
+                                      'shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-medium',
+                                      activeSub === 'ALL'
+                                        ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                                        : 'border-line bg-card text-muted hover:text-ink',
                                     )}
+                                  >
+                                    All ({sec.items.length})
+                                  </button>
+                                  {sec.subcats.slice(0, 18).map(([sub, cnt]) => (
+                                    <button
+                                      key={sub}
+                                      type="button"
+                                      onClick={() =>
+                                        setGroupSubcatByKey((prev) => ({
+                                          ...prev,
+                                          [groupKey]: sub,
+                                        }))
+                                      }
+                                      className={cn(
+                                        'shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-medium',
+                                        activeSub === sub
+                                          ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                                          : 'border-line bg-card text-muted hover:text-ink',
+                                      )}
+                                    >
+                                      {sub} ({cnt})
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
 
-                                    {filtered.length === 0 ? (
-                                      <p className="py-3 text-center text-[10.5px] text-muted">
-                                        No matching shapes in this group.
-                                      </p>
-                                    ) : (
-                                      <>
-                                        <div className="grid grid-cols-3 gap-1.5">
-                                          {visible.map((shape) => (
-                                            <button
-                                              key={shape.id}
-                                              type="button"
-                                              draggable
-                                              onDragStart={(e) =>
-                                                handleDragStartShape(e, shape.id)
-                                              }
-                                              onClick={() => void insertShapeAt(shape.id)}
-                                              title={`${shape.name} · ${shape.subcategory || shape.category}`}
-                                              className="flex flex-col items-center gap-1 rounded-lg border border-line/80 bg-card p-1.5 text-center transition-colors hover:border-blue/60 hover:bg-blue-wash/35"
-                                            >
-                                              <ShapeThumbnail
-                                                shape={shape}
-                                                className="size-8 text-ink"
-                                              />
-                                              <span className="line-clamp-2 w-full text-[9.5px] leading-tight text-ink">
-                                                {shape.name}
-                                              </span>
-                                            </button>
-                                          ))}
-                                        </div>
-                                        {filtered.length > limit && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setPackLimitByCat((prev) => ({
-                                                ...prev,
-                                                [sec.packId]: limit + 90,
-                                              }))
-                                            }
-                                            className="mt-2 w-full rounded-md border border-line bg-card py-1 text-[11px] font-semibold text-blue-ink hover:bg-blue-wash/40"
-                                          >
-                                            Show more ({visible.length} / {filtered.length})
-                                          </button>
-                                        )}
-                                      </>
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                              {filtered.length === 0 ? (
+                                <p className="py-3 text-center text-[10.5px] text-muted">
+                                  No matching icons in this library.
+                                </p>
+                              ) : (
+                                <>
+                                  <div className="grid grid-cols-3 gap-1.5">
+                                    {visible.map((shape) => (
+                                      <button
+                                        key={shape.id}
+                                        type="button"
+                                        draggable
+                                        onDragStart={(e) =>
+                                          handleDragStartShape(e, shape.id)
+                                        }
+                                        onClick={() => void insertShapeAt(shape.id)}
+                                        title={`${shape.name} · ${shape.subcategory || shape.category}`}
+                                        className="flex flex-col items-center gap-1 rounded-lg border border-line/80 bg-card p-1.5 text-center transition-colors hover:border-blue/60 hover:bg-blue-wash/35"
+                                      >
+                                        <ShapeThumbnail
+                                          shape={shape}
+                                          className="size-8 text-ink"
+                                        />
+                                        <span className="line-clamp-2 w-full text-[9.5px] leading-tight text-ink">
+                                          {shape.name}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {filtered.length > limit && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPackLimitByCat((prev) => ({
+                                          ...prev,
+                                          [sec.packId]: limit + 90,
+                                        }))
+                                      }
+                                      className="mt-2 w-full rounded-md border border-line bg-card py-1 text-[11px] font-semibold text-blue-ink hover:bg-blue-wash/40"
+                                    >
+                                      Show more ({visible.length} / {filtered.length})
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* Bottom Manage Shape Libraries CTA */}
+          {/* Bottom Manage Icon Libraries CTA (only shown in Icons mode or cleanly accessible) */}
           <div className="border-t border-line/70 p-2.5">
-            <button
-              type="button"
-              onClick={() => setPacksModalOpen(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-blue/40 bg-blue-wash/60 px-3 py-2 text-[12px] font-semibold text-blue-ink transition-colors hover:bg-blue-wash"
-            >
-              <PackagePlus className="size-4 shrink-0" aria-hidden="true" />
-              <span>Manage Libraries ({enabledPackIds.length}/{manifest.length || 11})</span>
-            </button>
+            {paletteTab === 'icons' ? (
+              <button
+                type="button"
+                onClick={() => setPacksModalOpen(true)}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-blue/40 bg-blue-wash/60 px-3 py-2 text-[12px] font-semibold text-blue-ink transition-colors hover:bg-blue-wash"
+              >
+                <PackagePlus className="size-4 shrink-0" aria-hidden="true" />
+                <span>Manage Icon Packs ({enabledPackIds.length}/{manifest.length || 8})</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPaletteTab('icons')}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-card px-3 py-2 text-[11.5px] font-semibold text-ink transition-colors hover:border-blue/50 hover:text-blue-ink"
+              >
+                <Layers className="size-3.5 shrink-0 text-blue-ink" aria-hidden="true" />
+                <span>Browse {totalIconsCount.toLocaleString()} Vendor Icons →</span>
+              </button>
+            )}
           </div>
         </aside>
 
@@ -1603,7 +1721,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     Drag or click any shape to start
                   </p>
                   <p className="mt-1 text-caption text-muted">
-                    Browse General primitives &amp; 11 official shape libraries (11,000+ Flowchart, Database, UML, BPMN, AWS, Azure, GCP, Cisco &amp; STEM symbols) on the left, or use{' '}
+                    Browse 10 authoritative diagram Shape groups (Flowchart, ERD, BPMN, C4, DFD, UML 2.5, Network, Wireframes, ArchiMate/SysML/EIP) or switch to the{' '}
+                    <span className="font-semibold text-ink">Icons</span> tab, or use{' '}
                     <span className="font-semibold text-ink">Generate with AI</span> above.
                   </p>
                 </div>
@@ -1793,10 +1912,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                   </span>
                   <div>
                     <h3 className="text-body font-bold text-ink">
-                      Offline Shape Libraries
+                      Offline Icon Libraries
                     </h3>
                     <p className="text-[11px] text-muted">
-                      Toggle which domain libraries appear in your sidebar (all {totalCatalogCount.toLocaleString()} shapes stay searchable and load on expand).
+                      Toggle which icon &amp; stencil libraries appear in your Icons tab (all {totalIconsCount.toLocaleString()} icons stay searchable and load on expand).
                     </p>
                   </div>
                 </div>

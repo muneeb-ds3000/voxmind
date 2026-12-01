@@ -1,10 +1,19 @@
-import type { DiagramNodeShape } from '@/lib/api/endpoints';
+import type { DiagramNodeShape } from '../api/endpoints';
 
 export type ShapeRenderKind = 'parametric' | 'stencil-svg' | 'excali-vec';
 
 export type ShapeColorMode = 'theme-tokens' | 'accent-tinted' | 'brand-fixed';
 
 export type ShapeLabelPlacement = 'inside' | 'below' | 'header' | 'none';
+
+export type DiagramCardKind =
+  | 'er-table'
+  | 'compartment'
+  | 'c4'
+  | 'boundary'
+  | 'swimlane'
+  | 'fragment'
+  | 'dfd-gs';
 
 export interface NormalizedPort {
   id: string;
@@ -28,6 +37,9 @@ export interface DiagramShapeDefinition {
   labelPlacement: ShapeLabelPlacement;
   supportsSubtitle?: boolean;
   supportsCompartments?: boolean;
+  isContainer?: boolean;
+  defaultSubtitle?: string;
+  cardKind?: DiagramCardKind;
   renderKind: ShapeRenderKind;
   viewBox?: string;
   svgBody?: string;
@@ -42,6 +54,7 @@ export interface DiagramPackMeta {
   label: string;
   description: string;
   category: string;
+  kind?: 'shape' | 'icon';
   defaultEnabled: boolean;
   count: number;
   sizeKb: number;
@@ -65,6 +78,7 @@ export interface ShapeSearchHit {
   id: string;
   name: string;
   packId: string | 'core';
+  kind?: 'shape' | 'icon';
   category: string;
   subcategory: string;
   tags: string;

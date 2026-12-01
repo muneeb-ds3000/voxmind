@@ -151,7 +151,7 @@ export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {
         subtitle: node.subtitle ?? '',
         shape: node.shape ?? 'process',
         shapeId: resolvedShapeId,
-        color: node.color ?? 'blue',
+        color: node.color ?? 'slate',
         ...(node.style_props ? { styleProps: node.style_props } : {}),
         ...(locked ? { locked: true } : {}),
       },
@@ -171,7 +171,7 @@ export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
       subtitle: node.data.subtitle ?? '',
       shape: node.data.shape || 'process',
       shape_id: node.data.shapeId || legacyShapeToCoreId(node.data.shape),
-      color: node.data.color || 'blue',
+      color: node.data.color || 'slate',
       ...(typeof measuredW === 'number' && measuredW > 20
         ? { width: Math.round(measuredW) }
         : {}),

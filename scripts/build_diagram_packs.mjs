@@ -16,96 +16,80 @@ const OUT_ROOT = path.join(REPO_ROOT, 'frontend', 'public', 'diagram-packs');
 const OUT_PACKS_DIR = path.join(OUT_ROOT, 'packs');
 
 // ---------------------------------------------------------------------------
-// Pack Definitions (11 focused official libraries, lazy-loaded on expand)
+// Pack Definitions (8 official icon & stencil libraries, lazy-loaded on expand)
 // ---------------------------------------------------------------------------
 
 const PACK_METADATA = [
   {
-    id: 'flowchart-basic',
-    label: 'Flowchart & Basic Shapes',
-    description:
-      'Draw.io Flowchart (ISO 5807), Basic geometric shapes, Arrows, Callouts & Excalidraw basic vectors.',
-    category: 'Core Diagrams',
-    defaultEnabled: true,
-  },
-  {
-    id: 'database-erd',
-    label: 'Database, Storage & ERD',
-    description:
-      'Database cylinders, Storage & Data Stores (Office Databases, Flowchart Storage, ER Library, Data Platform & Data Vault).',
-    category: 'Data & Storage',
-    defaultEnabled: true,
-  },
-  {
-    id: 'uml-bpmn',
-    label: 'UML & BPMN 2.0',
-    description:
-      'Official BPMN 2.0 events/gateways/tasks plus UML Component, Deployment, Activity, DDD & Event Storming libraries.',
-    category: 'Software Modeling',
-    defaultEnabled: true,
-  },
-  {
-    id: 'architecture',
-    label: 'Architecture, C4 & AI',
-    description:
-      'C4 Architecture, Enterprise Integration Patterns, Lean Mapping, System Design, ArchiMate, Deep Learning & Algorithms.',
-    category: 'System Architecture',
-    defaultEnabled: true,
-  },
-  {
     id: 'aws',
-    label: 'AWS Architecture (v4 & 3D)',
+    label: 'AWS Architecture Icons (v4 & 3D)',
     description:
       '1,000+ AWS Compute, Storage, Database, Networking, ML, Security & 3D icons with authentic AWS category colors.',
     category: 'Cloud Providers',
+    kind: 'icon',
     defaultEnabled: true,
   },
   {
     id: 'azure',
-    label: 'Microsoft Azure & Fabric',
+    label: 'Microsoft Azure & Fabric Icons',
     description:
       'Official Azure v2 SVG icons plus Microsoft Fabric architecture symbols.',
     category: 'Cloud Providers',
+    kind: 'icon',
     defaultEnabled: true,
   },
   {
     id: 'gcp-cloud',
-    label: 'GCP, Oracle, Alibaba, IBM & SaaS',
+    label: 'GCP, Oracle, Alibaba, IBM & SaaS Icons',
     description:
-      'Google Cloud, Oracle OCI, Alibaba Cloud, IBM Cloud, Cloudflare, SAP, Salesforce & Dynamics.',
+      'Google Cloud, Oracle OCI, Alibaba Cloud, IBM Cloud, Cloudflare, SAP, Salesforce & Dynamics icons.',
     category: 'Cloud Providers',
+    kind: 'icon',
     defaultEnabled: true,
   },
   {
     id: 'devops-data',
-    label: 'Kubernetes, DevOps & Data Stack',
+    label: 'Kubernetes, DevOps & Data Stack Icons',
     description:
-      'Kubernetes v2, Kafka Streams, Snowflake, HashiCorp, Redis, Grafana, ELK, Veeam & Atlassian.',
+      'Kubernetes v2, Kafka Streams, Snowflake, HashiCorp, Redis, Grafana, ELK, Veeam & Atlassian icons.',
     category: 'DevOps & Data',
+    kind: 'icon',
     defaultEnabled: true,
   },
   {
     id: 'networking',
-    label: 'Cisco, Security & Server Racks',
+    label: 'Cisco, Security & Server Rack Icons',
     description:
       'Cisco 19, Cisco SAFE, Networks v2, Active Directory, Fortinet, CyberArk, Allied Telesis & Racks.',
     category: 'Networking & Security',
+    kind: 'icon',
     defaultEnabled: true,
   },
   {
     id: 'engineering',
-    label: 'Electrical, Logic Gates & Engineering',
+    label: 'Electrical, Logic Gates & STEM Icons',
     description:
       'IEEE Logic Gates (with exact pin ports), Circuits, P&ID Process, Fluid Power, Chemistry & Floorplans.',
     category: 'Engineering & STEM',
+    kind: 'icon',
     defaultEnabled: true,
   },
   {
     id: 'ui-icons',
-    label: 'UI/UX Mockups, Sitemap, Charts & Icons',
+    label: 'Office, Web Logos, Mobile & Material Icons',
     description:
-      'Wireframes, Mobile/iOS/Android UI, Sitemaps, Charts, Office, Web Logos & Google Material Icons.',
+      'Office suite symbols, Web logos, Mobile/iOS/Android icons, Sitemaps, Charts & Google Material Icons.',
     category: 'UI/UX & Icons',
+    kind: 'icon',
+    defaultEnabled: true,
+  },
+  {
+    id: 'stencils-extended',
+    label: 'Draw.io & Excalidraw Extended Stencils',
+    description:
+      'Extended Draw.io vector stencils (Flowchart, BPMN, EIP, Lean, Office DBs) and curated Excalidraw stencil kits.',
+    category: 'Extended Stencils',
+    kind: 'icon',
     defaultEnabled: true,
   },
 ];
@@ -568,7 +552,7 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
 
   if (key === 'office/databases.xml') {
     return {
-      packId: 'database-erd',
+      packId: 'stencils-extended',
       category: 'Databases (Office)',
       subcategory: 'Office Databases',
       colorMode: 'brand-fixed',
@@ -580,7 +564,7 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
 
   if (key === 'flowchart.xml' && FLOWCHART_DB_STORAGE_NAMES.has(shapeSlug)) {
     return {
-      packId: 'database-erd',
+      packId: 'stencils-extended',
       category: 'Flowchart Storage & DB',
       subcategory: 'Flowchart Storage',
       colorMode: 'theme-tokens',
@@ -597,7 +581,7 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
       'arrows.xml': 'Block Arrows',
     };
     return {
-      packId: 'flowchart-basic',
+      packId: 'stencils-extended',
       category: mapCat[key],
       subcategory: mapCat[key],
       colorMode: 'theme-tokens',
@@ -609,7 +593,7 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
 
   if (key === 'bpmn.xml') {
     return {
-      packId: 'uml-bpmn',
+      packId: 'stencils-extended',
       category: 'BPMN 2.0',
       subcategory: 'BPMN 2.0',
       colorMode: 'theme-tokens',
@@ -625,7 +609,7 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
       'lean_mapping.xml': 'Lean Value Stream',
     };
     return {
-      packId: 'architecture',
+      packId: 'stencils-extended',
       category: mapCat[key],
       subcategory: mapCat[key],
       colorMode: 'theme-tokens',
@@ -1208,7 +1192,7 @@ function routeExcalidrawFile(fn) {
     f === 'mq.excalidrawlib'
   ) {
     return {
-      packId: 'database-erd',
+      packId: 'stencils-extended',
       category: baseSub,
       subcategory: baseSub,
       colorMode: 'theme-tokens',
@@ -1224,7 +1208,7 @@ function routeExcalidrawFile(fn) {
     f.includes('an-adjustable-arrow')
   ) {
     return {
-      packId: 'flowchart-basic',
+      packId: 'stencils-extended',
       category: baseSub,
       subcategory: baseSub,
       colorMode: 'theme-tokens',
@@ -1238,7 +1222,7 @@ function routeExcalidrawFile(fn) {
     f.includes('stick-people')
   ) {
     return {
-      packId: 'uml-bpmn',
+      packId: 'stencils-extended',
       category: baseSub,
       subcategory: baseSub,
       colorMode: 'theme-tokens',
@@ -1338,7 +1322,7 @@ function routeExcalidrawFile(fn) {
     };
   }
   return {
-    packId: 'architecture',
+    packId: 'stencils-extended',
     category: baseSub,
     subcategory: baseSub,
     colorMode: 'theme-tokens',

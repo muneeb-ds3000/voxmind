@@ -31,6 +31,14 @@ const COLOR_VARIANTS: Record<
     tagClass: string;
   }
 > = {
+  slate: {
+    strokeHex: '#64748b',
+    fillVar: 'var(--card)',
+    headerVar: 'rgba(100, 116, 139, 0.16)',
+    borderClass: 'border-slate-500/75',
+    headerClass: 'bg-slate-500/15',
+    tagClass: 'text-slate-500 dark:text-slate-300',
+  },
   blue: {
     strokeHex: 'var(--blue)',
     fillVar: 'var(--card)',
@@ -71,23 +79,7 @@ const COLOR_VARIANTS: Record<
     headerClass: 'bg-indigo-500/15',
     tagClass: 'text-indigo-500 dark:text-indigo-300',
   },
-  slate: {
-    strokeHex: 'var(--muted)',
-    fillVar: 'var(--paper-alt)',
-    headerVar: 'var(--paper)',
-    borderClass: 'border-line',
-    headerClass: 'bg-paper',
-    tagClass: 'text-muted',
-  },
 };
-
-const COMPARTMENT_IDS = new Set([
-  'uml.class',
-  'uml.interface',
-  'uml.abstract',
-  'uml.enum',
-  'erd.entity',
-]);
 
 function sideToPosition(side: NormalizedPort['side']): Position {
   if (side === 'top') return Position.Top;
@@ -114,6 +106,35 @@ function dashArrayFor(pattern?: DiagramNodeStyleProps['strokePattern']): string 
   if (pattern === 'dashed') return '6 4';
   if (pattern === 'dotted') return '2 3';
   return undefined;
+}
+
+function stereotypeFor(shapeId: string): string | null {
+  switch (shapeId) {
+    case 'uml.interface':
+      return '«interface»';
+    case 'uml.abstract':
+      return '«abstract»';
+    case 'uml.enum':
+      return '«enumeration»';
+    case 'uml.deployment_spec':
+      return '«deployment spec»';
+    case 'uml.stereotype':
+      return '«stereotype»';
+    case 'uml.metaclass':
+      return '«metaclass»';
+    case 'sysml.block':
+      return '«block»';
+    case 'sysml.requirement':
+      return '«requirement»';
+    case 'uml.class':
+    case 'uml.template_class':
+      return '«class»';
+    case 'uml.object':
+    case 'uml.state':
+      return null;
+    default:
+      return null;
+  }
 }
 
 function PortHandles({ ports }: { ports: NormalizedPort[] }) {
@@ -149,8 +170,8 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
 
   const shapeId = data.shapeId || legacyShapeToCoreId(data.shape);
   const def = getShapeDefinition(shapeId);
-  const color: DiagramNodeColor = data.color ?? 'blue';
-  const palette = COLOR_VARIANTS[color] ?? COLOR_VARIANTS.blue;
+  const color: DiagramNodeColor = data.color ?? 'slate';
+  const palette = COLOR_VARIANTS[color] ?? COLOR_VARIANTS.slate;
   const sp: DiagramNodeStyleProps = data.styleProps ?? {};
   const locked = Boolean(data.locked);
 
@@ -181,12 +202,16 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     setEditing(true);
   };
 
+  const isAbstract = shapeId === 'uml.abstract';
+  const isObject = shapeId === 'uml.object';
+
   const labelTextStyle: CSSProperties = {
     fontFamily: fontFamilyCss(sp.fontFamily),
     fontSize: sp.fontSize ? `${sp.fontSize}px` : undefined,
     fontWeight: sp.fontBold === false ? 400 : 600,
-    fontStyle: sp.fontItalic ? 'italic' : undefined,
-    textDecoration: sp.fontUnderline ? 'underline' : undefined,
+    fontStyle: sp.fontItalic || isAbstract ? 'italic' : undefined,
+    textDecoration:
+      sp.fontUnderline || isObject ? 'underline' : undefined,
     textAlign: sp.textAlign ?? 'center',
     color: sp.fontColor || undefined,
     opacity: typeof sp.textOpacity === 'number' ? sp.textOpacity / 100 : undefined,
@@ -263,20 +288,92 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   );
 
   // ---------------------------------------------------------------------------
-  // 1. Compartment Card Nodes (UML Class, Interface, Abstract, Enum, ER Table)
+  // 1. ER Table Card (PK / FK / UK | Column Name | Data Type)
   // ---------------------------------------------------------------------------
-  if (COMPARTMENT_IDS.has(shapeId)) {
-    const stereotype =
-      shapeId === 'uml.interface'
-        ? '«interface»'
-        : shapeId === 'uml.abstract'
-          ? '«abstract»'
-          : shapeId === 'uml.enum'
-            ? '«enum»'
-            : shapeId === 'erd.entity'
-              ? '«entity»'
-              : '«class»';
+  if (def?.cardKind === 'er-table') {
+    const rawRows = (data.subtitle || '')
+      .split(/\n+/)
+      .map((r) => r.trim())
+      .filter(Boolean);
+    const parsedRows = rawRows.map((line) => {
+      const cells = line.split('|').map((c) => c.trim());
+      if (cells.length >= 3) {
+        return { key: cells[0].toUpperCase(), name: cells[1], type: cells[2] };
+      }
+      if (cells.length === 2) {
+        return { key: '', name: cells[0], type: cells[1] };
+      }
+      return { key: '', name: cells[0], type: '' };
+    });
 
+    return (
+      <div
+        onDoubleClick={() => {
+          if (!hasLabel && !editing) startEditing();
+        }}
+        style={{
+          opacity: nodeOpacity,
+          backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
+          borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
+          borderWidth: `${effectiveStrokeWidth}px`,
+          borderStyle: sp.strokePattern ?? 'solid',
+        }}
+        className={cn(
+          'relative flex h-full w-full min-h-[110px] min-w-[200px] flex-col overflow-hidden bg-card transition-shadow',
+          sp.rounded === false ? 'rounded-none' : 'rounded-lg',
+          !sp.strokeColor && palette.borderClass,
+          sp.shadow && 'shadow-xl',
+          selected ? 'ring-2 ring-blue ring-offset-2 ring-offset-paper shadow-lg' : 'shadow-sm',
+        )}
+      >
+        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={190} minHeight={96} color="#3b82f6" />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        <div className={cn('shrink-0 border-b px-3 py-1.5 text-center', palette.borderClass, palette.headerClass)}>
+          <span className={cn('block text-[8.5px] font-bold uppercase tracking-widest', palette.tagClass)}>
+            «table»
+          </span>
+          {titleEl}
+        </div>
+
+        <div className="min-h-0 flex-1 divide-y divide-line/50 overflow-hidden text-[10.5px]">
+          {parsedRows.length > 0 ? (
+            parsedRows.slice(0, 10).map((row, idx) => (
+              <div key={idx} className="grid grid-cols-[36px_1fr_auto] items-center gap-1.5 px-2.5 py-1">
+                <span>
+                  {row.key ? (
+                    <span
+                      className={cn(
+                        'inline-block rounded px-1 py-0.5 text-[8.5px] font-bold uppercase',
+                        row.key === 'PK'
+                          ? 'bg-amber-500/20 text-amber-400'
+                          : row.key === 'FK'
+                            ? 'bg-blue-500/20 text-blue-400'
+                            : 'bg-emerald-500/20 text-emerald-400',
+                      )}
+                    >
+                      {row.key}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="truncate font-medium text-ink">{row.name}</span>
+                <span className="truncate font-mono text-[9.5px] text-muted">{row.type}</span>
+              </div>
+            ))
+          ) : (
+            <div className="px-3 py-2 italic text-muted opacity-65">Add PK | column | TYPE rows…</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. UML / SysML Compartment Card Nodes
+  // ---------------------------------------------------------------------------
+  if (def?.cardKind === 'compartment') {
+    const stereotype = stereotypeFor(shapeId);
     const members = (data.subtitle || '')
       .split(/\s*\|\s*|\n+/)
       .map((s) => s.trim())
@@ -296,8 +393,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           ...(transformParts.length > 0 ? { transform: transformParts.join(' ') } : {}),
         }}
         className={cn(
-          'relative flex h-full w-full min-h-[96px] min-w-[160px] flex-col overflow-hidden bg-card transition-shadow',
-          sp.rounded === false ? 'rounded-none' : 'rounded-lg',
+          'relative flex h-full w-full min-h-[96px] min-w-[160px] flex-col overflow-visible bg-card transition-shadow',
+          shapeId === 'uml.state'
+            ? 'rounded-2xl'
+            : sp.rounded === false
+              ? 'rounded-none'
+              : 'rounded-lg',
           !sp.strokeColor && palette.borderClass,
           sp.shadow && 'shadow-xl',
           selected
@@ -315,9 +416,16 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         {lockBadge}
         <PortHandles ports={ports} />
 
+        {shapeId === 'uml.template_class' && (
+          <div className="pointer-events-none absolute -right-2 -top-2.5 z-20 rounded border border-dashed border-ink/60 bg-paper px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-ink shadow-xs">
+            T
+          </div>
+        )}
+
         <div
           className={cn(
             'shrink-0 border-b px-3 py-1.5 text-center',
+            shapeId === 'uml.state' ? 'rounded-t-2xl' : 'rounded-t-lg',
             palette.borderClass,
             palette.headerClass,
           )}
@@ -329,14 +437,16 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
               : undefined
           }
         >
-          <span
-            className={cn(
-              'block text-[9px] font-bold uppercase tracking-widest',
-              palette.tagClass,
-            )}
-          >
-            {stereotype}
-          </span>
+          {stereotype && (
+            <span
+              className={cn(
+                'block text-[9px] font-bold uppercase tracking-widest',
+                palette.tagClass,
+              )}
+            >
+              {stereotype}
+            </span>
+          )}
           {titleEl}
         </div>
 
@@ -355,6 +465,232 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // 3. C4 Model Elements (Person, Software System, Container, DB, Component)
+  // ---------------------------------------------------------------------------
+  if (def?.cardKind === 'c4') {
+    const parts = (data.subtitle || '').split('|').map((s) => s.trim());
+    const c4Tag = parts[0] || '[Container]';
+    const c4Desc = parts.slice(1).join(' | ');
+    const isPerson = shapeId === 'c4.person';
+    const isExt = shapeId === 'c4.external_system';
+    const isDb = shapeId === 'c4.database';
+
+    return (
+      <div
+        onDoubleClick={() => {
+          if (!hasLabel && !editing) startEditing();
+        }}
+        style={{ opacity: nodeOpacity }}
+        className={cn(
+          'relative flex h-full w-full flex-col items-center justify-center rounded-xl transition-shadow',
+          selected && 'drop-shadow-[0_0_8px_rgba(59,130,246,0.45)]',
+        )}
+      >
+        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={140} minHeight={95} color="#3b82f6" />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        <div className="absolute inset-0">
+          {isPerson ? (
+            <ParametricShapeSvg
+              shapeId="c4.person"
+              fill={effectiveFill}
+              stroke={effectiveStroke}
+              headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
+              strokeWidth={effectiveStrokeWidth}
+              strokeDasharray={effectiveDash}
+            />
+          ) : isDb ? (
+            <ParametricShapeSvg
+              shapeId="c4.database"
+              fill={effectiveFill}
+              stroke={effectiveStroke}
+              headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
+              strokeWidth={effectiveStrokeWidth}
+              strokeDasharray={effectiveDash}
+            />
+          ) : (
+            <ParametricShapeSvg
+              shapeId={isExt ? 'c4.external_system' : 'c4.system'}
+              fill={effectiveFill}
+              stroke={effectiveStroke}
+              headerFill={palette.headerVar}
+              strokeWidth={effectiveStrokeWidth}
+              strokeDasharray={effectiveDash}
+            />
+          )}
+        </div>
+
+        <div className={cn('relative z-10 flex flex-col items-center px-3 text-center', isPerson ? 'pt-9' : isDb ? 'pt-5' : '')}>
+          {titleEl}
+          <span className="mt-0.5 text-[9.5px] font-semibold text-muted">{c4Tag}</span>
+          {c4Desc && <p className="mt-1 line-clamp-2 text-[10px] leading-tight text-muted/90">{c4Desc}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. Container Boundaries, Swimlanes & Sequence Combined Fragments
+  // ---------------------------------------------------------------------------
+  if (def?.cardKind === 'boundary') {
+    const isBottomLabel = shapeId.startsWith('c4.');
+    return (
+      <div
+        onDoubleClick={() => {
+          if (!hasLabel && !editing) startEditing();
+        }}
+        style={{
+          opacity: nodeOpacity,
+          borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
+          borderWidth: `${effectiveStrokeWidth}px`,
+        }}
+        className={cn(
+          'relative flex h-full w-full flex-col rounded-xl border-dashed bg-paper-alt/20',
+          !sp.strokeColor && palette.borderClass,
+          selected && 'ring-2 ring-blue/70',
+        )}
+      >
+        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        <div
+          className={cn(
+            'pointer-events-auto px-3 py-1.5',
+            isBottomLabel ? 'mt-auto text-left' : 'border-b border-dashed border-line/60 text-left',
+          )}
+        >
+          {titleEl}
+          {data.subtitle && <p className="text-[9.5px] font-medium text-muted">{data.subtitle}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  if (def?.cardKind === 'swimlane') {
+    const isVert = shapeId.endsWith('_v') || shapeId === 'bpmn.pool_vertical';
+    return (
+      <div
+        onDoubleClick={() => {
+          if (!hasLabel && !editing) startEditing();
+        }}
+        style={{
+          opacity: nodeOpacity,
+          borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
+          borderWidth: `${effectiveStrokeWidth}px`,
+        }}
+        className={cn(
+          'relative flex h-full w-full overflow-hidden rounded-md border bg-paper-alt/25',
+          isVert ? 'flex-col' : 'flex-row',
+          !sp.strokeColor && palette.borderClass,
+          selected && 'ring-2 ring-blue/70',
+        )}
+      >
+        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        <div
+          className={cn(
+            'flex shrink-0 items-center justify-center border-line/70 px-2 py-1.5',
+            palette.headerClass,
+            isVert ? 'border-b text-center' : 'w-10 border-r',
+          )}
+        >
+          <div className={!isVert ? '-rotate-90 whitespace-nowrap' : 'w-full'}>{titleEl}</div>
+        </div>
+        <div className="flex-1" />
+      </div>
+    );
+  }
+
+  if (def?.cardKind === 'fragment') {
+    const tag = shapeId === 'uml.interaction_use' ? 'ref' : shapeId === 'uml.interaction_frame' ? 'sd' : 'alt';
+    return (
+      <div
+        onDoubleClick={() => {
+          if (!hasLabel && !editing) startEditing();
+        }}
+        style={{
+          opacity: nodeOpacity,
+          borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
+          borderWidth: `${effectiveStrokeWidth}px`,
+        }}
+        className={cn(
+          'relative flex h-full w-full flex-col rounded-sm border bg-paper-alt/15',
+          !sp.strokeColor && palette.borderClass,
+          selected && 'ring-2 ring-blue/70',
+        )}
+      >
+        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={160} minHeight={90} color="#3b82f6" />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        <div className="flex items-center gap-2">
+          <div
+            className={cn(
+              'inline-flex min-w-[54px] items-center justify-center border-b border-r border-line/70 px-2.5 py-1 text-[11px] font-bold text-ink',
+              palette.headerClass,
+            )}
+            style={{ clipPath: 'polygon(0 0, 100% 0, 100% 68%, 82% 100%, 0 100%)' }}
+          >
+            {hasLabel ? currentLabel : tag}
+          </div>
+          {data.subtitle && <span className="truncate font-mono text-[10px] text-muted">{data.subtitle}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. DFD Gane & Sarson Numbered Cards
+  // ---------------------------------------------------------------------------
+  if (def?.cardKind === 'dfd-gs') {
+    const isProc = shapeId === 'dfd.process_gs';
+    return (
+      <div
+        onDoubleClick={() => {
+          if (!hasLabel && !editing) startEditing();
+        }}
+        style={{
+          opacity: nodeOpacity,
+          borderColor: effectiveStroke,
+          backgroundColor: effectiveFill === 'none' ? 'transparent' : effectiveFill,
+        }}
+        className={cn(
+          'relative flex h-full w-full overflow-hidden border-2 transition-shadow',
+          isProc ? 'flex-col rounded-xl' : 'flex-row border-r-0',
+          selected && 'ring-2 ring-blue/70',
+        )}
+      >
+        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={120} minHeight={52} color="#3b82f6" />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        {isProc ? (
+          <>
+            <div className={cn('border-b border-line/70 px-2 py-0.5 text-center font-mono text-[10px] font-bold text-ink', palette.headerClass)}>
+              {data.subtitle || '1.0'}
+            </div>
+            <div className="flex flex-1 items-center justify-center px-2.5 text-center">{titleEl}</div>
+          </>
+        ) : (
+          <>
+            <div className={cn('flex w-10 shrink-0 items-center justify-center border-r border-line/70 font-mono text-[10.5px] font-bold text-ink', palette.headerClass)}>
+              {data.subtitle || 'D1'}
+            </div>
+            <div className="flex flex-1 items-center justify-center px-3 text-center">{titleEl}</div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. Standard Label Placement & SVG Rendering (Compiled Icons or Authoritative Shapes)
+  // ---------------------------------------------------------------------------
   const labelPos =
     sp.labelPosition && sp.labelPosition !== 'auto'
       ? sp.labelPosition
@@ -422,9 +758,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     );
   };
 
-  // ---------------------------------------------------------------------------
-  // 2. Compiled Official Vendor / Engineering / Excalidraw Stencil & SVG Nodes
-  // ---------------------------------------------------------------------------
+  // Compiled External Icons & Extended Stencils (Icons Tab)
   if (def && def.renderKind !== 'parametric' && def.svgBody) {
     const cssVars: CSSProperties = {
       '--vm-node-fill': effectiveFill,
@@ -473,12 +807,22 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // 3. Built-in Lean Parametric Core Primitives
-  // ---------------------------------------------------------------------------
-  const topPad = shapeId === 'db.cylinder' ? 'pt-5' : '';
+  // Authoritative Diagram Shapes (Shapes Tab)
+  const topPad =
+    shapeId === 'db.cylinder' ||
+    shapeId === 'erd.database' ||
+    shapeId === 'bpmn.data_store'
+      ? 'pt-5'
+      : shapeId === 'uml.package' ||
+          shapeId === 'uml.profile' ||
+          shapeId === 'ui.browser' ||
+          shapeId === 'ui.modal'
+        ? 'pt-6'
+        : '';
   const gradId =
-    sp.gradientEnabled && sp.gradientColor ? `vm-grad-${id.replace(/[^a-zA-Z0-9_-]/g, '')}` : undefined;
+    sp.gradientEnabled && sp.gradientColor
+      ? `vm-grad-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`
+      : undefined;
 
   return (
     <div
@@ -493,8 +837,8 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     >
       <NodeResizer
         isVisible={Boolean(selected) && !locked}
-        minWidth={48}
-        minHeight={36}
+        minWidth={36}
+        minHeight={24}
         keepAspectRatio={aspectLocked}
         color="#3b82f6"
       />

@@ -55,7 +55,7 @@ def test_generate_structured_diagram_sanitizes_and_falls_back():
     assert flow["direction"] == "LR"
     assert len(flow["nodes"]) == 3
     assert flow["nodes"][2]["shape"] == "class"  # invalid shape coerced to class
-    assert flow["nodes"][2]["color"] == "blue"
+    assert flow["nodes"][2]["color"] == "slate"
     assert len(flow["edges"]) == 2
     assert flow["edges"][0]["style"] == "dashed"
 
@@ -216,7 +216,7 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
                             "style": "dashed",
                             "edge_type": "step",
                             "z_index": 2,
-                            "style_props": {"markerEnd": "crowfoot", "strokeWidth": 3},
+                            "style_props": {"markerStart": "crow_one", "markerEnd": "crow_zero_many", "strokeWidth": 3},
                         }
                     ],
                     "direction": "TB",
@@ -232,6 +232,7 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
         assert saved_flow["nodes"][0]["z_index"] == 3
         assert saved_flow["nodes"][0]["style_props"]["rotation"] == 45
         assert saved_flow["edges"][0]["edge_type"] == "step"
-        assert saved_flow["edges"][0]["style_props"]["markerEnd"] == "crowfoot"
+        assert saved_flow["edges"][0]["style_props"]["markerStart"] == "crow_one"
+        assert saved_flow["edges"][0]["style_props"]["markerEnd"] == "crow_zero_many"
     finally:
         reset_tier_cache()

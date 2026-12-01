@@ -11,8 +11,8 @@ import {
 } from './diagramLayout';
 
 const SAMPLE_NODES: DiagramNodeSpec[] = [
-  { id: 'n1', label: 'Client', subtitle: 'React UI', shape: 'terminal', shape_id: 'basic.pill', color: 'blue' },
-  { id: 'n2', label: 'Check Auth', subtitle: 'JWT valid?', shape: 'decision', shape_id: 'basic.diamond', color: 'amber' },
+  { id: 'n1', label: 'Client', subtitle: 'React UI', shape: 'terminal', shape_id: 'flowchart.terminator', color: 'slate' },
+  { id: 'n2', label: 'Check Auth', subtitle: 'JWT valid?', shape: 'decision', shape_id: 'flowchart.decision', color: 'amber' },
   {
     id: 'n3',
     label: '',
@@ -46,8 +46,8 @@ const SAMPLE_EDGES: DiagramEdgeSpec[] = [
     z_index: 2,
     style_props: {
       strokeColor: '#3b82f6',
-      markerStart: 'circle',
-      markerEnd: 'crowfoot',
+      markerStart: 'crow_zero_one',
+      markerEnd: 'crow_one_many',
       strokePattern: 'dotted',
     },
   },
@@ -65,13 +65,13 @@ describe('diagramLayout helpers', () => {
     expect((lr[0].position?.x ?? 0) < (lr[2].position?.x ?? 0)).toBe(true);
   });
 
-  it('round-trips nodes (including empty labels and style_props) and custom edges cleanly', () => {
+  it('round-trips nodes (including empty labels and slate defaults) and Crow Foot edges cleanly', () => {
     const laidOut = layoutFlowGraph(SAMPLE_NODES, SAMPLE_EDGES, 'TB');
     const rfNodes = toReactFlowNodes(laidOut);
     const backNodes = fromReactFlowNodes(rfNodes);
     expect(backNodes.map((n) => ({ id: n.id, label: n.label, shape: n.shape, shape_id: n.shape_id, color: n.color }))).toEqual([
-      { id: 'n1', label: 'Client', shape: 'terminal', shape_id: 'basic.pill', color: 'blue' },
-      { id: 'n2', label: 'Check Auth', shape: 'decision', shape_id: 'basic.diamond', color: 'amber' },
+      { id: 'n1', label: 'Client', shape: 'terminal', shape_id: 'flowchart.terminator', color: 'slate' },
+      { id: 'n2', label: 'Check Auth', shape: 'decision', shape_id: 'flowchart.decision', color: 'amber' },
       { id: 'n3', label: '', shape: 'database', shape_id: 'db.cylinder', color: 'mint' },
     ]);
     expect(backNodes[2]?.z_index).toBe(5);
@@ -84,7 +84,8 @@ describe('diagramLayout helpers', () => {
     expect(backEdges[0]?.source_handle).toBe('s-2');
     expect(backEdges[0]?.target_handle).toBe('n-0');
     expect(backEdges[0]?.z_index).toBe(2);
-    expect(backEdges[0]?.style_props?.markerEnd).toBe('crowfoot');
+    expect(backEdges[0]?.style_props?.markerStart).toBe('crow_zero_one');
+    expect(backEdges[0]?.style_props?.markerEnd).toBe('crow_one_many');
     expect(backEdges[1]?.style).toBe('dashed');
     expect(backEdges[1]?.animated).toBe(true);
     expect(backEdges[1]?.edge_type).toBe('default');

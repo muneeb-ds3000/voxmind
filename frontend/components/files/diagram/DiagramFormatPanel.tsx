@@ -46,13 +46,13 @@ const NODE_STYLE_PRESETS: Array<{
   swatch: string;
   patch: Partial<DiagramNodeStyleProps>;
 }> = [
+  { label: 'Slate', color: 'slate', swatch: 'bg-slate-500', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Blue', color: 'blue', swatch: 'bg-blue', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Mint', color: 'mint', swatch: 'bg-mint', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Amber', color: 'amber', swatch: 'bg-amber', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Coral', color: 'coral', swatch: 'bg-coral', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Purple', color: 'purple', swatch: 'bg-indigo-500', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
-  { label: 'Slate', color: 'slate', swatch: 'bg-muted', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
-  { label: 'Sky Fill', color: 'blue', swatch: 'bg-sky-500', patch: { fillEnabled: true, fillColor: '#1d4ed8', strokeColor: '#60a5fa', fontColor: '#ffffff' } },
+  { label: 'Solid Ink', color: 'slate', swatch: 'bg-slate-700', patch: { fillEnabled: true, fillColor: '#334155', strokeColor: '#94a3b8', fontColor: '#ffffff' } },
   { label: 'Outline', color: 'slate', swatch: 'bg-transparent border-2 border-dashed border-ink', patch: { fillEnabled: false, strokeEnabled: true, strokeColor: '#94a3b8' } },
 ];
 
@@ -71,14 +71,34 @@ const EDGE_STYLE_PRESETS: Array<{
   { label: 'Live Flow', color: '#6366f1', pattern: 'dashed', animated: true },
 ];
 
+const NOTATION_EDGE_PRESETS: Array<{
+  label: string;
+  pattern: DiagramStrokePattern;
+  markerStart: DiagramEdgeMarkerKind;
+  markerEnd: DiagramEdgeMarkerKind;
+}> = [
+  { label: 'Inheritance', pattern: 'solid', markerStart: 'none', markerEnd: 'triangle' },
+  { label: 'Realization', pattern: 'dashed', markerStart: 'none', markerEnd: 'triangle' },
+  { label: 'Composition', pattern: 'solid', markerStart: 'diamondfilled', markerEnd: 'none' },
+  { label: 'Aggregation', pattern: 'solid', markerStart: 'diamond', markerEnd: 'none' },
+  { label: 'ERD 1 : N', pattern: 'solid', markerStart: 'crow_one', markerEnd: 'crow_one_many' },
+  { label: 'ERD 0..N', pattern: 'solid', markerStart: 'crow_one', markerEnd: 'crow_zero_many' },
+];
+
 const MARKER_OPTIONS: Array<{ value: DiagramEdgeMarkerKind; label: string }> = [
   { value: 'none', label: 'None' },
   { value: 'arrowclosed', label: 'Filled Arrow' },
-  { value: 'arrow', label: 'Open Arrow' },
-  { value: 'diamond', label: 'Open Diamond' },
-  { value: 'diamondfilled', label: 'Filled Diamond' },
+  { value: 'arrow', label: 'Open Arrow (Async)' },
+  { value: 'triangle', label: 'Hollow Triangle (UML)' },
+  { value: 'trianglefilled', label: 'Filled Triangle (UML)' },
+  { value: 'diamond', label: 'Open Diamond (Aggregation)' },
+  { value: 'diamondfilled', label: 'Filled Diamond (Composition)' },
   { value: 'circle', label: 'Circle' },
-  { value: 'crowfoot', label: "Crow's Foot" },
+  { value: 'cross', label: 'Destruction (X)' },
+  { value: 'crow_one', label: 'ERD: One ( | )' },
+  { value: 'crow_zero_one', label: 'ERD: Zero or One ( O| )' },
+  { value: 'crow_one_many', label: 'ERD: One or Many ( |< )' },
+  { value: 'crow_zero_many', label: 'ERD: Zero or Many ( O< )' },
 ];
 
 interface DiagramFormatPanelProps {
@@ -513,9 +533,13 @@ export function DiagramFormatPanel({
 
             <label className="block space-y-1">
               <span className="font-semibold text-ink">
-                {selectedShapeDef?.supportsCompartments
-                  ? 'Members (separate with | )'
-                  : 'Subtitle / Details'}
+                {selectedShapeDef?.cardKind === 'er-table'
+                  ? 'Columns (PK | name | TYPE per line)'
+                  : selectedShapeDef?.cardKind === 'c4'
+                    ? '[Technology Tag] | Description'
+                    : selectedShapeDef?.supportsCompartments
+                      ? 'Members (separate with | )'
+                      : 'Subtitle / Details'}
               </span>
               <textarea
                 rows={2}
@@ -964,6 +988,29 @@ export function DiagramFormatPanel({
                       style={{ backgroundColor: p.color }}
                     />
                     <span className="truncate">{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* UML & ERD Notation Presets */}
+            <div className="space-y-1.5">
+              <span className="block font-semibold text-ink">UML &amp; ERD Notations</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {NOTATION_EDGE_PRESETS.map((np) => (
+                  <button
+                    key={np.label}
+                    type="button"
+                    onClick={() =>
+                      onUpdateEdgeStyle({
+                        strokePattern: np.pattern,
+                        markerStart: np.markerStart,
+                        markerEnd: np.markerEnd,
+                      })
+                    }
+                    className="rounded-md border border-line bg-card px-2 py-1 text-left text-[10px] font-medium text-ink hover:border-blue/50"
+                  >
+                    {np.label}
                   </button>
                 ))}
               </div>

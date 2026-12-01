@@ -1,329 +1,55 @@
 import type { DiagramNodeShape } from '../api/endpoints';
-import type { DiagramShapeDefinition, NormalizedPort } from './types';
+import {
+  BPMN_SHAPES,
+  C4_SHAPES,
+  CARDINAL_PORTS,
+  DFD_SHAPES,
+  ERD_SHAPES,
+  FLOWCHART_SHAPES,
+} from './shapeCatalogCore';
+import {
+  ENTERPRISE_SHAPES,
+  NETWORK_SHAPES,
+  WIREFRAME_SHAPES,
+} from './shapeCatalogTech';
+import {
+  UML_BEHAVIORAL_SHAPES,
+  UML_STRUCTURAL_SHAPES,
+} from './shapeCatalogUml';
+import type { DiagramShapeDefinition } from './types';
 
-export const CARDINAL_PORTS: NormalizedPort[] = [
-  { id: 'n', x: 0.5, y: 0, side: 'top' },
-  { id: 'e', x: 1, y: 0.5, side: 'right' },
-  { id: 's', x: 0.5, y: 1, side: 'bottom' },
-  { id: 'w', x: 0, y: 0.5, side: 'left' },
-];
+export { CARDINAL_PORTS };
 
-export const DIAMOND_PORTS: NormalizedPort[] = [
-  { id: 'n', x: 0.5, y: 0, side: 'top' },
-  { id: 'e', x: 1, y: 0.5, side: 'right' },
-  { id: 's', x: 0.5, y: 1, side: 'bottom' },
-  { id: 'w', x: 0, y: 0.5, side: 'left' },
-];
-
-export const CORE_CATEGORIES = ['General', 'UML & ER Cards'] as const;
+export const CORE_CATEGORIES = [
+  'Flowchart (ISO 5807)',
+  'ERD / Database Schema',
+  'BPMN 2.0',
+  'C4 Model',
+  'Data Flow Diagrams (DFD)',
+  'UML 2.5 — Structural',
+  'UML 2.5 — Behavioral',
+  'Network, Cloud & Infrastructure',
+  'UI Wireframes & Mockups',
+  'Enterprise & Systems (ArchiMate, SysML, EIP)',
+] as const;
 
 export type CoreCategory = (typeof CORE_CATEGORIES)[number];
 
 /**
- * Lean built-in primitives & interactive compartment cards (Draw.io "General" +
- * dynamic UML/ER compartment cards). All domain-specific shapes (Flowchart ISO
- * 5807, BPMN, AWS, Azure, Databases, C4, Electrical, UI Mockups, etc.) live in
- * the 11 official external library packs loaded on demand.
+ * Authoritative built-in diagramming Shapes (10 structured notation groups)
+ * strictly separated from the 8 compiled Icon & Stencil packs.
  */
 export const CORE_SHAPES: DiagramShapeDefinition[] = [
-  // -------------------------------------------------------------------------
-  // 1. General (11 essential resizable primitives with theme-aware styling)
-  // -------------------------------------------------------------------------
-  {
-    id: 'basic.rect',
-    name: 'Rectangle',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'rectangle box general basic container frame block',
-    source: 'drawio',
-    defaultWidth: 168,
-    defaultHeight: 74,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'process',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'basic.rounded',
-    name: 'Rounded Rectangle',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'rounded card box rectangle process step node',
-    source: 'drawio',
-    defaultWidth: 176,
-    defaultHeight: 76,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'process',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'basic.pill',
-    name: 'Stadium / Pill',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'stadium pill oval terminal start end button capsule',
-    source: 'drawio',
-    defaultWidth: 168,
-    defaultHeight: 60,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'terminal',
-    excalidrawHint: 'ellipse',
-  },
-  {
-    id: 'basic.circle',
-    name: 'Circle / Ellipse',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'circle ellipse orb node connector state',
-    source: 'drawio',
-    defaultWidth: 96,
-    defaultHeight: 96,
-    resizable: true,
-    labelPlacement: 'inside',
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'terminal',
-    excalidrawHint: 'ellipse',
-  },
-  {
-    id: 'basic.diamond',
-    name: 'Diamond / Rhombus',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'diamond rhombus decision branch condition gateway',
-    source: 'drawio',
-    defaultWidth: 152,
-    defaultHeight: 100,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: DIAMOND_PORTS,
-    legacyShape: 'decision',
-    excalidrawHint: 'diamond',
-  },
-  {
-    id: 'basic.hexagon',
-    name: 'Hexagon',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'hexagon preparation microservice polygon api',
-    source: 'drawio',
-    defaultWidth: 160,
-    defaultHeight: 84,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'process',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'basic.parallelogram',
-    name: 'Parallelogram',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'parallelogram slant skew data input output',
-    source: 'drawio',
-    defaultWidth: 176,
-    defaultHeight: 74,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'process',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'basic.triangle',
-    name: 'Triangle',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'triangle extract signal delta pyramid',
-    source: 'drawio',
-    defaultWidth: 120,
-    defaultHeight: 102,
-    resizable: true,
-    labelPlacement: 'inside',
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'decision',
-    excalidrawHint: 'diamond',
-  },
-  {
-    id: 'basic.cloud',
-    name: 'Cloud',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'cloud internet external network saas aws azure',
-    source: 'drawio',
-    defaultWidth: 184,
-    defaultHeight: 104,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'process',
-    excalidrawHint: 'ellipse',
-  },
-  {
-    id: 'basic.sticky_note',
-    name: 'Sticky Note / Callout',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'sticky note callout comment annotation folded corner',
-    source: 'drawio',
-    defaultWidth: 186,
-    defaultHeight: 104,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'note',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'db.cylinder',
-    name: 'Cylinder / Database',
-    category: 'General',
-    subcategory: 'Primitives',
-    tags: 'database cylinder sql rdbms postgres mysql storage db',
-    source: 'drawio',
-    defaultWidth: 152,
-    defaultHeight: 106,
-    resizable: true,
-    labelPlacement: 'inside',
-    supportsSubtitle: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'database',
-    excalidrawHint: 'rectangle',
-  },
-
-  // -------------------------------------------------------------------------
-  // 2. UML & ER Cards (5 interactive multi-compartment cards)
-  // -------------------------------------------------------------------------
-  {
-    id: 'uml.class',
-    name: 'UML Class',
-    category: 'UML & ER Cards',
-    subcategory: 'Structural Cards',
-    tags: 'uml class object oop attributes methods compartment',
-    source: 'drawio',
-    defaultWidth: 214,
-    defaultHeight: 126,
-    resizable: true,
-    labelPlacement: 'header',
-    supportsSubtitle: true,
-    supportsCompartments: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'class',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'uml.interface',
-    name: 'UML Interface',
-    category: 'UML & ER Cards',
-    subcategory: 'Structural Cards',
-    tags: 'uml interface contract protocol stereotype',
-    source: 'drawio',
-    defaultWidth: 214,
-    defaultHeight: 122,
-    resizable: true,
-    labelPlacement: 'header',
-    supportsSubtitle: true,
-    supportsCompartments: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'class',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'uml.abstract',
-    name: 'UML Abstract Class',
-    category: 'UML & ER Cards',
-    subcategory: 'Structural Cards',
-    tags: 'uml abstract class base superclass oop',
-    source: 'drawio',
-    defaultWidth: 214,
-    defaultHeight: 122,
-    resizable: true,
-    labelPlacement: 'header',
-    supportsSubtitle: true,
-    supportsCompartments: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'class',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'uml.enum',
-    name: 'UML Enumeration',
-    category: 'UML & ER Cards',
-    subcategory: 'Structural Cards',
-    tags: 'uml enum enumeration constants values',
-    source: 'drawio',
-    defaultWidth: 196,
-    defaultHeight: 118,
-    resizable: true,
-    labelPlacement: 'header',
-    supportsSubtitle: true,
-    supportsCompartments: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'class',
-    excalidrawHint: 'rectangle',
-  },
-  {
-    id: 'erd.entity',
-    name: 'ER Entity / Table',
-    category: 'UML & ER Cards',
-    subcategory: 'Structural Cards',
-    tags: 'er entity table schema columns primary foreign key erd',
-    source: 'drawio',
-    defaultWidth: 214,
-    defaultHeight: 128,
-    resizable: true,
-    labelPlacement: 'header',
-    supportsSubtitle: true,
-    supportsCompartments: true,
-    renderKind: 'parametric',
-    colorMode: 'theme-tokens',
-    ports: CARDINAL_PORTS,
-    legacyShape: 'class',
-    excalidrawHint: 'rectangle',
-  },
+  ...FLOWCHART_SHAPES,
+  ...ERD_SHAPES,
+  ...BPMN_SHAPES,
+  ...C4_SHAPES,
+  ...DFD_SHAPES,
+  ...UML_STRUCTURAL_SHAPES,
+  ...UML_BEHAVIORAL_SHAPES,
+  ...NETWORK_SHAPES,
+  ...WIREFRAME_SHAPES,
+  ...ENTERPRISE_SHAPES,
 ];
 
 export const CORE_SHAPE_MAP = new Map<string, DiagramShapeDefinition>(
@@ -331,115 +57,93 @@ export const CORE_SHAPE_MAP = new Map<string, DiagramShapeDefinition>(
 );
 
 /**
- * Backward-compatible resolver mapping retired Phase-3 custom shape IDs onto
- * official compiled draw.io / Excalidraw pack IDs or the 16 built-in cores so
- * older saved diagrams continue loading seamlessly.
+ * Backward-compatible alias map resolving earlier VoxMind shape IDs onto
+ * the authoritative 10-category Shapes or compiled Extended Stencil icons.
  */
 export const RETIRED_SHAPE_ALIASES: Record<string, string> = {
-  // Retired Database & ERD custom duplicates -> Official Draw.io & Excalidraw shapes
-  'db.lined_cylinder': 'drawio.flowchart.direct_data',
-  'db.horizontal_cylinder': 'drawio.flowchart.direct_data',
-  'db.datastore': 'excali.data_flow.data_storage',
+  // Phase 4 lean primitives -> canonical Flowchart / ERD / Network / UML
+  'basic.rect': 'flowchart.process',
+  'basic.rounded': 'flowchart.process',
+  'basic.pill': 'flowchart.terminator',
+  'basic.circle': 'flowchart.on_page',
+  'basic.diamond': 'flowchart.decision',
+  'basic.hexagon': 'flowchart.preparation',
+  'basic.parallelogram': 'flowchart.io',
+  'basic.triangle': 'drawio.flowchart.extract_or_measurement',
+  'basic.cloud': 'net.cloud',
+  'basic.sticky_note': 'uml.note',
+  'basic.double_circle': 'uml.activity_final',
+  'basic.pentagon': 'flowchart.off_page',
+
+  // Flowchart Phase 3 IDs
+  'flowchart.loop_limit': 'flowchart.loop_start',
+  'flowchart.collate': 'drawio.flowchart.collate',
+
+  // Database Phase 3 IDs -> ERD / DFD / Flowchart / EIP
+  'db.lined_cylinder': 'erd.database',
+  'db.horizontal_cylinder': 'flowchart.direct_storage',
+  'db.datastore': 'dfd.datastore_gs',
   'db.bucket': 'excali.data_platform.s3_bucket',
-  'db.document_db': 'drawio.flowchart.stored_data',
+  'db.document_db': 'flowchart.stored_data',
   'db.key_value': 'drawio.office_databases.database_mini_1',
   'db.graph_db': 'drawio.office_databases.database_cube',
   'db.columnar_db': 'drawio.office_databases.database_partition_3',
   'db.data_warehouse': 'drawio.office_databases.database_availability_group',
-  'db.queue': 'excali.mq.queue',
-  'erd.weak_entity': 'excali.uml_er_library.uml_er_library_2',
-  'erd.attribute': 'basic.circle',
-  'erd.relationship': 'basic.diamond',
-  'erd.weak_relationship': 'basic.diamond',
+  'db.queue': 'eip.channel',
+  'erd.relationship': 'erd.relationship',
+  'erd.weak_relationship': 'erd.identifying_relationship',
 
-  // Retired Flowchart custom duplicates -> Official drawio.flowchart.*
-  'flowchart.process': 'drawio.flowchart.process',
-  'flowchart.decision': 'drawio.flowchart.decision',
-  'flowchart.terminal': 'drawio.flowchart.terminator',
-  'flowchart.subprocess': 'drawio.flowchart.predefined_process',
-  'flowchart.io': 'drawio.flowchart.data',
-  'flowchart.document': 'drawio.flowchart.document',
-  'flowchart.multi_document': 'drawio.flowchart.multi_document',
-  'flowchart.manual_input': 'drawio.flowchart.manual_input',
-  'flowchart.manual_op': 'drawio.flowchart.manual_operation',
-  'flowchart.preparation': 'drawio.flowchart.preparation',
-  'flowchart.delay': 'drawio.flowchart.delay',
-  'flowchart.loop_limit': 'drawio.flowchart.loop_limit',
-  'flowchart.collate': 'drawio.flowchart.collate',
-  'flowchart.stored_data': 'drawio.flowchart.stored_data',
-  'flowchart.internal_storage': 'drawio.flowchart.internal_storage',
-  'flowchart.display': 'drawio.flowchart.display',
+  // BPMN Phase 3 aliases
+  'bpmn.message_event': 'bpmn.start_message',
+  'bpmn.timer_event': 'bpmn.start_timer',
+  'bpmn.gateway_exclusive': 'bpmn.gateway_xor',
+  'bpmn.gateway_parallel': 'bpmn.gateway_and',
+  'bpmn.gateway_inclusive': 'bpmn.gateway_or',
 
-  // Retired Basic geometric duplicates
-  'basic.double_circle': 'drawio.bpmn.general_end',
-  'basic.pentagon': 'drawio.basic.pentagon',
+  // UML Phase 3 aliases
+  'uml.lollipop': 'uml.provided_interface',
+  'uml.business_actor': 'archi.actor',
+  'uml.initial_state': 'uml.initial_node',
+  'uml.final_state': 'uml.activity_final',
+  'uml.fork_join': 'uml.fork_join_h',
+  'uml.swimlane': 'uml.activity_partition',
 
-  // Retired UML Structural / Behavioral duplicates -> Official Excalidraw / Core
-  'uml.package': 'excali.uml_deployment_diagram.deployment_pane',
-  'uml.component': 'excali.uml_component_diagram.component',
-  'uml.node_cube': 'excali.uml_deployment_diagram.execution_environment',
-  'uml.artifact': 'excali.uml_deployment_diagram.artifact_icon',
-  'uml.lollipop': 'excali.uml_component_diagram.provided_interface',
-  'uml.note': 'basic.sticky_note',
-  'uml.actor': 'excali.event_storming.actor',
-  'uml.business_actor': 'excali.excalidraw_archimate_template.business_actor',
-  'uml.usecase': 'basic.circle',
-  'uml.initial_state': 'excali.uml_library_activity_diagram.initial_state',
-  'uml.final_state': 'excali.uml_library_activity_diagram.final_state',
-  'uml.state': 'basic.rounded',
-  'uml.fork_join': 'excali.uml_library_activity_diagram.decision_box_1',
-  'uml.lifeline': 'basic.rect',
-  'uml.activation': 'basic.rect',
-  'uml.swimlane': 'excali.uml_library_activity_diagram.swimlane',
-
-  // Retired BPMN custom duplicates -> Official drawio.bpmn.*
-  'bpmn.start': 'drawio.bpmn.general_start',
-  'bpmn.message_event': 'drawio.bpmn.message_start',
-  'bpmn.timer_event': 'drawio.bpmn.timer_start',
-  'bpmn.intermediate': 'drawio.bpmn.general_intermediate',
-  'bpmn.end': 'drawio.bpmn.general_end',
-  'bpmn.terminate': 'drawio.bpmn.terminate',
-  'bpmn.gateway_exclusive': 'drawio.bpmn.gateway_xor_data',
-  'bpmn.gateway_parallel': 'drawio.bpmn.gateway_and',
-  'bpmn.gateway_inclusive': 'drawio.bpmn.gateway_or',
-  'bpmn.task': 'drawio.bpmn.user_task',
-
-  // Retired Architecture / C4 / CS custom shapes -> Official packs or Core
-  'arch.person': 'excali.c4_architecture.person',
-  'arch.system': 'excali.c4_architecture.system',
-  'arch.container': 'excali.c4_architecture.component',
-  'arch.microservice': 'basic.hexagon',
-  'arch.browser': 'excali.c4_architecture.web_app',
-  'arch.console': 'basic.rect',
+  // Architecture / C4 / CS Phase 3 aliases
+  'arch.person': 'c4.person',
+  'arch.system': 'c4.system',
+  'arch.container': 'c4.container',
+  'arch.microservice': 'flowchart.preparation',
+  'arch.browser': 'ui.browser',
+  'arch.console': 'excali.basic_system_design.mediaservice',
   'arch.api_gateway': 'excali.basic_system_design.apigateway',
-  'arch.load_balancer': 'excali.basic_system_design.lbwithdbnrepicas',
-  'arch.server': 'excali.architecture_diagram_components.server',
-  'arch.firewall': 'excali.vmware_architecture_design.firewall',
-  'cs.array': 'basic.rect',
-  'cs.linked_node': 'basic.rounded',
-  'cs.tree_node': 'basic.circle',
-  'cs.stack': 'basic.rect',
-  'cs.neural_layer': 'basic.rounded',
-  'cs.ai_agent': 'basic.hexagon',
+  'arch.load_balancer': 'net.load_balancer',
+  'arch.server': 'net.server_tower',
+  'arch.firewall': 'net.firewall',
+  'cs.array': 'flowchart.process',
+  'cs.linked_node': 'flowchart.process',
+  'cs.tree_node': 'flowchart.on_page',
+  'cs.stack': 'flowchart.process',
+  'cs.neural_layer': 'flowchart.process',
+  'cs.ai_agent': 'flowchart.preparation',
   'cs.vector_store': 'db.cylinder',
   'cs.folder': 'drawio.aws4.folder',
 };
 
-/** Resolve legacy 6-shape names (from older saved diagrams) to built-in core IDs. */
+/** Resolve legacy 6-shape names (from older saved diagrams) to canonical IDs. */
 export function legacyShapeToCoreId(legacy?: DiagramNodeShape | string | null): string {
   switch (legacy) {
     case 'database':
       return 'db.cylinder';
     case 'decision':
-      return 'basic.diamond';
+      return 'flowchart.decision';
     case 'terminal':
-      return 'basic.pill';
+      return 'flowchart.terminator';
     case 'class':
       return 'uml.class';
     case 'note':
-      return 'basic.sticky_note';
+      return 'uml.note';
     case 'process':
     default:
-      return 'basic.rounded';
+      return 'flowchart.process';
   }
 }
