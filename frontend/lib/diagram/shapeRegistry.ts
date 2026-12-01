@@ -1,0 +1,305 @@
+'use client';
+
+import { useSyncExternalStore } from 'react';
+
+import { CORE_SHAPE_MAP, CORE_SHAPES } from './coreShapes';
+import type {
+  DiagramPackMeta,
+  DiagramShapeDefinition,
+  SearchIndexTuple,
+  ShapeSearchHit,
+} from './types';
+
+const ENABLED_PACKS_KEY = 'voxmind.diagram.packs.v1';
+
+const loadedShapes = new Map<string, DiagramShapeDefinition>();
+const loadedPacks = new Set<string>();
+const inFlightPacks = new Map<string, Promise<DiagramShapeDefinition[]>>();
+let manifestCache: DiagramPackMeta[] | null = null;
+let manifestPromise: Promise<DiagramPackMeta[]> | null = null;
+let searchIndexCache: SearchIndexTuple[] | null = null;
+let searchIndexPromise: Promise<SearchIndexTuple[]> | null = null;
+let idToPackMap: Map<string, string> | null = null;
+
+let version = 0;
+const listeners = new Set<() => void>();
+
+function notify() {
+  version += 1;
+  for (const cb of listeners) cb();
+}
+
+export function subscribeShapeRegistry(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+export function getShapeRegistryVersion(): number {
+  return version;
+}
+
+export function useShapeRegistryVersion(): number {
+  return useSyncExternalStore(
+    subscribeShapeRegistry,
+    getShapeRegistryVersion,
+    () => 0,
+  );
+}
+
+export async function loadManifest(): Promise<DiagramPackMeta[]> {
+  if (manifestCache) return manifestCache;
+  if (manifestPromise) return manifestPromise;
+  manifestPromise = fetch('/diagram-packs/manifest.json')
+    .then(async (res) => {
+      if (!res.ok) return [];
+      const data = (await res.json()) as DiagramPackMeta[];
+      manifestCache = Array.isArray(data) ? data : [];
+      notify();
+      return manifestCache;
+    })
+    .catch(() => {
+      manifestPromise = null;
+      return [];
+    });
+  return manifestPromise;
+}
+
+export async function loadSearchIndex(): Promise<SearchIndexTuple[]> {
+  if (searchIndexCache) return searchIndexCache;
+  if (searchIndexPromise) return searchIndexPromise;
+  searchIndexPromise = fetch('/diagram-packs/search-index.json')
+    .then(async (res) => {
+      if (!res.ok) return [];
+      const data = (await res.json()) as SearchIndexTuple[];
+      searchIndexCache = Array.isArray(data) ? data : [];
+      idToPackMap = new Map(
+        searchIndexCache.map((row) => [row[0], row[2]]),
+      );
+      notify();
+      return searchIndexCache;
+    })
+    .catch(() => {
+      searchIndexPromise = null;
+      return [];
+    });
+  return searchIndexPromise;
+}
+
+export function getLoadedPackShapes(packId: string): DiagramShapeDefinition[] {
+  if (!loadedPacks.has(packId)) return [];
+  const rows: DiagramShapeDefinition[] = [];
+  for (const shape of loadedShapes.values()) {
+    if (shape.id.startsWith(`${packId}.`) || idToPackMap?.get(shape.id) === packId) {
+      rows.push(shape);
+    }
+  }
+  return rows;
+}
+
+const packShapeIds = new Map<string, string[]>();
+
+export async function loadShapePack(
+  packId: string,
+): Promise<DiagramShapeDefinition[]> {
+  if (loadedPacks.has(packId)) {
+    const ids = packShapeIds.get(packId) ?? [];
+    return ids
+      .map((id) => loadedShapes.get(id))
+      .filter((s): s is DiagramShapeDefinition => Boolean(s));
+  }
+  const existing = inFlightPacks.get(packId);
+  if (existing) return existing;
+
+  const task = fetch(`/diagram-packs/packs/${encodeURIComponent(packId)}.json`)
+    .then(async (res) => {
+      if (!res.ok) return [];
+      const dict = (await res.json()) as Record<string, DiagramShapeDefinition>;
+      const ids: string[] = [];
+      const list: DiagramShapeDefinition[] = [];
+      for (const [id, def] of Object.entries(dict)) {
+        if (!def || typeof def !== 'object') continue;
+        loadedShapes.set(id, def);
+        ids.push(id);
+        list.push(def);
+      }
+      packShapeIds.set(packId, ids);
+      loadedPacks.add(packId);
+      inFlightPacks.delete(packId);
+      notify();
+      return list;
+    })
+    .catch(() => {
+      inFlightPacks.delete(packId);
+      return [];
+    });
+
+  inFlightPacks.set(packId, task);
+  return task;
+}
+
+export function getPackShapeList(packId: string): DiagramShapeDefinition[] {
+  const ids = packShapeIds.get(packId);
+  if (!ids) return [];
+  return ids
+    .map((id) => loadedShapes.get(id))
+    .filter((s): s is DiagramShapeDefinition => Boolean(s));
+}
+
+export function isPackLoaded(packId: string): boolean {
+  return loadedPacks.has(packId);
+}
+
+export function getShapeDefinition(
+  shapeId?: string | null,
+): DiagramShapeDefinition | undefined {
+  if (!shapeId) return undefined;
+  return CORE_SHAPE_MAP.get(shapeId) ?? loadedShapes.get(shapeId);
+}
+
+export async function ensureShapeLoaded(
+  shapeId?: string | null,
+): Promise<DiagramShapeDefinition | undefined> {
+  if (!shapeId) return undefined;
+  const direct = getShapeDefinition(shapeId);
+  if (direct) return direct;
+
+  await loadSearchIndex();
+  const packId = idToPackMap?.get(shapeId);
+  if (!packId) return undefined;
+  await loadShapePack(packId);
+  return getShapeDefinition(shapeId);
+}
+
+/**
+ * Search across all Core shapes + loaded or indexed pack shapes.
+ * Deterministic ranking places exact/prefix name matches and Core shapes first
+ * so common primitives (like Database variants) always surface immediately.
+ */
+export function searchAllShapes(
+  query: string,
+  options?: {
+    limit?: number;
+    enabledPackIds?: Set<string>;
+    includeUnloadedPacks?: boolean;
+  },
+): ShapeSearchHit[] {
+  const q = query.trim().toLowerCase();
+  const limit = options?.limit ?? 80;
+  const includeUnloaded = options?.includeUnloadedPacks ?? true;
+  const enabledSet = options?.enabledPackIds;
+
+  if (!q) {
+    return CORE_SHAPES.slice(0, limit).map((s) => ({
+      id: s.id,
+      name: s.name,
+      packId: 'core',
+      category: s.category,
+      subcategory: s.subcategory ?? '',
+      tags: s.tags,
+    }));
+  }
+
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const scored: Array<{ score: number; hit: ShapeSearchHit }> = [];
+
+  const matchesTokens = (haystack: string) =>
+    tokens.every((tok) => haystack.includes(tok));
+
+  const scoreItem = (
+    nameLower: string,
+    idLower: string,
+    catLower: string,
+    tagsLower: string,
+    isCore: boolean,
+  ): number => {
+    const haystack = `${nameLower} ${idLower} ${catLower} ${tagsLower}`;
+    if (!matchesTokens(haystack)) return -1;
+    let score = isCore ? 40 : 10;
+    if (nameLower === q) score += 100;
+    else if (nameLower.startsWith(q)) score += 60;
+    else if (nameLower.includes(q)) score += 35;
+    if (tagsLower.includes(q)) score += 20;
+    return score;
+  };
+
+  for (const s of CORE_SHAPES) {
+    const sc = scoreItem(
+      s.name.toLowerCase(),
+      s.id.toLowerCase(),
+      s.category.toLowerCase(),
+      s.tags.toLowerCase(),
+      true,
+    );
+    if (sc >= 0) {
+      scored.push({
+        score: sc,
+        hit: {
+          id: s.id,
+          name: s.name,
+          packId: 'core',
+          category: s.category,
+          subcategory: s.subcategory ?? '',
+          tags: s.tags,
+        },
+      });
+    }
+  }
+
+  if (searchIndexCache) {
+    for (const [id, name, packId, category, subcategory, tags] of searchIndexCache) {
+      if (!includeUnloaded && enabledSet && !enabledSet.has(packId)) {
+        continue;
+      }
+      const sc = scoreItem(
+        name.toLowerCase(),
+        id.toLowerCase(),
+        `${category} ${subcategory}`.toLowerCase(),
+        tags.toLowerCase(),
+        false,
+      );
+      if (sc >= 0) {
+        scored.push({
+          score: sc,
+          hit: {
+            id,
+            name,
+            packId,
+            category,
+            subcategory,
+            tags,
+          },
+        });
+      }
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.hit.name.localeCompare(b.hit.name);
+  });
+
+  return scored.slice(0, limit).map((item) => item.hit);
+}
+
+export function readEnabledPackIds(): string[] {
+  if (typeof window === 'undefined') return ['core-extended'];
+  try {
+    const raw = window.localStorage.getItem(ENABLED_PACKS_KEY);
+    if (!raw) return ['core-extended'];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string')
+      : ['core-extended'];
+  } catch {
+    return ['core-extended'];
+  }
+}
+
+export function writeEnabledPackIds(packIds: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ENABLED_PACKS_KEY, JSON.stringify(packIds));
+  } catch {
+    // Ignore storage failures cleanly
+  }
+}

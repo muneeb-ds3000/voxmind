@@ -7,12 +7,15 @@ import type {
   DiagramNodeColor,
   DiagramNodeShape,
   DiagramNodeSpec,
-} from '@/lib/api/endpoints';
+} from '../api/endpoints';
+import { legacyShapeToCoreId } from '../diagram/coreShapes';
+import { getShapeDefinition } from '../diagram/shapeRegistry';
 
 export interface DiagramFlowNodeData extends Record<string, unknown> {
   label: string;
   subtitle: string;
   shape: DiagramNodeShape;
+  shapeId: string;
   color: DiagramNodeColor;
 }
 
@@ -23,12 +26,12 @@ export const SHAPE_DIMENSIONS: Record<
   DiagramNodeShape,
   { width: number; height: number }
 > = {
-  process: { width: 214, height: 86 },
-  decision: { width: 176, height: 112 },
-  database: { width: 196, height: 98 },
-  terminal: { width: 184, height: 66 },
-  class: { width: 234, height: 132 },
-  note: { width: 214, height: 98 },
+  process: { width: 208, height: 86 },
+  decision: { width: 176, height: 114 },
+  database: { width: 174, height: 112 },
+  terminal: { width: 184, height: 68 },
+  class: { width: 232, height: 136 },
+  note: { width: 208, height: 104 },
 };
 
 export const NODE_COLOR_HEX: Record<
@@ -42,6 +45,26 @@ export const NODE_COLOR_HEX: Record<
   purple: { stroke: '#7c3aed', fill: '#ede9fe', fillDark: '#4c1d95' },
   slate: { stroke: '#475569', fill: '#f1f5f9', fillDark: '#1e293b' },
 };
+
+export function resolveNodeDimensions(node: DiagramNodeSpec): {
+  width: number;
+  height: number;
+} {
+  if (
+    typeof node.width === 'number' &&
+    node.width > 20 &&
+    typeof node.height === 'number' &&
+    node.height > 20
+  ) {
+    return { width: Math.round(node.width), height: Math.round(node.height) };
+  }
+  const resolvedId = node.shape_id || legacyShapeToCoreId(node.shape);
+  const def = getShapeDefinition(resolvedId);
+  if (def) {
+    return { width: def.defaultWidth, height: def.defaultHeight };
+  }
+  return SHAPE_DIMENSIONS[node.shape] ?? SHAPE_DIMENSIONS.process;
+}
 
 /**
  * Compute crisp non-overlapping layout coordinates via Dagre for a set of
@@ -58,16 +81,18 @@ export function layoutFlowGraph(
   g.setDefaultEdgeLabel(() => ({}));
   g.setGraph({
     rankdir: direction,
-    nodesep: 64,
-    ranksep: 88,
+    nodesep: 68,
+    ranksep: 92,
     marginx: 32,
     marginy: 32,
   });
 
   const nodeIds = new Set<string>();
+  const dimsById = new Map<string, { width: number; height: number }>();
   for (const node of nodes) {
-    const dims = SHAPE_DIMENSIONS[node.shape] ?? SHAPE_DIMENSIONS.process;
-    g.setNode(node.id, { width: dims.width, height: dims.height });
+    const dims = resolveNodeDimensions(node);
+    dimsById.set(node.id, dims);
+    g.setNode(node.id, dims);
     nodeIds.add(node.id);
   }
 
@@ -80,7 +105,7 @@ export function layoutFlowGraph(
   dagre.layout(g);
 
   return nodes.map((node, index) => {
-    const dims = SHAPE_DIMENSIONS[node.shape] ?? SHAPE_DIMENSIONS.process;
+    const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
     const pos = g.node(node.id);
     if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
       return {
@@ -99,36 +124,55 @@ export function layoutFlowGraph(
 }
 
 export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {
-  return nodes.map((node, idx) => ({
-    id: node.id,
-    type: 'diagram',
-    position:
-      node.position &&
-      typeof node.position.x === 'number' &&
-      typeof node.position.y === 'number'
-        ? { x: node.position.x, y: node.position.y }
-        : { x: 80 + (idx % 3) * 260, y: 80 + Math.floor(idx / 3) * 150 },
-    data: {
-      label: node.label,
-      subtitle: node.subtitle ?? '',
-      shape: node.shape ?? 'process',
-      color: node.color ?? 'blue',
-    },
-  }));
+  return nodes.map((node, idx) => {
+    const shapeId = node.shape_id || legacyShapeToCoreId(node.shape);
+    const dims = resolveNodeDimensions(node);
+    return {
+      id: node.id,
+      type: 'diagram',
+      width: dims.width,
+      height: dims.height,
+      style: { width: dims.width, height: dims.height },
+      position:
+        node.position &&
+        typeof node.position.x === 'number' &&
+        typeof node.position.y === 'number'
+          ? { x: node.position.x, y: node.position.y }
+          : { x: 80 + (idx % 3) * 260, y: 80 + Math.floor(idx / 3) * 150 },
+      data: {
+        label: node.label,
+        subtitle: node.subtitle ?? '',
+        shape: node.shape ?? 'process',
+        shapeId,
+        color: node.color ?? 'blue',
+      },
+    };
+  });
 }
 
 export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
-  return nodes.map((node) => ({
-    id: node.id,
-    label: node.data.label || 'Untitled',
-    subtitle: node.data.subtitle || '',
-    shape: node.data.shape || 'process',
-    color: node.data.color || 'blue',
-    position: {
-      x: Math.round(node.position.x),
-      y: Math.round(node.position.y),
-    },
-  }));
+  return nodes.map((node) => {
+    const measuredW = node.measured?.width ?? node.width;
+    const measuredH = node.measured?.height ?? node.height;
+    return {
+      id: node.id,
+      label: node.data.label || 'Untitled',
+      subtitle: node.data.subtitle || '',
+      shape: node.data.shape || 'process',
+      shape_id: node.data.shapeId || legacyShapeToCoreId(node.data.shape),
+      color: node.data.color || 'blue',
+      ...(typeof measuredW === 'number' && measuredW > 20
+        ? { width: Math.round(measuredW) }
+        : {}),
+      ...(typeof measuredH === 'number' && measuredH > 20
+        ? { height: Math.round(measuredH) }
+        : {}),
+      position: {
+        x: Math.round(node.position.x),
+        y: Math.round(node.position.y),
+      },
+    };
+  });
 }
 
 export function toReactFlowEdges(edges: DiagramEdgeSpec[]): DiagramRFEdge[] {
@@ -216,18 +260,20 @@ export function buildExcalidrawSkeletonFromFlow(
   const skeleton: ExcalidrawSkeletonNode[] = [];
 
   for (const node of positioned) {
-    const dims = SHAPE_DIMENSIONS[node.shape] ?? SHAPE_DIMENSIONS.process;
+    const dims = resolveNodeDimensions(node);
     const x = node.position?.x ?? 0;
     const y = node.position?.y ?? 0;
     idToDims.set(node.id, { x, y, width: dims.width, height: dims.height });
 
+    const def = getShapeDefinition(node.shape_id || legacyShapeToCoreId(node.shape));
     const palette = NODE_COLOR_HEX[node.color] ?? NODE_COLOR_HEX.blue;
     const exType: 'rectangle' | 'diamond' | 'ellipse' =
-      node.shape === 'decision'
+      def?.excalidrawHint ??
+      (node.shape === 'decision'
         ? 'diamond'
         : node.shape === 'terminal'
           ? 'ellipse'
-          : 'rectangle';
+          : 'rectangle');
 
     const text = node.subtitle?.trim()
       ? `${node.label}\n${node.subtitle.trim()}`

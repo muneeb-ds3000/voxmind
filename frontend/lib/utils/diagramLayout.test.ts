@@ -12,9 +12,9 @@ import {
 } from './diagramLayout';
 
 const SAMPLE_NODES: DiagramNodeSpec[] = [
-  { id: 'n1', label: 'Client', subtitle: 'React UI', shape: 'terminal', color: 'blue' },
-  { id: 'n2', label: 'Check Auth', subtitle: 'JWT valid?', shape: 'decision', color: 'amber' },
-  { id: 'n3', label: 'SQLite DB', subtitle: 'Users table', shape: 'database', color: 'mint' },
+  { id: 'n1', label: 'Client', subtitle: 'React UI', shape: 'terminal', shape_id: 'flowchart.terminal', color: 'blue' },
+  { id: 'n2', label: 'Check Auth', subtitle: 'JWT valid?', shape: 'decision', shape_id: 'flowchart.decision', color: 'amber' },
+  { id: 'n3', label: 'Neo4j Graph', subtitle: 'Entities', shape: 'database', shape_id: 'db.graph_db', color: 'mint', width: 170, height: 114 },
 ];
 
 const SAMPLE_EDGES: DiagramEdgeSpec[] = [
@@ -37,10 +37,10 @@ describe('diagramLayout helpers', () => {
     const laidOut = layoutFlowGraph(SAMPLE_NODES, SAMPLE_EDGES, 'TB');
     const rfNodes = toReactFlowNodes(laidOut);
     const backNodes = fromReactFlowNodes(rfNodes);
-    expect(backNodes.map((n) => ({ id: n.id, shape: n.shape, color: n.color }))).toEqual([
-      { id: 'n1', shape: 'terminal', color: 'blue' },
-      { id: 'n2', shape: 'decision', color: 'amber' },
-      { id: 'n3', shape: 'database', color: 'mint' },
+    expect(backNodes.map((n) => ({ id: n.id, shape: n.shape, shape_id: n.shape_id, color: n.color }))).toEqual([
+      { id: 'n1', shape: 'terminal', shape_id: 'flowchart.terminal', color: 'blue' },
+      { id: 'n2', shape: 'decision', shape_id: 'flowchart.decision', color: 'amber' },
+      { id: 'n3', shape: 'database', shape_id: 'db.graph_db', color: 'mint' },
     ]);
 
     const rfEdges = toReactFlowEdges(SAMPLE_EDGES);

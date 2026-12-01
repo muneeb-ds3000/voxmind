@@ -130,7 +130,10 @@ class DiagramNodeSpec(BaseModel):
     label: str = Field(..., min_length=1, max_length=100)
     subtitle: str = Field(default="", max_length=320)
     shape: DiagramNodeShape = "process"
+    shape_id: str | None = Field(default=None, max_length=120)
     color: DiagramNodeColor = "blue"
+    width: float | None = Field(default=None, ge=24, le=1400)
+    height: float | None = Field(default=None, ge=24, le=1400)
     position: dict[str, float] | None = None
 
 

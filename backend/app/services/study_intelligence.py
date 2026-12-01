@@ -972,23 +972,42 @@ def _sanitize_diagram_graph(
         if not label:
             continue
         subtitle = str(entry.get("subtitle") or "").strip()[:320]
-        shape = str(entry.get("shape") or "process").strip().lower()
+        raw_shape_id = str(entry.get("shape_id") or "").strip()
+        shape_id = re.sub(r"[^a-zA-Z0-9._-]", "", raw_shape_id)[:120] or None
+
+        shape = str(entry.get("shape") or "").strip().lower()
         if shape not in _VALID_DIAGRAM_SHAPES:
-            shape = "class" if diagram_type == "class" else "process"
+            if shape_id:
+                sid = shape_id.lower()
+                if sid.startswith("db."):
+                    shape = "database"
+                elif sid in {"uml.class", "uml.interface", "uml.abstract", "uml.enum", "erd.entity", "erd.weak_entity"}:
+                    shape = "class"
+                elif "decision" in sid or "gateway" in sid or sid.startswith("erd.relationship") or sid.startswith("erd.weak_relationship"):
+                    shape = "decision"
+                elif "terminal" in sid or "start" in sid or "end" in sid or "pill" in sid:
+                    shape = "terminal"
+                elif "note" in sid:
+                    shape = "note"
+                else:
+                    shape = "class" if diagram_type == "class" else "process"
+            else:
+                shape = "class" if diagram_type == "class" else "process"
         color = str(entry.get("color") or "blue").strip().lower()
         if color not in _VALID_DIAGRAM_COLORS:
             color = "blue"
 
-        nodes.append(
-            {
-                "id": safe_id,
-                "label": label,
-                "subtitle": subtitle,
-                "shape": shape,
-                "color": color,
-                "position": None,
-            }
-        )
+        node_entry: dict[str, Any] = {
+            "id": safe_id,
+            "label": label,
+            "subtitle": subtitle,
+            "shape": shape,
+            "color": color,
+            "position": None,
+        }
+        if shape_id:
+            node_entry["shape_id"] = shape_id
+        nodes.append(node_entry)
 
     if len(nodes) < 2:
         return _fallback_diagram_graph(doc_text, dir_norm)
@@ -1106,6 +1125,7 @@ JSON SCHEMA & RULES:
         "label": "Short Node Title (2-5 words)",
         "subtitle": "Concise detail, members (`a | b`), or role",
         "shape": "process | decision | database | terminal | class | note",
+        "shape_id": "optional canonical ID such as db.cylinder, db.document_db, db.key_value, db.graph_db, db.bucket, db.queue, erd.entity, uml.class, uml.interface, uml.actor, uml.component, flowchart.decision, flowchart.document, flowchart.delay, arch.api_gateway, arch.load_balancer, arch.server, arch.browser, bpmn.start, bpmn.task, cs.neural_layer, cs.ai_agent",
         "color": "blue | mint | amber | coral | purple | slate"
       }}
     ],

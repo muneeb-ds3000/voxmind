@@ -1,0 +1,82 @@
+[
+  {
+    "id": "core-extended",
+    "label": "Extended Flowchart, Architecture & AI",
+    "description": "Extended Flowchart, Basic shapes, C4, BPMN, EIP, Lean, System Design, Data Vault, Algorithms & Deep Learning.",
+    "category": "Core Extended",
+    "defaultEnabled": true,
+    "count": 1229,
+    "sizeKb": 2503,
+    "file": "/diagram-packs/packs/core-extended.json"
+  },
+  {
+    "id": "aws",
+    "label": "AWS Architecture (v4 & 3D)",
+    "description": "1,000+ AWS Compute, Storage, Database, Networking, ML, Security & 3D icons.",
+    "category": "Cloud Providers",
+    "defaultEnabled": false,
+    "count": 1064,
+    "sizeKb": 2562,
+    "file": "/diagram-packs/packs/aws.json"
+  },
+  {
+    "id": "azure",
+    "label": "Microsoft Azure & Fabric",
+    "description": "Official Azure v2 SVG icons plus Microsoft Fabric architecture symbols.",
+    "category": "Cloud Providers",
+    "defaultEnabled": false,
+    "count": 846,
+    "sizeKb": 2223,
+    "file": "/diagram-packs/packs/azure.json"
+  },
+  {
+    "id": "gcp-cloud",
+    "label": "GCP, Oracle, Alibaba, IBM & SaaS",
+    "description": "Google Cloud, Oracle OCI, Alibaba Cloud, IBM Cloud, Cloudflare, SAP, Salesforce & Dynamics.",
+    "category": "Cloud Providers",
+    "defaultEnabled": false,
+    "count": 1444,
+    "sizeKb": 3163,
+    "file": "/diagram-packs/packs/gcp-cloud.json"
+  },
+  {
+    "id": "devops-data",
+    "label": "Kubernetes, DevOps & Data Stack",
+    "description": "Kubernetes v2, Kafka Streams, Snowflake, HashiCorp, Redis, Grafana, ELK, Veeam & Atlassian.",
+    "category": "DevOps & Data",
+    "defaultEnabled": false,
+    "count": 877,
+    "sizeKb": 2368,
+    "file": "/diagram-packs/packs/devops-data.json"
+  },
+  {
+    "id": "networking",
+    "label": "Cisco, Security & Server Racks",
+    "description": "Cisco 19, Cisco SAFE, Networks v2, Active Directory, Fortinet, CyberArk, Allied Telesis & Racks.",
+    "category": "Networking & Security",
+    "defaultEnabled": false,
+    "count": 1664,
+    "sizeKb": 6528,
+    "file": "/diagram-packs/packs/networking.json"
+  },
+  {
+    "id": "engineering",
+    "label": "Electrical, Logic Gates & Engineering",
+    "description": "IEEE Logic Gates (with exact pin ports), Circuits, P&ID Process, Fluid Power, Chemistry & Floorplans.",
+    "category": "Engineering & STEM",
+    "defaultEnabled": false,
+    "count": 1447,
+    "sizeKb": 1860,
+    "file": "/diagram-packs/packs/engineering.json"
+  },
+  {
+    "id": "ui-icons",
+    "label": "UI/UX Mockups, Sitemap, Charts & Icons",
+    "description": "Wireframes, Mobile/iOS/Android UI, Sitemaps, Charts, Office, Web Logos & Google Material Icons.",
+    "category": "UI/UX & Icons",
+    "defaultEnabled": false,
+    "count": 2491,
+    "sizeKb": 5677,
+    "file": "/diagram-packs/packs/ui-icons.json"
+  }
+]

@@ -24,19 +24,22 @@ import { toBlob, toPng, toSvg } from 'html-to-image';
 import {
   ArrowDownUp,
   ArrowLeftRight,
-  Box,
-  Circle,
+  Check,
+  ChevronDown,
+  ChevronRight,
   CopyPlus,
-  Database,
-  Diamond,
-  FileCode2,
+  Layers,
   Map as MapIcon,
+  Maximize2,
+  PackagePlus,
   Redo2,
-  StickyNote,
+  Search,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import {
+  type DragEvent,
   forwardRef,
   useCallback,
   useEffect,
@@ -48,12 +51,31 @@ import {
 import { toast } from 'sonner';
 
 import { DiagramNode } from '@/components/files/diagram/DiagramNode';
+import { ShapeThumbnail } from '@/components/files/diagram/ShapeThumbnail';
 import type {
   DiagramFlowState,
   DiagramNodeColor,
-  DiagramNodeShape,
   DiagramNodeSpec,
 } from '@/lib/api/endpoints';
+import {
+  CORE_CATEGORIES,
+  CORE_SHAPES,
+  legacyShapeToCoreId,
+} from '@/lib/diagram/coreShapes';
+import {
+  ensureShapeLoaded,
+  getPackShapeList,
+  getShapeDefinition,
+  isPackLoaded,
+  loadManifest,
+  loadSearchIndex,
+  loadShapePack,
+  readEnabledPackIds,
+  searchAllShapes,
+  useShapeRegistryVersion,
+  writeEnabledPackIds,
+} from '@/lib/diagram/shapeRegistry';
+import type { DiagramPackMeta, DiagramShapeDefinition } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
 import {
   type DiagramRFEdge,
@@ -68,19 +90,6 @@ import {
 const NODE_TYPES: NodeTypes = {
   diagram: DiagramNode,
 };
-
-const PALETTE_SHAPES: Array<{
-  shape: DiagramNodeShape;
-  label: string;
-  icon: typeof Box;
-}> = [
-  { shape: 'process', label: 'Process / Box', icon: Box },
-  { shape: 'decision', label: 'Decision', icon: Diamond },
-  { shape: 'database', label: 'Database', icon: Database },
-  { shape: 'terminal', label: 'Start / End', icon: Circle },
-  { shape: 'class', label: 'UML Class', icon: FileCode2 },
-  { shape: 'note', label: 'Note', icon: StickyNote },
-];
 
 const COLOR_OPTIONS: Array<{
   id: DiagramNodeColor;
@@ -125,6 +134,7 @@ function triggerDownload(url: string, filename: string) {
 
 const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasProps>(
   function InnerCanvas({ initialState, isDark, onDirtyChange }, ref) {
+    const registryVersion = useShapeRegistryVersion();
     const reactFlow = useReactFlow<DiagramRFNode, DiagramRFEdge>();
     const wrapperRef = useRef<HTMLDivElement>(null);
 
@@ -132,6 +142,20 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       initialState.direction ?? 'TB',
     );
     const [showMiniMap, setShowMiniMap] = useState(true);
+
+    // Searchable Multi-Pack Shape Library State
+    const [searchQuery, setSearchQuery] = useState('');
+    const [manifest, setManifest] = useState<DiagramPackMeta[]>([]);
+    const [enabledPackIds, setEnabledPackIds] = useState<string[]>(() =>
+      readEnabledPackIds(),
+    );
+    const [packsModalOpen, setPacksModalOpen] = useState(false);
+    const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({
+      'Database, Storage & ERD': true,
+      'Flowchart (ISO 5807)': true,
+      'Basic & Geometric': true,
+    });
+    const [packLimitByCat, setPackLimitByCat] = useState<Record<string, number>>({});
 
     // Undo / Redo snapshot stacks
     const pastRef = useRef<DiagramFlowState[]>([]);
@@ -161,6 +185,26 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const [edges, setEdges, onEdgesChangeBase] = useEdgesState<DiagramRFEdge>(
       toReactFlowEdges(initialState.edges),
     );
+
+    // Hydrate offline manifest, search index & enabled shape packs on mount
+    useEffect(() => {
+      let cancelled = false;
+      void loadSearchIndex();
+      void loadManifest().then((rows) => {
+        if (!cancelled) setManifest(rows);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, []);
+
+    useEffect(() => {
+      for (const pid of enabledPackIds) {
+        if (!isPackLoaded(pid)) {
+          void loadShapePack(pid);
+        }
+      }
+    }, [enabledPackIds]);
 
     const pushUndoSnapshot = useCallback(
       (
@@ -236,40 +280,44 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       [direction, edges, nodes, onDirtyChange, pushUndoSnapshot, setEdges],
     );
 
-    const handleAddShape = useCallback(
-      (shape: DiagramNodeShape) => {
+    const insertShapeAt = useCallback(
+      async (shapeId: string, coords?: { x: number; y: number }) => {
+        const def =
+          getShapeDefinition(shapeId) ?? (await ensureShapeLoaded(shapeId));
+        if (!def) {
+          toast.error('Shape definition unavailable.');
+          return;
+        }
         pushUndoSnapshot(nodes, edges, direction);
-        const id = `n-${Date.now().toString(36)}`;
+        const id = `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
         const count = nodes.length;
+        const pos = coords ?? {
+          x: 160 + (count % 4) * 55,
+          y: 120 + (count % 4) * 45,
+        };
+        const defaultColor: DiagramNodeColor =
+          def.legacyShape === 'decision'
+            ? 'amber'
+            : def.legacyShape === 'database'
+              ? 'mint'
+              : def.legacyShape === 'class'
+                ? 'purple'
+                : def.legacyShape === 'note'
+                  ? 'slate'
+                  : 'blue';
+
         const nextSpec: DiagramNodeSpec = {
           id,
-          label:
-            shape === 'decision'
-              ? 'Condition?'
-              : shape === 'database'
-                ? 'Data Store'
-                : shape === 'terminal'
-                  ? 'Start / End'
-                  : shape === 'class'
-                    ? 'ClassName'
-                    : shape === 'note'
-                      ? 'Key Note'
-                      : `Step ${count + 1}`,
-          subtitle: shape === 'class' ? '+field: Type | +method()' : '',
-          shape,
-          color:
-            shape === 'decision'
-              ? 'amber'
-              : shape === 'database'
-                ? 'mint'
-                : shape === 'class'
-                  ? 'purple'
-                  : shape === 'note'
-                    ? 'slate'
-                    : 'blue',
+          label: def.name.replace(/\s*\([^)]*\)$/, ''),
+          subtitle: def.supportsCompartments ? '+field: Type | +method()' : '',
+          shape: def.legacyShape,
+          shape_id: def.id,
+          color: defaultColor,
+          width: def.defaultWidth,
+          height: def.defaultHeight,
           position: {
-            x: 160 + (count % 4) * 55,
-            y: 120 + (count % 4) * 45,
+            x: Math.round(pos.x),
+            y: Math.round(pos.y),
           },
         };
         const [newRf] = attachCallbacks(toReactFlowNodes([nextSpec]));
@@ -280,6 +328,35 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         onDirtyChange();
       },
       [attachCallbacks, direction, edges, nodes, onDirtyChange, pushUndoSnapshot, setNodes],
+    );
+
+    const handleDragStartShape = (
+      event: DragEvent<HTMLElement>,
+      shapeId: string,
+    ) => {
+      event.dataTransfer.setData('application/voxmind-shape', shapeId);
+      event.dataTransfer.effectAllowed = 'copy';
+    };
+
+    const handleCanvasDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+      if (event.dataTransfer.types.includes('application/voxmind-shape')) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }
+    }, []);
+
+    const handleCanvasDrop = useCallback(
+      (event: DragEvent<HTMLDivElement>) => {
+        const shapeId = event.dataTransfer.getData('application/voxmind-shape');
+        if (!shapeId) return;
+        event.preventDefault();
+        const flowPos = reactFlow.screenToFlowPosition({
+          x: event.clientX,
+          y: event.clientY,
+        });
+        void insertShapeAt(shapeId, flowPos);
+      },
+      [insertShapeAt, reactFlow],
     );
 
     const applyLayout = useCallback(
@@ -469,12 +546,50 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       [edges, selectedNode],
     );
 
-    const updateSelectedNode = (patch: Partial<DiagramRFNode['data']>) => {
+    const selectedShapeDef = useMemo(() => {
+      if (!selectedNode) return undefined;
+      const sid =
+        selectedNode.data.shapeId || legacyShapeToCoreId(selectedNode.data.shape);
+      return getShapeDefinition(sid);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedNode, registryVersion]);
+
+    const sameCategoryAlternates = useMemo(() => {
+      if (!selectedShapeDef) return [];
+      return CORE_SHAPES.filter((s) => s.category === selectedShapeDef.category);
+    }, [selectedShapeDef]);
+
+    const updateSelectedNode = (
+      patch: Partial<DiagramRFNode['data']> & {
+        nextShapeDef?: DiagramShapeDefinition;
+      },
+    ) => {
       if (!selectedNode) return;
+      const { nextShapeDef, ...dataPatch } = patch;
       setNodes((prev) =>
-        prev.map((n) =>
-          n.id === selectedNode.id ? { ...n, data: { ...n.data, ...patch } } : n,
-        ),
+        prev.map((n) => {
+          if (n.id !== selectedNode.id) return n;
+          return {
+            ...n,
+            ...(nextShapeDef
+              ? {
+                  width: nextShapeDef.defaultWidth,
+                  height: nextShapeDef.defaultHeight,
+                  style: {
+                    width: nextShapeDef.defaultWidth,
+                    height: nextShapeDef.defaultHeight,
+                  },
+                }
+              : {}),
+            data: {
+              ...n.data,
+              ...dataPatch,
+              ...(nextShapeDef
+                ? { shapeId: nextShapeDef.id, shape: nextShapeDef.legacyShape }
+                : {}),
+            },
+          };
+        }),
       );
       onDirtyChange();
     };
@@ -559,173 +674,462 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       onDirtyChange();
     };
 
+    const toggleCategory = (cat: string) => {
+      setExpandedCats((prev) => ({ ...prev, [cat]: !prev[cat] }));
+    };
+
+    const togglePackEnabled = (packId: string) => {
+      setEnabledPackIds((prev) => {
+        const next = prev.includes(packId)
+          ? prev.filter((id) => id !== packId)
+          : [...prev, packId];
+        writeEnabledPackIds(next);
+        return next;
+      });
+    };
+
+    // Core category map
+    const coreByCategory = useMemo(() => {
+      const map = new Map<string, DiagramShapeDefinition[]>();
+      for (const c of CORE_CATEGORIES) map.set(c, []);
+      for (const s of CORE_SHAPES) {
+        map.get(s.category)?.push(s);
+      }
+      return map;
+    }, []);
+
+    // Enabled pack shapes grouped cleanly
+    const enabledPackSections = useMemo(() => {
+      return enabledPackIds
+        .map((packId) => {
+          const meta = manifest.find((m) => m.id === packId);
+          const items = getPackShapeList(packId);
+          return {
+            packId,
+            label: meta?.label ?? packId,
+            count: meta?.count ?? items.length,
+            items,
+          };
+        })
+        .filter((sec) => sec.count > 0 || sec.items.length > 0);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [enabledPackIds, manifest, registryVersion]);
+
+    // Instant multi-library search results (pre-loads matched packs lazily for crisp thumbnails)
+    const searchHits = useMemo(() => {
+      if (!searchQuery.trim()) return [];
+      return searchAllShapes(searchQuery, { limit: 72, includeUnloadedPacks: true });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [searchQuery, registryVersion]);
+
+    useEffect(() => {
+      if (searchHits.length === 0) return;
+      const packsToWarm = new Set<string>();
+      for (const hit of searchHits.slice(0, 24)) {
+        if (hit.packId !== 'core' && !isPackLoaded(hit.packId)) {
+          packsToWarm.add(hit.packId);
+        }
+      }
+      for (const pid of packsToWarm) {
+        void loadShapePack(pid);
+      }
+    }, [searchHits]);
+
+    const totalCatalogCount = useMemo(
+      () =>
+        CORE_SHAPES.length +
+        manifest.reduce((acc, row) => acc + (row.count || 0), 0),
+      [manifest],
+    );
+
     return (
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Palette Rail */}
-        <aside className="flex w-44 shrink-0 flex-col justify-between border-r border-line bg-paper-alt/80 p-3">
-          <div className="space-y-3">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                Add Shape
-              </p>
-              <div className="mt-1.5 space-y-1">
-                {PALETTE_SHAPES.map(({ shape, label, icon: Icon }) => (
-                  <button
-                    key={shape}
-                    type="button"
-                    onClick={() => handleAddShape(shape)}
-                    className="flex w-full items-center gap-2 rounded-lg border border-line bg-card px-2.5 py-1.5 text-left text-[12px] font-medium text-ink transition-colors hover:border-blue/50 hover:bg-blue-wash/40"
-                  >
-                    <Icon className="size-3.5 shrink-0 text-blue-ink" aria-hidden="true" />
-                    <span className="truncate">{label}</span>
-                  </button>
-                ))}
+        {/* Left Searchable Multi-Pack Shape Library */}
+        <aside className="flex w-72 shrink-0 flex-col border-r border-line bg-paper-alt/85">
+          {/* Search Input */}
+          <div className="border-b border-line/70 p-2.5">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={`Search ${totalCatalogCount.toLocaleString()} shapes…`}
+                className="w-full rounded-lg border border-line bg-card py-1.5 pl-8 pr-7 text-[12px] text-ink placeholder:text-muted focus:border-blue focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear shape search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted hover:text-ink"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Scrollable Catalog Tree or Search Results */}
+          <div className="min-h-0 flex-1 overflow-y-auto p-2.5 [scrollbar-width:thin]">
+            {searchQuery.trim() ? (
+              <div className="space-y-2">
+                <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-muted">
+                  Search Results ({searchHits.length})
+                </p>
+                {searchHits.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-[11px] text-muted">
+                    No matching shapes found. Try terms like database, aws, lambda, gate, uml, or router.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {searchHits.map((hit) => {
+                      const resolved = getShapeDefinition(hit.id);
+                      return (
+                        <button
+                          key={hit.id}
+                          type="button"
+                          draggable
+                          onDragStart={(e) => handleDragStartShape(e, hit.id)}
+                          onClick={() => void insertShapeAt(hit.id)}
+                          title={`${hit.name} (${hit.category})`}
+                          className="group flex flex-col items-center gap-1 rounded-lg border border-line bg-card p-1.5 text-center transition-colors hover:border-blue/60 hover:bg-blue-wash/35"
+                        >
+                          {resolved ? (
+                            <ShapeThumbnail
+                              shape={resolved}
+                              className="size-8 text-ink"
+                            />
+                          ) : (
+                            <div className="flex size-8 items-center justify-center rounded bg-paper-alt text-[9px] text-muted">
+                              …
+                            </div>
+                          )}
+                          <span className="line-clamp-2 w-full text-[10px] leading-tight text-ink">
+                            {hit.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
+            ) : (
+              <div className="space-y-1.5">
+                {/* 8 Core Parametric Categories (Always Instant) */}
+                {CORE_CATEGORIES.map((category) => {
+                  const shapes = coreByCategory.get(category) ?? [];
+                  const expanded = Boolean(expandedCats[category]);
+                  return (
+                    <div
+                      key={category}
+                      className="overflow-hidden rounded-lg border border-line/70 bg-card/70"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleCategory(category)}
+                        className="flex w-full items-center justify-between gap-1.5 px-2.5 py-2 text-left text-[11px] font-semibold text-ink hover:bg-paper-alt/70"
+                      >
+                        <span className="truncate">{category}</span>
+                        <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted">
+                          <span>{shapes.length}</span>
+                          {expanded ? (
+                            <ChevronDown className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronRight className="size-3.5" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+
+                      {expanded && (
+                        <div className="grid grid-cols-3 gap-1.5 border-t border-line/60 bg-paper/45 p-2">
+                          {shapes.map((shape) => (
+                            <button
+                              key={shape.id}
+                              type="button"
+                              draggable
+                              onDragStart={(e) => handleDragStartShape(e, shape.id)}
+                              onClick={() => void insertShapeAt(shape.id)}
+                              title={`Click or drag: ${shape.name}`}
+                              className="flex flex-col items-center gap-1 rounded-lg border border-line/80 bg-card p-1.5 text-center transition-colors hover:border-blue/60 hover:bg-blue-wash/35"
+                            >
+                              <ShapeThumbnail
+                                shape={shape}
+                                className="size-8 text-blue-ink"
+                              />
+                              <span className="line-clamp-2 w-full text-[9.5px] leading-tight text-ink">
+                                {shape.name.replace(/\s*\([^)]*\)$/, '')}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Enabled Lazy Offline Domain Packs */}
+                {enabledPackSections.length > 0 && (
+                  <div className="pt-2">
+                    <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-muted">
+                      Enabled Libraries
+                    </p>
+                    <div className="space-y-1.5">
+                      {enabledPackSections.map((sec) => {
+                        const expanded = Boolean(expandedCats[`pack:${sec.packId}`]);
+                        const limit = packLimitByCat[sec.packId] ?? 60;
+                        const visible = sec.items.slice(0, limit);
+                        return (
+                          <div
+                            key={sec.packId}
+                            className="overflow-hidden rounded-lg border border-line/70 bg-card/70"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleCategory(`pack:${sec.packId}`)}
+                              className="flex w-full items-center justify-between gap-1.5 px-2.5 py-2 text-left text-[11px] font-semibold text-ink hover:bg-paper-alt/70"
+                            >
+                              <span className="truncate">{sec.label}</span>
+                              <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted">
+                                <span>{sec.count}</span>
+                                {expanded ? (
+                                  <ChevronDown className="size-3.5" aria-hidden="true" />
+                                ) : (
+                                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                                )}
+                              </span>
+                            </button>
+
+                            {expanded && (
+                              <div className="border-t border-line/60 bg-paper/45 p-2">
+                                {sec.items.length === 0 ? (
+                                  <p className="py-3 text-center text-[11px] text-muted">
+                                    Loading pack…
+                                  </p>
+                                ) : (
+                                  <>
+                                    <div className="grid grid-cols-3 gap-1.5">
+                                      {visible.map((shape) => (
+                                        <button
+                                          key={shape.id}
+                                          type="button"
+                                          draggable
+                                          onDragStart={(e) =>
+                                            handleDragStartShape(e, shape.id)
+                                          }
+                                          onClick={() => void insertShapeAt(shape.id)}
+                                          title={`${shape.name} · ${shape.subcategory || shape.category}`}
+                                          className="flex flex-col items-center gap-1 rounded-lg border border-line/80 bg-card p-1.5 text-center transition-colors hover:border-blue/60 hover:bg-blue-wash/35"
+                                        >
+                                          <ShapeThumbnail
+                                            shape={shape}
+                                            className="size-8 text-ink"
+                                          />
+                                          <span className="line-clamp-2 w-full text-[9.5px] leading-tight text-ink">
+                                            {shape.name}
+                                          </span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                    {sec.items.length > limit && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPackLimitByCat((prev) => ({
+                                            ...prev,
+                                            [sec.packId]: limit + 90,
+                                          }))
+                                        }
+                                        className="mt-2 w-full rounded-md border border-line bg-card py-1 text-[11px] font-semibold text-blue-ink hover:bg-blue-wash/40"
+                                      >
+                                        Show more ({visible.length} / {sec.items.length})
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom "+ More Shape Packs" CTA */}
+          <div className="border-t border-line/70 p-2.5">
+            <button
+              type="button"
+              onClick={() => setPacksModalOpen(true)}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-blue/40 bg-blue-wash/60 px-3 py-2 text-[12px] font-semibold text-blue-ink transition-colors hover:bg-blue-wash"
+            >
+              <PackagePlus className="size-4 shrink-0" aria-hidden="true" />
+              <span>+ More Shape Packs ({manifest.length || 8})</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Center Interactive Canvas + Top Tools Strip */}
+        <div className="flex min-w-0 flex-1 flex-col bg-paper">
+          {/* Compact Canvas Controls Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-paper-alt/65 px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyLayout('TB')}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors',
+                  direction === 'TB'
+                    ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                    : 'border-line bg-card text-muted hover:text-ink',
+                )}
+                title="Auto-arrange Top to Bottom"
+              >
+                <ArrowDownUp className="size-3" aria-hidden="true" />
+                <span>Top-Down</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyLayout('LR')}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors',
+                  direction === 'LR'
+                    ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                    : 'border-line bg-card text-muted hover:text-ink',
+                )}
+                title="Auto-arrange Left to Right"
+              >
+                <ArrowLeftRight className="size-3" aria-hidden="true" />
+                <span>Left-Right</span>
+              </button>
+
+              <div className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+
+              <button
+                type="button"
+                disabled={historyCounts.undo === 0}
+                onClick={handleUndo}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium text-ink hover:border-blue/40 disabled:opacity-40"
+              >
+                <Undo2 className="size-3" aria-hidden="true" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                disabled={historyCounts.redo === 0}
+                onClick={handleRedo}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium text-ink hover:border-blue/40 disabled:opacity-40"
+              >
+                <Redo2 className="size-3" aria-hidden="true" />
+                <span>Redo</span>
+              </button>
             </div>
 
-            <div className="border-t border-line/70 pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                Auto-Layout
-              </p>
-              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => applyLayout('TB')}
-                  className={cn(
-                    'flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors',
-                    direction === 'TB'
-                      ? 'border-blue bg-blue-wash/70 text-blue-ink'
-                      : 'border-line bg-card text-muted hover:text-ink',
-                  )}
-                  title="Arrange Top to Bottom"
-                >
-                  <ArrowDownUp className="size-3" aria-hidden="true" />
-                  <span>TB</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyLayout('LR')}
-                  className={cn(
-                    'flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors',
-                    direction === 'LR'
-                      ? 'border-blue bg-blue-wash/70 text-blue-ink'
-                      : 'border-line bg-card text-muted hover:text-ink',
-                  )}
-                  title="Arrange Left to Right"
-                >
-                  <ArrowLeftRight className="size-3" aria-hidden="true" />
-                  <span>LR</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="border-t border-line/70 pt-3">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                Canvas Tools
-              </p>
-              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  disabled={historyCounts.undo === 0}
-                  onClick={handleUndo}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-line bg-card px-2 py-1.5 text-[11px] font-medium text-ink transition-colors hover:border-blue/40 disabled:opacity-40"
-                >
-                  <Undo2 className="size-3" aria-hidden="true" />
-                  <span>Undo</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={historyCounts.redo === 0}
-                  onClick={handleRedo}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-line bg-card px-2 py-1.5 text-[11px] font-medium text-ink transition-colors hover:border-blue/40 disabled:opacity-40"
-                >
-                  <Redo2 className="size-3" aria-hidden="true" />
-                  <span>Redo</span>
-                </button>
-              </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void reactFlow.fitView({ padding: 0.2, duration: 250 })}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium text-ink hover:border-blue/40"
+              >
+                <Maximize2 className="size-3" aria-hidden="true" />
+                <span>Fit View</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowMiniMap((v) => !v)}
                 className={cn(
-                  'mt-1.5 flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
                   showMiniMap
-                    ? 'border-blue/40 bg-blue-wash/40 text-blue-ink'
+                    ? 'border-blue/40 bg-blue-wash/45 text-blue-ink'
                     : 'border-line bg-card text-muted hover:text-ink',
                 )}
               >
-                <MapIcon className="size-3.5" aria-hidden="true" />
-                <span>{showMiniMap ? 'Hide MiniMap' : 'Show MiniMap'}</span>
+                <MapIcon className="size-3" aria-hidden="true" />
+                <span>MiniMap</span>
               </button>
               <button
                 type="button"
                 disabled={nodes.length === 0}
                 onClick={handleClearCanvas}
-                className="mt-1.5 flex w-full items-center gap-2 rounded-lg border border-line bg-card px-2.5 py-1.5 text-[11px] font-medium text-coral transition-colors hover:bg-coral-wash/35 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium text-coral hover:bg-coral-wash/35 disabled:opacity-40"
               >
-                <Trash2 className="size-3.5" aria-hidden="true" />
-                <span>Clear Canvas</span>
+                <Trash2 className="size-3" aria-hidden="true" />
+                <span>Clear</span>
               </button>
             </div>
           </div>
 
-          <p className="text-[10px] leading-relaxed text-muted">
-            Tip: Drag from any edge dot to connect nodes. Double-click a shape to rename.
-          </p>
-        </aside>
-
-        {/* Interactive Flow Canvas */}
-        <div ref={wrapperRef} className="relative min-w-0 flex-1 bg-paper">
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={NODE_TYPES}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            forceColorMode={isDark ? 'dark' : 'light'}
-            snapToGrid
-            snapGrid={[16, 16]}
-            deleteKeyCode={['Backspace', 'Delete']}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
+          {/* Interactive Flow Surface */}
+          <div
+            ref={wrapperRef}
+            onDragOver={handleCanvasDragOver}
+            onDrop={handleCanvasDrop}
+            className="relative min-h-0 flex-1"
           >
-            <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
-            <Controls showInteractive />
-            {showMiniMap && (
-              <MiniMap
-                pannable
-                zoomable
-                className="!rounded-lg !border !border-line !bg-card/90"
-              />
-            )}
-          </ReactFlow>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={NODE_TYPES}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              forceColorMode={isDark ? 'dark' : 'light'}
+              snapToGrid
+              snapGrid={[16, 16]}
+              deleteKeyCode={['Backspace', 'Delete']}
+              fitView
+              fitViewOptions={{ padding: 0.2 }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
+              <Controls showInteractive />
+              {showMiniMap && (
+                <MiniMap
+                  pannable
+                  zoomable
+                  className="!rounded-lg !border !border-line !bg-card/90"
+                />
+              )}
+            </ReactFlow>
 
-          {nodes.length === 0 && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-              <div className="max-w-sm rounded-xl border border-dashed border-line bg-card/90 p-5 text-center shadow-xs backdrop-blur-xs">
-                <p className="text-body font-semibold text-ink">
-                  Start building your structured diagram
-                </p>
-                <p className="mt-1 text-caption text-muted">
-                  Pick a shape on the left to draw manually, or click{' '}
-                  <span className="font-semibold text-ink">Generate with AI</span> above
-                  to map this document automatically.
-                </p>
+            {nodes.length === 0 && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+                <div className="max-w-sm rounded-xl border border-dashed border-line bg-card/90 p-5 text-center shadow-xs backdrop-blur-xs">
+                  <p className="text-body font-semibold text-ink">
+                    Drag or click any shape to start
+                  </p>
+                  <p className="mt-1 text-caption text-muted">
+                    Browse {CORE_SHAPES.length} core shapes &amp; 8 domain packs (11,000+ AWS, Azure, GCP, UML, ERD, Electronics &amp; UI symbols) on the left, or use{' '}
+                    <span className="font-semibold text-ink">Generate with AI</span> above.
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Contextual Properties Inspector */}
         {(selectedNode || selectedEdge) && (
-          <aside className="w-64 shrink-0 overflow-y-auto border-l border-line bg-paper-alt/80 p-3.5">
+          <aside className="w-64 shrink-0 overflow-y-auto border-l border-line bg-paper-alt/85 p-3.5 [scrollbar-width:thin]">
             {selectedNode && (
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted">
-                    Node Properties
-                  </p>
-                  <div className="flex items-center gap-1">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-muted">
+                      Node Properties
+                    </p>
+                    {selectedShapeDef && (
+                      <p className="truncate text-[10px] font-medium text-blue-ink">
+                        {selectedShapeDef.name}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       onClick={duplicateSelectedNode}
@@ -757,7 +1161,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
 
                 <label className="block space-y-1">
                   <span className="text-[11px] font-semibold text-ink">
-                    {selectedNode.data.shape === 'class'
+                    {selectedShapeDef?.supportsCompartments
                       ? 'Members (separate with | )'
                       : 'Subtitle / Details'}
                   </span>
@@ -770,31 +1174,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 </label>
 
                 <div className="space-y-1.5">
-                  <span className="block text-[11px] font-semibold text-ink">Shape</span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {PALETTE_SHAPES.map(({ shape, label }) => {
-                      const active = selectedNode.data.shape === shape;
-                      return (
-                        <button
-                          key={shape}
-                          type="button"
-                          onClick={() => updateSelectedNode({ shape })}
-                          className={cn(
-                            'rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
-                            active
-                              ? 'border-blue bg-blue-wash/70 text-blue-ink'
-                              : 'border-line bg-card text-muted hover:text-ink',
-                          )}
-                        >
-                          {label.split(' ')[0]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="block text-[11px] font-semibold text-ink">Color</span>
+                  <span className="block text-[11px] font-semibold text-ink">Accent Color</span>
                   <div className="flex flex-wrap items-center gap-2">
                     {COLOR_OPTIONS.map((c) => {
                       const active = selectedNode.data.color === c.id;
@@ -817,6 +1197,41 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     })}
                   </div>
                 </div>
+
+                {sameCategoryAlternates.length > 1 && (
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold text-ink">
+                      Variant in {selectedShapeDef?.category}
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {sameCategoryAlternates.slice(0, 12).map((alt) => {
+                        const active = alt.id === selectedNode.data.shapeId;
+                        return (
+                          <button
+                            key={alt.id}
+                            type="button"
+                            onClick={() => updateSelectedNode({ nextShapeDef: alt })}
+                            title={alt.name}
+                            className={cn(
+                              'flex flex-col items-center gap-1 rounded-md border p-1.5 text-center transition-colors',
+                              active
+                                ? 'border-blue bg-blue-wash/70'
+                                : 'border-line bg-card hover:border-blue/45',
+                            )}
+                          >
+                            <ShapeThumbnail
+                              shape={alt}
+                              className="size-6 text-blue-ink"
+                            />
+                            <span className="line-clamp-1 w-full text-[9px] text-ink">
+                              {alt.name.split(' ')[0]}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -904,6 +1319,89 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               </div>
             )}
           </aside>
+        )}
+
+        {/* Offline Shape Packs Picker Modal */}
+        {packsModalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-xs"
+            onClick={() => setPacksModalOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Enable Offline Shape Packs"
+          >
+            <div
+              className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-line bg-paper-alt px-5 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-blue-wash text-blue-ink">
+                    <Layers className="size-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="text-body font-bold text-ink">
+                      Offline Shape Libraries
+                    </h3>
+                    <p className="text-[11px] text-muted">
+                      Toggle domain packs to show in your sidebar (all {totalCatalogCount.toLocaleString()} shapes are always searchable).
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPacksModalOpen(false)}
+                  aria-label="Close Shape Packs modal"
+                  className="rounded-lg p-1.5 text-muted hover:bg-card hover:text-ink"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="grid gap-2.5 overflow-y-auto p-5 sm:grid-cols-2">
+                {manifest.map((pack) => {
+                  const enabled = enabledPackIds.includes(pack.id);
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => togglePackEnabled(pack.id)}
+                      className={cn(
+                        'flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors',
+                        enabled
+                          ? 'border-blue bg-blue-wash/45'
+                          : 'border-line bg-paper-alt/60 hover:border-blue/40',
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-caption font-bold text-ink">
+                            {pack.label}
+                          </span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[11px] text-muted">
+                          {pack.description}
+                        </p>
+                        <p className="mt-1.5 text-[10px] font-semibold text-blue-ink">
+                          {pack.count.toLocaleString()} vector shapes
+                        </p>
+                      </div>
+                      <span
+                        className={cn(
+                          'flex size-6 shrink-0 items-center justify-center rounded-md border',
+                          enabled
+                            ? 'border-blue bg-blue text-white'
+                            : 'border-line bg-card text-transparent',
+                        )}
+                      >
+                        <Check className="size-3.5" aria-hidden="true" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );

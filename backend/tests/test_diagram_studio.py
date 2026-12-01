@@ -59,6 +59,22 @@ def test_generate_structured_diagram_sanitizes_and_falls_back():
     assert len(flow["edges"]) == 2
     assert flow["edges"][0]["style"] == "dashed"
 
+    # Rich shape_id inference & preservation
+    raw_rich = """{
+      "title": "Database Architecture",
+      "nodes": [
+        {"id": "g", "label": "Neo4j Graph", "shape_id": "db.graph_db", "color": "mint"},
+        {"id": "q", "label": "Kafka Queue", "shape_id": "db.queue", "color": "amber"}
+      ],
+      "edges": [{"source": "g", "target": "q", "label": "events"}]
+    }"""
+    with patch("app.services.study_intelligence._call_llm", return_value=raw_rich):
+        rich_out = generate_structured_diagram("Graph & queue pipeline", tier=Tier.A)
+    assert rich_out["flow"]["nodes"][0]["shape_id"] == "db.graph_db"
+    assert rich_out["flow"]["nodes"][0]["shape"] == "database"
+    assert rich_out["flow"]["nodes"][1]["shape_id"] == "db.queue"
+    assert rich_out["flow"]["nodes"][1]["shape"] == "database"
+
     # Malformed LLM text triggers deterministic heading fallback
     with patch("app.services.study_intelligence._call_llm", return_value="not valid json"):
         fallback = generate_structured_diagram(

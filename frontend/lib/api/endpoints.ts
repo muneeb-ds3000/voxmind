@@ -628,7 +628,10 @@ export interface DiagramNodeSpec {
   label: string;
   subtitle?: string;
   shape: DiagramNodeShape;
+  shape_id?: string | null;
   color: DiagramNodeColor;
+  width?: number | null;
+  height?: number | null;
   position?: { x: number; y: number } | null;
 }
 
