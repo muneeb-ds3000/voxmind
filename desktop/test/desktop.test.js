@@ -26,6 +26,11 @@ const {
   sanitizeWindowBounds,
   updateDesktopPrefs,
 } = require('../src/desktopPrefs');
+const {
+  attachDownloadTracking,
+  validateOpenFileTarget,
+  validateRevealTarget,
+} = require('../src/downloads');
 
 describe('ports helper', () => {
   it('reuses a free preferred port and falls back when preferred port is occupied', async () => {
@@ -449,5 +454,80 @@ describe('desktopPrefs', () => {
       height: 780,
       isMaximized: false,
     });
+  });
+});
+
+describe('downloads helper', () => {
+  it('validates existing files for openFile and falls back to parent directory for reveal', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-dl-'));
+    try {
+      const sampleFile = path.join(tmpDir, 'notes.docx');
+      fs.writeFileSync(sampleFile, 'docx-bytes');
+
+      const okOpen = validateOpenFileTarget(sampleFile);
+      assert.equal(okOpen.ok, true);
+      assert.equal(okOpen.resolvedPath, sampleFile);
+
+      const dirOpen = validateOpenFileTarget(tmpDir);
+      assert.equal(dirOpen.ok, false);
+
+      const missingOpen = validateOpenFileTarget(path.join(tmpDir, 'missing.docx'));
+      assert.equal(missingOpen.ok, false);
+
+      const okReveal = validateRevealTarget(sampleFile);
+      assert.deepEqual(okReveal, { ok: true, resolvedPath: sampleFile, isFile: true });
+
+      fs.unlinkSync(sampleFile);
+      const fallbackReveal = validateRevealTarget(sampleFile);
+      assert.deepEqual(fallbackReveal, { ok: true, resolvedPath: tmpDir, isFile: false });
+
+      const missingFolderReveal = validateRevealTarget(
+        path.join(tmpDir, 'nonexistent-sub', 'file.docx'),
+      );
+      assert.equal(missingFolderReveal.ok, false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks completed downloads on session and stays silent on cancelled downloads', () => {
+    const ses = new EventEmitter();
+    const sent = [];
+    const fakeWin = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: (channel, payload) => sent.push({ channel, payload }),
+      },
+    };
+
+    const detach = attachDownloadTracking(ses, () => fakeWin);
+
+    const completedItem = new EventEmitter();
+    completedItem.getSavePath = () => 'C:\\Users\\test\\Downloads\\Summary.docx';
+    completedItem.getFilename = () => 'Summary.docx';
+    completedItem.getTotalBytes = () => 4096;
+    completedItem.getReceivedBytes = () => 4096;
+    completedItem.getMimeType = () =>
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+    ses.emit('will-download', {}, completedItem);
+    completedItem.emit('done', {}, 'completed');
+
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].channel, 'desktop:downloadComplete');
+    assert.equal(sent[0].payload.filename, 'Summary.docx');
+    assert.equal(sent[0].payload.filePath, 'C:\\Users\\test\\Downloads\\Summary.docx');
+    assert.equal(sent[0].payload.totalBytes, 4096);
+
+    const cancelledItem = new EventEmitter();
+    cancelledItem.getSavePath = () => 'C:\\Users\\test\\Downloads\\Cancelled.docx';
+    cancelledItem.getFilename = () => 'Cancelled.docx';
+    cancelledItem.getTotalBytes = () => 1024;
+    ses.emit('will-download', {}, cancelledItem);
+    cancelledItem.emit('done', {}, 'cancelled');
+
+    assert.equal(sent.length, 1);
+    detach();
   });
 });

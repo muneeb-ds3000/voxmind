@@ -30,6 +30,7 @@ import {
 import { motion } from 'motion/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useEffect, useRef } from 'react';
 
 import { LogoMark } from '@/components/layout/Logo';
 import { SidebarUpload } from '@/components/layout/SidebarUpload';
@@ -63,6 +64,16 @@ export function Sidebar({
   const isDocumentPage =
     pathname.startsWith('/app/files/') && pathname !== '/app/files';
   const hasOutline = isDocumentPage && outlineItems.length > 0;
+  const outlineBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  useEffect(() => {
+    if (collapsed || !activeHeading) return;
+    const key = activeHeading.trim().toLowerCase();
+    const btn = outlineBtnRefs.current.get(key);
+    if (btn && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [activeHeading, collapsed]);
 
   const isActive = (href: string, exact: boolean) =>
     exact ? pathname === href : pathname.startsWith(href);
@@ -202,12 +213,20 @@ export function Sidebar({
           {/* Scrollable list of document sections */}
           <div className="flex-1 min-h-0 space-y-0.5 overflow-y-auto pr-1 py-1 [scrollbar-width:thin]">
             {outlineItems.map((item) => {
+              const normTitle = item.title.trim().toLowerCase();
               const isActive =
                 activeHeading !== null &&
-                activeHeading.trim().toLowerCase() === item.title.trim().toLowerCase();
+                activeHeading.trim().toLowerCase() === normTitle;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    if (el) {
+                      outlineBtnRefs.current.set(normTitle, el);
+                    } else {
+                      outlineBtnRefs.current.delete(normTitle);
+                    }
+                  }}
                   type="button"
                   onClick={() => {
                     setActiveHeading(item.title);

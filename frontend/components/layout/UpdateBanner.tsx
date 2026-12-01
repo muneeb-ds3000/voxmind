@@ -4,6 +4,7 @@ import { Download, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
+import { useNotificationsStore } from '@/lib/stores/notifications';
 import type { DesktopUpdateState, VoxMindDesktopBridge } from '@/lib/utils/apiBaseUrl';
 import { cn } from '@/lib/utils/cn';
 
@@ -20,12 +21,35 @@ export function UpdateBanner() {
     const updater = getDesktopBridge()?.updater;
     if (!updater) return;
 
+    const recordUpdateNotice = (next: DesktopUpdateState) => {
+      if (!next.supported || !next.availableVersion) return;
+      if (next.status !== 'available' && next.status !== 'downloaded') return;
+      useNotificationsStore.getState().pushNotification({
+        kind: 'system',
+        title:
+          next.status === 'downloaded'
+            ? `VoxMind v${next.availableVersion} ready to install`
+            : `VoxMind v${next.availableVersion} available`,
+        description:
+          next.status === 'downloaded'
+            ? 'Restart VoxMind to apply the update cleanly.'
+            : 'A new desktop update is ready to download.',
+        dedupeKey: `update:${next.status}:${next.availableVersion}`,
+      });
+    };
+
     let active = true;
     void updater.getState().then((next) => {
-      if (active) setUpdateState(next);
+      if (active) {
+        setUpdateState(next);
+        recordUpdateNotice(next);
+      }
     });
     const unsubscribe = updater.onStatus((next) => {
-      if (active) setUpdateState(next);
+      if (active) {
+        setUpdateState(next);
+        recordUpdateNotice(next);
+      }
     });
     return () => {
       active = false;

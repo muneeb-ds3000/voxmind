@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { AudioDock, useAudioKeyboard } from '@/components/audio/AudioDock';
 import { BootSplash } from '@/components/layout/BootSplash';
 import { CommandPaletteModal } from '@/components/layout/CommandPaletteModal';
+import { DownloadPopup } from '@/components/layout/DownloadPopup';
 import { FirstRunModelsModal } from '@/components/layout/FirstRunModelsModal';
 import { Navbar } from '@/components/layout/Navbar';
 import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
@@ -211,6 +212,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </main>
 
         <AudioDock />
+        <DownloadPopup />
         <CommandPaletteModal
           open={commandOpen}
           onClose={() => setCommandOpen(false)}

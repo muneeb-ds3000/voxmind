@@ -26,6 +26,7 @@ import {
   type PodcastRequest,
   type PodcastResponse,
 } from '@/lib/api/endpoints';
+import { useNotificationsStore } from '@/lib/stores/notifications';
 import { cn } from '@/lib/utils/cn';
 import type { JobProgress } from '@/types/api';
 
@@ -291,6 +292,12 @@ export function PodcastModal({
           audioRef.current.load();
         }
         toast.success('Kokoro studio podcast ready! Click play to listen.');
+        useNotificationsStore.getState().pushNotification({
+          kind: 'audio',
+          title: 'Studio podcast ready',
+          description: filename,
+          href: `/app/files/${fileId}`,
+        });
       } else {
         toast.info('Podcast script generated.');
       }

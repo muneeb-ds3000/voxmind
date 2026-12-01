@@ -59,6 +59,12 @@ import {
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useDocumentOutlineStore, type OutlineItem } from '@/lib/stores/documentOutline';
+import { useNotificationsStore } from '@/lib/stores/notifications';
+import {
+  collectDocumentHeadings,
+  normalizeHeadingText,
+  pickActiveHeadingByScroll,
+} from '@/lib/utils/outlineScroll';
 import {
   setPref,
   usePrefs,
@@ -409,8 +415,46 @@ export default function FileDetailPage({
     previousStatus.current = file.status;
     if (was === null || was === file.status) return;
 
-    const finishedAudio = was === 'GENERATING_AUDIO';
-    const finishedText = was === 'SUMMARIZING';
+    const finishedAudio = was === 'GENERATING_AUDIO' && file.status !== 'FAILED';
+    const finishedText = was === 'SUMMARIZING' && file.status !== 'FAILED';
+    const finishedProcessing =
+      (was === 'EXTRACTING' || was === 'PENDING_OCR') &&
+      (file.status === 'EXTRACTED' || file.status === 'COMPLETED');
+    const becameFailed = was !== 'FAILED' && file.status === 'FAILED';
+
+    if (finishedProcessing) {
+      useNotificationsStore.getState().pushNotification({
+        kind: 'ai',
+        title:
+          was === 'PENDING_OCR' || includesImageContent(file)
+            ? 'Image analysis complete'
+            : 'Document ready',
+        description: file.original_filename,
+        href: `/app/files/${fileId}`,
+      });
+    } else if (finishedText) {
+      useNotificationsStore.getState().pushNotification({
+        kind: 'ai',
+        title: mode === 'explain' ? 'Explanation ready' : 'Summary ready',
+        description: file.original_filename,
+        href: `/app/files/${fileId}`,
+      });
+    } else if (finishedAudio) {
+      useNotificationsStore.getState().pushNotification({
+        kind: 'audio',
+        title: 'Audio narration ready',
+        description: file.original_filename,
+        href: `/app/files/${fileId}`,
+      });
+    } else if (becameFailed) {
+      useNotificationsStore.getState().pushNotification({
+        kind: 'system',
+        title: 'Processing failed',
+        description: file.original_filename,
+        href: `/app/files/${fileId}`,
+      });
+    }
+
     if (!finishedAudio && !finishedText) return;
 
     setBusyMode(null);
@@ -792,40 +836,69 @@ export default function FileDetailPage({
   const setDocumentOutline = useDocumentOutlineStore((s) => s.setDocumentOutline);
   const clearDocumentOutline = useDocumentOutlineStore((s) => s.clearDocumentOutline);
   const setActiveHeading = useDocumentOutlineStore((s) => s.setActiveHeading);
+  const manualOutlineLockUntilRef = useRef<number>(0);
 
-  const scrollToHeading = useCallback((headingText: string): boolean => {
-    setActiveHeading(headingText);
-    const container = document.getElementById('document-reading-card') || document;
-    const nodes = container.querySelectorAll('h1, h2, h3, h4, strong');
-    const target = headingText.trim().toLowerCase();
-    if (!target) return false;
-    for (const node of Array.from(nodes)) {
-      const text = (node.textContent || '').trim().toLowerCase();
-      if (text && (text.includes(target) || target.includes(text))) {
-        const block = (node.closest('[data-mutable-block]') as HTMLElement | null) || (node as HTMLElement);
-        block.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        const highlighted: HTMLElement[] = [block];
-        // Also highlight up to 2 body blocks directly below the matched heading
-        let sib = block.nextElementSibling as HTMLElement | null;
-        let count = 0;
-        while (sib && count < 2 && !sib.querySelector('h1, h2, h3, h4')) {
-          highlighted.push(sib);
-          sib = sib.nextElementSibling as HTMLElement | null;
-          count += 1;
-        }
-        highlighted.forEach((el) => {
-          el.classList.add('transition-all', 'duration-500', 'bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
+  const scrollToHeading = useCallback(
+    (headingText: string): boolean => {
+      const container = document.getElementById('document-reading-card');
+      if (!container) return false;
+
+      const targetNorm = normalizeHeadingText(headingText);
+      if (!targetNorm) return false;
+
+      const currentItems = useDocumentOutlineStore.getState().items;
+      const headings = collectDocumentHeadings(container, currentItems);
+      const match =
+        headings.find((entry) => normalizeHeadingText(entry.title) === targetNorm) ??
+        headings.find((entry) => {
+          const entryNorm = normalizeHeadingText(entry.title);
+          return entryNorm.includes(targetNorm) || targetNorm.includes(entryNorm);
         });
-        window.setTimeout(() => {
-          highlighted.forEach((el) => {
-            el.classList.remove('bg-blue-wash/75', 'ring-2', 'ring-blue/35', 'rounded-md');
-          });
-        }, 2800);
-        return true;
+
+      const node = match?.element;
+      if (!node) return false;
+
+      manualOutlineLockUntilRef.current = Date.now() + 800;
+      setActiveHeading(match.title);
+
+      const block =
+        (node.closest('[data-mutable-block]') as HTMLElement | null) || node;
+      const top = block.getBoundingClientRect().top + window.scrollY - 150;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+
+      const highlighted: HTMLElement[] = [block];
+      // Also highlight up to 2 body blocks directly below the matched heading
+      let sib = block.nextElementSibling as HTMLElement | null;
+      let count = 0;
+      while (sib && count < 2 && !sib.querySelector('h1, h2, h3, h4')) {
+        highlighted.push(sib);
+        sib = sib.nextElementSibling as HTMLElement | null;
+        count += 1;
       }
-    }
-    return false;
-  }, [setActiveHeading]);
+      highlighted.forEach((el) => {
+        el.classList.add(
+          'transition-all',
+          'duration-500',
+          'bg-blue-wash/75',
+          'ring-2',
+          'ring-blue/35',
+          'rounded-md',
+        );
+      });
+      window.setTimeout(() => {
+        highlighted.forEach((el) => {
+          el.classList.remove(
+            'bg-blue-wash/75',
+            'ring-2',
+            'ring-blue/35',
+            'rounded-md',
+          );
+        });
+      }, 2800);
+      return true;
+    },
+    [setActiveHeading],
+  );
 
   const highlightAndScroll = useCallback((el: HTMLElement) => {
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1191,48 +1264,54 @@ export default function FileDetailPage({
   }, [file, docStats, clearDocumentOutline, setDocumentOutline, scrollToHeading]);
 
   useEffect(() => {
-    if (!docStats || docStats.items.length === 0) return;
-    const container = document.getElementById('document-reading-card');
-    if (!container) return;
+    if (!docStats || docStats.items.length === 0 || isEditingAny) return;
+    let rafId = 0;
 
-    const headingNodes = container.querySelectorAll('h1, h2, h3, h4, strong');
-    if (headingNodes.length === 0) return;
+    const measure = () => {
+      rafId = 0;
+      if (Date.now() < manualOutlineLockUntilRef.current) return;
+      const container = document.getElementById('document-reading-card');
+      if (!container) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            if (
-              entry.target instanceof HTMLElement &&
-              entry.target.closest('[data-find-ignore="true"], [data-visual-card="true"]')
-            ) {
-              continue;
-            }
-            const text = (entry.target.textContent || '').trim();
-            if (text) {
-              const norm = text.toLowerCase();
-              const matched =
-                docStats.items.find((item) => item.title.trim().toLowerCase() === norm) ??
-                docStats.items.find((item) => {
-                  const t = item.title.trim().toLowerCase();
-                  return t.length >= 4 && norm.length >= 4 && (t.includes(norm) || norm.includes(t));
-                });
-              if (matched) {
-                setActiveHeading(matched.title);
-              }
-            }
-          }
-        }
-      },
-      {
-        rootMargin: '-10% 0px -70% 0px',
-        threshold: 0,
-      },
-    );
+      const headings = collectDocumentHeadings(container, docStats.items);
+      if (headings.length === 0) return;
 
-    headingNodes.forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
-  }, [content, mode, docStats, setActiveHeading]);
+      const entries = headings.map((h) => ({
+        title: h.title,
+        top: h.element.getBoundingClientRect().top,
+      }));
+      const viewportHeight = window.innerHeight || 900;
+      const atBottom =
+        viewportHeight + window.scrollY >= document.documentElement.scrollHeight - 24;
+      const nextActive = pickActiveHeadingByScroll(entries, {
+        anchorY: 180,
+        scrollY: window.scrollY,
+        atBottom,
+        viewportHeight,
+      });
+
+      if (
+        nextActive &&
+        nextActive !== useDocumentOutlineStore.getState().activeHeading
+      ) {
+        setActiveHeading(nextActive);
+      }
+    };
+
+    const scheduleMeasure = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(measure);
+    };
+
+    scheduleMeasure();
+    window.addEventListener('scroll', scheduleMeasure, { passive: true });
+    window.addEventListener('resize', scheduleMeasure, { passive: true });
+    return () => {
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleMeasure);
+      window.removeEventListener('resize', scheduleMeasure);
+    };
+  }, [content, mode, docStats, isEditingAny, isSplitView, setActiveHeading]);
 
   const restoredScrollKeyRef = useRef<string | null>(null);
   const scrollRestoreDoneRef = useRef(false);
@@ -2307,7 +2386,9 @@ async function downloadDocx(
     anchor.download = `${filename.replace(/\.[^.]+$/, '')} — ${label}.docx`;
     anchor.click();
   } finally {
-    URL.revokeObjectURL(url);
+    // Delay revocation slightly so Electron's async Save flow completes before
+    // the blob object URL is released.
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 }
 

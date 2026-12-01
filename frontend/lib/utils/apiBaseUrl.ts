@@ -33,6 +33,19 @@ export interface VoxMindDesktopUpdater {
   onStatus: (callback: (state: DesktopUpdateState) => void) => () => void;
 }
 
+export interface DesktopDownloadEvent {
+  filename: string;
+  filePath: string;
+  totalBytes: number;
+  mimeType?: string;
+  completedAt: string;
+}
+
+export interface DesktopFileActionResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface VoxMindDesktopBridge {
   isDesktop: boolean;
   apiBaseUrl: string;
@@ -48,6 +61,11 @@ export interface VoxMindDesktopBridge {
   openExternal?: (url: string) => Promise<void> | void;
   openDataFolder?: () => Promise<void> | void;
   openLogsFolder?: () => Promise<void> | void;
+  openFile?: (filePath: string) => Promise<DesktopFileActionResult>;
+  showInFolder?: (filePath: string) => Promise<DesktopFileActionResult>;
+  onDownloadComplete?: (
+    callback: (payload: DesktopDownloadEvent) => void,
+  ) => () => void;
   updater?: VoxMindDesktopUpdater;
 }
 

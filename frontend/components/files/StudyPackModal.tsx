@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
 import { filesApi, studyApi, type StudyPackResponse } from '@/lib/api/endpoints';
+import { useNotificationsStore } from '@/lib/stores/notifications';
 import { cn } from '@/lib/utils/cn';
 import { copyFormattedForWord } from '@/lib/utils/wordClipboard';
 import type { JobProgress, StudyPackProgress } from '@/types/api';
@@ -124,6 +125,14 @@ export function StudyPackModal({
               ? 'Local AI could not structure cards cleanly; try regenerating.'
               : 'Fresh AI Study Pack ready!',
           );
+          if (!res.is_fallback) {
+            useNotificationsStore.getState().pushNotification({
+              kind: 'ai',
+              title: 'Study Pack ready',
+              description: filename || `Document #${fileId}`,
+              href: `/app/files/${fileId}`,
+            });
+          }
         }
       } catch (err) {
         const msg =
@@ -136,7 +145,7 @@ export function StudyPackModal({
         setLiveProgress(null);
       }
     },
-    [fileId, numCards, numQuiz],
+    [fileId, filename, numCards, numQuiz],
   );
 
   useEffect(() => {

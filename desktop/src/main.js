@@ -14,6 +14,7 @@ const {
   ipcMain,
   nativeTheme,
   screen,
+  session,
   shell,
 } = require('electron');
 
@@ -23,6 +24,11 @@ const {
   sanitizeWindowBounds,
   updateDesktopPrefs,
 } = require('./desktopPrefs');
+const {
+  attachDownloadTracking,
+  validateOpenFileTarget,
+  validateRevealTarget,
+} = require('./downloads');
 const { ProcessManager, resolveDataDir } = require('./processManager');
 const { resolveAssetPath } = require('./runtimePaths');
 const { AutoUpdateController } = require('./updater');
@@ -378,6 +384,22 @@ function registerIpc() {
     clipboard.write(data);
     return true;
   });
+  ipcMain.handle('desktop:openFile', async (_event, filePath) => {
+    const check = validateOpenFileTarget(filePath);
+    if (!check.ok) return { ok: false, error: check.error };
+    const err = await shell.openPath(check.resolvedPath);
+    return err ? { ok: false, error: err } : { ok: true };
+  });
+  ipcMain.handle('desktop:showInFolder', async (_event, filePath) => {
+    const check = validateRevealTarget(filePath);
+    if (!check.ok) return { ok: false, error: check.error };
+    if (check.isFile) {
+      shell.showItemInFolder(check.resolvedPath);
+      return { ok: true };
+    }
+    const err = await shell.openPath(check.resolvedPath);
+    return err ? { ok: false, error: err } : { ok: true };
+  });
   ipcMain.handle('desktop:downloadUpdate', () =>
     updater ? updater.downloadUpdate() : null,
   );
@@ -499,6 +521,7 @@ app.whenReady().then(async () => {
   registerIpc();
 
   if (!cli.smokeTest) {
+    attachDownloadTracking(session.defaultSession, () => mainWindow);
     const initialPrefs = readDesktopPrefs(desktopPrefsPath);
     const splashPalette = resolveThemeSplashPalette(
       initialPrefs.theme,

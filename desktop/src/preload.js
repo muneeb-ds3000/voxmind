@@ -25,6 +25,14 @@ contextBridge.exposeInMainWorld(
     openExternal: (url) => ipcRenderer.invoke('desktop:openExternal', url),
     openDataFolder: () => ipcRenderer.invoke('desktop:openDataFolder'),
     openLogsFolder: () => ipcRenderer.invoke('desktop:openLogsFolder'),
+    openFile: (filePath) => ipcRenderer.invoke('desktop:openFile', filePath),
+    showInFolder: (filePath) => ipcRenderer.invoke('desktop:showInFolder', filePath),
+    onDownloadComplete: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('desktop:downloadComplete', listener);
+      return () => ipcRenderer.removeListener('desktop:downloadComplete', listener);
+    },
     updater: Object.freeze({
       getState: () => ipcRenderer.invoke('desktop:getUpdateState'),
       checkForUpdates: () => ipcRenderer.invoke('desktop:checkForUpdates'),

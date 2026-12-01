@@ -11,6 +11,7 @@ import { Check, Keyboard, Menu, Monitor, Moon, Sun } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
+import { NotificationCenter } from '@/components/layout/NotificationCenter';
 import { ProfileMenu } from '@/components/layout/ProfileMenu';
 import { TierBadge } from '@/components/layout/TierBadge';
 import {
@@ -177,6 +178,7 @@ export function Navbar({
         )}
 
         <TierBadge className="hidden sm:inline-flex" />
+        <NotificationCenter />
         <ProfileMenu />
       </div>
     </header>
