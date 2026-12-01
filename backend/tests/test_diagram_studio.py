@@ -178,7 +178,7 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
         )
         assert gen_res.status_code == 400
 
-        # Manual PUT/GET still works offline on Tier C
+        # Manual PUT/GET still works offline on Tier C (including empty labels & Draw.io format styles)
         save_res = client.put(
             f"/api/files/{fid}/diagram",
             json={
@@ -186,8 +186,39 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
                 "diagram_type": "architecture",
                 "title": "Manual Tier C Diagram",
                 "flow": {
-                    "nodes": [{"id": "n1", "label": "Manual Node", "shape": "process", "color": "slate"}],
-                    "edges": [],
+                    "nodes": [
+                        {
+                            "id": "n1",
+                            "label": "",
+                            "shape": "process",
+                            "shape_id": "drawio.aws4.folder",
+                            "color": "slate",
+                            "z_index": 3,
+                            "locked": True,
+                            "style_props": {"fillColor": "#1e293b", "opacity": 90, "rotation": 45},
+                        },
+                        {
+                            "id": "n2",
+                            "label": "Database",
+                            "shape": "database",
+                            "shape_id": "db.cylinder",
+                            "color": "mint",
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "n1",
+                            "target": "n2",
+                            "source_handle": "e-1",
+                            "target_handle": "w-3",
+                            "label": "reads",
+                            "style": "dashed",
+                            "edge_type": "step",
+                            "z_index": 2,
+                            "style_props": {"markerEnd": "crowfoot", "strokeWidth": 3},
+                        }
+                    ],
                     "direction": "TB",
                 },
                 "whiteboard": {"elements": [], "app_state": {}},
@@ -195,6 +226,12 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
             headers=headers,
         )
         assert save_res.status_code == 200
-        assert save_res.json()["flow"]["nodes"][0]["label"] == "Manual Node"
+        saved_flow = save_res.json()["flow"]
+        assert saved_flow["nodes"][0]["label"] == ""
+        assert saved_flow["nodes"][0]["locked"] is True
+        assert saved_flow["nodes"][0]["z_index"] == 3
+        assert saved_flow["nodes"][0]["style_props"]["rotation"] == 45
+        assert saved_flow["edges"][0]["edge_type"] == "step"
+        assert saved_flow["edges"][0]["style_props"]["markerEnd"] == "crowfoot"
     finally:
         reset_tier_cache()

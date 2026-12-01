@@ -623,6 +623,72 @@ export type DiagramNodeColor =
   | 'purple'
   | 'slate';
 
+export type DiagramFontFamily = 'sans' | 'serif' | 'mono' | 'hand';
+export type DiagramStrokePattern = 'solid' | 'dashed' | 'dotted';
+export type DiagramLabelPosition = 'auto' | 'center' | 'top' | 'bottom' | 'left' | 'right';
+export type DiagramEdgeRouting = 'smoothstep' | 'step' | 'default' | 'straight';
+export type DiagramEdgeMarkerKind =
+  | 'none'
+  | 'arrowclosed'
+  | 'arrow'
+  | 'diamond'
+  | 'diamondfilled'
+  | 'circle'
+  | 'crowfoot';
+
+export interface DiagramNodeStyleProps {
+  fillEnabled?: boolean;
+  fillColor?: string;
+  gradientEnabled?: boolean;
+  gradientColor?: string;
+  gradientDirection?: 'south' | 'north' | 'east' | 'west';
+  strokeEnabled?: boolean;
+  strokeColor?: string;
+  strokeWidth?: number;
+  strokePattern?: DiagramStrokePattern;
+  rounded?: boolean;
+  opacity?: number;
+  shadow?: boolean;
+  fontFamily?: DiagramFontFamily;
+  fontSize?: number;
+  fontBold?: boolean;
+  fontItalic?: boolean;
+  fontUnderline?: boolean;
+  textAlign?: 'left' | 'center' | 'right';
+  verticalAlign?: 'top' | 'middle' | 'bottom';
+  labelPosition?: DiagramLabelPosition;
+  fontColor?: string;
+  labelBgEnabled?: boolean;
+  labelBgColor?: string;
+  textOpacity?: number;
+  rotation?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  aspectLocked?: boolean;
+}
+
+export interface DiagramEdgeStyleProps {
+  strokeColor?: string;
+  strokeWidth?: number;
+  strokePattern?: DiagramStrokePattern;
+  markerStart?: DiagramEdgeMarkerKind;
+  markerEnd?: DiagramEdgeMarkerKind;
+  markerStartSize?: number;
+  markerEndSize?: number;
+  opacity?: number;
+  shadow?: boolean;
+  fontFamily?: DiagramFontFamily;
+  fontSize?: number;
+  fontBold?: boolean;
+  fontItalic?: boolean;
+  fontUnderline?: boolean;
+  fontColor?: string;
+  labelBgEnabled?: boolean;
+  labelBgColor?: string;
+  labelBorderColor?: string;
+  textOpacity?: number;
+}
+
 export interface DiagramNodeSpec {
   id: string;
   label: string;
@@ -633,16 +699,24 @@ export interface DiagramNodeSpec {
   width?: number | null;
   height?: number | null;
   position?: { x: number; y: number } | null;
+  style_props?: DiagramNodeStyleProps | null;
+  z_index?: number | null;
+  locked?: boolean | null;
 }
 
 export interface DiagramEdgeSpec {
   id: string;
   source: string;
   target: string;
+  source_handle?: string | null;
+  target_handle?: string | null;
   label?: string;
   style?: 'solid' | 'dashed';
-  edge_type?: 'smoothstep' | 'default' | 'straight';
+  edge_type?: DiagramEdgeRouting;
   animated?: boolean;
+  style_props?: DiagramEdgeStyleProps | null;
+  z_index?: number | null;
+  locked?: boolean | null;
 }
 
 export interface DiagramFlowState {

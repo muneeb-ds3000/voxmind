@@ -2,7 +2,11 @@
 
 import { useSyncExternalStore } from 'react';
 
-import { CORE_SHAPE_MAP, CORE_SHAPES } from './coreShapes';
+import {
+  CORE_SHAPE_MAP,
+  CORE_SHAPES,
+  RETIRED_SHAPE_ALIASES,
+} from './coreShapes';
 import type {
   DiagramPackMeta,
   DiagramShapeDefinition,
@@ -10,7 +14,21 @@ import type {
   ShapeSearchHit,
 } from './types';
 
-const ENABLED_PACKS_KEY = 'voxmind.diagram.packs.v1';
+const ENABLED_PACKS_KEY = 'voxmind.diagram.packs.v2';
+
+export const DEFAULT_ENABLED_PACK_IDS = [
+  'flowchart-basic',
+  'database-erd',
+  'uml-bpmn',
+  'architecture',
+  'aws',
+  'azure',
+  'gcp-cloud',
+  'devops-data',
+  'networking',
+  'engineering',
+  'ui-icons',
+] as const;
 
 const loadedShapes = new Map<string, DiagramShapeDefinition>();
 const loadedPacks = new Set<string>();
@@ -44,6 +62,12 @@ export function useShapeRegistryVersion(): number {
     getShapeRegistryVersion,
     () => 0,
   );
+}
+
+/** Resolve retired custom shape IDs onto official compiled or core IDs. */
+export function resolveShapeId(shapeId?: string | null): string | undefined {
+  if (!shapeId) return undefined;
+  return RETIRED_SHAPE_ALIASES[shapeId] ?? shapeId;
 }
 
 export async function loadManifest(): Promise<DiagramPackMeta[]> {
@@ -83,17 +107,6 @@ export async function loadSearchIndex(): Promise<SearchIndexTuple[]> {
       return [];
     });
   return searchIndexPromise;
-}
-
-export function getLoadedPackShapes(packId: string): DiagramShapeDefinition[] {
-  if (!loadedPacks.has(packId)) return [];
-  const rows: DiagramShapeDefinition[] = [];
-  for (const shape of loadedShapes.values()) {
-    if (shape.id.startsWith(`${packId}.`) || idToPackMap?.get(shape.id) === packId) {
-      rows.push(shape);
-    }
-  }
-  return rows;
 }
 
 const packShapeIds = new Map<string, string[]>();
@@ -145,6 +158,10 @@ export function getPackShapeList(packId: string): DiagramShapeDefinition[] {
     .filter((s): s is DiagramShapeDefinition => Boolean(s));
 }
 
+export function getLoadedPackShapes(packId: string): DiagramShapeDefinition[] {
+  return getPackShapeList(packId);
+}
+
 export function isPackLoaded(packId: string): boolean {
   return loadedPacks.has(packId);
 }
@@ -152,28 +169,47 @@ export function isPackLoaded(packId: string): boolean {
 export function getShapeDefinition(
   shapeId?: string | null,
 ): DiagramShapeDefinition | undefined {
-  if (!shapeId) return undefined;
-  return CORE_SHAPE_MAP.get(shapeId) ?? loadedShapes.get(shapeId);
+  const resolved = resolveShapeId(shapeId);
+  if (!resolved) return undefined;
+  return CORE_SHAPE_MAP.get(resolved) ?? loadedShapes.get(resolved);
 }
 
 export async function ensureShapeLoaded(
   shapeId?: string | null,
 ): Promise<DiagramShapeDefinition | undefined> {
-  if (!shapeId) return undefined;
-  const direct = getShapeDefinition(shapeId);
+  const resolved = resolveShapeId(shapeId);
+  if (!resolved) return undefined;
+  const direct = CORE_SHAPE_MAP.get(resolved) ?? loadedShapes.get(resolved);
   if (direct) return direct;
 
   await loadSearchIndex();
-  const packId = idToPackMap?.get(shapeId);
+  const packId = idToPackMap?.get(resolved);
   if (!packId) return undefined;
   await loadShapePack(packId);
-  return getShapeDefinition(shapeId);
+  return loadedShapes.get(resolved);
+}
+
+/** Filter shapes inside an expanded sidebar group by inline query and optional subcategory. */
+export function filterShapesLocally(
+  shapes: DiagramShapeDefinition[],
+  query: string,
+  subcategory?: string,
+): DiagramShapeDefinition[] {
+  const sub = subcategory && subcategory !== 'ALL' ? subcategory : '';
+  const q = query.trim().toLowerCase();
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+  if (!sub && tokens.length === 0) return shapes;
+
+  return shapes.filter((s) => {
+    if (sub && (s.subcategory || s.category) !== sub) return false;
+    if (tokens.length === 0) return true;
+    const hay = `${s.name} ${s.category} ${s.subcategory || ''} ${s.tags} ${s.id}`.toLowerCase();
+    return tokens.every((tok) => hay.includes(tok));
+  });
 }
 
 /**
  * Search across all Core shapes + loaded or indexed pack shapes.
- * Deterministic ranking places exact/prefix name matches and Core shapes first
- * so common primitives (like Database variants) always surface immediately.
  */
 export function searchAllShapes(
   query: string,
@@ -260,46 +296,36 @@ export function searchAllShapes(
       if (sc >= 0) {
         scored.push({
           score: sc,
-          hit: {
-            id,
-            name,
-            packId,
-            category,
-            subcategory,
-            tags,
-          },
+          hit: { id, name, packId, category, subcategory, tags },
         });
       }
     }
   }
 
-  scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    return a.hit.name.localeCompare(b.hit.name);
-  });
-
+  scored.sort((a, b) => b.score - a.score || a.hit.name.localeCompare(b.hit.name));
   return scored.slice(0, limit).map((item) => item.hit);
 }
 
 export function readEnabledPackIds(): string[] {
-  if (typeof window === 'undefined') return ['core-extended'];
+  if (typeof window === 'undefined') return [...DEFAULT_ENABLED_PACK_IDS];
   try {
     const raw = window.localStorage.getItem(ENABLED_PACKS_KEY);
-    if (!raw) return ['core-extended'];
+    if (!raw) return [...DEFAULT_ENABLED_PACK_IDS];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === 'string')
-      : ['core-extended'];
+    if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+      return parsed;
+    }
   } catch {
-    return ['core-extended'];
+    /* ignore storage errors */
   }
+  return [...DEFAULT_ENABLED_PACK_IDS];
 }
 
-export function writeEnabledPackIds(packIds: string[]): void {
+export function writeEnabledPackIds(ids: string[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(ENABLED_PACKS_KEY, JSON.stringify(packIds));
+    window.localStorage.setItem(ENABLED_PACKS_KEY, JSON.stringify(ids));
   } catch {
-    // Ignore storage failures cleanly
+    /* ignore storage errors */
   }
 }

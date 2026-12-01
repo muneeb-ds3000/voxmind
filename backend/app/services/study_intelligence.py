@@ -1032,7 +1032,7 @@ def _sanitize_diagram_graph(
             seen_edges.add(sig)
             edge_style = "dashed" if str(entry.get("style") or "").lower() == "dashed" else "solid"
             edge_type = str(entry.get("edge_type") or "smoothstep").lower()
-            if edge_type not in {"smoothstep", "default", "straight"}:
+            if edge_type not in {"smoothstep", "default", "straight", "step"}:
                 edge_type = "smoothstep"
             edges.append(
                 {
@@ -1125,7 +1125,7 @@ JSON SCHEMA & RULES:
         "label": "Short Node Title (2-5 words)",
         "subtitle": "Concise detail, members (`a | b`), or role",
         "shape": "process | decision | database | terminal | class | note",
-        "shape_id": "optional canonical ID such as db.cylinder, db.document_db, db.key_value, db.graph_db, db.bucket, db.queue, erd.entity, uml.class, uml.interface, uml.actor, uml.component, flowchart.decision, flowchart.document, flowchart.delay, arch.api_gateway, arch.load_balancer, arch.server, arch.browser, bpmn.start, bpmn.task, cs.neural_layer, cs.ai_agent",
+        "shape_id": "optional canonical ID such as basic.rounded, basic.diamond, basic.pill, basic.circle, basic.hexagon, basic.cloud, db.cylinder, uml.class, uml.interface, erd.entity, drawio.flowchart.process, drawio.flowchart.decision, drawio.flowchart.terminator, drawio.flowchart.document, drawio.office_databases.database, excali.data_platform.s3_bucket, excali.mq.queue, excali.uml_component_diagram.component",
         "color": "blue | mint | amber | coral | purple | slate"
       }}
     ],

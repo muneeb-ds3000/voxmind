@@ -1,15 +1,17 @@
 import dagre from '@dagrejs/dagre';
 import type { Edge, Node } from '@xyflow/react';
-import { MarkerType } from '@xyflow/react';
 
 import type {
+  DiagramEdgeRouting,
   DiagramEdgeSpec,
+  DiagramEdgeStyleProps,
   DiagramNodeColor,
   DiagramNodeShape,
   DiagramNodeSpec,
+  DiagramNodeStyleProps,
 } from '../api/endpoints';
 import { legacyShapeToCoreId } from '../diagram/coreShapes';
-import { getShapeDefinition } from '../diagram/shapeRegistry';
+import { getShapeDefinition, resolveShapeId } from '../diagram/shapeRegistry';
 
 export interface DiagramFlowNodeData extends Record<string, unknown> {
   label: string;
@@ -17,6 +19,8 @@ export interface DiagramFlowNodeData extends Record<string, unknown> {
   shape: DiagramNodeShape;
   shapeId: string;
   color: DiagramNodeColor;
+  styleProps?: DiagramNodeStyleProps;
+  locked?: boolean;
 }
 
 export type DiagramRFNode = Node<DiagramFlowNodeData, 'diagram'>;
@@ -125,14 +129,17 @@ export function layoutFlowGraph(
 
 export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {
   return nodes.map((node, idx) => {
-    const shapeId = node.shape_id || legacyShapeToCoreId(node.shape);
+    const resolvedShapeId = resolveShapeId(node.shape_id) || legacyShapeToCoreId(node.shape);
     const dims = resolveNodeDimensions(node);
+    const locked = Boolean(node.locked);
     return {
       id: node.id,
       type: 'diagram',
       width: dims.width,
       height: dims.height,
       style: { width: dims.width, height: dims.height },
+      draggable: !locked,
+      ...(typeof node.z_index === 'number' ? { zIndex: node.z_index } : {}),
       position:
         node.position &&
         typeof node.position.x === 'number' &&
@@ -140,11 +147,13 @@ export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {
           ? { x: node.position.x, y: node.position.y }
           : { x: 80 + (idx % 3) * 260, y: 80 + Math.floor(idx / 3) * 150 },
       data: {
-        label: node.label,
+        label: node.label ?? '',
         subtitle: node.subtitle ?? '',
         shape: node.shape ?? 'process',
-        shapeId,
+        shapeId: resolvedShapeId,
         color: node.color ?? 'blue',
+        ...(node.style_props ? { styleProps: node.style_props } : {}),
+        ...(locked ? { locked: true } : {}),
       },
     };
   });
@@ -154,10 +163,12 @@ export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
   return nodes.map((node) => {
     const measuredW = node.measured?.width ?? node.width;
     const measuredH = node.measured?.height ?? node.height;
+    const locked = Boolean(node.data.locked);
+    const styleProps = node.data.styleProps;
     return {
       id: node.id,
-      label: node.data.label || 'Untitled',
-      subtitle: node.data.subtitle || '',
+      label: node.data.label ?? '',
+      subtitle: node.data.subtitle ?? '',
       shape: node.data.shape || 'process',
       shape_id: node.data.shapeId || legacyShapeToCoreId(node.data.shape),
       color: node.data.color || 'blue',
@@ -167,6 +178,11 @@ export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
       ...(typeof measuredH === 'number' && measuredH > 20
         ? { height: Math.round(measuredH) }
         : {}),
+      ...(styleProps && Object.keys(styleProps).length > 0
+        ? { style_props: styleProps }
+        : {}),
+      ...(typeof node.zIndex === 'number' ? { z_index: node.zIndex } : {}),
+      ...(locked ? { locked: true } : {}),
       position: {
         x: Math.round(node.position.x),
         y: Math.round(node.position.y),
@@ -178,21 +194,39 @@ export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
 export function toReactFlowEdges(edges: DiagramEdgeSpec[]): DiagramRFEdge[] {
   return edges.map((edge) => {
     const dashed = edge.style === 'dashed';
+    const routing: DiagramEdgeRouting = edge.edge_type || 'smoothstep';
+    const sp: DiagramEdgeStyleProps = {
+      ...(dashed && !edge.style_props?.strokePattern ? { strokePattern: 'dashed' } : {}),
+      ...(edge.style_props ?? {}),
+    };
+    const dashArray =
+      sp.strokePattern === 'dotted'
+        ? '2 4'
+        : sp.strokePattern === 'dashed' || dashed
+          ? '7 5'
+          : undefined;
     return {
       id: edge.id,
       source: edge.source,
       target: edge.target,
+      ...(edge.source_handle ? { sourceHandle: edge.source_handle } : {}),
+      ...(edge.target_handle ? { targetHandle: edge.target_handle } : {}),
       label: edge.label || undefined,
-      type: edge.edge_type || 'smoothstep',
+      type: 'diagram',
+      selectable: true,
       animated: Boolean(edge.animated),
-      markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18 },
+      ...(typeof edge.z_index === 'number' ? { zIndex: edge.z_index } : {}),
       style: {
-        strokeWidth: 2,
-        strokeDasharray: dashed ? '6 4' : undefined,
+        strokeWidth: sp.strokeWidth ?? 2,
+        strokeDasharray: dashArray,
+        ...(sp.strokeColor ? { stroke: sp.strokeColor } : {}),
       },
       data: {
-        style: dashed ? 'dashed' : 'solid',
-        edge_type: edge.edge_type || 'smoothstep',
+        style: sp.strokePattern === 'dashed' || dashed ? 'dashed' : 'solid',
+        edge_type: routing,
+        routing,
+        styleProps: sp,
+        ...(edge.locked ? { locked: true } : {}),
       },
     };
   });
@@ -201,20 +235,32 @@ export function toReactFlowEdges(edges: DiagramEdgeSpec[]): DiagramRFEdge[] {
 export function fromReactFlowEdges(edges: DiagramRFEdge[]): DiagramEdgeSpec[] {
   return edges.map((edge) => {
     const edgeData = (edge.data ?? {}) as Record<string, unknown>;
+    const sp = (edgeData.styleProps ?? {}) as DiagramEdgeStyleProps;
     const hasDash =
-      edgeData.style === 'dashed' || Boolean(edge.style?.strokeDasharray);
-    const edgeType =
-      edge.type === 'default' || edge.type === 'straight' || edge.type === 'smoothstep'
-        ? edge.type
+      sp.strokePattern === 'dashed' ||
+      edgeData.style === 'dashed' ||
+      Boolean(edge.style?.strokeDasharray);
+    const rawRouting = (edgeData.routing ?? edgeData.edge_type ?? 'smoothstep') as string;
+    const edgeType: DiagramEdgeRouting =
+      rawRouting === 'default' ||
+      rawRouting === 'straight' ||
+      rawRouting === 'step' ||
+      rawRouting === 'smoothstep'
+        ? rawRouting
         : 'smoothstep';
     return {
       id: edge.id,
       source: edge.source,
       target: edge.target,
+      ...(edge.sourceHandle ? { source_handle: edge.sourceHandle } : {}),
+      ...(edge.targetHandle ? { target_handle: edge.targetHandle } : {}),
       label: typeof edge.label === 'string' ? edge.label : '',
       style: hasDash ? 'dashed' : 'solid',
       edge_type: edgeType,
       animated: Boolean(edge.animated),
+      ...(Object.keys(sp).length > 0 ? { style_props: sp } : {}),
+      ...(typeof edge.zIndex === 'number' ? { z_index: edge.zIndex } : {}),
+      ...(edgeData.locked ? { locked: true } : {}),
     };
   });
 }

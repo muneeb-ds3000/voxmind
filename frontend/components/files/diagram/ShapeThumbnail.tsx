@@ -4,6 +4,7 @@ import type { CSSProperties } from 'react';
 
 import { ParametricShapeSvg } from '@/components/files/diagram/ParametricShapeSvg';
 import type { DiagramShapeDefinition } from '@/lib/diagram/types';
+import { cn } from '@/lib/utils/cn';
 
 interface ShapeThumbnailProps {
   shape: Pick<
@@ -37,11 +38,7 @@ export function ShapeThumbnail({
 
   return (
     <div
-      className={
-        shape.colorMode === 'brand-fixed'
-          ? `${className} flex items-center justify-center rounded bg-white/95 p-0.5`
-          : `${className} flex items-center justify-center`
-      }
+      className={cn(className, 'flex items-center justify-center')}
       style={THUMB_THEME_VARS}
     >
       <svg

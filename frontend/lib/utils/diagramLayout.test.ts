@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { DiagramEdgeSpec, DiagramNodeSpec } from '@/lib/api/endpoints';
-
+import type { DiagramEdgeSpec, DiagramNodeSpec } from '../api/endpoints';
 import {
   buildExcalidrawSkeletonFromFlow,
   fromReactFlowEdges,
@@ -12,13 +11,46 @@ import {
 } from './diagramLayout';
 
 const SAMPLE_NODES: DiagramNodeSpec[] = [
-  { id: 'n1', label: 'Client', subtitle: 'React UI', shape: 'terminal', shape_id: 'flowchart.terminal', color: 'blue' },
-  { id: 'n2', label: 'Check Auth', subtitle: 'JWT valid?', shape: 'decision', shape_id: 'flowchart.decision', color: 'amber' },
-  { id: 'n3', label: 'Neo4j Graph', subtitle: 'Entities', shape: 'database', shape_id: 'db.graph_db', color: 'mint', width: 170, height: 114 },
+  { id: 'n1', label: 'Client', subtitle: 'React UI', shape: 'terminal', shape_id: 'basic.pill', color: 'blue' },
+  { id: 'n2', label: 'Check Auth', subtitle: 'JWT valid?', shape: 'decision', shape_id: 'basic.diamond', color: 'amber' },
+  {
+    id: 'n3',
+    label: '',
+    subtitle: '',
+    shape: 'database',
+    shape_id: 'db.cylinder',
+    color: 'mint',
+    width: 170,
+    height: 114,
+    z_index: 5,
+    locked: true,
+    style_props: {
+      fillColor: '#0f172a',
+      strokeWidth: 3,
+      fontBold: true,
+      rotation: 90,
+    },
+  },
 ];
 
 const SAMPLE_EDGES: DiagramEdgeSpec[] = [
-  { id: 'e1', source: 'n1', target: 'n2', label: 'POST /login', style: 'solid', edge_type: 'smoothstep' },
+  {
+    id: 'e1',
+    source: 'n1',
+    target: 'n2',
+    source_handle: 's-2',
+    target_handle: 'n-0',
+    label: 'POST /login',
+    style: 'solid',
+    edge_type: 'step',
+    z_index: 2,
+    style_props: {
+      strokeColor: '#3b82f6',
+      markerStart: 'circle',
+      markerEnd: 'crowfoot',
+      strokePattern: 'dotted',
+    },
+  },
   { id: 'e2', source: 'n2', target: 'n3', label: 'Query', style: 'dashed', edge_type: 'default', animated: true },
 ];
 
@@ -33,19 +65,26 @@ describe('diagramLayout helpers', () => {
     expect((lr[0].position?.x ?? 0) < (lr[2].position?.x ?? 0)).toBe(true);
   });
 
-  it('round-trips nodes and edges cleanly with React Flow format', () => {
+  it('round-trips nodes (including empty labels and style_props) and custom edges cleanly', () => {
     const laidOut = layoutFlowGraph(SAMPLE_NODES, SAMPLE_EDGES, 'TB');
     const rfNodes = toReactFlowNodes(laidOut);
     const backNodes = fromReactFlowNodes(rfNodes);
-    expect(backNodes.map((n) => ({ id: n.id, shape: n.shape, shape_id: n.shape_id, color: n.color }))).toEqual([
-      { id: 'n1', shape: 'terminal', shape_id: 'flowchart.terminal', color: 'blue' },
-      { id: 'n2', shape: 'decision', shape_id: 'flowchart.decision', color: 'amber' },
-      { id: 'n3', shape: 'database', shape_id: 'db.graph_db', color: 'mint' },
+    expect(backNodes.map((n) => ({ id: n.id, label: n.label, shape: n.shape, shape_id: n.shape_id, color: n.color }))).toEqual([
+      { id: 'n1', label: 'Client', shape: 'terminal', shape_id: 'basic.pill', color: 'blue' },
+      { id: 'n2', label: 'Check Auth', shape: 'decision', shape_id: 'basic.diamond', color: 'amber' },
+      { id: 'n3', label: '', shape: 'database', shape_id: 'db.cylinder', color: 'mint' },
     ]);
+    expect(backNodes[2]?.z_index).toBe(5);
+    expect(backNodes[2]?.locked).toBe(true);
+    expect(backNodes[2]?.style_props?.rotation).toBe(90);
 
     const rfEdges = toReactFlowEdges(SAMPLE_EDGES);
     const backEdges = fromReactFlowEdges(rfEdges);
-    expect(backEdges[0]?.style).toBe('solid');
+    expect(backEdges[0]?.edge_type).toBe('step');
+    expect(backEdges[0]?.source_handle).toBe('s-2');
+    expect(backEdges[0]?.target_handle).toBe('n-0');
+    expect(backEdges[0]?.z_index).toBe(2);
+    expect(backEdges[0]?.style_props?.markerEnd).toBe('crowfoot');
     expect(backEdges[1]?.style).toBe('dashed');
     expect(backEdges[1]?.animated).toBe(true);
     expect(backEdges[1]?.edge_type).toBe('default');

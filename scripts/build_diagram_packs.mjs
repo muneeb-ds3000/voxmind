@@ -16,66 +16,97 @@ const OUT_ROOT = path.join(REPO_ROOT, 'frontend', 'public', 'diagram-packs');
 const OUT_PACKS_DIR = path.join(OUT_ROOT, 'packs');
 
 // ---------------------------------------------------------------------------
-// Pack Definitions (8 lazily-loaded offline bundles)
+// Pack Definitions (11 focused official libraries, lazy-loaded on expand)
 // ---------------------------------------------------------------------------
 
 const PACK_METADATA = [
   {
-    id: 'core-extended',
-    label: 'Extended Flowchart, Architecture & AI',
+    id: 'flowchart-basic',
+    label: 'Flowchart & Basic Shapes',
     description:
-      'Extended Flowchart, Basic shapes, C4, BPMN, EIP, Lean, System Design, Data Vault, Algorithms & Deep Learning.',
-    category: 'Core Extended',
+      'Draw.io Flowchart (ISO 5807), Basic geometric shapes, Arrows, Callouts & Excalidraw basic vectors.',
+    category: 'Core Diagrams',
+    defaultEnabled: true,
+  },
+  {
+    id: 'database-erd',
+    label: 'Database, Storage & ERD',
+    description:
+      'Database cylinders, Storage & Data Stores (Office Databases, Flowchart Storage, ER Library, Data Platform & Data Vault).',
+    category: 'Data & Storage',
+    defaultEnabled: true,
+  },
+  {
+    id: 'uml-bpmn',
+    label: 'UML & BPMN 2.0',
+    description:
+      'Official BPMN 2.0 events/gateways/tasks plus UML Component, Deployment, Activity, DDD & Event Storming libraries.',
+    category: 'Software Modeling',
+    defaultEnabled: true,
+  },
+  {
+    id: 'architecture',
+    label: 'Architecture, C4 & AI',
+    description:
+      'C4 Architecture, Enterprise Integration Patterns, Lean Mapping, System Design, ArchiMate, Deep Learning & Algorithms.',
+    category: 'System Architecture',
     defaultEnabled: true,
   },
   {
     id: 'aws',
     label: 'AWS Architecture (v4 & 3D)',
-    description: '1,000+ AWS Compute, Storage, Database, Networking, ML, Security & 3D icons.',
+    description:
+      '1,000+ AWS Compute, Storage, Database, Networking, ML, Security & 3D icons with authentic AWS category colors.',
     category: 'Cloud Providers',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     id: 'azure',
     label: 'Microsoft Azure & Fabric',
-    description: 'Official Azure v2 SVG icons plus Microsoft Fabric architecture symbols.',
+    description:
+      'Official Azure v2 SVG icons plus Microsoft Fabric architecture symbols.',
     category: 'Cloud Providers',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     id: 'gcp-cloud',
     label: 'GCP, Oracle, Alibaba, IBM & SaaS',
-    description: 'Google Cloud, Oracle OCI, Alibaba Cloud, IBM Cloud, Cloudflare, SAP, Salesforce & Dynamics.',
+    description:
+      'Google Cloud, Oracle OCI, Alibaba Cloud, IBM Cloud, Cloudflare, SAP, Salesforce & Dynamics.',
     category: 'Cloud Providers',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     id: 'devops-data',
     label: 'Kubernetes, DevOps & Data Stack',
-    description: 'Kubernetes v2, Kafka Streams, Snowflake, HashiCorp, Redis, Grafana, ELK, Veeam & Atlassian.',
+    description:
+      'Kubernetes v2, Kafka Streams, Snowflake, HashiCorp, Redis, Grafana, ELK, Veeam & Atlassian.',
     category: 'DevOps & Data',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     id: 'networking',
     label: 'Cisco, Security & Server Racks',
-    description: 'Cisco 19, Cisco SAFE, Networks v2, Active Directory, Fortinet, CyberArk, Allied Telesis & Racks.',
+    description:
+      'Cisco 19, Cisco SAFE, Networks v2, Active Directory, Fortinet, CyberArk, Allied Telesis & Racks.',
     category: 'Networking & Security',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     id: 'engineering',
     label: 'Electrical, Logic Gates & Engineering',
-    description: 'IEEE Logic Gates (with exact pin ports), Circuits, P&ID Process, Fluid Power, Chemistry & Floorplans.',
+    description:
+      'IEEE Logic Gates (with exact pin ports), Circuits, P&ID Process, Fluid Power, Chemistry & Floorplans.',
     category: 'Engineering & STEM',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     id: 'ui-icons',
     label: 'UI/UX Mockups, Sitemap, Charts & Icons',
-    description: 'Wireframes, Mobile/iOS/Android UI, Sitemaps, Charts, Office, Web Logos & Google Material Icons.',
+    description:
+      'Wireframes, Mobile/iOS/Android UI, Sitemaps, Charts, Office, Web Logos & Google Material Icons.',
     category: 'UI/UX & Icons',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
 ];
 
@@ -160,6 +191,15 @@ const DRAWIO_SKIP_PREFIXES = [
   'signs/sports.xml',
 ];
 
+const FLOWCHART_DB_STORAGE_NAMES = new Set([
+  'database',
+  'direct_data',
+  'sequential_data',
+  'stored_data',
+  'internal_storage',
+  'merge_or_storage',
+]);
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -219,7 +259,10 @@ function sideFromNormalized(x, y) {
 function computeScaledDimensions(w, h, maxBox = 96, minBox = 44) {
   const safeW = Number.isFinite(w) && w > 1 ? w : 64;
   const safeH = Number.isFinite(h) && h > 1 ? h : 64;
-  const scale = Math.min(maxBox / Math.max(safeW, safeH), Math.max(1, minBox / Math.min(safeW, safeH)));
+  const scale = Math.min(
+    maxBox / Math.max(safeW, safeH),
+    Math.max(1, minBox / Math.min(safeW, safeH)),
+  );
   return {
     width: Math.max(40, Math.min(240, Math.round(safeW * scale))),
     height: Math.max(40, Math.min(200, Math.round(safeH * scale))),
@@ -236,17 +279,188 @@ function inferTags(name, category, subcat) {
   return [...words].slice(0, 12).join(' ');
 }
 
-function routeDrawioStencilPack(key) {
+function isPureWhiteColor(val) {
+  const low = String(val || '').trim().toLowerCase();
+  return (
+    low === '#fff' ||
+    low === '#ffffff' ||
+    low === 'white' ||
+    low === 'rgb(255,255,255)' ||
+    low === 'rgb(255, 255, 255)'
+  );
+}
+
+function isNearBlackColor(val) {
+  const low = String(val || '').trim().toLowerCase();
+  return (
+    low === '#000' ||
+    low === '#000000' ||
+    low === 'black' ||
+    low === '#111' ||
+    low === '#111111' ||
+    low === '#1e1e1e' ||
+    low === '#1e293b' ||
+    low === '#222' ||
+    low === '#222222' ||
+    low === '#232f3d' ||
+    low === '#232f3e' ||
+    low === '#333' ||
+    low === '#333333' ||
+    low === '#343a40'
+  );
+}
+
+/**
+ * Strip opaque full-bleed white background `<rect>` elements and normalize
+ * monochrome pure-white / near-black icons so every icon looks sharp without
+ * white card boxes on both dark and light themes.
+ */
+function stripWhiteBgAndNormalizeContrast(svgBody, viewBox, colorMode) {
+  const vbParts = String(viewBox || '0 0 100 100')
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  const vw = vbParts[2] > 0 ? vbParts[2] : 100;
+  const vh = vbParts[3] > 0 ? vbParts[3] : 100;
+
+  let body = String(svgBody || '');
+
+  // 1. Remove or theme-adapt any full-bleed white background <rect>
+  body = body.replace(/<rect\b([^>]*?)\s*\/>/gi, (full, attrs) => {
+    const fillMatch = /\bfill\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    const styleFillMatch = /\bstyle\s*=\s*["'][^"']*?\bfill\s*:\s*([^;"']+)/i.exec(attrs);
+    const rawFill = fillMatch ? fillMatch[1] : styleFillMatch ? styleFillMatch[1] : '';
+    if (!isPureWhiteColor(rawFill)) return full;
+
+    const wMatch = /\bwidth\s*=\s*["']([0-9.]+)(%?)(?:px)?["']/i.exec(attrs);
+    const hMatch = /\bheight\s*=\s*["']([0-9.]+)(%?)(?:px)?["']/i.exec(attrs);
+    const rw = wMatch ? (wMatch[2] === '%' ? (Number(wMatch[1]) / 100) * vw : Number(wMatch[1])) : 0;
+    const rh = hMatch ? (hMatch[2] === '%' ? (Number(hMatch[1]) / 100) * vh : Number(hMatch[1])) : 0;
+    if (rw < vw * 0.82 || rh < vh * 0.82) return full;
+
+    const strokeMatch = /\bstroke\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    const strokeVal = strokeMatch ? strokeMatch[1].trim().toLowerCase() : 'none';
+    const hasVisibleStroke =
+      strokeVal && strokeVal !== 'none' && strokeVal !== 'transparent' && !isPureWhiteColor(strokeVal);
+
+    if (!hasVisibleStroke) {
+      return '';
+    }
+    return full.replace(/\bfill\s*=\s*["'][^"']+["']/i, 'fill="var(--vm-node-fill)"');
+  });
+
+  // 2. Check color palette of remaining SVG elements
+  const hasGradients = /<(linearGradient|radialGradient)\b/i.test(body);
+  const paintValues = [];
+  for (const m of body.matchAll(/(?:fill|stroke)\s*=\s*["']([^"']+)["']/gi)) {
+    const c = m[1].trim().toLowerCase();
+    if (!c || c === 'none' || c === 'transparent' || c.startsWith('url(')) continue;
+    paintValues.push(c);
+  }
+  for (const m of body.matchAll(/(?:fill|stroke)\s*:\s*([^;"']+)/gi)) {
+    const c = m[1].trim().toLowerCase();
+    if (!c || c === 'none' || c === 'transparent' || c.startsWith('url(')) continue;
+    paintValues.push(c);
+  }
+
+  let nextColorMode = colorMode;
+
+  if (!hasGradients && paintValues.length > 0) {
+    const anyColored = paintValues.some(
+      (c) => !isPureWhiteColor(c) && !isNearBlackColor(c) && c !== 'var(--vm-node-fill)' && c !== 'var(--vm-node-stroke)' && c !== 'currentcolor',
+    );
+    const allPureWhite = !anyColored && paintValues.every((c) => isPureWhiteColor(c));
+    const allNearBlack = !anyColored && paintValues.every((c) => isNearBlackColor(c));
+
+    if (allPureWhite || allNearBlack) {
+      const replaceWhiteOrBlack = (val) => {
+        if (allPureWhite && isPureWhiteColor(val)) return 'var(--vm-node-stroke)';
+        if (allNearBlack && isNearBlackColor(val)) return 'var(--vm-node-stroke)';
+        return val;
+      };
+      body = body.replace(
+        /\b(fill|stroke)\s*=\s*["']([^"']+)["']/gi,
+        (_, attr, val) => `${attr}="${replaceWhiteOrBlack(val)}"`,
+      );
+      body = body.replace(
+        /\b(fill|stroke)\s*:\s*([^;"']+)/gi,
+        (_, prop, val) => `${prop}:${replaceWhiteOrBlack(val)}`,
+      );
+      nextColorMode = 'theme-tokens';
+    }
+  }
+
+  return { svgBody: body, colorMode: nextColorMode };
+}
+
+// ---------------------------------------------------------------------------
+// Extract Authentic Category Colors from Draw.io Sidebar-AWS4(b).js
+// ---------------------------------------------------------------------------
+
+function extractAws4PaletteMetadata() {
+  const map = {};
+  const files = ['Sidebar-AWS4.js', 'Sidebar-AWS4b.js'];
+  for (const fn of files) {
+    const full = path.join(DRAWIO_WEBAPP, 'js', 'diagramly', 'sidebar', fn);
+    if (!fs.existsSync(full)) continue;
+    const src = fs.readFileSync(full, 'utf8');
+    const fnRegex = /Sidebar\.prototype\.addAWS4([A-Za-z0-9_]+)Palette\s*=\s*function[\s\S]*?\n\t\};/g;
+    let m;
+    while ((m = fnRegex.exec(src)) !== null) {
+      const palName = m[1];
+      const body = m[0];
+      const varColors = {};
+      for (const vmMatch of body.matchAll(/var\s+(n\d*)\s*=\s*([^\n]+);/g)) {
+        const fc = vmMatch[2].match(/fillColor=(#[0-9a-fA-F]{6}|none)/);
+        if (fc) varColors[vmMatch[1]] = fc[1];
+      }
+      for (const em of body.matchAll(/\b([a-zA-Z]\w*)\s*\+\s*'([^'\n]*)'(?:\s*\+\s*gn\s*\+\s*'\.([a-z0-9_]+))?/g)) {
+        const col = varColors[em[1]];
+        const rest = em[2];
+        const gnSuffix = em[3];
+        let iconName = gnSuffix || null;
+        if (!iconName) {
+          const resM = rest.match(/resIcon=mxgraph\.aws4\.([a-z0-9_]+)/i);
+          if (resM) iconName = resM[1];
+          else {
+            const shM = rest.match(/^([a-z0-9_]+);/i);
+            if (shM && shM[1] !== 'resourceIcon') iconName = shM[1];
+          }
+        }
+        if (iconName) {
+          const cleanSub = titleCase(palName.replace(/([a-z])([A-Z])/g, '$1 $2'));
+          if (!map[iconName] || (col && col !== '#232F3D' && col !== '#1E262E')) {
+            map[iconName] = { subcat: cleanSub, fill: col || null };
+          }
+        }
+      }
+    }
+  }
+  return map;
+}
+
+function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
+  const shapeSlug = slugify(rawShapeName);
+
   if (key === 'aws4.xml' || key === 'aws3d.xml') {
+    const info = key === 'aws4.xml' ? awsMeta[shapeSlug] : null;
+    const rawFill = info?.fill || null;
+    const isNeutral =
+      !rawFill ||
+      rawFill === 'none' ||
+      isNearBlackColor(rawFill) ||
+      rawFill.toLowerCase() === '#5a6c86';
     return {
       packId: 'aws',
-      category: key === 'aws3d.xml' ? 'AWS 3D' : 'AWS Architecture',
-      subcategory: 'AWS',
-      colorMode: 'brand-fixed',
+      category: key === 'aws3d.xml' ? 'AWS 3D' : `AWS · ${info?.subcat || 'Architecture'}`,
+      subcategory: key === 'aws3d.xml' ? 'AWS 3D' : info?.subcat || 'General Resources',
+      colorMode: key === 'aws3d.xml' ? 'brand-fixed' : isNeutral ? 'theme-tokens' : 'brand-fixed',
+      defaultFill: key === 'aws3d.xml' ? null : isNeutral ? null : rawFill,
       labelPlacement: 'below',
       aspectLocked: true,
     };
   }
+
   if (
     key.startsWith('gcp') ||
     key === 'alibaba_cloud.xml' ||
@@ -265,16 +479,23 @@ function routeDrawioStencilPack(key) {
       salesforce: 'Salesforce',
       openstack: 'OpenStack',
     };
+    const defaultFillMap = {
+      'cloudflare.xml': '#F38020',
+      'gcp2.xml': '#4285F4',
+      'gcp3.xml': '#4285F4',
+    };
     const sub = labelMap[key.replace(/\.xml$/, '')] || titleCase(key.replace(/\.xml$/, ''));
     return {
       packId: 'gcp-cloud',
       category: 'Cloud Providers',
       subcategory: sub,
       colorMode: 'brand-fixed',
+      defaultFill: defaultFillMap[key] || null,
       labelPlacement: 'below',
       aspectLocked: true,
     };
   }
+
   if (
     key.startsWith('kubernetes') ||
     key === 'atlassian2.xml' ||
@@ -285,15 +506,22 @@ function routeDrawioStencilPack(key) {
     const sub = key.startsWith('kubernetes')
       ? 'Kubernetes'
       : titleCase(path.basename(key, '.xml').replace('2', ''));
+    const defaultFill = key.startsWith('kubernetes')
+      ? '#326CE5'
+      : key === 'veeam/veeam2.xml'
+        ? '#00B336'
+        : null;
     return {
       packId: 'devops-data',
       category: 'DevOps & Infrastructure',
       subcategory: sub,
       colorMode: 'brand-fixed',
+      defaultFill,
       labelPlacement: 'below',
       aspectLocked: true,
     };
   }
+
   if (
     key === 'cisco19.xml' ||
     key.startsWith('cisco_safe/') ||
@@ -309,10 +537,12 @@ function routeDrawioStencilPack(key) {
       category: 'Networking & Hardware',
       subcategory: sub,
       colorMode: key.startsWith('rack/') || key === 'cabinets.xml' ? 'brand-fixed' : 'theme-tokens',
+      defaultFill: null,
       labelPlacement: 'below',
       aspectLocked: true,
     };
   }
+
   if (
     key.startsWith('electrical/') ||
     key.startsWith('pid/') ||
@@ -330,49 +560,97 @@ function routeDrawioStencilPack(key) {
       category: cat,
       subcategory: sub,
       colorMode: 'theme-tokens',
+      defaultFill: null,
       labelPlacement: 'below',
       aspectLocked: true,
     };
   }
-  if (
-    key === 'flowchart.xml' ||
-    key === 'basic.xml' ||
-    key === 'bpmn.xml' ||
-    key === 'eip.xml' ||
-    key === 'lean_mapping.xml'
-  ) {
+
+  if (key === 'office/databases.xml') {
+    return {
+      packId: 'database-erd',
+      category: 'Databases (Office)',
+      subcategory: 'Office Databases',
+      colorMode: 'brand-fixed',
+      defaultFill: '#2072B8',
+      labelPlacement: 'below',
+      aspectLocked: true,
+    };
+  }
+
+  if (key === 'flowchart.xml' && FLOWCHART_DB_STORAGE_NAMES.has(shapeSlug)) {
+    return {
+      packId: 'database-erd',
+      category: 'Flowchart Storage & DB',
+      subcategory: 'Flowchart Storage',
+      colorMode: 'theme-tokens',
+      defaultFill: null,
+      labelPlacement: 'inside',
+      aspectLocked: false,
+    };
+  }
+
+  if (key === 'flowchart.xml' || key === 'basic.xml' || key === 'arrows.xml') {
     const mapCat = {
       'flowchart.xml': 'Flowchart',
       'basic.xml': 'Basic & Geometric',
-      'bpmn.xml': 'BPMN 2.0',
+      'arrows.xml': 'Block Arrows',
+    };
+    return {
+      packId: 'flowchart-basic',
+      category: mapCat[key],
+      subcategory: mapCat[key],
+      colorMode: 'theme-tokens',
+      defaultFill: null,
+      labelPlacement: key === 'arrows.xml' ? 'below' : 'inside',
+      aspectLocked: false,
+    };
+  }
+
+  if (key === 'bpmn.xml') {
+    return {
+      packId: 'uml-bpmn',
+      category: 'BPMN 2.0',
+      subcategory: 'BPMN 2.0',
+      colorMode: 'theme-tokens',
+      defaultFill: null,
+      labelPlacement: 'below',
+      aspectLocked: false,
+    };
+  }
+
+  if (key === 'eip.xml' || key === 'lean_mapping.xml') {
+    const mapCat = {
       'eip.xml': 'Enterprise Integration',
       'lean_mapping.xml': 'Lean Value Stream',
     };
     return {
-      packId: 'core-extended',
-      category: mapCat[key] || 'Core Extended',
-      subcategory: mapCat[key] || 'Core',
+      packId: 'architecture',
+      category: mapCat[key],
+      subcategory: mapCat[key],
       colorMode: 'theme-tokens',
-      labelPlacement: key === 'flowchart.xml' || key === 'basic.xml' ? 'inside' : 'below',
+      defaultFill: null,
+      labelPlacement: 'below',
       aspectLocked: false,
     };
   }
-  // Everything else (office, sitemap, mockup, webicons, weblogos, ios7, android, gmdl, bootstrap, signs, arrows)
+
+  // Everything else (office/*, sitemap, mockup, webicons, weblogos, ios7, android, gmdl, bootstrap, signs)
   const sub = titleCase(path.basename(key, '.xml').replace(/_/g, ' '));
+  const isOffice = key.startsWith('office/');
+  const isWebIcon = key === 'weblogos.xml' || key === 'webicons.xml';
   return {
     packId: 'ui-icons',
     category: key.startsWith('mockup/')
       ? 'UI/UX Mockups'
-      : key.startsWith('office/')
+      : isOffice
         ? 'Office & Workspace'
         : key.startsWith('signs/')
           ? 'Signs & Symbols'
           : titleCase(key.replace(/\.xml$/, '')),
     subcategory: sub,
-    colorMode:
-      key === 'weblogos.xml' || key === 'webicons.xml' || key.startsWith('office/')
-        ? 'brand-fixed'
-        : 'theme-tokens',
+    colorMode: isOffice || isWebIcon ? 'brand-fixed' : 'theme-tokens',
+    defaultFill: isOffice ? '#2072B8' : isWebIcon ? '#334155' : null,
     labelPlacement: 'below',
     aspectLocked: true,
   };
@@ -390,7 +668,7 @@ function childrenOf(node) {
   return list;
 }
 
-function compileDrawioShape(shapeNode, defaultThemeStroke) {
+function compileDrawioShape(shapeNode, defaultThemeStroke, explicitDefaultFill) {
   const attrs = shapeNode.attrs || {};
   const w = Math.max(4, Number(attrs.w) || 100);
   const h = Math.max(4, Number(attrs.h) || 100);
@@ -429,9 +707,16 @@ function compileDrawioShape(shapeNode, defaultThemeStroke) {
 
   const stack = [];
   let state = {
-    fill: defaultThemeStroke ? 'var(--vm-node-fill)' : '#ffffff',
+    fill: explicitDefaultFill
+      ? explicitDefaultFill
+      : defaultThemeStroke
+        ? 'var(--vm-node-fill)'
+        : '#ffffff',
     stroke: defaultThemeStroke ? 'var(--vm-node-stroke)' : '#1e293b',
-    strokeWidth: attrs.strokewidth && attrs.strokewidth !== 'inherit' ? Number(attrs.strokewidth) || 1.6 : 1.8,
+    strokeWidth:
+      attrs.strokewidth && attrs.strokewidth !== 'inherit'
+        ? Number(attrs.strokewidth) || 1.6
+        : 1.8,
     dashed: false,
     alpha: 1,
   };
@@ -440,7 +725,9 @@ function compileDrawioShape(shapeNode, defaultThemeStroke) {
     const low = String(col || '').trim().toLowerCase();
     if (!low || low === 'none') return 'none';
     if (low === 'inherit' || low === 'default') {
-      return isStroke ? 'var(--vm-node-stroke)' : 'var(--vm-node-fill)';
+      return isStroke
+        ? 'var(--vm-node-stroke)'
+        : explicitDefaultFill || 'var(--vm-node-fill)';
     }
     if (defaultThemeStroke) {
       if (low === '#000000' || low === '#000' || low === 'black') {
@@ -471,7 +758,9 @@ function compileDrawioShape(shapeNode, defaultThemeStroke) {
         const arcsize = Number(a.arcsize);
         const rw = Number(a.w) || 0;
         const rh = Number(a.h) || 0;
-        const r = Number.isFinite(arcsize) ? Math.min(rw, rh) * (arcsize / 100) : Math.min(rw, rh) * 0.12;
+        const r = Number.isFinite(arcsize)
+          ? Math.min(rw, rh) * (arcsize / 100)
+          : Math.min(rw, rh) * 0.12;
         out.push({
           tag: 'rect',
           attrs: {
@@ -510,7 +799,9 @@ function compileDrawioShape(shapeNode, defaultThemeStroke) {
               `C${fmtNum(oa.x1)} ${fmtNum(oa.y1)} ${fmtNum(oa.x2)} ${fmtNum(oa.y2)} ${fmtNum(oa.x3)} ${fmtNum(oa.y3)}`,
             );
           } else if (op.nodeName === 'quad') {
-            dParts.push(`Q${fmtNum(oa.x1)} ${fmtNum(oa.y1)} ${fmtNum(oa.x2)} ${fmtNum(oa.y2)}`);
+            dParts.push(
+              `Q${fmtNum(oa.x1)} ${fmtNum(oa.y1)} ${fmtNum(oa.x2)} ${fmtNum(oa.y2)}`,
+            );
           } else if (op.nodeName === 'arc') {
             dParts.push(
               `A${fmtNum(oa.rx)} ${fmtNum(oa.ry)} ${fmtNum(oa['x-axis-rotation'] || 0)} ${oa['large-arc-flag'] || 0} ${oa['sweep-flag'] || 0} ${fmtNum(oa.x)} ${fmtNum(oa.y)}`,
@@ -583,7 +874,6 @@ function compileDrawioShape(shapeNode, defaultThemeStroke) {
       case 'ellipse':
       case 'path':
         if (hasBackgroundPending) {
-          // If foreground starts drawing new shapes before painting background, discard raw unstroked bg or paint subtly
           pendingPrims = [];
           hasBackgroundPending = false;
         }
@@ -603,7 +893,6 @@ function compileDrawioShape(shapeNode, defaultThemeStroke) {
     }
   }
 
-  // Fallback if stencil only specified <background> with no foreground paint op
   if (svgElements.length === 0 && pendingPrims.length > 0) {
     flushPaint(true, true);
   }
@@ -665,7 +954,6 @@ function sanitizeAndScopeSvg(rawSvg, scopePrefix) {
   inner = inner.trim();
   if (!inner) return null;
 
-  // Scope IDs cleanly to eliminate cross-node gradient collisions
   const ids = new Set();
   for (const m of inner.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)) {
     ids.add(m[1]);
@@ -681,7 +969,6 @@ function sanitizeAndScopeSvg(rawSvg, scopePrefix) {
     }
   }
 
-  // Minify redundant whitespace lightly
   inner = inner.replace(/>\s+</g, '><').replace(/\s{2,}/g, ' ');
   return { viewBox, svgBody: inner, w, h };
 }
@@ -690,7 +977,7 @@ function sanitizeAndScopeSvg(rawSvg, scopePrefix) {
 // 3. Excalidraw Item -> Clean Normalized SVG Compiler
 // ---------------------------------------------------------------------------
 
-function compileExcalidrawItem(els, fallbackName) {
+function compileExcalidrawItem(els, fallbackName, routeColorMode) {
   let fdPoints = 0;
   let visibleCount = 0;
   let minX = Infinity;
@@ -731,7 +1018,11 @@ function compileExcalidrawItem(els, fallbackName) {
         pts.length >= 4 &&
         Math.abs((pts[0][0] || 0) - (pts[pts.length - 1][0] || 0)) < 5 &&
         Math.abs((pts[0][1] || 0) - (pts[pts.length - 1][1] || 0)) < 5;
-      if (isClosed || pts.length > 4 || (el.backgroundColor && el.backgroundColor !== 'transparent')) {
+      if (
+        isClosed ||
+        pts.length > 4 ||
+        (el.backgroundColor && el.backgroundColor !== 'transparent')
+      ) {
         openConnectorOnly = false;
       }
       visibleCount += 1;
@@ -759,7 +1050,6 @@ function compileExcalidrawItem(els, fallbackName) {
     }
   }
 
-  // Exclusions
   if (fdPoints >= 500) return { skipReason: 'high-freedraw' };
   if (els.length >= 120) return { skipReason: 'giant-item' };
   if (openConnectorOnly && nonTextNonLineCount === 0 && visibleCount <= 3) {
@@ -777,7 +1067,13 @@ function compileExcalidrawItem(els, fallbackName) {
 
   const isMonochromeStroke = (col) => {
     const low = String(col || '').trim().toLowerCase();
-    return low === '#1e1e1e' || low === '#000000' || low === '#000' || low === '#343a40' || low === '#495057';
+    return (
+      low === '#1e1e1e' ||
+      low === '#000000' ||
+      low === '#000' ||
+      low === '#343a40' ||
+      low === '#495057'
+    );
   };
 
   const parts = [];
@@ -788,20 +1084,34 @@ function compileExcalidrawItem(els, fallbackName) {
 
     const stroke =
       el.strokeColor && el.strokeColor !== 'transparent'
-        ? isMonochromeStroke(el.strokeColor)
+        ? isMonochromeStroke(el.strokeColor) ||
+          (routeColorMode === 'theme-tokens' && isPureWhiteColor(el.strokeColor))
           ? 'var(--vm-node-stroke)'
           : el.strokeColor
         : 'none';
+    const rawBg = el.backgroundColor;
     const fill =
-      el.backgroundColor && el.backgroundColor !== 'transparent'
-        ? el.backgroundColor
+      rawBg && rawBg !== 'transparent'
+        ? routeColorMode === 'theme-tokens' && isPureWhiteColor(rawBg)
+          ? 'var(--vm-node-fill)'
+          : rawBg
         : 'none';
     const sw = Math.max(1.2, Math.min(4, Number(el.strokeWidth) || 2));
-    const dash = el.strokeStyle === 'dashed' ? ' stroke-dasharray="5 3"' : el.strokeStyle === 'dotted' ? ' stroke-dasharray="2 3"' : '';
-    const op = typeof el.opacity === 'number' && el.opacity < 100 ? ` opacity="${fmtNum(el.opacity / 100)}"` : '';
+    const dash =
+      el.strokeStyle === 'dashed'
+        ? ' stroke-dasharray="5 3"'
+        : el.strokeStyle === 'dotted'
+          ? ' stroke-dasharray="2 3"'
+          : '';
+    const op =
+      typeof el.opacity === 'number' && el.opacity < 100
+        ? ` opacity="${fmtNum(el.opacity / 100)}"`
+        : '';
 
     if (t === 'rectangle') {
-      const rx = el.roundness ? Math.min(Math.abs(el.width || 0), Math.abs(el.height || 0)) * 0.14 : 0;
+      const rx = el.roundness
+        ? Math.min(Math.abs(el.width || 0), Math.abs(el.height || 0)) * 0.14
+        : 0;
       const x = (el.x || 0) - ox + ((el.width || 0) < 0 ? el.width : 0);
       const y = (el.y || 0) - oy + ((el.height || 0) < 0 ? el.height : 0);
       parts.push(
@@ -824,11 +1134,14 @@ function compileExcalidrawItem(els, fallbackName) {
       parts.push(
         `<polygon points="${pts}" fill="${escAttr(fill)}" stroke="${escAttr(stroke)}" stroke-width="${fmtNum(sw)}" stroke-linejoin="round"${dash}${op}/>`,
       );
-    } else if ((t === 'line' || t === 'arrow' || t === 'freedraw') && Array.isArray(el.points) && el.points.length >= 2) {
+    } else if (
+      (t === 'line' || t === 'arrow' || t === 'freedraw') &&
+      Array.isArray(el.points) &&
+      el.points.length >= 2
+    ) {
       const pts = el.points;
       const bx = (el.x || 0) - ox;
       const by = (el.y || 0) - oy;
-      // Downsample freedraw slightly if > 80 pts to keep SVG lightweight while remaining crisp
       const stride = t === 'freedraw' && pts.length > 90 ? Math.ceil(pts.length / 80) : 1;
       const dOps = [];
       for (let i = 0; i < pts.length; i += stride) {
@@ -865,14 +1178,71 @@ function compileExcalidrawItem(els, fallbackName) {
 
 function routeExcalidrawFile(fn) {
   const f = fn.toLowerCase();
-  if (
-    f.includes('microsoft-fabric') ||
-    f.includes('azure')
-  ) {
-    return { packId: 'azure', category: 'Microsoft Fabric', subcategory: 'Microsoft Fabric', colorMode: 'brand-fixed' };
+  const baseSub = titleCase(fn.replace(/\.excalidrawlib$/, '').replace(/ \(1\)$/, ''));
+
+  if (f.includes('microsoft-fabric') || f.includes('azure')) {
+    return {
+      packId: 'azure',
+      category: 'Microsoft Fabric',
+      subcategory: 'Microsoft Fabric',
+      colorMode: 'brand-fixed',
+    };
   }
   if (f.includes('oracle-cloud')) {
-    return { packId: 'gcp-cloud', category: 'Cloud Providers', subcategory: 'Oracle Cloud (OCI)', colorMode: 'brand-fixed' };
+    return {
+      packId: 'gcp-cloud',
+      category: 'Cloud Providers',
+      subcategory: 'Oracle Cloud (OCI)',
+      colorMode: 'brand-fixed',
+    };
+  }
+  if (
+    f.includes('uml-er-library') ||
+    f.includes('db-eng') ||
+    f.includes('data-flow') ||
+    f.includes('data-platform') ||
+    f.includes('data-sources') ||
+    f.includes('data-vault') ||
+    f.includes('data-processing') ||
+    f.includes('data-science') ||
+    f === 'mq.excalidrawlib'
+  ) {
+    return {
+      packId: 'database-erd',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('basic-shapes') ||
+    f.includes('polygons') ||
+    f.includes('stars') ||
+    f.includes('banners') ||
+    f.includes('bubbles') ||
+    f.includes('checkmarks') ||
+    f.includes('an-adjustable-arrow')
+  ) {
+    return {
+      packId: 'flowchart-basic',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('uml-') ||
+    f.includes('domain-driven-design') ||
+    f.includes('event-storming') ||
+    f.includes('stick-figures') ||
+    f.includes('stick-people')
+  ) {
+    return {
+      packId: 'uml-bpmn',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
   }
   if (
     f.includes('kafka') ||
@@ -894,7 +1264,7 @@ function routeExcalidrawFile(fn) {
     return {
       packId: 'devops-data',
       category: 'DevOps & Tech Stack',
-      subcategory: titleCase(fn.replace(/\.excalidrawlib$/, '').replace(/ \(1\)$/, '')),
+      subcategory: baseSub,
       colorMode: 'brand-fixed',
     };
   }
@@ -912,7 +1282,7 @@ function routeExcalidrawFile(fn) {
     return {
       packId: 'networking',
       category: 'Networking & Security',
-      subcategory: titleCase(fn.replace(/\.excalidrawlib$/, '')),
+      subcategory: baseSub,
       colorMode: 'brand-fixed',
     };
   }
@@ -933,7 +1303,7 @@ function routeExcalidrawFile(fn) {
     return {
       packId: 'engineering',
       category: 'STEM & Electronics',
-      subcategory: titleCase(fn.replace(/\.excalidrawlib$/, '')),
+      subcategory: baseSub,
       colorMode: 'theme-tokens',
     };
   }
@@ -963,14 +1333,14 @@ function routeExcalidrawFile(fn) {
     return {
       packId: 'ui-icons',
       category: 'UI/UX & Icons',
-      subcategory: titleCase(fn.replace(/\.excalidrawlib$/, '')),
+      subcategory: baseSub,
       colorMode: 'theme-tokens',
     };
   }
   return {
-    packId: 'core-extended',
-    category: titleCase(fn.replace(/\.excalidrawlib$/, '').replace(/-/g, ' ')),
-    subcategory: titleCase(fn.replace(/\.excalidrawlib$/, '').replace(/-/g, ' ')),
+    packId: 'architecture',
+    category: baseSub,
+    subcategory: baseSub,
     colorMode: 'theme-tokens',
   };
 }
@@ -987,17 +1357,24 @@ function main() {
   fs.rmSync(OUT_ROOT, { recursive: true, force: true });
   fs.mkdirSync(OUT_PACKS_DIR, { recursive: true });
 
+  const awsMeta = extractAws4PaletteMetadata();
+
   const packs = {};
   for (const meta of PACK_METADATA) {
     packs[meta.id] = {};
   }
   const usedIds = new Set();
-  const seenNameInPack = new Map(); // `${packId}:${subcategory}:${name}` -> count
+  const seenNameInPack = new Map();
   const stats = {
     drawioStencils: 0,
     drawioSvgs: 0,
     excaliItems: 0,
-    skippedExcali: { 'high-freedraw': 0, 'giant-item': 0, 'bare-connector': 0, empty: 0 },
+    skippedExcali: {
+      'high-freedraw': 0,
+      'giant-item': 0,
+      'bare-connector': 0,
+      empty: 0,
+    },
   };
 
   function allocateId(preferredId) {
@@ -1012,10 +1389,18 @@ function main() {
   }
 
   function addCompiledShape(packId, shape) {
+    const cleaned = stripWhiteBgAndNormalizeContrast(
+      shape.svgBody,
+      shape.viewBox,
+      shape.colorMode,
+    );
+    if (!cleaned.svgBody.trim()) return false;
+    shape.svgBody = cleaned.svgBody;
+    shape.colorMode = cleaned.colorMode;
+
     const dupKey = `${packId}:${shape.subcategory}:${shape.name.toLowerCase()}`;
     const prevCount = seenNameInPack.get(dupKey) || 0;
     if (prevCount >= 1) {
-      // Skip 100% duplicate names inside the exact same vendor pack
       return false;
     }
     seenNameInPack.set(dupKey, prevCount + 1);
@@ -1028,12 +1413,16 @@ function main() {
   // -------------------------------------------------------------------------
   const stencilsPath = path.join(DRAWIO_WEBAPP, 'js', 'stencils.min.js');
   const stencilsSrc = fs.readFileSync(stencilsPath, 'utf8');
-  const packKeys = [...stencilsSrc.matchAll(/f\['([^']+\.xml)'\]\s*=/g)].map((m) => m[1]);
+  const packKeys = [...stencilsSrc.matchAll(/f\['([^']+\.xml)'\]\s*=/g)].map(
+    (m) => m[1],
+  );
 
   const sandbox = {
     STENCIL_PATH: 'stencils',
     mxStencilRegistry: { loadStencil: () => null },
-    pako: { inflateRaw: (a) => new Uint8Array(zlib.inflateRawSync(Buffer.from(a))) },
+    pako: {
+      inflateRaw: (a) => new Uint8Array(zlib.inflateRawSync(Buffer.from(a))),
+    },
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
     TextDecoder,
     Uint8Array,
@@ -1047,10 +1436,13 @@ function main() {
   vm.runInNewContext(stencilsSrc, sandbox);
 
   for (const key of packKeys) {
-    if (DRAWIO_SKIP_PREFIXES.some((prefix) => key === prefix || key.startsWith(prefix))) {
+    if (
+      DRAWIO_SKIP_PREFIXES.some(
+        (prefix) => key === prefix || key.startsWith(prefix),
+      )
+    ) {
       continue;
     }
-    const route = routeDrawioStencilPack(key);
     const doc = sandbox.mxStencilRegistry.loadStencil(`stencils/${key}`);
     const root = doc && doc.documentElement;
     if (!root) continue;
@@ -1058,7 +1450,13 @@ function main() {
     const shapes = root.getElementsByTagName('shape');
     const packSlug = slugify(key.replace(/\.xml$/, ''));
     for (const s of shapes) {
-      const compiled = compileDrawioShape(s, route.colorMode === 'theme-tokens');
+      const rawName = String(s.attrs?.name || 'Shape').trim();
+      const route = routeDrawioStencilPack(key, rawName, awsMeta);
+      const compiled = compileDrawioShape(
+        s,
+        route.colorMode === 'theme-tokens',
+        route.defaultFill,
+      );
       if (!compiled) continue;
       const dims = computeScaledDimensions(
         compiled.w,
@@ -1066,7 +1464,9 @@ function main() {
         route.colorMode === 'brand-fixed' ? 76 : 110,
         route.colorMode === 'brand-fixed' ? 52 : 56,
       );
-      const id = allocateId(`drawio.${packSlug}.${slugify(compiled.name) || 'shape'}`);
+      const id = allocateId(
+        `drawio.${packSlug}.${slugify(compiled.name) || 'shape'}`,
+      );
       const ok = addCompiledShape(route.packId, {
         id,
         name: titleCase(compiled.name),
@@ -1084,7 +1484,7 @@ function main() {
         svgBody: compiled.svgBody,
         colorMode: route.colorMode,
         ports: compiled.ports,
-        legacyShape: 'process',
+        legacyShape: route.packId === 'database-erd' ? 'database' : 'process',
         excalidrawHint: 'rectangle',
       });
       if (ok) stats.drawioStencils += 1;
@@ -1119,11 +1519,17 @@ function main() {
           const parsed = sanitizeAndScopeSvg(raw, `vm_${svgIdx}`);
           if (!parsed) continue;
           const relSub = path.relative(baseDir, dir);
-          const subLabel = relSub ? `${cfg.category} · ${titleCase(relSub)}` : cfg.category;
-          const rawTitle = entry.name.replace(/\.svg$/i, '').replace(/^[0-9]+-icon-service-/i, '');
+          const subLabel = relSub
+            ? `${cfg.category} · ${titleCase(relSub)}`
+            : cfg.category;
+          const rawTitle = entry.name
+            .replace(/\.svg$/i, '')
+            .replace(/^[0-9]+-icon-service-/i, '');
           const name = titleCase(rawTitle);
           const dims = computeScaledDimensions(parsed.w, parsed.h, 76, 52);
-          const id = allocateId(`drawio.${cfg.dir}.${slugify(rawTitle) || svgIdx}`);
+          const id = allocateId(
+            `drawio.${cfg.dir}.${slugify(rawTitle) || svgIdx}`,
+          );
           const ok = addCompiledShape(cfg.packId, {
             id,
             name,
@@ -1154,7 +1560,10 @@ function main() {
   // -------------------------------------------------------------------------
   // Pass C: Curated Excalidraw Libraries (excali diagram/*.excalidrawlib)
   // -------------------------------------------------------------------------
-  const exFiles = fs.readdirSync(EXCALI_DIR).filter((f) => f.endsWith('.excalidrawlib')).sort();
+  const exFiles = fs
+    .readdirSync(EXCALI_DIR)
+    .filter((f) => f.endsWith('.excalidrawlib'))
+    .sort();
   for (const fn of exFiles) {
     if (EXCALI_DECORATIVE_OR_SKIP.has(fn)) continue;
     const raw = fs.readFileSync(path.join(EXCALI_DIR, fn), 'utf8');
@@ -1167,7 +1576,10 @@ function main() {
     const items = Array.isArray(json.libraryItems)
       ? json.libraryItems
       : Array.isArray(json.library)
-        ? json.library.map((els, i) => ({ name: `${fn.replace(/\.excalidrawlib$/, '')}_${i + 1}`, elements: els }))
+        ? json.library.map((els, i) => ({
+            name: `${fn.replace(/\.excalidrawlib$/, '')}_${i + 1}`,
+            elements: els,
+          }))
         : [];
 
     const route = routeExcalidrawFile(fn);
@@ -1179,13 +1591,18 @@ function main() {
 
       let label = typeof item?.name === 'string' ? item.name.trim() : '';
       if (!label) {
-        const textNode = els.find((e) => e && e.type === 'text' && typeof e.text === 'string' && e.text.trim());
-        label = textNode ? textNode.text.trim().split('\n')[0].slice(0, 48) : `${route.subcategory} ${idx + 1}`;
+        const textNode = els.find(
+          (e) => e && e.type === 'text' && typeof e.text === 'string' && e.text.trim(),
+        );
+        label = textNode
+          ? textNode.text.trim().split('\n')[0].slice(0, 48)
+          : `${route.subcategory} ${idx + 1}`;
       }
 
-      const compiled = compileExcalidrawItem(els, label);
+      const compiled = compileExcalidrawItem(els, label, route.colorMode);
       if (compiled.skipReason) {
-        stats.skippedExcali[compiled.skipReason] = (stats.skippedExcali[compiled.skipReason] || 0) + 1;
+        stats.skippedExcali[compiled.skipReason] =
+          (stats.skippedExcali[compiled.skipReason] || 0) + 1;
         return;
       }
 
@@ -1213,7 +1630,7 @@ function main() {
         svgBody: compiled.svgBody,
         colorMode: route.colorMode,
         ports: defaultCardinalPorts(),
-        legacyShape: 'process',
+        legacyShape: route.packId === 'database-erd' ? 'database' : 'process',
         excalidrawHint: 'rectangle',
       });
       if (ok) stats.excaliItems += 1;
@@ -1221,12 +1638,15 @@ function main() {
   }
 
   // -------------------------------------------------------------------------
-  // Write Shards, Manifest & Compact Search Index
+  // Write Shards, Manifest, Compact Search Index & Integrity Audit
   // -------------------------------------------------------------------------
   const manifest = [];
   const searchIndex = [];
   let totalShapes = 0;
   let totalBytes = 0;
+  let whiteOnlyBrand = 0;
+  let darkOnlyBrand = 0;
+  let fullBleedWhiteRects = 0;
 
   for (const meta of PACK_METADATA) {
     const entries = packs[meta.id];
@@ -1247,7 +1667,46 @@ function main() {
 
     for (const id of keys) {
       const s = entries[id];
-      searchIndex.push([s.id, s.name, meta.id, s.category, s.subcategory || '', s.tags]);
+      searchIndex.push([
+        s.id,
+        s.name,
+        meta.id,
+        s.category,
+        s.subcategory || '',
+        s.tags,
+      ]);
+
+      // Audit checks
+      const svg = s.svgBody || '';
+      const vb = (s.viewBox || '0 0 100 100').split(/\s+/).map(Number);
+      const vw = vb[2] || 100;
+      const vh = vb[3] || 100;
+      for (const rm of svg.matchAll(/<rect\b([^>]*?)\s*\/>/gi)) {
+        const a = rm[1];
+        const fM = /\bfill\s*=\s*["']([^"']+)["']/i.exec(a);
+        const wM = /\bwidth\s*=\s*["']([0-9.]+)["']/i.exec(a);
+        const hM = /\bheight\s*=\s*["']([0-9.]+)["']/i.exec(a);
+        if (
+          fM &&
+          isPureWhiteColor(fM[1]) &&
+          Number(wM?.[1] || 0) >= vw * 0.85 &&
+          Number(hM?.[1] || 0) >= vh * 0.85
+        ) {
+          fullBleedWhiteRects += 1;
+        }
+      }
+
+      if (s.colorMode === 'brand-fixed' && !/Gradient/i.test(svg)) {
+        const colors = [...svg.matchAll(/(?:fill|stroke)="([^"]+)"/gi)]
+          .map((m) => m[1].toLowerCase())
+          .filter((c) => c !== 'none' && !c.startsWith('url('));
+        if (colors.length > 0 && colors.every((c) => isPureWhiteColor(c))) {
+          whiteOnlyBrand += 1;
+        }
+        if (colors.length > 0 && colors.every((c) => isNearBlackColor(c))) {
+          darkOnlyBrand += 1;
+        }
+      }
     }
   }
 
@@ -1257,12 +1716,28 @@ function main() {
   fs.writeFileSync(path.join(OUT_ROOT, 'search-index.json'), searchStr, 'utf8');
 
   console.log('=== VoxMind Diagram Packs Compiled ===');
-  console.log(`Total compiled shapes: ${totalShapes} (${(totalBytes / 1048576).toFixed(2)} MB across ${manifest.length} JSON shards)`);
-  console.log(`Search index size    : ${(Buffer.byteLength(searchStr, 'utf8') / 1024).toFixed(1)} KB (${searchIndex.length} entries)`);
-  console.log(`Breakdown            : drawioStencils=${stats.drawioStencils}, drawioSvgs=${stats.drawioSvgs}, excaliItems=${stats.excaliItems}`);
-  console.log(`Excalidraw skipped   : ${JSON.stringify(stats.skippedExcali)}`);
+  console.log(
+    `Total compiled shapes: ${totalShapes} (${(totalBytes / 1048576).toFixed(2)} MB across ${manifest.length} JSON shards)`,
+  );
+  console.log(
+    `Search index size    : ${(Buffer.byteLength(searchStr, 'utf8') / 1024).toFixed(1)} KB (${searchIndex.length} entries)`,
+  );
+  console.log(
+    `Breakdown            : drawioStencils=${stats.drawioStencils}, drawioSvgs=${stats.drawioSvgs}, excaliItems=${stats.excaliItems}`,
+  );
+  console.log(
+    `Audit                : whiteOnlyBrand=${whiteOnlyBrand}, darkOnlyBrand=${darkOnlyBrand}, fullBleedWhiteRects=${fullBleedWhiteRects}`,
+  );
   for (const m of manifest) {
-    console.log(`  - ${m.id.padEnd(15)} | ${String(m.count).padStart(4)} shapes | ${String(m.sizeKb).padStart(5)} KB | ${m.label}`);
+    console.log(
+      `  - ${m.id.padEnd(16)} | ${String(m.count).padStart(4)} shapes | ${String(m.sizeKb).padStart(5)} KB | ${m.label}`,
+    );
+  }
+
+  if (whiteOnlyBrand > 0 || darkOnlyBrand > 0 || fullBleedWhiteRects > 0) {
+    throw new Error(
+      `SVG Contrast Audit failed: whiteOnlyBrand=${whiteOnlyBrand}, darkOnlyBrand=${darkOnlyBrand}, fullBleedWhiteRects=${fullBleedWhiteRects}`,
+    );
   }
 }
 

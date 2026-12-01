@@ -1,0 +1,1413 @@
+'use client';
+
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowDownToLine,
+  ArrowLeftRight,
+  ArrowUpDown,
+  ArrowUpToLine,
+  Bold,
+  CopyPlus,
+  FlipHorizontal2,
+  FlipVertical2,
+  Italic,
+  Lock,
+  Redo,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+  Underline,
+  Unlock,
+} from 'lucide-react';
+import { useState } from 'react';
+
+import { ShapeThumbnail } from '@/components/files/diagram/ShapeThumbnail';
+import type {
+  DiagramEdgeMarkerKind,
+  DiagramEdgeRouting,
+  DiagramEdgeStyleProps,
+  DiagramFontFamily,
+  DiagramLabelPosition,
+  DiagramNodeColor,
+  DiagramNodeStyleProps,
+  DiagramStrokePattern,
+} from '@/lib/api/endpoints';
+import type { DiagramShapeDefinition } from '@/lib/diagram/types';
+import { cn } from '@/lib/utils/cn';
+import type { DiagramRFEdge, DiagramRFNode } from '@/lib/utils/diagramLayout';
+
+type FormatTab = 'style' | 'text' | 'arrange';
+
+const NODE_STYLE_PRESETS: Array<{
+  label: string;
+  color: DiagramNodeColor;
+  swatch: string;
+  patch: Partial<DiagramNodeStyleProps>;
+}> = [
+  { label: 'Blue', color: 'blue', swatch: 'bg-blue', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
+  { label: 'Mint', color: 'mint', swatch: 'bg-mint', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
+  { label: 'Amber', color: 'amber', swatch: 'bg-amber', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
+  { label: 'Coral', color: 'coral', swatch: 'bg-coral', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
+  { label: 'Purple', color: 'purple', swatch: 'bg-indigo-500', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
+  { label: 'Slate', color: 'slate', swatch: 'bg-muted', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
+  { label: 'Sky Fill', color: 'blue', swatch: 'bg-sky-500', patch: { fillEnabled: true, fillColor: '#1d4ed8', strokeColor: '#60a5fa', fontColor: '#ffffff' } },
+  { label: 'Outline', color: 'slate', swatch: 'bg-transparent border-2 border-dashed border-ink', patch: { fillEnabled: false, strokeEnabled: true, strokeColor: '#94a3b8' } },
+];
+
+const EDGE_STYLE_PRESETS: Array<{
+  label: string;
+  color: string;
+  routing?: DiagramEdgeRouting;
+  pattern?: DiagramStrokePattern;
+  animated?: boolean;
+}> = [
+  { label: 'Default', color: '#64748b', pattern: 'solid', animated: false },
+  { label: 'Primary', color: '#3b82f6', pattern: 'solid', animated: false },
+  { label: 'Success', color: '#10b981', pattern: 'solid', animated: false },
+  { label: 'Warning', color: '#f59e0b', pattern: 'dashed', animated: false },
+  { label: 'Alert', color: '#ef4444', pattern: 'solid', animated: false },
+  { label: 'Live Flow', color: '#6366f1', pattern: 'dashed', animated: true },
+];
+
+const MARKER_OPTIONS: Array<{ value: DiagramEdgeMarkerKind; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'arrowclosed', label: 'Filled Arrow' },
+  { value: 'arrow', label: 'Open Arrow' },
+  { value: 'diamond', label: 'Open Diamond' },
+  { value: 'diamondfilled', label: 'Filled Diamond' },
+  { value: 'circle', label: 'Circle' },
+  { value: 'crowfoot', label: "Crow's Foot" },
+];
+
+interface DiagramFormatPanelProps {
+  selectedNode: DiagramRFNode | null;
+  selectedEdge: DiagramRFEdge | null;
+  selectedShapeDef?: DiagramShapeDefinition;
+  sameCategoryAlternates: DiagramShapeDefinition[];
+  hasCopiedNodeStyle: boolean;
+  hasCopiedNodeText: boolean;
+  hasCopiedNodeSize: boolean;
+  hasCopiedEdgeStyle: boolean;
+  hasCopiedEdgeText: boolean;
+  onUpdateNode: (
+    patch: Partial<DiagramRFNode['data']> & { nextShapeDef?: DiagramShapeDefinition },
+  ) => void;
+  onUpdateNodeStyle: (patch: Partial<DiagramNodeStyleProps>) => void;
+  onUpdateNodeRect: (patch: { x?: number; y?: number; width?: number; height?: number }) => void;
+  onZOrderNode: (op: 'front' | 'back' | 'forward' | 'backward') => void;
+  onDuplicateNode: () => void;
+  onDeleteNode: () => void;
+  onToggleNodeLock: () => void;
+  onSnapNodeToGrid: () => void;
+  onCopyNodeStyle: () => void;
+  onPasteNodeStyle: () => void;
+  onSetDefaultNodeStyle: () => void;
+  onCopyNodeTextStyle: () => void;
+  onPasteNodeTextStyle: () => void;
+  onClearNodeTextFormatting: () => void;
+  onCopyNodeSize: () => void;
+  onPasteNodeSize: () => void;
+  onUpdateEdge: (patch: {
+    label?: string;
+    animated?: boolean;
+    routing?: DiagramEdgeRouting;
+  }) => void;
+  onUpdateEdgeStyle: (patch: Partial<DiagramEdgeStyleProps>) => void;
+  onReverseEdge: () => void;
+  onZOrderEdge: (op: 'front' | 'back' | 'forward' | 'backward') => void;
+  onResetEdgeStyle: () => void;
+  onToggleEdgeLock: () => void;
+  onDeleteEdge: () => void;
+  onCopyEdgeStyle: () => void;
+  onPasteEdgeStyle: () => void;
+  onSetDefaultEdgeStyle: () => void;
+  onCopyEdgeTextStyle: () => void;
+  onPasteEdgeTextStyle: () => void;
+  onClearEdgeTextFormatting: () => void;
+}
+
+export function DiagramFormatPanel({
+  selectedNode,
+  selectedEdge,
+  selectedShapeDef,
+  sameCategoryAlternates,
+  hasCopiedNodeStyle,
+  hasCopiedNodeText,
+  hasCopiedNodeSize,
+  hasCopiedEdgeStyle,
+  hasCopiedEdgeText,
+  onUpdateNode,
+  onUpdateNodeStyle,
+  onUpdateNodeRect,
+  onZOrderNode,
+  onDuplicateNode,
+  onDeleteNode,
+  onToggleNodeLock,
+  onSnapNodeToGrid,
+  onCopyNodeStyle,
+  onPasteNodeStyle,
+  onSetDefaultNodeStyle,
+  onCopyNodeTextStyle,
+  onPasteNodeTextStyle,
+  onClearNodeTextFormatting,
+  onCopyNodeSize,
+  onPasteNodeSize,
+  onUpdateEdge,
+  onUpdateEdgeStyle,
+  onReverseEdge,
+  onZOrderEdge,
+  onResetEdgeStyle,
+  onToggleEdgeLock,
+  onDeleteEdge,
+  onCopyEdgeStyle,
+  onPasteEdgeStyle,
+  onSetDefaultEdgeStyle,
+  onCopyEdgeTextStyle,
+  onPasteEdgeTextStyle,
+  onClearEdgeTextFormatting,
+}: DiagramFormatPanelProps) {
+  const [tab, setTab] = useState<FormatTab>('style');
+
+  if (!selectedNode && !selectedEdge) return null;
+
+  const spNode: DiagramNodeStyleProps = selectedNode?.data.styleProps ?? {};
+  const nodeLocked = Boolean(selectedNode?.data.locked);
+  const nodeW = Math.round(selectedNode?.measured?.width ?? selectedNode?.width ?? 160);
+  const nodeH = Math.round(selectedNode?.measured?.height ?? selectedNode?.height ?? 80);
+  const nodeX = Math.round(selectedNode?.position.x ?? 0);
+  const nodeY = Math.round(selectedNode?.position.y ?? 0);
+
+  const edgeData = (selectedEdge?.data ?? {}) as {
+    routing?: DiagramEdgeRouting;
+    styleProps?: DiagramEdgeStyleProps;
+    locked?: boolean;
+  };
+  const spEdge: DiagramEdgeStyleProps = edgeData.styleProps ?? {};
+  const edgeRouting: DiagramEdgeRouting = edgeData.routing ?? 'smoothstep';
+  const edgeLocked = Boolean(edgeData.locked);
+
+  return (
+    <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-paper-alt/90">
+      {/* Header + 3-tab strip matching draw.io Style / Text / Arrange */}
+      <div className="border-b border-line px-3 pt-2.5">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+              {selectedNode ? 'Format Shape' : 'Format Connector'}
+            </p>
+            {selectedNode && selectedShapeDef && (
+              <p className="truncate text-[11px] font-semibold text-blue-ink">
+                {selectedShapeDef.name}
+              </p>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {selectedNode && (
+              <button
+                type="button"
+                onClick={onDuplicateNode}
+                title="Duplicate node (Ctrl+D)"
+                className="rounded-md p-1 text-muted hover:bg-card hover:text-ink"
+              >
+                <CopyPlus className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={selectedNode ? onDeleteNode : onDeleteEdge}
+              title={selectedNode ? 'Delete node' : 'Delete connector'}
+              className="rounded-md p-1 text-coral hover:bg-coral-wash/40"
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1">
+          {(['style', 'text', 'arrange'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={cn(
+                'rounded-t-md border-b-2 py-1.5 text-[11px] font-semibold capitalize transition-colors',
+                tab === t
+                  ? 'border-blue bg-card text-blue-ink'
+                  : 'border-transparent text-muted hover:text-ink',
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Scrollable Tab Body */}
+      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-3.5 text-[11px] [scrollbar-width:thin]">
+        {/* ================================================================ */}
+        {/* NODE FORMAT PANEL                                                */}
+        {/* ================================================================ */}
+        {selectedNode && tab === 'style' && (
+          <>
+            {/* Quick Style Swatches */}
+            <div className="space-y-1.5">
+              <span className="block font-semibold text-ink">Style Presets</span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {NODE_STYLE_PRESETS.map((preset) => {
+                  const active =
+                    selectedNode.data.color === preset.color &&
+                    spNode.fillColor === preset.patch.fillColor &&
+                    spNode.fillEnabled === preset.patch.fillEnabled;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        onUpdateNode({ color: preset.color });
+                        onUpdateNodeStyle(preset.patch);
+                      }}
+                      title={preset.label}
+                      className={cn(
+                        'flex flex-col items-center gap-1 rounded-md border p-1.5 transition-colors',
+                        active ? 'border-blue bg-blue-wash/50' : 'border-line bg-card hover:border-blue/45',
+                      )}
+                    >
+                      <span className={cn('size-4 rounded-full', preset.swatch)} />
+                      <span className="truncate text-[9px] text-ink">{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Fill & Gradient */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 font-semibold text-ink">
+                  <input
+                    type="checkbox"
+                    checked={spNode.fillEnabled !== false}
+                    onChange={(e) => onUpdateNodeStyle({ fillEnabled: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Fill</span>
+                </label>
+                <input
+                  type="color"
+                  aria-label="Fill color"
+                  disabled={spNode.fillEnabled === false}
+                  value={spNode.fillColor || '#1e293b'}
+                  onChange={(e) => onUpdateNodeStyle({ fillEnabled: true, fillColor: e.target.value })}
+                  className="h-6 w-10 cursor-pointer rounded border border-line bg-transparent p-0.5 disabled:opacity-40"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(spNode.gradientEnabled)}
+                    onChange={(e) =>
+                      onUpdateNodeStyle({
+                        gradientEnabled: e.target.checked,
+                        gradientColor: spNode.gradientColor || '#2563eb',
+                      })
+                    }
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Gradient</span>
+                </label>
+                {spNode.gradientEnabled && (
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="Gradient direction"
+                      value={spNode.gradientDirection ?? 'south'}
+                      onChange={(e) =>
+                        onUpdateNodeStyle({
+                          gradientDirection: e.target.value as DiagramNodeStyleProps['gradientDirection'],
+                        })
+                      }
+                      className="rounded border border-line bg-card px-1.5 py-0.5 text-[10px] text-ink"
+                    >
+                      <option value="south">South</option>
+                      <option value="north">North</option>
+                      <option value="east">East</option>
+                      <option value="west">West</option>
+                    </select>
+                    <input
+                      type="color"
+                      aria-label="Gradient end color"
+                      value={spNode.gradientColor || '#2563eb'}
+                      onChange={(e) => onUpdateNodeStyle({ gradientColor: e.target.value })}
+                      className="h-6 w-8 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Line / Border */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 font-semibold text-ink">
+                  <input
+                    type="checkbox"
+                    checked={spNode.strokeEnabled !== false}
+                    onChange={(e) => onUpdateNodeStyle({ strokeEnabled: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Line</span>
+                </label>
+                <input
+                  type="color"
+                  aria-label="Stroke color"
+                  disabled={spNode.strokeEnabled === false}
+                  value={spNode.strokeColor || '#3b82f6'}
+                  onChange={(e) => onUpdateNodeStyle({ strokeEnabled: true, strokeColor: e.target.value })}
+                  className="h-6 w-10 cursor-pointer rounded border border-line bg-transparent p-0.5 disabled:opacity-40"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Line pattern"
+                  value={spNode.strokePattern ?? 'solid'}
+                  onChange={(e) =>
+                    onUpdateNodeStyle({ strokePattern: e.target.value as DiagramStrokePattern })
+                  }
+                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
+                >
+                  <option value="solid">Solid</option>
+                  <option value="dashed">Dashed</option>
+                  <option value="dotted">Dotted</option>
+                </select>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={8}
+                    aria-label="Stroke width"
+                    value={spNode.strokeWidth ?? 2}
+                    onChange={(e) =>
+                      onUpdateNodeStyle({ strokeWidth: Math.max(1, Math.min(8, Number(e.target.value) || 2)) })
+                    }
+                    className="w-full rounded-md border border-line bg-card px-2 py-1 text-ink"
+                  />
+                  <span className="text-[10px] text-muted">pt</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Opacity, Rounded, Shadow */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">Opacity</span>
+                <span className="tabular-nums text-muted">{spNode.opacity ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={spNode.opacity ?? 100}
+                onChange={(e) => onUpdateNodeStyle({ opacity: Number(e.target.value) })}
+                className="w-full accent-blue"
+              />
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-1.5 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(spNode.shadow)}
+                    onChange={(e) => onUpdateNodeStyle({ shadow: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Shadow</span>
+                </label>
+                <label className="flex items-center gap-1.5 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={spNode.rounded !== false}
+                    onChange={(e) => onUpdateNodeStyle({ rounded: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Rounded</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Copy / Paste / Default Style */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onCopyNodeStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                Copy Style
+              </button>
+              <button
+                type="button"
+                disabled={!hasCopiedNodeStyle}
+                onClick={onPasteNodeStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50 disabled:opacity-40"
+              >
+                Paste Style
+              </button>
+              <button
+                type="button"
+                onClick={onSetDefaultNodeStyle}
+                className="col-span-2 rounded-md border border-line bg-card px-2 py-1.5 font-medium text-blue-ink hover:border-blue/50"
+              >
+                Set as Default Style
+              </button>
+            </div>
+
+            {/* Quick Variant Switcher */}
+            {sameCategoryAlternates.length > 1 && (
+              <div className="space-y-1.5">
+                <span className="block font-semibold text-ink">
+                  Variant in {selectedShapeDef?.category}
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {sameCategoryAlternates.slice(0, 9).map((alt) => {
+                    const active = alt.id === selectedNode.data.shapeId;
+                    return (
+                      <button
+                        key={alt.id}
+                        type="button"
+                        onClick={() => onUpdateNode({ nextShapeDef: alt })}
+                        title={alt.name}
+                        className={cn(
+                          'flex flex-col items-center gap-1 rounded-md border p-1.5 text-center transition-colors',
+                          active
+                            ? 'border-blue bg-blue-wash/70'
+                            : 'border-line bg-card hover:border-blue/45',
+                        )}
+                      >
+                        <ShapeThumbnail shape={alt} className="size-6 text-blue-ink" />
+                        <span className="line-clamp-1 w-full text-[9px] text-ink">
+                          {alt.name.split(' ')[0]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {selectedNode && tab === 'text' && (
+          <>
+            <label className="block space-y-1">
+              <span className="font-semibold text-ink">Label</span>
+              <input
+                type="text"
+                value={selectedNode.data.label ?? ''}
+                onChange={(e) => onUpdateNode({ label: e.target.value })}
+                placeholder="Leave blank for icon-only"
+                className="w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-caption text-ink focus:border-blue focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-ink">
+                {selectedShapeDef?.supportsCompartments
+                  ? 'Members (separate with | )'
+                  : 'Subtitle / Details'}
+              </span>
+              <textarea
+                rows={2}
+                value={selectedNode.data.subtitle ?? ''}
+                onChange={(e) => onUpdateNode({ subtitle: e.target.value })}
+                className="w-full resize-y rounded-lg border border-line bg-card px-2.5 py-1.5 text-caption text-ink focus:border-blue focus:outline-none"
+              />
+            </label>
+
+            {/* Font Family & Size */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <span className="block font-semibold text-ink">Font</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                <select
+                  aria-label="Font family"
+                  value={spNode.fontFamily ?? 'sans'}
+                  onChange={(e) =>
+                    onUpdateNodeStyle({ fontFamily: e.target.value as DiagramFontFamily })
+                  }
+                  className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
+                >
+                  <option value="sans">Sans-Serif</option>
+                  <option value="serif">Serif</option>
+                  <option value="mono">Monospace</option>
+                  <option value="hand">Handwritten</option>
+                </select>
+                <input
+                  type="number"
+                  min={9}
+                  max={32}
+                  aria-label="Font size"
+                  value={spNode.fontSize ?? 13}
+                  onChange={(e) =>
+                    onUpdateNodeStyle({ fontSize: Math.max(9, Math.min(32, Number(e.target.value) || 13)) })
+                  }
+                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
+                />
+              </div>
+
+              {/* Bold / Italic / Underline + Align */}
+              <div className="flex items-center justify-between gap-1 pt-1">
+                <div className="inline-flex rounded-md border border-line bg-card p-0.5">
+                  <button
+                    type="button"
+                    aria-label="Bold"
+                    onClick={() => onUpdateNodeStyle({ fontBold: spNode.fontBold === false })}
+                    className={cn(
+                      'rounded p-1',
+                      spNode.fontBold !== false ? 'bg-blue-wash text-blue-ink' : 'text-muted',
+                    )}
+                  >
+                    <Bold className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Italic"
+                    onClick={() => onUpdateNodeStyle({ fontItalic: !spNode.fontItalic })}
+                    className={cn(
+                      'rounded p-1',
+                      spNode.fontItalic ? 'bg-blue-wash text-blue-ink' : 'text-muted',
+                    )}
+                  >
+                    <Italic className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Underline"
+                    onClick={() => onUpdateNodeStyle({ fontUnderline: !spNode.fontUnderline })}
+                    className={cn(
+                      'rounded p-1',
+                      spNode.fontUnderline ? 'bg-blue-wash text-blue-ink' : 'text-muted',
+                    )}
+                  >
+                    <Underline className="size-3.5" />
+                  </button>
+                </div>
+
+                <div className="inline-flex rounded-md border border-line bg-card p-0.5">
+                  {(
+                    [
+                      { id: 'left', icon: AlignLeft },
+                      { id: 'center', icon: AlignCenter },
+                      { id: 'right', icon: AlignRight },
+                    ] as const
+                  ).map((al) => {
+                    const Icon = al.icon;
+                    return (
+                      <button
+                        key={al.id}
+                        type="button"
+                        aria-label={`Align ${al.id}`}
+                        onClick={() => onUpdateNodeStyle({ textAlign: al.id })}
+                        className={cn(
+                          'rounded p-1',
+                          (spNode.textAlign ?? 'center') === al.id
+                            ? 'bg-blue-wash text-blue-ink'
+                            : 'text-muted',
+                        )}
+                      >
+                        <Icon className="size-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Position + Vertical Align */}
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-muted">Position</span>
+                  <select
+                    value={spNode.labelPosition ?? 'auto'}
+                    onChange={(e) =>
+                      onUpdateNodeStyle({
+                        labelPosition: e.target.value as DiagramLabelPosition,
+                      })
+                    }
+                    className="w-full rounded-md border border-line bg-card px-1.5 py-1 text-ink"
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="center">Inside Center</option>
+                    <option value="top">Top</option>
+                    <option value="bottom">Bottom</option>
+                    <option value="left">Left</option>
+                    <option value="right">Right</option>
+                  </select>
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-muted">Vertical Align</span>
+                  <select
+                    value={spNode.verticalAlign ?? 'middle'}
+                    onChange={(e) =>
+                      onUpdateNodeStyle({
+                        verticalAlign: e.target.value as DiagramNodeStyleProps['verticalAlign'],
+                      })
+                    }
+                    className="w-full rounded-md border border-line bg-card px-1.5 py-1 text-ink"
+                  >
+                    <option value="top">Top</option>
+                    <option value="middle">Middle</option>
+                    <option value="bottom">Bottom</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            {/* Font Color, Label Bg, Text Opacity */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink">Font Color</span>
+                <input
+                  type="color"
+                  aria-label="Font color"
+                  value={spNode.fontColor || '#e2e8f0'}
+                  onChange={(e) => onUpdateNodeStyle({ fontColor: e.target.value })}
+                  className="h-6 w-10 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(spNode.labelBgEnabled)}
+                    onChange={(e) => onUpdateNodeStyle({ labelBgEnabled: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Label Background</span>
+                </label>
+                {spNode.labelBgEnabled && (
+                  <input
+                    type="color"
+                    aria-label="Label background color"
+                    value={spNode.labelBgColor || '#0f172a'}
+                    onChange={(e) => onUpdateNodeStyle({ labelBgColor: e.target.value })}
+                    className="h-6 w-8 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                  />
+                )}
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-ink">Text Opacity</span>
+                  <span className="tabular-nums text-muted">{spNode.textOpacity ?? 100}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={spNode.textOpacity ?? 100}
+                  onChange={(e) => onUpdateNodeStyle({ textOpacity: Number(e.target.value) })}
+                  className="w-full accent-blue"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onCopyNodeTextStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                Copy Text Style
+              </button>
+              <button
+                type="button"
+                disabled={!hasCopiedNodeText}
+                onClick={onPasteNodeTextStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50 disabled:opacity-40"
+              >
+                Paste Text
+              </button>
+              <button
+                type="button"
+                onClick={onClearNodeTextFormatting}
+                className="col-span-2 rounded-md border border-line bg-card px-2 py-1.5 font-medium text-muted hover:text-ink"
+              >
+                Clear Formatting
+              </button>
+            </div>
+          </>
+        )}
+
+        {selectedNode && tab === 'arrange' && (
+          <>
+            {/* Z-Order */}
+            <div className="space-y-1.5">
+              <span className="block font-semibold text-ink">Layer Order</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onZOrderNode('front')}
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  <ArrowUpToLine className="size-3" /> To Front
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onZOrderNode('back')}
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  <ArrowDownToLine className="size-3" /> To Back
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onZOrderNode('forward')}
+                  className="rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  Bring Forward
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onZOrderNode('backward')}
+                  className="rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  Send Backward
+                </button>
+              </div>
+            </div>
+
+            {/* Size & Position */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <span className="block font-semibold text-ink">Size &amp; Position</span>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-muted">Width (px)</span>
+                  <input
+                    type="number"
+                    min={24}
+                    max={1200}
+                    value={nodeW}
+                    onChange={(e) => onUpdateNodeRect({ width: Math.max(24, Number(e.target.value) || nodeW) })}
+                    className="w-full rounded-md border border-line bg-card px-2 py-1 text-ink"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-muted">Height (px)</span>
+                  <input
+                    type="number"
+                    min={24}
+                    max={1200}
+                    value={nodeH}
+                    onChange={(e) => onUpdateNodeRect({ height: Math.max(24, Number(e.target.value) || nodeH) })}
+                    className="w-full rounded-md border border-line bg-card px-2 py-1 text-ink"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-muted">Left (X)</span>
+                  <input
+                    type="number"
+                    value={nodeX}
+                    onChange={(e) => onUpdateNodeRect({ x: Number(e.target.value) || 0 })}
+                    className="w-full rounded-md border border-line bg-card px-2 py-1 text-ink"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-muted">Top (Y)</span>
+                  <input
+                    type="number"
+                    value={nodeY}
+                    onChange={(e) => onUpdateNodeRect({ y: Number(e.target.value) || 0 })}
+                    className="w-full rounded-md border border-line bg-card px-2 py-1 text-ink"
+                  />
+                </label>
+              </div>
+              <label className="flex items-center gap-2 pt-0.5 text-ink">
+                <input
+                  type="checkbox"
+                  checked={spNode.aspectLocked ?? Boolean(selectedShapeDef?.aspectLocked)}
+                  onChange={(e) => onUpdateNodeStyle({ aspectLocked: e.target.checked })}
+                  className="size-3.5 accent-blue"
+                />
+                <span>Constrain Proportions</span>
+              </label>
+            </div>
+
+            {/* Rotation & Flip */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">Rotation</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateNodeStyle({ rotation: ((spNode.rotation ?? 0) - 90 + 360) % 360 })
+                    }
+                    title="Rotate -90°"
+                    className="rounded border border-line bg-card p-1 text-ink hover:border-blue/50"
+                  >
+                    <RotateCcw className="size-3" />
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={360}
+                    value={spNode.rotation ?? 0}
+                    onChange={(e) =>
+                      onUpdateNodeStyle({ rotation: ((Number(e.target.value) || 0) % 360 + 360) % 360 })
+                    }
+                    className="w-12 rounded border border-line bg-card px-1.5 py-0.5 text-center text-ink"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateNodeStyle({ rotation: ((spNode.rotation ?? 0) + 90) % 360 })
+                    }
+                    title="Rotate +90°"
+                    className="rounded border border-line bg-card p-1 text-ink hover:border-blue/50"
+                  >
+                    <RotateCw className="size-3" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onUpdateNodeStyle({ flipH: !spNode.flipH })}
+                  className={cn(
+                    'inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 font-medium',
+                    spNode.flipH
+                      ? 'border-blue bg-blue-wash/60 text-blue-ink'
+                      : 'border-line bg-card text-ink',
+                  )}
+                >
+                  <FlipHorizontal2 className="size-3.5" /> Flip H
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateNodeStyle({ flipV: !spNode.flipV })}
+                  className={cn(
+                    'inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 font-medium',
+                    spNode.flipV
+                      ? 'border-blue bg-blue-wash/60 text-blue-ink'
+                      : 'border-line bg-card text-ink',
+                  )}
+                >
+                  <FlipVertical2 className="size-3.5" /> Flip V
+                </button>
+              </div>
+            </div>
+
+            {/* Utility Actions */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onSnapNodeToGrid}
+                className="col-span-2 rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                Snap to Grid (16px)
+              </button>
+              <button
+                type="button"
+                onClick={onCopyNodeSize}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                Copy Size
+              </button>
+              <button
+                type="button"
+                disabled={!hasCopiedNodeSize}
+                onClick={onPasteNodeSize}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50 disabled:opacity-40"
+              >
+                Paste Size
+              </button>
+              <button
+                type="button"
+                onClick={onToggleNodeLock}
+                className={cn(
+                  'col-span-2 inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 font-semibold',
+                  nodeLocked
+                    ? 'border-amber/60 bg-sunny-wash/60 text-amber-ink'
+                    : 'border-line bg-card text-ink hover:border-blue/50',
+                )}
+              >
+                {nodeLocked ? <Unlock className="size-3.5" /> : <Lock className="size-3.5" />}
+                <span>{nodeLocked ? 'Unlock Shape' : 'Lock / Freeze'}</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* ================================================================ */}
+        {/* CONNECTOR (EDGE) FORMAT PANEL                                    */}
+        {/* ================================================================ */}
+        {selectedEdge && tab === 'style' && (
+          <>
+            <div className="space-y-1.5">
+              <span className="block font-semibold text-ink">Connector Presets</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {EDGE_STYLE_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      onUpdateEdgeStyle({
+                        strokeColor: p.color,
+                        strokePattern: p.pattern ?? 'solid',
+                      });
+                      onUpdateEdge({ animated: Boolean(p.animated) });
+                    }}
+                    className="flex items-center gap-1.5 rounded-md border border-line bg-card px-2 py-1 text-[10px] font-medium text-ink hover:border-blue/50"
+                  >
+                    <span
+                      className="size-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: p.color }}
+                    />
+                    <span className="truncate">{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Waypoint Routing */}
+            <div className="space-y-1.5">
+              <span className="block font-semibold text-ink">Routing</span>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'smoothstep', label: 'Rounded' },
+                    { id: 'step', label: 'Sharp' },
+                    { id: 'default', label: 'Curved' },
+                    { id: 'straight', label: 'Straight' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateEdge({ routing: opt.id })}
+                    className={cn(
+                      'rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors',
+                      edgeRouting === opt.id
+                        ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                        : 'border-line bg-card text-muted hover:text-ink',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Line Stroke, Color & Pattern */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink">Line Color</span>
+                <input
+                  type="color"
+                  aria-label="Connector color"
+                  value={spEdge.strokeColor || '#64748b'}
+                  onChange={(e) => onUpdateEdgeStyle({ strokeColor: e.target.value })}
+                  className="h-6 w-10 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Connector line pattern"
+                  value={spEdge.strokePattern ?? 'solid'}
+                  onChange={(e) =>
+                    onUpdateEdgeStyle({ strokePattern: e.target.value as DiagramStrokePattern })
+                  }
+                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
+                >
+                  <option value="solid">Solid</option>
+                  <option value="dashed">Dashed</option>
+                  <option value="dotted">Dotted</option>
+                </select>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={8}
+                    aria-label="Connector width"
+                    value={spEdge.strokeWidth ?? 2}
+                    onChange={(e) =>
+                      onUpdateEdgeStyle({ strokeWidth: Math.max(1, Math.min(8, Number(e.target.value) || 2)) })
+                    }
+                    className="w-full rounded-md border border-line bg-card px-2 py-1 text-ink"
+                  />
+                  <span className="text-[10px] text-muted">pt</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Line Start & Line End Markers + Sizes */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <span className="block font-semibold text-ink">Start &amp; End Arrows</span>
+              <div className="grid grid-cols-3 items-center gap-1.5">
+                <span className="text-[10px] text-muted">Start</span>
+                <select
+                  aria-label="Start marker"
+                  value={spEdge.markerStart ?? 'none'}
+                  onChange={(e) =>
+                    onUpdateEdgeStyle({ markerStart: e.target.value as DiagramEdgeMarkerKind })
+                  }
+                  className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
+                >
+                  {MARKER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span className="text-[10px] text-muted">End</span>
+                <select
+                  aria-label="End marker"
+                  value={spEdge.markerEnd ?? 'arrowclosed'}
+                  onChange={(e) =>
+                    onUpdateEdgeStyle({ markerEnd: e.target.value as DiagramEdgeMarkerKind })
+                  }
+                  className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
+                >
+                  {MARKER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span className="text-[10px] text-muted">Size</span>
+                <input
+                  type="number"
+                  min={8}
+                  max={32}
+                  aria-label="Start marker size"
+                  value={spEdge.markerStartSize ?? 14}
+                  onChange={(e) =>
+                    onUpdateEdgeStyle({ markerStartSize: Math.max(8, Math.min(32, Number(e.target.value) || 14)) })
+                  }
+                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
+                />
+                <input
+                  type="number"
+                  min={8}
+                  max={32}
+                  aria-label="End marker size"
+                  value={spEdge.markerEndSize ?? 14}
+                  onChange={(e) =>
+                    onUpdateEdgeStyle({ markerEndSize: Math.max(8, Math.min(32, Number(e.target.value) || 14)) })
+                  }
+                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
+                />
+              </div>
+            </div>
+
+            {/* Opacity, Animated, Shadow */}
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink">Opacity</span>
+                <span className="tabular-nums text-muted">{spEdge.opacity ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={spEdge.opacity ?? 100}
+                onChange={(e) => onUpdateEdgeStyle({ opacity: Number(e.target.value) })}
+                className="w-full accent-blue"
+              />
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-1.5 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedEdge.animated)}
+                    onChange={(e) => onUpdateEdge({ animated: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Animated Flow</span>
+                </label>
+                <label className="flex items-center gap-1.5 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(spEdge.shadow)}
+                    onChange={(e) => onUpdateEdgeStyle({ shadow: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Shadow</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onCopyEdgeStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                Copy Style
+              </button>
+              <button
+                type="button"
+                disabled={!hasCopiedEdgeStyle}
+                onClick={onPasteEdgeStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50 disabled:opacity-40"
+              >
+                Paste Style
+              </button>
+              <button
+                type="button"
+                onClick={onSetDefaultEdgeStyle}
+                className="col-span-2 rounded-md border border-line bg-card px-2 py-1.5 font-medium text-blue-ink hover:border-blue/50"
+              >
+                Set New Connection Default
+              </button>
+            </div>
+          </>
+        )}
+
+        {selectedEdge && tab === 'text' && (
+          <>
+            <label className="block space-y-1">
+              <span className="font-semibold text-ink">Edge Label</span>
+              <input
+                type="text"
+                value={typeof selectedEdge.label === 'string' ? selectedEdge.label : ''}
+                onChange={(e) => onUpdateEdge({ label: e.target.value })}
+                placeholder="e.g. calls, implements, Yes"
+                className="w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-caption text-ink focus:border-blue focus:outline-none"
+              />
+            </label>
+
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <span className="block font-semibold text-ink">Font</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                <select
+                  aria-label="Edge font family"
+                  value={spEdge.fontFamily ?? 'sans'}
+                  onChange={(e) =>
+                    onUpdateEdgeStyle({ fontFamily: e.target.value as DiagramFontFamily })
+                  }
+                  className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
+                >
+                  <option value="sans">Sans-Serif</option>
+                  <option value="serif">Serif</option>
+                  <option value="mono">Monospace</option>
+                  <option value="hand">Handwritten</option>
+                </select>
+                <input
+                  type="number"
+                  min={9}
+                  max={24}
+                  aria-label="Edge font size"
+                  value={spEdge.fontSize ?? 11}
+                  onChange={(e) =>
+                    onUpdateEdgeStyle({ fontSize: Math.max(9, Math.min(24, Number(e.target.value) || 11)) })
+                  }
+                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onUpdateEdgeStyle({ fontBold: !spEdge.fontBold })}
+                  className={cn(
+                    'rounded border border-line px-2 py-1',
+                    spEdge.fontBold ? 'bg-blue-wash text-blue-ink' : 'bg-card text-muted',
+                  )}
+                >
+                  <Bold className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateEdgeStyle({ fontItalic: !spEdge.fontItalic })}
+                  className={cn(
+                    'rounded border border-line px-2 py-1',
+                    spEdge.fontItalic ? 'bg-blue-wash text-blue-ink' : 'bg-card text-muted',
+                  )}
+                >
+                  <Italic className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateEdgeStyle({ fontUnderline: !spEdge.fontUnderline })}
+                  className={cn(
+                    'rounded border border-line px-2 py-1',
+                    spEdge.fontUnderline ? 'bg-blue-wash text-blue-ink' : 'bg-card text-muted',
+                  )}
+                >
+                  <Underline className="size-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink">Font Color</span>
+                <input
+                  type="color"
+                  aria-label="Edge font color"
+                  value={spEdge.fontColor || '#e2e8f0'}
+                  onChange={(e) => onUpdateEdgeStyle({ fontColor: e.target.value })}
+                  className="h-6 w-10 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={spEdge.labelBgEnabled !== false}
+                    onChange={(e) => onUpdateEdgeStyle({ labelBgEnabled: e.target.checked })}
+                    className="size-3.5 accent-blue"
+                  />
+                  <span>Solid Background</span>
+                </label>
+                {spEdge.labelBgEnabled !== false && (
+                  <input
+                    type="color"
+                    aria-label="Edge label background"
+                    value={spEdge.labelBgColor || '#0f172a'}
+                    onChange={(e) => onUpdateEdgeStyle({ labelBgColor: e.target.value })}
+                    className="h-6 w-8 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                  />
+                )}
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-ink">Border Color</span>
+                <input
+                  type="color"
+                  aria-label="Edge label border color"
+                  value={spEdge.labelBorderColor || '#334155'}
+                  onChange={(e) => onUpdateEdgeStyle({ labelBorderColor: e.target.value })}
+                  className="h-6 w-8 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-ink">Text Opacity</span>
+                  <span className="tabular-nums text-muted">{spEdge.textOpacity ?? 100}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={spEdge.textOpacity ?? 100}
+                  onChange={(e) => onUpdateEdgeStyle({ textOpacity: Number(e.target.value) })}
+                  className="w-full accent-blue"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onCopyEdgeTextStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                Copy Text Style
+              </button>
+              <button
+                type="button"
+                disabled={!hasCopiedEdgeText}
+                onClick={onPasteEdgeTextStyle}
+                className="rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50 disabled:opacity-40"
+              >
+                Paste Text
+              </button>
+              <button
+                type="button"
+                onClick={onClearEdgeTextFormatting}
+                className="col-span-2 rounded-md border border-line bg-card px-2 py-1.5 font-medium text-muted hover:text-ink"
+              >
+                Clear Formatting
+              </button>
+            </div>
+          </>
+        )}
+
+        {selectedEdge && tab === 'arrange' && (
+          <>
+            <div className="space-y-1.5">
+              <span className="block font-semibold text-ink">Layer Order</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onZOrderEdge('front')}
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  <ArrowUpToLine className="size-3" /> To Front
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onZOrderEdge('back')}
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  <ArrowDownToLine className="size-3" /> To Back
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onZOrderEdge('forward')}
+                  className="rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  Bring Forward
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onZOrderEdge('backward')}
+                  className="rounded-md border border-line bg-card px-2 py-1.5 text-ink hover:border-blue/50"
+                >
+                  Send Backward
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 rounded-lg border border-line/70 bg-card/60 p-2.5">
+              <span className="block font-semibold text-ink">Direction</span>
+              <button
+                type="button"
+                onClick={onReverseEdge}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                <ArrowLeftRight className="size-3.5 text-blue-ink" />
+                <span>Reverse Direction</span>
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={onResetEdgeStyle}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-card px-2 py-1.5 font-medium text-ink hover:border-blue/50"
+              >
+                <Redo className="size-3.5" />
+                <span>Reset Edge Style</span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleEdgeLock}
+                className={cn(
+                  'inline-flex w-full items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 font-semibold',
+                  edgeLocked
+                    ? 'border-amber/60 bg-sunny-wash/60 text-amber-ink'
+                    : 'border-line bg-card text-ink hover:border-blue/50',
+                )}
+              >
+                {edgeLocked ? <Unlock className="size-3.5" /> : <Lock className="size-3.5" />}
+                <span>{edgeLocked ? 'Unlock Connector' : 'Lock / Freeze'}</span>
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-dashed border-line/70 bg-paper/50 p-2.5 text-[10px] leading-relaxed text-muted">
+              <div className="flex items-center gap-1.5 font-semibold text-ink">
+                <ArrowUpDown className="size-3 text-blue-ink" /> Tip
+              </div>
+              Drag either endpoint onto any node port or double-click the edge label to edit inline.
+            </div>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}

@@ -8,35 +8,27 @@ import {
   CORE_SHAPES,
   legacyShapeToCoreId,
 } from './coreShapes';
-import { getShapeDefinition, searchAllShapes } from './shapeRegistry';
+import {
+  filterShapesLocally,
+  getShapeDefinition,
+  resolveShapeId,
+  searchAllShapes,
+} from './shapeRegistry';
 
 describe('coreShapes & shapeRegistry', () => {
-  it('defines all 8 core categories with unique IDs, valid ports, and rich database variants', () => {
-    expect(CORE_CATEGORIES).toHaveLength(8);
-    expect(CORE_SHAPES.length).toBeGreaterThanOrEqual(85);
+  it('defines lean built-in core categories with valid ports and retired shape aliases', () => {
+    expect(CORE_CATEGORIES).toEqual(['General', 'UML & ER Cards']);
+    expect(CORE_SHAPES).toHaveLength(16);
     expect(CORE_SHAPE_MAP.size).toBe(CORE_SHAPES.length);
 
-    // Ensure every Database / Storage / ERD variation is preserved distinctly
-    const dbIds = [
-      'db.cylinder',
-      'db.lined_cylinder',
-      'db.horizontal_cylinder',
-      'db.datastore',
-      'db.bucket',
-      'db.document_db',
-      'db.key_value',
-      'db.graph_db',
-      'db.columnar_db',
-      'db.data_warehouse',
-      'db.queue',
-      'erd.entity',
-      'erd.weak_entity',
-      'erd.attribute',
-      'erd.relationship',
-    ];
-    for (const id of dbIds) {
-      expect(getShapeDefinition(id)).toBeDefined();
-    }
+    expect(resolveShapeId('db.graph_db')).toBe('drawio.office_databases.database_cube');
+    expect(resolveShapeId('flowchart.decision')).toBe('drawio.flowchart.decision');
+    expect(resolveShapeId('cs.folder')).toBe('drawio.aws4.folder');
+    expect(resolveShapeId('uml.component')).toBe('excali.uml_component_diagram.component');
+
+    expect(getShapeDefinition('db.cylinder')).toBeDefined();
+    expect(getShapeDefinition('uml.class')).toBeDefined();
+    expect(getShapeDefinition('erd.entity')).toBeDefined();
 
     for (const s of CORE_SHAPES) {
       expect(s.defaultWidth).toBeGreaterThan(20);
@@ -51,18 +43,23 @@ describe('coreShapes & shapeRegistry', () => {
     }
   });
 
-  it('maps legacy shapes cleanly and ranks search hits across database variations', () => {
+  it('maps legacy shapes, supports per-group filtering, and ranks search hits', () => {
     expect(legacyShapeToCoreId('database')).toBe('db.cylinder');
-    expect(legacyShapeToCoreId('decision')).toBe('flowchart.decision');
-    expect(legacyShapeToCoreId('terminal')).toBe('flowchart.terminal');
+    expect(legacyShapeToCoreId('decision')).toBe('basic.diamond');
+    expect(legacyShapeToCoreId('terminal')).toBe('basic.pill');
     expect(legacyShapeToCoreId('class')).toBe('uml.class');
     expect(legacyShapeToCoreId('note')).toBe('basic.sticky_note');
-    expect(legacyShapeToCoreId('process')).toBe('flowchart.process');
+    expect(legacyShapeToCoreId('process')).toBe('basic.rounded');
 
-    const dbHits = searchAllShapes('database');
-    expect(dbHits.length).toBeGreaterThanOrEqual(10);
-    expect(dbHits[0]?.packId).toBe('core');
-    expect(dbHits.some((h) => h.id === 'db.graph_db')).toBe(true);
-    expect(dbHits.some((h) => h.id === 'db.document_db')).toBe(true);
+    const diamondHits = searchAllShapes('diamond');
+    expect(diamondHits.length).toBeGreaterThanOrEqual(1);
+    expect(diamondHits[0]?.id).toBe('basic.diamond');
+
+    const localFiltered = filterShapesLocally(CORE_SHAPES, 'cylinder', 'Primitives');
+    expect(localFiltered).toHaveLength(1);
+    expect(localFiltered[0]?.id).toBe('db.cylinder');
+
+    const umlFiltered = filterShapesLocally(CORE_SHAPES, '', 'Structural Cards');
+    expect(umlFiltered).toHaveLength(5);
   });
 });

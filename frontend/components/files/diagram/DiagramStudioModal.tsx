@@ -510,8 +510,15 @@ export function DiagramStudioModal({
       {/* AI Generation Toolbar */}
       <div className="border-b border-line bg-paper-alt/90 px-4 py-2 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-flex items-center gap-1 rounded-md border border-blue/25 bg-blue-wash/70 px-2 py-1 text-[11px] font-bold text-blue-ink"
+            title="Controls what type of diagram the local AI generates from your document"
+          >
+            <Sparkles className="size-3" aria-hidden="true" />
+            <span>AI Generator</span>
+          </span>
           <select
-            aria-label="Diagram type"
+            aria-label="AI Diagram type"
             value={diagramType}
             onChange={(e) =>
               setDiagramType(

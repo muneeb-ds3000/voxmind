@@ -127,7 +127,7 @@ DiagramNodeColor = Literal[
 
 class DiagramNodeSpec(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
-    label: str = Field(..., min_length=1, max_length=100)
+    label: str = Field(default="", max_length=100)
     subtitle: str = Field(default="", max_length=320)
     shape: DiagramNodeShape = "process"
     shape_id: str | None = Field(default=None, max_length=120)
@@ -135,16 +135,24 @@ class DiagramNodeSpec(BaseModel):
     width: float | None = Field(default=None, ge=24, le=1400)
     height: float | None = Field(default=None, ge=24, le=1400)
     position: dict[str, float] | None = None
+    style_props: dict[str, Any] | None = None
+    z_index: int | None = None
+    locked: bool | None = None
 
 
 class DiagramEdgeSpec(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
     source: str = Field(..., min_length=1, max_length=64)
     target: str = Field(..., min_length=1, max_length=64)
+    source_handle: str | None = Field(default=None, max_length=64)
+    target_handle: str | None = Field(default=None, max_length=64)
     label: str = Field(default="", max_length=80)
     style: Literal["solid", "dashed"] = "solid"
-    edge_type: Literal["smoothstep", "default", "straight"] = "smoothstep"
+    edge_type: Literal["smoothstep", "default", "straight", "step"] = "smoothstep"
     animated: bool = False
+    style_props: dict[str, Any] | None = None
+    z_index: int | None = None
+    locked: bool | None = None
 
 
 class DiagramFlowState(BaseModel):
