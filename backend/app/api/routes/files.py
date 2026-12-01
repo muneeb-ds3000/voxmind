@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import os
+from pathlib import Path
 from urllib.parse import quote
 
 from pydantic import BaseModel
@@ -64,6 +65,9 @@ from app.schemas.study_intelligence import (
     CodeStudyResponse,
     ConceptMapRequest,
     ConceptMapResponse,
+    DiagramGenerateRequest,
+    DiagramGenerateResponse,
+    DiagramStudioState,
     DocumentChatRequest,
     DocumentChatResponse,
     DocumentHeadingsResponse,
@@ -2031,6 +2035,133 @@ def generate_concept_map_endpoint(
         if tracking:
             job_progress.finish(pc.id)
         return ConceptMapResponse(mermaid=mermaid_code)
+    finally:
+        if tracking:
+            job_progress.discard_if_unfinished(pc.id)
+
+
+MAX_DIAGRAM_STUDIO_BYTES = 2_500_000
+
+
+@router.get(
+    "/{file_id}/diagram",
+    response_model=DiagramStudioState,
+    summary="Retrieve saved Diagram Studio workspace (React Flow + Excalidraw whiteboard)",
+)
+def get_diagram_studio_endpoint(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> DiagramStudioState:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    labels_dict = _load_labels_dict(uf.processed_content)
+    saved = labels_dict.get("diagram_studio")
+    if isinstance(saved, dict):
+        try:
+            return DiagramStudioState.model_validate(saved)
+        except Exception:
+            pass
+    default_title = Path(uf.original_filename).stem
+    return DiagramStudioState(title=default_title)
+
+
+@router.put(
+    "/{file_id}/diagram",
+    response_model=DiagramStudioState,
+    summary="Save Diagram Studio workspace (React Flow + Excalidraw whiteboard)",
+)
+def save_diagram_studio_endpoint(
+    file_id: int,
+    payload: DiagramStudioState,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> DiagramStudioState:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    data = payload.model_dump()
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    serialized = json.dumps(data)
+    if len(serialized.encode("utf-8")) > MAX_DIAGRAM_STUDIO_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Diagram workspace exceeds the 2.5 MB limit.",
+        )
+
+    labels_dict = _load_labels_dict(pc)
+    labels_dict["diagram_studio"] = data
+    pc.narration_labels = json.dumps(labels_dict)
+    db.add(pc)
+    db.commit()
+    return DiagramStudioState.model_validate(data)
+
+
+@router.post(
+    "/{file_id}/diagram/generate",
+    response_model=DiagramGenerateResponse,
+    summary="Generate a structured node-and-edge diagram from document text via local AI",
+)
+def generate_diagram_studio_endpoint(
+    file_id: int,
+    payload: DiagramGenerateRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> DiagramGenerateResponse:
+    tier = _ensure_study_ai_available()
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    pc = uf.processed_content
+    doc_text = pc.summary or pc.extracted_text or ""
+    tracking = _can_track_study_progress(pc)
+    if tracking:
+        job_progress.start(pc.id, "Designing structured diagram with local AI", total=2)
+    try:
+        generated = study_intelligence.generate_structured_diagram(
+            doc_text,
+            diagram_type=payload.diagram_type,
+            custom_prompt=payload.prompt,
+            direction=payload.direction,
+            tier=tier,
+        )
+        if tracking:
+            job_progress.advance(pc.id)
+            job_progress.set_stage(pc.id, "Saving diagram")
+
+        labels_dict = _load_labels_dict(pc)
+        existing_saved = labels_dict.get("diagram_studio")
+        existing_state = (
+            existing_saved if isinstance(existing_saved, dict) else {}
+        )
+        merged_state = DiagramStudioState(
+            active_engine=(
+                existing_state.get("active_engine")
+                if existing_state.get("active_engine") in {"flow", "whiteboard"}
+                else "flow"
+            ),
+            diagram_type=generated["diagram_type"],
+            title=generated["title"],
+            flow=generated["flow"],
+            whiteboard=existing_state.get("whiteboard") or {},
+            updated_at=datetime.now(timezone.utc).isoformat(),
+            ai_generated=True,
+        )
+        labels_dict["diagram_studio"] = merged_state.model_dump()
+        pc.narration_labels = json.dumps(labels_dict)
+        db.add(pc)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+        if tracking:
+            job_progress.finish(pc.id)
+        return DiagramGenerateResponse.model_validate(generated)
     finally:
         if tracking:
             job_progress.discard_if_unfinished(pc.id)

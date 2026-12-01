@@ -20,7 +20,6 @@ import { ExtractedTextView } from '@/components/files/ExtractedTextView';
 import { DocumentChatDrawer } from '@/components/files/DocumentChatDrawer';
 import { DocumentFindReplaceBar } from '@/components/files/DocumentFindReplaceBar';
 import { FloatingCompanionCopilot } from '@/components/files/FloatingCompanionCopilot';
-import { ConceptMapModal } from '@/components/files/ConceptMapModal';
 import { StudyNotesDrawer } from '@/components/files/StudyNotesDrawer';
 import { StudyPackModal } from '@/components/files/StudyPackModal';
 import { PodcastModal } from '@/components/files/PodcastModal';
@@ -142,6 +141,14 @@ const RichEditor = dynamic(
       </div>
     ),
   },
+);
+
+const DiagramStudioModal = dynamic(
+  () =>
+    import('@/components/files/diagram/DiagramStudioModal').then(
+      (m) => m.DiagramStudioModal,
+    ),
+  { ssr: false },
 );
 
 const IMAGES_SECTION_ID = 'images-in-document';
@@ -1801,9 +1808,9 @@ export default function FileDetailPage({
                     size="sm"
                     leadingIcon={<Network className="size-3.5 text-blue-ink" aria-hidden="true" />}
                     onClick={() => setIsConceptMapOpen(true)}
-                    title="Generate interactive Mermaid concept map"
+                    title="Open interactive Diagram Studio (Structured Flow + Freehand Whiteboard)"
                   >
-                    Concept Map
+                    Diagram Studio
                   </Button>
 
                   <Button
@@ -2239,7 +2246,7 @@ export default function FileDetailPage({
           }}
         />
 
-        <ConceptMapModal
+        <DiagramStudioModal
           isOpen={isConceptMapOpen}
           onClose={() => setIsConceptMapOpen(false)}
           fileId={fileId}

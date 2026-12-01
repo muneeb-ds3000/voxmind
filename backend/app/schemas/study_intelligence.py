@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -105,3 +105,76 @@ class FileSearchResult(BaseModel):
     matched_field: str
     snippet: str
     created_at: str
+
+
+DiagramNodeShape = Literal[
+    "process",
+    "decision",
+    "database",
+    "terminal",
+    "class",
+    "note",
+]
+DiagramNodeColor = Literal[
+    "blue",
+    "mint",
+    "amber",
+    "coral",
+    "purple",
+    "slate",
+]
+
+
+class DiagramNodeSpec(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(..., min_length=1, max_length=100)
+    subtitle: str = Field(default="", max_length=320)
+    shape: DiagramNodeShape = "process"
+    color: DiagramNodeColor = "blue"
+    position: dict[str, float] | None = None
+
+
+class DiagramEdgeSpec(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    source: str = Field(..., min_length=1, max_length=64)
+    target: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(default="", max_length=80)
+    style: Literal["solid", "dashed"] = "solid"
+    edge_type: Literal["smoothstep", "default", "straight"] = "smoothstep"
+    animated: bool = False
+
+
+class DiagramFlowState(BaseModel):
+    nodes: list[DiagramNodeSpec] = Field(default_factory=list)
+    edges: list[DiagramEdgeSpec] = Field(default_factory=list)
+    direction: Literal["TB", "LR"] = "TB"
+
+
+class DiagramWhiteboardState(BaseModel):
+    elements: list[dict[str, Any]] = Field(default_factory=list)
+    app_state: dict[str, Any] = Field(default_factory=dict)
+
+
+class DiagramStudioState(BaseModel):
+    active_engine: Literal["flow", "whiteboard"] = "flow"
+    diagram_type: str = "architecture"
+    title: str = ""
+    flow: DiagramFlowState = Field(default_factory=DiagramFlowState)
+    whiteboard: DiagramWhiteboardState = Field(default_factory=DiagramWhiteboardState)
+    updated_at: str | None = None
+    ai_generated: bool = False
+
+
+class DiagramGenerateRequest(BaseModel):
+    diagram_type: Literal["flowchart", "architecture", "class", "concept", "sequence"] = (
+        "architecture"
+    )
+    prompt: str = Field(default="", max_length=600)
+    direction: Literal["TB", "LR"] = "TB"
+
+
+class DiagramGenerateResponse(BaseModel):
+    title: str
+    diagram_type: str
+    flow: DiagramFlowState
+    is_fallback: bool = False

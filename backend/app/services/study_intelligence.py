@@ -856,3 +856,285 @@ Time/space complexity in backticks like `O(1)` or `O(n)` (NEVER LaTeX `$O(1)$`) 
         "explanation": cleaned or "Could not generate an explanation for this code block right now.",
         "mermaid": None,
     }
+
+
+_VALID_DIAGRAM_SHAPES = {"process", "decision", "database", "terminal", "class", "note"}
+_VALID_DIAGRAM_COLORS = {"blue", "mint", "amber", "coral", "purple", "slate"}
+_VALID_DIAGRAM_DIRECTIONS = {"TB", "LR"}
+
+
+def _fallback_diagram_graph(doc_text: str, direction: str) -> dict[str, Any]:
+    """Build a deterministic starter graph from markdown headings or sentences."""
+    headings: list[str] = []
+    for line in (doc_text or "").splitlines():
+        stripped = line.strip()
+        m = re.match(r"^#{1,4}\s+(.+)$", stripped)
+        if m:
+            clean = re.sub(r"[*`]+", "", m.group(1)).strip()
+            if clean and clean not in headings:
+                headings.append(clean[:80])
+        if len(headings) >= 5:
+            break
+
+    if len(headings) < 2:
+        headings = ["Overview", "Core Concepts", "Key Takeaways"]
+
+    colors = ["blue", "mint", "amber", "purple", "slate"]
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+    for idx, heading in enumerate(headings):
+        shape = "terminal" if idx == 0 else ("note" if idx == len(headings) - 1 else "process")
+        node_id = f"n{idx + 1}"
+        nodes.append(
+            {
+                "id": node_id,
+                "label": heading,
+                "subtitle": "",
+                "shape": shape,
+                "color": colors[idx % len(colors)],
+                "position": None,
+            }
+        )
+        if idx > 0:
+            edges.append(
+                {
+                    "id": f"e{idx}",
+                    "source": f"n{idx}",
+                    "target": node_id,
+                    "label": "",
+                    "style": "solid",
+                    "edge_type": "smoothstep",
+                    "animated": False,
+                }
+            )
+
+    return {
+        "title": headings[0],
+        "flow": {
+            "nodes": nodes,
+            "edges": edges,
+            "direction": direction if direction in _VALID_DIAGRAM_DIRECTIONS else "TB",
+        },
+        "is_fallback": True,
+    }
+
+
+def _extract_json_object(raw: str) -> dict[str, Any] | None:
+    if not raw or not raw.strip():
+        return None
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        parsed = json.loads(cleaned[start : end + 1])
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _sanitize_diagram_graph(
+    raw: str,
+    *,
+    doc_text: str,
+    diagram_type: str,
+    direction: str,
+) -> dict[str, Any]:
+    """Validate and normalize structured node/edge JSON output from local AI."""
+    dir_norm = direction if direction in _VALID_DIAGRAM_DIRECTIONS else "TB"
+    parsed = _extract_json_object(raw)
+    if not parsed:
+        return _fallback_diagram_graph(doc_text, dir_norm)
+
+    raw_nodes = parsed.get("nodes")
+    raw_edges = parsed.get("edges")
+    if not isinstance(raw_nodes, list):
+        return _fallback_diagram_graph(doc_text, dir_norm)
+
+    nodes: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    id_remap: dict[str, str] = {}
+
+    for idx, entry in enumerate(raw_nodes[:18]):
+        if not isinstance(entry, dict):
+            continue
+        raw_id = str(entry.get("id") or f"n{idx + 1}").strip()
+        safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", raw_id)[:48] or f"n{idx + 1}"
+        if safe_id in seen_ids:
+            safe_id = f"{safe_id}_{idx + 1}"
+        seen_ids.add(safe_id)
+        if raw_id:
+            id_remap[raw_id] = safe_id
+        id_remap[safe_id] = safe_id
+
+        label = str(entry.get("label") or "").strip()[:100]
+        if not label:
+            continue
+        subtitle = str(entry.get("subtitle") or "").strip()[:320]
+        shape = str(entry.get("shape") or "process").strip().lower()
+        if shape not in _VALID_DIAGRAM_SHAPES:
+            shape = "class" if diagram_type == "class" else "process"
+        color = str(entry.get("color") or "blue").strip().lower()
+        if color not in _VALID_DIAGRAM_COLORS:
+            color = "blue"
+
+        nodes.append(
+            {
+                "id": safe_id,
+                "label": label,
+                "subtitle": subtitle,
+                "shape": shape,
+                "color": color,
+                "position": None,
+            }
+        )
+
+    if len(nodes) < 2:
+        return _fallback_diagram_graph(doc_text, dir_norm)
+
+    valid_node_ids = {n["id"] for n in nodes}
+    edges: list[dict[str, Any]] = []
+    seen_edges: set[tuple[str, str, str]] = set()
+    if isinstance(raw_edges, list):
+        for idx, entry in enumerate(raw_edges[:32]):
+            if not isinstance(entry, dict):
+                continue
+            src = id_remap.get(str(entry.get("source") or "").strip(), "")
+            tgt = id_remap.get(str(entry.get("target") or "").strip(), "")
+            if not src or not tgt or src == tgt:
+                continue
+            if src not in valid_node_ids or tgt not in valid_node_ids:
+                continue
+            label = str(entry.get("label") or "").strip()[:80]
+            sig = (src, tgt, label.lower())
+            if sig in seen_edges:
+                continue
+            seen_edges.add(sig)
+            edge_style = "dashed" if str(entry.get("style") or "").lower() == "dashed" else "solid"
+            edge_type = str(entry.get("edge_type") or "smoothstep").lower()
+            if edge_type not in {"smoothstep", "default", "straight"}:
+                edge_type = "smoothstep"
+            edges.append(
+                {
+                    "id": f"e{idx + 1}_{src}_{tgt}"[:60],
+                    "source": src,
+                    "target": tgt,
+                    "label": label,
+                    "style": edge_style,
+                    "edge_type": edge_type,
+                    "animated": bool(entry.get("animated", False)),
+                }
+            )
+
+    title = str(parsed.get("title") or "").strip()[:100]
+    if not title:
+        title = nodes[0]["label"]
+
+    return {
+        "title": title,
+        "flow": {
+            "nodes": nodes,
+            "edges": edges,
+            "direction": dir_norm,
+        },
+        "is_fallback": False,
+    }
+
+
+def generate_structured_diagram(
+    doc_text: str,
+    *,
+    diagram_type: str = "architecture",
+    custom_prompt: str = "",
+    direction: str = "TB",
+    tier: Tier = Tier.A,
+) -> dict[str, Any]:
+    """Generate a rich structured node-and-edge diagram graph using local AI."""
+    dir_norm = direction if direction in _VALID_DIAGRAM_DIRECTIONS else "TB"
+    if not doc_text or not doc_text.strip():
+        out = _fallback_diagram_graph("", dir_norm)
+        out["diagram_type"] = diagram_type
+        return out
+
+    type_guidance = {
+        "flowchart": (
+            'Create a control/process flowchart. Use "terminal" for Start/End nodes, '
+            '"decision" for branching checks (with "Yes"/"No" edge labels), and "process" for steps.'
+        ),
+        "architecture": (
+            'Create a clean system architecture diagram. Use "process" for services/components, '
+            '"database" for data stores/caches, "terminal" for external clients/entry points, and "note" for key annotations.'
+        ),
+        "class": (
+            'Create a UML class/object structure diagram. Use shape "class" for classes/interfaces '
+            'and put concise attributes/methods in `subtitle` separated by ` | ` (e.g. "+getCost() | +getDescription()"). '
+            'Use "dashed" edge style for implements/depends and "solid" for extends/wraps.'
+        ),
+        "concept": (
+            'Create a conceptual topic map. Use "terminal" for the central topic, "process" for major sub-concepts, '
+            'and "note" for concrete examples or formulas.'
+        ),
+        "sequence": (
+            'Create an ordered workflow/interaction flow showing chronological handoffs with numbered edge labels '
+            'like "1. Request", "2. Validate", "3. Respond".'
+        ),
+    }.get(diagram_type, "Create a clear structured system/concept diagram.")
+
+    max_chars = 24000 if tier == Tier.A else 14000
+    truncated_text = doc_text[:max_chars]
+    focus_clause = (
+        f"\nUSER FOCUS INSTRUCTION:\n{custom_prompt.strip()[:600]}\n"
+        if custom_prompt and custom_prompt.strip()
+        else ""
+    )
+
+    prompt = f"""You are a senior software architect and visual diagram designer.
+Read the document below and design a clear, accurate node-and-edge diagram as STRICT JSON.
+
+STYLE GUIDANCE:
+{type_guidance}
+{focus_clause}
+JSON SCHEMA & RULES:
+- Return ONLY a single valid JSON object (no markdown fences, no prose before or after).
+- Format:
+  {{
+    "title": "Short Diagram Title",
+    "nodes": [
+      {{
+        "id": "n1",
+        "label": "Short Node Title (2-5 words)",
+        "subtitle": "Concise detail, members (`a | b`), or role",
+        "shape": "process | decision | database | terminal | class | note",
+        "color": "blue | mint | amber | coral | purple | slate"
+      }}
+    ],
+    "edges": [
+      {{
+        "source": "n1",
+        "target": "n2",
+        "label": "short relationship verb",
+        "style": "solid | dashed"
+      }}
+    ]
+  }}
+- Aim for 6 to 14 well-connected nodes so the diagram stays readable and accurate.
+- Group related concepts cleanly by color (`blue`, `mint`, `amber`, `coral`, `purple`, `slate`).
+- Every edge `source` and `target` MUST match an `id` from `nodes`.
+
+DOCUMENT TEXT:
+\"\"\"
+{truncated_text}
+\"\"\"
+
+JSON:"""
+
+    raw = _call_llm(prompt, tier=tier, temperature=0.25)
+    result = _sanitize_diagram_graph(
+        raw,
+        doc_text=doc_text,
+        diagram_type=diagram_type,
+        direction=dir_norm,
+    )
+    result["diagram_type"] = diagram_type
+    return result

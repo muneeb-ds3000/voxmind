@@ -607,6 +607,75 @@ export interface ConceptMapResponse {
   mermaid: string;
 }
 
+export type DiagramNodeShape =
+  | 'process'
+  | 'decision'
+  | 'database'
+  | 'terminal'
+  | 'class'
+  | 'note';
+
+export type DiagramNodeColor =
+  | 'blue'
+  | 'mint'
+  | 'amber'
+  | 'coral'
+  | 'purple'
+  | 'slate';
+
+export interface DiagramNodeSpec {
+  id: string;
+  label: string;
+  subtitle?: string;
+  shape: DiagramNodeShape;
+  color: DiagramNodeColor;
+  position?: { x: number; y: number } | null;
+}
+
+export interface DiagramEdgeSpec {
+  id: string;
+  source: string;
+  target: string;
+  label?: string;
+  style?: 'solid' | 'dashed';
+  edge_type?: 'smoothstep' | 'default' | 'straight';
+  animated?: boolean;
+}
+
+export interface DiagramFlowState {
+  nodes: DiagramNodeSpec[];
+  edges: DiagramEdgeSpec[];
+  direction: 'TB' | 'LR';
+}
+
+export interface DiagramWhiteboardState {
+  elements: Array<Record<string, unknown>>;
+  app_state: Record<string, unknown>;
+}
+
+export interface DiagramStudioState {
+  active_engine: 'flow' | 'whiteboard';
+  diagram_type: string;
+  title: string;
+  flow: DiagramFlowState;
+  whiteboard: DiagramWhiteboardState;
+  updated_at?: string | null;
+  ai_generated?: boolean;
+}
+
+export interface DiagramGenerateRequest {
+  diagram_type: 'flowchart' | 'architecture' | 'class' | 'concept' | 'sequence';
+  prompt?: string;
+  direction?: 'TB' | 'LR';
+}
+
+export interface DiagramGenerateResponse {
+  title: string;
+  diagram_type: string;
+  flow: DiagramFlowState;
+  is_fallback: boolean;
+}
+
 export interface FileSearchResult {
   file_id: number;
   filename: string;
@@ -645,6 +714,15 @@ export const studyApi = {
 
   generateConceptMap: (fileId: number, force = false) =>
     api.post<ConceptMapResponse>(`/api/files/${fileId}/concept-map`, { force }),
+
+  getDiagram: (fileId: number) =>
+    api.get<DiagramStudioState>(`/api/files/${fileId}/diagram`),
+
+  saveDiagram: (fileId: number, state: DiagramStudioState) =>
+    api.put<DiagramStudioState>(`/api/files/${fileId}/diagram`, state),
+
+  generateDiagram: (fileId: number, payload: DiagramGenerateRequest) =>
+    api.post<DiagramGenerateResponse>(`/api/files/${fileId}/diagram/generate`, payload),
 
   codeStudy: (
     fileId: number,
