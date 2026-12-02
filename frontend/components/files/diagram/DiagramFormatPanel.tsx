@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
-import { ShapeThumbnail } from '@/components/files/diagram/ShapeThumbnail';
 import type {
   DiagramEdgeMarkerKind,
   DiagramEdgeRouting,
@@ -105,7 +104,6 @@ interface DiagramFormatPanelProps {
   selectedNode: DiagramRFNode | null;
   selectedEdge: DiagramRFEdge | null;
   selectedShapeDef?: DiagramShapeDefinition;
-  sameCategoryAlternates: DiagramShapeDefinition[];
   hasCopiedNodeStyle: boolean;
   hasCopiedNodeText: boolean;
   hasCopiedNodeSize: boolean;
@@ -152,7 +150,6 @@ export function DiagramFormatPanel({
   selectedNode,
   selectedEdge,
   selectedShapeDef,
-  sameCategoryAlternates,
   hasCopiedNodeStyle,
   hasCopiedNodeText,
   hasCopiedNodeSize,
@@ -217,9 +214,12 @@ export function DiagramFormatPanel({
             <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
               {selectedNode ? 'Format Shape' : 'Format Connector'}
             </p>
-            {selectedNode && selectedShapeDef && (
+            {selectedNode && (
               <p className="truncate text-[11px] font-semibold text-blue-ink">
-                {selectedShapeDef.name}
+                {selectedShapeDef?.name ??
+                  (selectedNode.data.shapeId?.startsWith('custom.')
+                    ? 'Custom Ink Shape'
+                    : selectedNode.data.shape)}
               </p>
             )}
           </div>
@@ -482,39 +482,6 @@ export function DiagramFormatPanel({
                 Set as Default Style
               </button>
             </div>
-
-            {/* Quick Variant Switcher */}
-            {sameCategoryAlternates.length > 1 && (
-              <div className="space-y-1.5">
-                <span className="block font-semibold text-ink">
-                  Variant in {selectedShapeDef?.category}
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {sameCategoryAlternates.slice(0, 9).map((alt) => {
-                    const active = alt.id === selectedNode.data.shapeId;
-                    return (
-                      <button
-                        key={alt.id}
-                        type="button"
-                        onClick={() => onUpdateNode({ nextShapeDef: alt })}
-                        title={alt.name}
-                        className={cn(
-                          'flex flex-col items-center gap-1 rounded-md border p-1.5 text-center transition-colors',
-                          active
-                            ? 'border-blue bg-blue-wash/70'
-                            : 'border-line bg-card hover:border-blue/45',
-                        )}
-                      >
-                        <ShapeThumbnail shape={alt} className="size-6 text-blue-ink" />
-                        <span className="line-clamp-1 w-full text-[9px] text-ink">
-                          {alt.name.split(' ')[0]}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </>
         )}
 

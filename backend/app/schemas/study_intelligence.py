@@ -127,14 +127,18 @@ DiagramNodeColor = Literal[
 
 class DiagramNodeSpec(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
-    label: str = Field(default="", max_length=100)
-    subtitle: str = Field(default="", max_length=320)
+    label: str = Field(default="", max_length=2000)
+    subtitle: str = Field(default="", max_length=2000)
     shape: DiagramNodeShape = "process"
     shape_id: str | None = Field(default=None, max_length=120)
     color: DiagramNodeColor = "slate"
-    width: float | None = Field(default=None, ge=24, le=1400)
-    height: float | None = Field(default=None, ge=24, le=1400)
+    width: float | None = Field(default=None, ge=8, le=4000)
+    height: float | None = Field(default=None, ge=8, le=4000)
     position: dict[str, float] | None = None
+    parent_id: str | None = Field(default=None, max_length=64)
+    custom_svg: str | None = Field(default=None, max_length=48000)
+    custom_viewbox: str | None = Field(default=None, max_length=64)
+    image_data: str | None = Field(default=None, max_length=2_500_000)
     style_props: dict[str, Any] | None = None
     z_index: int | None = None
     locked: bool | None = None
@@ -189,3 +193,13 @@ class DiagramGenerateResponse(BaseModel):
     diagram_type: str
     flow: DiagramFlowState
     is_fallback: bool = False
+
+
+class DiagramSketchRecognizeRequest(BaseModel):
+    image_base64: str = Field(..., min_length=32, max_length=1_500_000)
+
+
+class DiagramSketchRecognizeResponse(BaseModel):
+    guessed_name: str = Field(default="Custom Shape", max_length=120)
+    search_keywords: list[str] = Field(default_factory=list)
+    suggested_shape_ids: list[str] = Field(default_factory=list)

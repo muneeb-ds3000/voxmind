@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import type { DiagramEdgeSpec, DiagramNodeSpec } from '../api/endpoints';
 import {
-  buildExcalidrawSkeletonFromFlow,
   fromReactFlowEdges,
   fromReactFlowNodes,
   layoutFlowGraph,
@@ -91,17 +90,50 @@ describe('diagramLayout helpers', () => {
     expect(backEdges[1]?.edge_type).toBe('default');
   });
 
-  it('converts flow nodes and edges into bound Excalidraw skeletons', () => {
-    const skeleton = buildExcalidrawSkeletonFromFlow(SAMPLE_NODES, SAMPLE_EDGES);
-    const shapes = skeleton.filter((s) => s.type !== 'arrow');
-    const arrows = skeleton.filter((s) => s.type === 'arrow');
-
-    expect(shapes.map((s) => s.type)).toEqual(['ellipse', 'diamond', 'rectangle']);
-    expect(shapes[1]?.label?.text).toContain('Check Auth');
-    expect(shapes[1]?.label?.text).toContain('JWT valid?');
-    expect(arrows).toHaveLength(2);
-    expect(arrows[0]?.start).toEqual({ id: 'n1' });
-    expect(arrows[0]?.end).toEqual({ id: 'n2' });
-    expect(arrows[1]?.strokeStyle).toBe('dashed');
+  it('preserves parent_id parent-first order, custom_svg, image_data, and small freehand boxes', () => {
+    const nodesWithFrame: DiagramNodeSpec[] = [
+      {
+        id: 'child-1',
+        label: '',
+        shape: 'note',
+        shape_id: 'core.freehand',
+        color: 'slate',
+        parent_id: 'frame-1',
+        width: 14,
+        height: 14,
+        custom_svg: '<path d="M 2 2 L 10 10" />',
+        custom_viewbox: '0 0 14 14',
+        position: { x: 20, y: 20 },
+      },
+      {
+        id: 'frame-1',
+        label: 'Group Frame',
+        shape: 'process',
+        shape_id: 'core.frame',
+        color: 'slate',
+        width: 300,
+        height: 200,
+        position: { x: 40, y: 40 },
+      },
+      {
+        id: 'img-1',
+        label: 'Logo',
+        shape: 'process',
+        shape_id: 'core.image',
+        color: 'slate',
+        image_data: 'data:image/png;base64,iVBORw0KGgo=',
+        position: { x: 400, y: 40 },
+      },
+    ];
+    const rf = toReactFlowNodes(nodesWithFrame);
+    expect(rf.map((n) => n.id)).toEqual(['frame-1', 'child-1', 'img-1']);
+    expect(rf[1]?.parentId).toBe('frame-1');
+    expect(rf[1]?.width).toBe(14);
+    expect(rf[1]?.height).toBe(14);
+    const back = fromReactFlowNodes(rf);
+    expect(back[1]?.parent_id).toBe('frame-1');
+    expect(back[1]?.custom_svg).toBe('<path d="M 2 2 L 10 10" />');
+    expect(back[1]?.custom_viewbox).toBe('0 0 14 14');
+    expect(back[2]?.image_data).toBe('data:image/png;base64,iVBORw0KGgo=');
   });
 });

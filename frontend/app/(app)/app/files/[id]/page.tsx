@@ -1808,7 +1808,7 @@ export default function FileDetailPage({
                     size="sm"
                     leadingIcon={<Network className="size-3.5 text-blue-ink" aria-hidden="true" />}
                     onClick={() => setIsConceptMapOpen(true)}
-                    title="Open interactive Diagram Studio (Structured Flow + Freehand Whiteboard)"
+                    title="Open interactive Diagram Studio"
                   >
                     Diagram Studio
                   </Button>

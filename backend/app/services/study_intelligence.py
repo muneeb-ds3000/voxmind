@@ -9,9 +9,13 @@ Provides:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import re
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from app.core.tiers import Tier
@@ -1158,3 +1162,115 @@ JSON:"""
     )
     result["diagram_type"] = diagram_type
     return result
+
+
+_SKETCH_RECOGNIZE_PROMPT = """Identify the hand-drawn diagram shape or technical symbol in this black-and-white sketch.
+Reply with ONLY a single valid JSON object (no markdown fences, no prose):
+{
+  "guessed_name": "Short Human Shape Name (1-4 words)",
+  "search_keywords": ["keyword1", "keyword2", "keyword3"],
+  "suggested_shape_ids": ["id1", "id2"]
+}
+
+Choose from or match against these canonical VoxMind shape IDs when applicable:
+flowchart.process, flowchart.decision, flowchart.terminator, flowchart.document, flowchart.data, flowchart.preparation,
+db.cylinder, db.disk_storage, erd.table, erd.entity, erd.attribute, erd.relationship,
+bpmn.start, bpmn.intermediate, bpmn.end, bpmn.task, bpmn.gateway_xor, bpmn.gateway_and, bpmn.data_store,
+c4.person, c4.system, c4.container, c4.database,
+dfd.process_gs, dfd.datastore_gs,
+uml.class, uml.interface, uml.actor, uml.use_case, uml.component, uml.node, uml.package,
+net.router, net.switch, net.firewall, net.load_balancer, net.server, net.cloud, net.k8s_pod,
+ui.browser, ui.mobile, ui.button_primary, sysml.block.
+
+JSON:"""
+
+
+def recognize_diagram_sketch(
+    image_base64: str,
+    *,
+    tier: Tier = Tier.A,
+) -> dict[str, Any]:
+    """Identify a rough hand-drawn sketch using the local Ollama vision model."""
+    spec = registry.resolve(tier, Task.IMAGE_DESCRIPTION)
+    if spec.engine is not Engine.OLLAMA or not spec.model:
+        raise ValueError("Local vision model unavailable on this hardware tier.")
+
+    raw_b64 = (image_base64 or "").strip()
+    if raw_b64.startswith("data:") and "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1].strip()
+    try:
+        img_bytes = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Invalid base64 image payload.") from exc
+
+    if not img_bytes or len(img_bytes) > 1_200_000:
+        raise ValueError("Sketch image must be between 1 byte and 1.2 MB.")
+
+    ollama_client.require_ready(spec.model)
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+            tf.write(img_bytes)
+            tmp_path = Path(tf.name)
+        raw_resp = ollama_client.generate_with_image(
+            spec.model,
+            _SKETCH_RECOGNIZE_PROMPT,
+            tmp_path,
+        ).strip()
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_resp, flags=re.IGNORECASE).strip()
+    m = re.search(r"\{[\s\S]*\}", cleaned)
+    parsed: dict[str, Any] = {}
+    if m:
+        try:
+            candidate = json.loads(m.group(0))
+            if isinstance(candidate, dict):
+                parsed = candidate
+        except json.JSONDecodeError:
+            parsed = {}
+
+    guessed_name = str(parsed.get("guessed_name") or "").strip()[:100]
+    if not guessed_name:
+        fallback_words = [
+            w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9_-]*", cleaned) if len(w) > 1
+        ]
+        guessed_name = " ".join(fallback_words[:4]).title() or "Custom Shape"
+
+    raw_kw = parsed.get("search_keywords")
+    keywords: list[str] = []
+    if isinstance(raw_kw, list):
+        for item in raw_kw:
+            kw = str(item).strip().lower()
+            if kw and kw not in keywords:
+                keywords.append(kw[:40])
+            if len(keywords) >= 6:
+                break
+    if not keywords:
+        for w in re.findall(r"[a-z0-9]{2,}", guessed_name.lower()):
+            if w not in keywords:
+                keywords.append(w)
+            if len(keywords) >= 6:
+                break
+
+    raw_ids = parsed.get("suggested_shape_ids")
+    shape_ids: list[str] = []
+    if isinstance(raw_ids, list):
+        for item in raw_ids:
+            sid = str(item).strip()
+            if sid and len(sid) <= 100 and sid not in shape_ids:
+                shape_ids.append(sid)
+            if len(shape_ids) >= 6:
+                break
+
+    return {
+        "guessed_name": guessed_name,
+        "search_keywords": keywords,
+        "suggested_shape_ids": shape_ids,
+    }

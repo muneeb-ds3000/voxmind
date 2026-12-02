@@ -236,3 +236,123 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
         assert saved_flow["edges"][0]["style_props"]["markerEnd"] == "crow_zero_many"
     finally:
         reset_tier_cache()
+
+
+def test_diagram_tool_nodes_roundtrip_and_recognize_sketch(client: TestClient, monkeypatch):
+    headers = _auth(client, email="sketch_diagram@example.com")
+    up = client.post(
+        "/api/files/upload",
+        files={"file": ("arch.txt", io.BytesIO(b"Microservices"), "text/plain")},
+        headers=headers,
+    )
+    fid = up.json()["id"]
+
+    # Roundtrip frame parent_id, freehand custom_svg, image_data, and long text labels
+    long_text = "Standalone multi-line diagram annotation " * 6
+    put_res = client.put(
+        f"/api/files/{fid}/diagram",
+        json={
+            "active_engine": "flow",
+            "diagram_type": "architecture",
+            "title": "Unified Canvas",
+            "flow": {
+                "nodes": [
+                    {
+                        "id": "frame-1",
+                        "label": "Core Frame",
+                        "shape": "process",
+                        "shape_id": "core.frame",
+                        "color": "slate",
+                        "width": 380,
+                        "height": 260,
+                        "z_index": -10,
+                    },
+                    {
+                        "id": "sketch-1",
+                        "label": "",
+                        "shape": "note",
+                        "shape_id": "core.freehand",
+                        "color": "slate",
+                        "parent_id": "frame-1",
+                        "width": 14,
+                        "height": 14,
+                        "custom_svg": '<path d="M 2 2 L 10 10" />',
+                        "custom_viewbox": "0 0 14 14",
+                    },
+                    {
+                        "id": "txt-1",
+                        "label": long_text,
+                        "shape": "note",
+                        "shape_id": "core.text",
+                        "color": "slate",
+                        "width": 220,
+                        "height": 64,
+                    },
+                    {
+                        "id": "img-1",
+                        "label": "Icon",
+                        "shape": "process",
+                        "shape_id": "core.image",
+                        "color": "slate",
+                        "image_data": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8//8/AwAI/AL+X2nNAAAAAElFTkSuQmCC",
+                    },
+                ],
+                "edges": [],
+                "direction": "TB",
+            },
+            "whiteboard": {"elements": [], "app_state": {}},
+        },
+        headers=headers,
+    )
+    assert put_res.status_code == 200
+    saved_nodes = put_res.json()["flow"]["nodes"]
+    assert saved_nodes[1]["parent_id"] == "frame-1"
+    assert saved_nodes[1]["custom_svg"] == '<path d="M 2 2 L 10 10" />'
+    assert saved_nodes[1]["width"] == 14
+    assert saved_nodes[2]["label"] == long_text
+    assert saved_nodes[3]["image_data"].startswith("data:image/png;base64,")
+
+    # 1x1 tiny PNG base64
+    valid_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    reset_tier_cache()
+    try:
+        mock_vision = '{"guessed_name": "Database Cylinder", "search_keywords": ["database", "cylinder"], "suggested_shape_ids": ["db.cylinder", "erd.database"]}'
+        with (
+            patch("app.services.models.ollama_client.require_ready", return_value=None),
+            patch("app.services.models.ollama_client.generate_with_image", return_value=mock_vision),
+        ):
+            rec_res = client.post(
+                f"/api/files/{fid}/diagram/recognize-sketch",
+                json={"image_base64": valid_png},
+                headers=headers,
+            )
+        assert rec_res.status_code == 200
+        body = rec_res.json()
+        assert body["guessed_name"] == "Database Cylinder"
+        assert "database" in body["search_keywords"]
+        assert "db.cylinder" in body["suggested_shape_ids"]
+
+        # Invalid base64 -> 400
+        bad_res = client.post(
+            f"/api/files/{fid}/diagram/recognize-sketch",
+            json={"image_base64": "not-valid-base64-!!!-000000000000000000000"},
+            headers=headers,
+        )
+        assert bad_res.status_code == 400
+    finally:
+        reset_tier_cache()
+
+    # Tier C blocked cleanly -> 400
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    reset_tier_cache()
+    try:
+        tier_c_res = client.post(
+            f"/api/files/{fid}/diagram/recognize-sketch",
+            json={"image_base64": valid_png},
+            headers=headers,
+        )
+        assert tier_c_res.status_code == 400
+    finally:
+        reset_tier_cache()

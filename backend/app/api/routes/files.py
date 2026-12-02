@@ -67,6 +67,8 @@ from app.schemas.study_intelligence import (
     ConceptMapResponse,
     DiagramGenerateRequest,
     DiagramGenerateResponse,
+    DiagramSketchRecognizeRequest,
+    DiagramSketchRecognizeResponse,
     DiagramStudioState,
     DocumentChatRequest,
     DocumentChatResponse,
@@ -2040,13 +2042,13 @@ def generate_concept_map_endpoint(
             job_progress.discard_if_unfinished(pc.id)
 
 
-MAX_DIAGRAM_STUDIO_BYTES = 2_500_000
+MAX_DIAGRAM_STUDIO_BYTES = 6_000_000
 
 
 @router.get(
     "/{file_id}/diagram",
     response_model=DiagramStudioState,
-    summary="Retrieve saved Diagram Studio workspace (React Flow + Excalidraw whiteboard)",
+    summary="Retrieve saved Diagram Studio workspace",
 )
 def get_diagram_studio_endpoint(
     file_id: int,
@@ -2071,7 +2073,7 @@ def get_diagram_studio_endpoint(
 @router.put(
     "/{file_id}/diagram",
     response_model=DiagramStudioState,
-    summary="Save Diagram Studio workspace (React Flow + Excalidraw whiteboard)",
+    summary="Save Diagram Studio workspace",
 )
 def save_diagram_studio_endpoint(
     file_id: int,
@@ -2090,7 +2092,7 @@ def save_diagram_studio_endpoint(
     if len(serialized.encode("utf-8")) > MAX_DIAGRAM_STUDIO_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="Diagram workspace exceeds the 2.5 MB limit.",
+            detail="Diagram workspace exceeds the 6 MB limit.",
         )
 
     labels_dict = _load_labels_dict(pc)
@@ -2099,6 +2101,41 @@ def save_diagram_studio_endpoint(
     db.add(pc)
     db.commit()
     return DiagramStudioState.model_validate(data)
+
+
+@router.post(
+    "/{file_id}/diagram/recognize-sketch",
+    response_model=DiagramSketchRecognizeResponse,
+    summary="Identify a hand-drawn diagram sketch using local vision AI",
+)
+def recognize_diagram_sketch_endpoint(
+    file_id: int,
+    payload: DiagramSketchRecognizeRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> DiagramSketchRecognizeResponse:
+    tier = _ensure_study_ai_available()
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+
+    try:
+        recognized = study_intelligence.recognize_diagram_sketch(
+            payload.image_base64,
+            tier=tier,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    return DiagramSketchRecognizeResponse.model_validate(recognized)
 
 
 @router.post(

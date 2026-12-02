@@ -1,16 +1,13 @@
 'use client';
 
 import {
-  ArrowRight,
   Copy,
   FileImage,
   Info,
   Loader2,
   Network,
-  PencilRuler,
   Save,
   Sparkles,
-  Workflow,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -18,20 +15,14 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import {
-  ExcalidrawWhiteboard,
-  type ExcalidrawWhiteboardHandle,
-} from '@/components/files/diagram/ExcalidrawWhiteboard';
-import {
   StructuredDiagramCanvas,
   type StructuredDiagramHandle,
 } from '@/components/files/diagram/StructuredDiagramCanvas';
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
 import {
-  type DiagramEdgeSpec,
   type DiagramFlowState,
   type DiagramGenerateRequest,
-  type DiagramNodeSpec,
   type DiagramStudioState,
   type DiagramWhiteboardState,
   filesApi,
@@ -84,7 +75,6 @@ export function DiagramStudioModal({
   const isDark = DARK_THEMES.has(resolveThemeName(theme));
 
   const flowRef = useRef<StructuredDiagramHandle>(null);
-  const whiteboardRef = useRef<ExcalidrawWhiteboardHandle>(null);
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -93,49 +83,29 @@ export function DiagramStudioModal({
   const [showTips, setShowTips] = useState(true);
   const [liveProgress, setLiveProgress] = useState<JobProgress | null>(null);
 
-  const [activeEngine, setActiveEngine] = useState<'flow' | 'whiteboard'>('flow');
   const [diagramType, setDiagramType] =
     useState<DiagramGenerateRequest['diagram_type']>('architecture');
   const [direction, setDirection] = useState<'TB' | 'LR'>('TB');
   const [customPrompt, setCustomPrompt] = useState('');
   const [title, setTitle] = useState('');
 
-  // Snapshots kept in sync across engine switches and loads
   const [flowState, setFlowState] = useState<DiagramFlowState>(EMPTY_FLOW);
-  const [whiteboardState, setWhiteboardState] =
-    useState<DiagramWhiteboardState>(EMPTY_WHITEBOARD);
+  const savedWhiteboardRef = useRef<DiagramWhiteboardState>(EMPTY_WHITEBOARD);
   const [aiGenerated, setAiGenerated] = useState(false);
   const [readyVersion, setReadyVersion] = useState(0);
-  const [pendingTransfer, setPendingTransfer] = useState<{
-    nodes: DiagramNodeSpec[];
-    edges: DiagramEdgeSpec[];
-  } | null>(null);
-
-  const captureCurrentSnapshots = useCallback(() => {
-    const nextFlow =
-      activeEngine === 'flow' && flowRef.current
-        ? flowRef.current.getFlowState()
-        : flowState;
-    const nextWhiteboard =
-      activeEngine === 'whiteboard' && whiteboardRef.current
-        ? whiteboardRef.current.getWhiteboardState()
-        : whiteboardState;
-    return { nextFlow, nextWhiteboard };
-  }, [activeEngine, flowState, whiteboardState]);
 
   const persistWorkspace = useCallback(
-    async (opts?: { silent?: boolean; overrideEngine?: 'flow' | 'whiteboard' }) => {
-      const { nextFlow, nextWhiteboard } = captureCurrentSnapshots();
+    async (opts?: { silent?: boolean }) => {
+      const nextFlow = flowRef.current ? flowRef.current.getFlowState() : flowState;
       setFlowState(nextFlow);
-      setWhiteboardState(nextWhiteboard);
       setSaving(true);
       try {
         const payload: DiagramStudioState = {
-          active_engine: opts?.overrideEngine ?? activeEngine,
+          active_engine: 'flow',
           diagram_type: diagramType,
           title: title || filename.replace(/\.[^.]+$/, ''),
           flow: nextFlow,
-          whiteboard: nextWhiteboard,
+          whiteboard: savedWhiteboardRef.current,
           ai_generated: aiGenerated,
         };
         await studyApi.saveDiagram(fileId, payload);
@@ -153,15 +123,7 @@ export function DiagramStudioModal({
         setSaving(false);
       }
     },
-    [
-      activeEngine,
-      aiGenerated,
-      captureCurrentSnapshots,
-      diagramType,
-      fileId,
-      filename,
-      title,
-    ],
+    [aiGenerated, diagramType, fileId, filename, flowState, title],
   );
 
   // Load saved workspace whenever the modal opens for a document
@@ -174,7 +136,6 @@ export function DiagramStudioModal({
       try {
         const saved = await studyApi.getDiagram(fileId);
         if (cancelled) return;
-        setActiveEngine(saved.active_engine === 'whiteboard' ? 'whiteboard' : 'flow');
         const validType = DIAGRAM_TYPE_OPTIONS.some(
           (opt) => opt.value === saved.diagram_type,
         )
@@ -184,14 +145,14 @@ export function DiagramStudioModal({
         setDirection(saved.flow?.direction === 'LR' ? 'LR' : 'TB');
         setTitle(saved.title || filename.replace(/\.[^.]+$/, ''));
         setFlowState(saved.flow ?? EMPTY_FLOW);
-        setWhiteboardState(saved.whiteboard ?? EMPTY_WHITEBOARD);
+        savedWhiteboardRef.current = saved.whiteboard ?? EMPTY_WHITEBOARD;
         setAiGenerated(Boolean(saved.ai_generated));
         setDirty(false);
         setReadyVersion((v) => v + 1);
       } catch {
         if (!cancelled) {
           setFlowState(EMPTY_FLOW);
-          setWhiteboardState(EMPTY_WHITEBOARD);
+          savedWhiteboardRef.current = EMPTY_WHITEBOARD;
           setTitle(filename.replace(/\.[^.]+$/, ''));
           setDirty(false);
           setReadyVersion((v) => v + 1);
@@ -228,7 +189,7 @@ export function DiagramStudioModal({
     };
   }, [fileId, generating]);
 
-  // Ctrl+S inside modal (keep Escape free for Excalidraw / React Flow tool deselection)
+  // Ctrl+S inside modal (keep Escape free for tool cancellation)
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -240,33 +201,6 @@ export function DiagramStudioModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, persistWorkspace]);
-
-  const switchEngine = (target: 'flow' | 'whiteboard') => {
-    if (target === activeEngine) return;
-    const { nextFlow, nextWhiteboard } = captureCurrentSnapshots();
-    setFlowState(nextFlow);
-    setWhiteboardState(nextWhiteboard);
-    setActiveEngine(target);
-  };
-
-  const handleSendToWhiteboard = () => {
-    const currentFlow =
-      activeEngine === 'flow' && flowRef.current
-        ? flowRef.current.getFlowState()
-        : flowState;
-    if (currentFlow.nodes.length === 0) {
-      toast.info('Add or generate nodes first to transfer into the Whiteboard.');
-      return;
-    }
-    setFlowState(currentFlow);
-    setPendingTransfer({
-      nodes: currentFlow.nodes,
-      edges: currentFlow.edges,
-    });
-    setActiveEngine('whiteboard');
-    setDirty(true);
-    toast.success('Converted structured diagram into editable Whiteboard shapes.');
-  };
 
   const handleGenerateAi = async () => {
     if (!canGenerate) {
@@ -296,14 +230,10 @@ export function DiagramStudioModal({
       setAiGenerated(true);
       setDirty(false);
 
-      if (activeEngine === 'flow') {
-        if (flowRef.current) {
-          flowRef.current.loadFlowState(nextFlow);
-        } else {
-          setReadyVersion((v) => v + 1);
-        }
+      if (flowRef.current) {
+        flowRef.current.loadFlowState(nextFlow);
       } else {
-        whiteboardRef.current?.loadFromFlowGraph(nextFlow.nodes, nextFlow.edges);
+        setReadyVersion((v) => v + 1);
       }
 
       toast.success(
@@ -333,11 +263,7 @@ export function DiagramStudioModal({
 
   const handleExportPng = async () => {
     try {
-      if (activeEngine === 'flow') {
-        await flowRef.current?.exportPng(`${fileStem}-diagram`);
-      } else {
-        await whiteboardRef.current?.exportPng(`${fileStem}-whiteboard`);
-      }
+      await flowRef.current?.exportPng(`${fileStem}-diagram`);
     } catch {
       toast.error('Could not export PNG.');
     }
@@ -345,11 +271,7 @@ export function DiagramStudioModal({
 
   const handleExportSvg = async () => {
     try {
-      if (activeEngine === 'flow') {
-        await flowRef.current?.exportSvg(`${fileStem}-diagram`);
-      } else {
-        await whiteboardRef.current?.exportSvg(`${fileStem}-whiteboard`);
-      }
+      await flowRef.current?.exportSvg(`${fileStem}-diagram`);
     } catch {
       toast.error('Could not export SVG.');
     }
@@ -357,11 +279,7 @@ export function DiagramStudioModal({
 
   const handleCopyPng = async () => {
     try {
-      if (activeEngine === 'flow') {
-        await flowRef.current?.copyPng();
-      } else {
-        await whiteboardRef.current?.copyPng();
-      }
+      await flowRef.current?.copyPng();
     } catch {
       toast.error('Could not copy diagram image to clipboard.');
     }
@@ -409,57 +327,8 @@ export function DiagramStudioModal({
           </div>
         </div>
 
-        {/* Engine Switcher */}
-        <div
-          role="tablist"
-          aria-label="Diagram engine"
-          className="inline-flex rounded-xl border border-line bg-paper-alt p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeEngine === 'flow'}
-            onClick={() => switchEngine('flow')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors',
-              activeEngine === 'flow'
-                ? 'bg-card text-ink shadow-xs border border-line'
-                : 'text-muted hover:text-ink',
-            )}
-          >
-            <Workflow className="size-3.5 text-blue-ink" aria-hidden="true" />
-            <span>Structured Diagram</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeEngine === 'whiteboard'}
-            onClick={() => switchEngine('whiteboard')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors',
-              activeEngine === 'whiteboard'
-                ? 'bg-card text-ink shadow-xs border border-line'
-                : 'text-muted hover:text-ink',
-            )}
-          >
-            <PencilRuler className="size-3.5 text-mint-ink" aria-hidden="true" />
-            <span>Freehand Whiteboard</span>
-          </button>
-        </div>
-
         {/* Save + Export Controls */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {activeEngine === 'flow' && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={handleSendToWhiteboard}
-              trailingIcon={<ArrowRight className="size-3.5" aria-hidden="true" />}
-              title="Convert current structured diagram into editable Whiteboard shapes"
-            >
-              Send to Whiteboard
-            </Button>
-          )}
           <Button
             size="sm"
             variant={dirty ? 'primary' : 'secondary'}
@@ -576,9 +445,10 @@ export function DiagramStudioModal({
             <div className="flex items-center gap-2">
               <Info className="size-3.5 shrink-0 text-blue-ink" aria-hidden="true" />
               <span>
-                <strong>Local AI tip:</strong> Best precision with{' '}
-                <strong>6–15 nodes</strong>. Drag, relabel, add shapes, or send to the
-                Freehand Whiteboard to refine any part manually.
+                <strong>Tip:</strong> Local AI works best with{' '}
+                <strong>6–15 nodes</strong>. Click any sidebar shape then drag on canvas to draw &amp; size it, hold{' '}
+                <strong>Ctrl</strong> to pan, or sketch custom symbols with{' '}
+                <strong>Ink to Shape (K)</strong>.
               </span>
             </div>
             <button
@@ -599,23 +469,15 @@ export function DiagramStudioModal({
             <Loader2 className="size-6 animate-spin text-blue" />
             <span className="text-body font-medium">Loading Diagram Studio…</span>
           </div>
-        ) : activeEngine === 'flow' ? (
+        ) : (
           <StructuredDiagramCanvas
             key={`flow-${fileId}-${readyVersion}`}
             ref={flowRef}
+            fileId={fileId}
+            canGenerate={canGenerate}
             initialState={flowState}
             isDark={isDark}
             onDirtyChange={() => setDirty(true)}
-          />
-        ) : (
-          <ExcalidrawWhiteboard
-            key={`wb-${fileId}-${readyVersion}`}
-            ref={whiteboardRef}
-            initialState={whiteboardState}
-            isDark={isDark}
-            onDirtyChange={() => setDirty(true)}
-            pendingFlowTransfer={pendingTransfer}
-            onPendingTransferApplied={() => setPendingTransfer(null)}
           />
         )}
       </div>

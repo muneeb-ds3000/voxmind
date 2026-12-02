@@ -11,6 +11,7 @@ import type {
   DiagramNodeStyleProps,
 } from '@/lib/api/endpoints';
 import { CARDINAL_PORTS, legacyShapeToCoreId } from '@/lib/diagram/coreShapes';
+import { customShapeToDefinition, getCustomShape } from '@/lib/diagram/customShapesStore';
 import {
   ensureShapeLoaded,
   getShapeDefinition,
@@ -169,20 +170,23 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   useShapeRegistryVersion();
 
   const shapeId = data.shapeId || legacyShapeToCoreId(data.shape);
-  const def = getShapeDefinition(shapeId);
+  const customStored = getCustomShape(shapeId);
+  const def =
+    getShapeDefinition(shapeId) ??
+    (customStored ? customShapeToDefinition(customStored) : undefined);
   const color: DiagramNodeColor = data.color ?? 'slate';
   const palette = COLOR_VARIANTS[color] ?? COLOR_VARIANTS.slate;
   const sp: DiagramNodeStyleProps = data.styleProps ?? {};
   const locked = Boolean(data.locked);
 
   useEffect(() => {
-    if (!def && shapeId) {
+    if (!def && shapeId && !shapeId.startsWith('custom.')) {
       void ensureShapeLoaded(shapeId);
     }
   }, [def, shapeId]);
 
   const currentLabel = data.label ?? '';
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(() => Boolean(data.autoFocus) && !locked);
   const [draft, setDraft] = useState(currentLabel);
 
   const commitInlineRename = () => {
@@ -287,6 +291,270 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     </span>
   );
 
+  const eraserOverlay = Boolean(data.eraserMarked) ? 'opacity-35 ring-2 ring-coral rounded-lg' : '';
+
+  // ---------------------------------------------------------------------------
+  // 0a. Freehand Pen Sketch Node (`core.freehand`)
+  // ---------------------------------------------------------------------------
+  if (shapeId === 'core.freehand' || def?.cardKind === 'freehand') {
+    const svgContent = data.customSvg || '';
+    const vb = data.customViewBox || '0 0 100 100';
+    return (
+      <div
+        className={cn(
+          'relative h-full w-full transition-opacity',
+          selected && 'ring-1 ring-blue/70 ring-offset-2 ring-offset-paper rounded',
+          eraserOverlay,
+        )}
+        style={{
+          opacity: data.eraserMarked ? 0.35 : nodeOpacity,
+          ['--vm-node-stroke' as string]: effectiveStroke,
+          ['--vm-node-fill' as string]: 'none',
+        }}
+      >
+        <NodeResizer
+          isVisible={Boolean(selected) && !locked}
+          minWidth={12}
+          minHeight={12}
+          keepAspectRatio={Boolean(sp.aspectLocked)}
+          color="#3b82f6"
+        />
+        {lockBadge}
+        <div className="h-full w-full" style={graphicStyle}>
+          <svg
+            viewBox={vb}
+            preserveAspectRatio="none"
+            className="h-full w-full overflow-visible"
+            aria-hidden="true"
+            dangerouslySetInnerHTML={{ __html: svgContent }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 0b. Borderless Text Node (`core.text`)
+  // ---------------------------------------------------------------------------
+  if (shapeId === 'core.text' || def?.cardKind === 'text') {
+    return (
+      <div
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          startEditing();
+        }}
+        style={{
+          opacity: data.eraserMarked ? 0.35 : nodeOpacity,
+          backgroundColor: sp.fillEnabled === true && sp.fillColor ? sp.fillColor : 'transparent',
+          borderColor: sp.strokeEnabled === true && sp.strokeColor ? sp.strokeColor : 'transparent',
+          borderWidth: sp.strokeEnabled === true ? `${effectiveStrokeWidth}px` : undefined,
+        }}
+        className={cn(
+          'group relative flex h-full w-full items-center justify-center rounded-md px-2 py-1 transition-all',
+          selected
+            ? 'ring-2 ring-blue/75 bg-card/35'
+            : 'hover:ring-1 hover:ring-line/80',
+          eraserOverlay,
+        )}
+      >
+        <NodeResizer
+          isVisible={Boolean(selected) && !locked}
+          minWidth={48}
+          minHeight={28}
+          color="#3b82f6"
+        />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        {editing ? (
+          <textarea
+            value={draft}
+            autoFocus
+            rows={Math.max(1, draft.split('\n').length)}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commitInlineRename}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                commitInlineRename();
+              } else if (e.key === 'Escape') {
+                setDraft(currentLabel);
+                setEditing(false);
+              }
+            }}
+            placeholder="Type text…"
+            style={labelTextStyle}
+            className="nodrag nopan h-full w-full resize-none rounded border border-blue bg-paper/90 px-1.5 py-0.5 text-[14px] text-ink focus:outline-none"
+          />
+        ) : (
+          <div
+            style={{
+              ...labelTextStyle,
+              fontSize: sp.fontSize ? `${sp.fontSize}px` : '15px',
+            }}
+            className={cn(
+              'w-full whitespace-pre-wrap break-words leading-snug',
+              !sp.fontColor && 'text-ink',
+              !hasLabel && 'italic text-muted',
+            )}
+          >
+            {hasLabel ? currentLabel : 'Double-click to type…'}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 0c. Embedded Image Node (`core.image`)
+  // ---------------------------------------------------------------------------
+  if (shapeId === 'core.image' || def?.cardKind === 'image') {
+    return (
+      <div
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          startEditing();
+        }}
+        style={{
+          opacity: data.eraserMarked ? 0.35 : nodeOpacity,
+          borderColor: sp.strokeEnabled === true && sp.strokeColor ? sp.strokeColor : undefined,
+          borderWidth: sp.strokeEnabled === true ? `${effectiveStrokeWidth}px` : undefined,
+        }}
+        className={cn(
+          'relative flex h-full w-full items-center justify-center overflow-visible rounded-lg border border-transparent p-1 transition-shadow',
+          sp.shadow && 'shadow-lg',
+          selected && 'ring-2 ring-blue/75 ring-offset-2 ring-offset-paper',
+          eraserOverlay,
+        )}
+      >
+        <NodeResizer
+          isVisible={Boolean(selected) && !locked}
+          minWidth={48}
+          minHeight={48}
+          keepAspectRatio={sp.aspectLocked !== false}
+          color="#3b82f6"
+        />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        {data.imageData ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={data.imageData}
+            alt={currentLabel || 'Inserted diagram image'}
+            style={graphicStyle}
+            className="pointer-events-none h-full w-full select-none rounded-md object-contain"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center rounded-md border border-dashed border-line bg-card/50 text-[11px] text-muted">
+            Empty Image
+          </div>
+        )}
+
+        {(editing || hasLabel) && (
+          <div className="pointer-events-auto absolute top-full mt-1.5 w-max max-w-[220px] rounded-md border border-line/70 bg-card/95 px-2 py-0.5 text-center shadow-xs">
+            {editing ? (
+              <input
+                type="text"
+                value={draft}
+                autoFocus
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commitInlineRename}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitInlineRename();
+                  } else if (e.key === 'Escape') {
+                    setDraft(currentLabel);
+                    setEditing(false);
+                  }
+                }}
+                placeholder="Image caption…"
+                className="nodrag nopan w-36 bg-transparent text-center text-[11px] font-medium text-ink focus:outline-none"
+              />
+            ) : (
+              <span style={labelTextStyle} className="text-[11px] text-ink">
+                {currentLabel}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 0d. Grouping Frame Container (`core.frame`)
+  // ---------------------------------------------------------------------------
+  if (shapeId === 'core.frame' || def?.cardKind === 'frame') {
+    return (
+      <div
+        style={{
+          opacity: data.eraserMarked ? 0.35 : nodeOpacity,
+          borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
+          borderWidth: `${sp.strokeWidth ?? 2}px`,
+          borderStyle: sp.strokePattern ?? 'solid',
+          backgroundColor:
+            sp.fillEnabled === false
+              ? 'transparent'
+              : sp.fillColor || 'rgba(100, 116, 139, 0.05)',
+        }}
+        className={cn(
+          'relative h-full w-full rounded-xl border transition-shadow',
+          !sp.strokeColor && palette.borderClass,
+          selected && 'ring-2 ring-blue/70',
+          eraserOverlay,
+        )}
+      >
+        <NodeResizer
+          isVisible={Boolean(selected) && !locked}
+          minWidth={160}
+          minHeight={100}
+          color="#3b82f6"
+        />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        <div
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEditing();
+          }}
+          className={cn(
+            'absolute -top-6 left-2 inline-flex max-w-[85%] items-center rounded-md border px-2 py-0.5 text-[11px] font-bold shadow-xs',
+            palette.borderClass,
+            palette.headerClass,
+            'bg-card text-ink',
+          )}
+        >
+          {editing ? (
+            <input
+              type="text"
+              value={draft}
+              autoFocus
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitInlineRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitInlineRename();
+                } else if (e.key === 'Escape') {
+                  setDraft(currentLabel);
+                  setEditing(false);
+                }
+              }}
+              className="nodrag nopan w-32 bg-transparent text-[11px] font-bold text-ink focus:outline-none"
+            />
+          ) : (
+            <span style={labelTextStyle} className="truncate">
+              {hasLabel ? currentLabel : 'Frame'}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // 1. ER Table Card (PK / FK / UK | Column Name | Data Type)
   // ---------------------------------------------------------------------------
@@ -324,6 +592,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           !sp.strokeColor && palette.borderClass,
           sp.shadow && 'shadow-xl',
           selected ? 'ring-2 ring-blue ring-offset-2 ring-offset-paper shadow-lg' : 'shadow-sm',
+          eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={190} minHeight={96} color="#3b82f6" />
@@ -404,6 +673,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           selected
             ? 'ring-2 ring-blue ring-offset-2 ring-offset-paper shadow-lg'
             : 'shadow-sm hover:shadow-md',
+          eraserOverlay,
         )}
       >
         <NodeResizer
@@ -485,6 +755,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         className={cn(
           'relative flex h-full w-full flex-col items-center justify-center rounded-xl transition-shadow',
           selected && 'drop-shadow-[0_0_8px_rgba(59,130,246,0.45)]',
+          eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={140} minHeight={95} color="#3b82f6" />
@@ -550,6 +821,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           'relative flex h-full w-full flex-col rounded-xl border-dashed bg-paper-alt/20',
           !sp.strokeColor && palette.borderClass,
           selected && 'ring-2 ring-blue/70',
+          eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
@@ -586,6 +858,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           isVert ? 'flex-col' : 'flex-row',
           !sp.strokeColor && palette.borderClass,
           selected && 'ring-2 ring-blue/70',
+          eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
@@ -622,6 +895,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           'relative flex h-full w-full flex-col rounded-sm border bg-paper-alt/15',
           !sp.strokeColor && palette.borderClass,
           selected && 'ring-2 ring-blue/70',
+          eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={160} minHeight={90} color="#3b82f6" />
@@ -663,6 +937,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           'relative flex h-full w-full overflow-hidden border-2 transition-shadow',
           isProc ? 'flex-col rounded-xl' : 'flex-row border-r-0',
           selected && 'ring-2 ring-blue/70',
+          eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={120} minHeight={52} color="#3b82f6" />
@@ -758,6 +1033,60 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     );
   };
 
+  // Custom Ink Beautified SVG Shape (`core.custom_svg` or `custom.*`)
+  const resolvedCustomSvg = data.customSvg || customStored?.svgBody;
+  const resolvedCustomVb = data.customViewBox || customStored?.viewBox || '0 0 120 100';
+  if (
+    resolvedCustomSvg &&
+    (def?.cardKind === 'custom-svg' || shapeId === 'core.custom_svg' || shapeId.startsWith('custom.'))
+  ) {
+    const cssVars: CSSProperties = {
+      '--vm-node-fill': effectiveFill,
+      '--vm-node-stroke': effectiveStroke,
+    } as CSSProperties;
+    return (
+      <div
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          startEditing();
+        }}
+        className={cn(
+          'relative flex h-full w-full flex-col items-center justify-center rounded-xl p-0.5 transition-shadow',
+          selected && 'ring-2 ring-blue/70 ring-offset-2 ring-offset-paper',
+          eraserOverlay,
+        )}
+        style={cssVars}
+      >
+        <NodeResizer
+          isVisible={Boolean(selected) && !locked}
+          minWidth={40}
+          minHeight={36}
+          keepAspectRatio={Boolean(sp.aspectLocked)}
+          color="#3b82f6"
+        />
+        {lockBadge}
+        <PortHandles ports={ports} />
+
+        <div className="h-full w-full" style={graphicStyle}>
+          <svg
+            viewBox={resolvedCustomVb}
+            className="h-full w-full overflow-visible"
+            aria-hidden="true"
+            dangerouslySetInnerHTML={{ __html: resolvedCustomSvg }}
+          />
+        </div>
+
+        {labelPos === 'center' ? (
+          <div className="pointer-events-auto absolute inset-2 flex items-center justify-center">
+            {renderPositionedLabel()}
+          </div>
+        ) : (
+          renderPositionedLabel()
+        )}
+      </div>
+    );
+  }
+
   // Compiled External Icons & Extended Stencils (Icons Tab)
   if (def && def.renderKind !== 'parametric' && def.svgBody) {
     const cssVars: CSSProperties = {
@@ -774,6 +1103,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         className={cn(
           'relative flex h-full w-full flex-col items-center justify-center rounded-xl p-0.5 transition-shadow',
           selected && 'ring-2 ring-blue/70 ring-offset-2 ring-offset-paper',
+          eraserOverlay,
         )}
         style={cssVars}
       >
@@ -833,6 +1163,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
       className={cn(
         'relative flex h-full w-full items-center justify-center rounded-lg transition-shadow',
         selected ? 'drop-shadow-[0_0_8px_rgba(59,130,246,0.45)]' : '',
+        eraserOverlay,
       )}
     >
       <NodeResizer

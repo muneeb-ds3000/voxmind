@@ -52,8 +52,106 @@ export const CORE_SHAPES: DiagramShapeDefinition[] = [
   ...ENTERPRISE_SHAPES,
 ];
 
+/**
+ * Built-in canvas primitive definitions (Text, Image, Frame, Freehand Sketch, Custom Ink SVG).
+ * Registered in CORE_SHAPE_MAP for node/format resolution while kept out of the 10 taxonomy categories.
+ */
+export const CANVAS_TOOL_SHAPES: DiagramShapeDefinition[] = [
+  {
+    id: 'core.text',
+    name: 'Text Box',
+    category: 'Canvas Tools',
+    subcategory: 'Annotations',
+    tags: 'text label annotation note',
+    source: 'drawio',
+    defaultWidth: 180,
+    defaultHeight: 44,
+    resizable: true,
+    labelPlacement: 'inside',
+    cardKind: 'text',
+    renderKind: 'parametric',
+    colorMode: 'theme-tokens',
+    ports: CARDINAL_PORTS,
+    legacyShape: 'note',
+  },
+  {
+    id: 'core.image',
+    name: 'Image',
+    category: 'Canvas Tools',
+    subcategory: 'Media',
+    tags: 'image picture screenshot photo png svg',
+    source: 'drawio',
+    defaultWidth: 260,
+    defaultHeight: 180,
+    aspectLocked: true,
+    resizable: true,
+    labelPlacement: 'below',
+    cardKind: 'image',
+    renderKind: 'parametric',
+    colorMode: 'brand-fixed',
+    ports: CARDINAL_PORTS,
+    legacyShape: 'process',
+  },
+  {
+    id: 'core.frame',
+    name: 'Frame',
+    category: 'Canvas Tools',
+    subcategory: 'Containers',
+    tags: 'frame group container boundary section',
+    source: 'excalidraw',
+    defaultWidth: 380,
+    defaultHeight: 260,
+    isContainer: true,
+    resizable: true,
+    labelPlacement: 'header',
+    cardKind: 'frame',
+    renderKind: 'parametric',
+    colorMode: 'theme-tokens',
+    ports: CARDINAL_PORTS,
+    legacyShape: 'process',
+  },
+  {
+    id: 'core.freehand',
+    name: 'Freehand Sketch',
+    category: 'Canvas Tools',
+    subcategory: 'Drawing',
+    tags: 'draw pen sketch freehand ink',
+    source: 'excalidraw',
+    defaultWidth: 160,
+    defaultHeight: 120,
+    resizable: true,
+    labelPlacement: 'none',
+    cardKind: 'freehand',
+    renderKind: 'parametric',
+    colorMode: 'theme-tokens',
+    ports: [],
+    legacyShape: 'note',
+  },
+  {
+    id: 'core.custom_svg',
+    name: 'Custom Ink Shape',
+    category: 'Canvas Tools',
+    subcategory: 'Custom Shapes',
+    tags: 'custom ink beautified vector shape',
+    source: 'drawio',
+    defaultWidth: 150,
+    defaultHeight: 116,
+    resizable: true,
+    labelPlacement: 'below',
+    cardKind: 'custom-svg',
+    renderKind: 'parametric',
+    colorMode: 'theme-tokens',
+    ports: CARDINAL_PORTS,
+    legacyShape: 'process',
+  },
+];
+
 export const CORE_SHAPE_MAP = new Map<string, DiagramShapeDefinition>(
   CORE_SHAPES.map((s) => [s.id, s]),
+);
+
+export const CANVAS_TOOL_SHAPE_MAP = new Map<string, DiagramShapeDefinition>(
+  CANVAS_TOOL_SHAPES.map((s) => [s.id, s]),
 );
 
 /**

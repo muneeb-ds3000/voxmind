@@ -706,6 +706,10 @@ export interface DiagramNodeSpec {
   width?: number | null;
   height?: number | null;
   position?: { x: number; y: number } | null;
+  parent_id?: string | null;
+  custom_svg?: string | null;
+  custom_viewbox?: string | null;
+  image_data?: string | null;
   style_props?: DiagramNodeStyleProps | null;
   z_index?: number | null;
   locked?: boolean | null;
@@ -760,6 +764,12 @@ export interface DiagramGenerateResponse {
   is_fallback: boolean;
 }
 
+export interface DiagramSketchRecognizeResponse {
+  guessed_name: string;
+  search_keywords: string[];
+  suggested_shape_ids: string[];
+}
+
 export interface FileSearchResult {
   file_id: number;
   filename: string;
@@ -807,6 +817,11 @@ export const studyApi = {
 
   generateDiagram: (fileId: number, payload: DiagramGenerateRequest) =>
     api.post<DiagramGenerateResponse>(`/api/files/${fileId}/diagram/generate`, payload),
+
+  recognizeSketch: (fileId: number, imageBase64: string) =>
+    api.post<DiagramSketchRecognizeResponse>(`/api/files/${fileId}/diagram/recognize-sketch`, {
+      image_base64: imageBase64,
+    }),
 
   codeStudy: (
     fileId: number,

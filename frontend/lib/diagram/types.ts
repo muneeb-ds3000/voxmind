@@ -13,7 +13,12 @@ export type DiagramCardKind =
   | 'boundary'
   | 'swimlane'
   | 'fragment'
-  | 'dfd-gs';
+  | 'dfd-gs'
+  | 'text'
+  | 'image'
+  | 'frame'
+  | 'freehand'
+  | 'custom-svg';
 
 export interface NormalizedPort {
   id: string;

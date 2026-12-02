@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 
 import {
+  CANVAS_TOOL_SHAPE_MAP,
   CORE_SHAPE_MAP,
   CORE_SHAPES,
   RETIRED_SHAPE_ALIASES,
@@ -168,7 +169,11 @@ export function getShapeDefinition(
 ): DiagramShapeDefinition | undefined {
   const resolved = resolveShapeId(shapeId);
   if (!resolved) return undefined;
-  return CORE_SHAPE_MAP.get(resolved) ?? loadedShapes.get(resolved);
+  return (
+    CORE_SHAPE_MAP.get(resolved) ??
+    CANVAS_TOOL_SHAPE_MAP.get(resolved) ??
+    loadedShapes.get(resolved)
+  );
 }
 
 export async function ensureShapeLoaded(
@@ -176,7 +181,10 @@ export async function ensureShapeLoaded(
 ): Promise<DiagramShapeDefinition | undefined> {
   const resolved = resolveShapeId(shapeId);
   if (!resolved) return undefined;
-  const direct = CORE_SHAPE_MAP.get(resolved) ?? loadedShapes.get(resolved);
+  const direct =
+    CORE_SHAPE_MAP.get(resolved) ??
+    CANVAS_TOOL_SHAPE_MAP.get(resolved) ??
+    loadedShapes.get(resolved);
   if (direct) return direct;
 
   await loadSearchIndex();

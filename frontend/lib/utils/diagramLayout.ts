@@ -21,10 +21,44 @@ export interface DiagramFlowNodeData extends Record<string, unknown> {
   color: DiagramNodeColor;
   styleProps?: DiagramNodeStyleProps;
   locked?: boolean;
+  customSvg?: string;
+  customViewBox?: string;
+  imageData?: string;
+  autoFocus?: boolean;
+  eraserMarked?: boolean;
 }
 
 export type DiagramRFNode = Node<DiagramFlowNodeData, 'diagram'>;
 export type DiagramRFEdge = Edge;
+
+/** Ensure parent container/frame nodes precede their children for React Flow hierarchy invariance. */
+export function sortNodesParentsFirst<
+  T extends { id: string; parentId?: string; parent_id?: string | null },
+>(items: T[]): T[] {
+  const byId = new Map(items.map((n) => [n.id, n]));
+  const result: T[] = [];
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+
+  const visit = (item: T) => {
+    if (visited.has(item.id) || visiting.has(item.id)) return;
+    visiting.add(item.id);
+    const pid = item.parentId ?? item.parent_id ?? undefined;
+    if (pid && byId.has(pid) && pid !== item.id) {
+      visit(byId.get(pid)!);
+    }
+    visiting.delete(item.id);
+    if (!visited.has(item.id)) {
+      visited.add(item.id);
+      result.push(item);
+    }
+  };
+
+  for (const item of items) {
+    visit(item);
+  }
+  return result;
+}
 
 export const SHAPE_DIMENSIONS: Record<
   DiagramNodeShape,
@@ -56,9 +90,9 @@ export function resolveNodeDimensions(node: DiagramNodeSpec): {
 } {
   if (
     typeof node.width === 'number' &&
-    node.width > 20 &&
+    node.width > 6 &&
     typeof node.height === 'number' &&
-    node.height > 20
+    node.height > 6
   ) {
     return { width: Math.round(node.width), height: Math.round(node.height) };
   }
@@ -72,7 +106,7 @@ export function resolveNodeDimensions(node: DiagramNodeSpec): {
 
 /**
  * Compute crisp non-overlapping layout coordinates via Dagre for a set of
- * structured diagram nodes and edges.
+ * structured diagram nodes and edges. Child nodes inside frames keep relative positions.
  */
 export function layoutFlowGraph(
   nodes: DiagramNodeSpec[],
@@ -91,9 +125,13 @@ export function layoutFlowGraph(
     marginy: 32,
   });
 
+  const allIds = new Set(nodes.map((n) => n.id));
   const nodeIds = new Set<string>();
   const dimsById = new Map<string, { width: number; height: number }>();
   for (const node of nodes) {
+    if (node.parent_id && allIds.has(node.parent_id)) {
+      continue;
+    }
     const dims = resolveNodeDimensions(node);
     dimsById.set(node.id, dims);
     g.setNode(node.id, dims);
@@ -109,6 +147,9 @@ export function layoutFlowGraph(
   dagre.layout(g);
 
   return nodes.map((node, index) => {
+    if (node.parent_id && allIds.has(node.parent_id)) {
+      return node;
+    }
     const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
     const pos = g.node(node.id);
     if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
@@ -128,10 +169,15 @@ export function layoutFlowGraph(
 }
 
 export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {
-  return nodes.map((node, idx) => {
+  const validIds = new Set(nodes.map((n) => n.id));
+  const mapped: DiagramRFNode[] = nodes.map((node, idx) => {
     const resolvedShapeId = resolveShapeId(node.shape_id) || legacyShapeToCoreId(node.shape);
     const dims = resolveNodeDimensions(node);
     const locked = Boolean(node.locked);
+    const parentId =
+      node.parent_id && validIds.has(node.parent_id) && node.parent_id !== node.id
+        ? node.parent_id
+        : undefined;
     return {
       id: node.id,
       type: 'diagram',
@@ -139,6 +185,7 @@ export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {
       height: dims.height,
       style: { width: dims.width, height: dims.height },
       draggable: !locked,
+      ...(parentId ? { parentId } : {}),
       ...(typeof node.z_index === 'number' ? { zIndex: node.z_index } : {}),
       position:
         node.position &&
@@ -152,19 +199,28 @@ export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {
         shape: node.shape ?? 'process',
         shapeId: resolvedShapeId,
         color: node.color ?? 'slate',
+        ...(node.custom_svg ? { customSvg: node.custom_svg } : {}),
+        ...(node.custom_viewbox ? { customViewBox: node.custom_viewbox } : {}),
+        ...(node.image_data ? { imageData: node.image_data } : {}),
         ...(node.style_props ? { styleProps: node.style_props } : {}),
         ...(locked ? { locked: true } : {}),
       },
     };
   });
+  return sortNodesParentsFirst(mapped);
 }
 
 export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
-  return nodes.map((node) => {
+  const validIds = new Set(nodes.map((n) => n.id));
+  return sortNodesParentsFirst(nodes).map((node) => {
     const measuredW = node.measured?.width ?? node.width;
     const measuredH = node.measured?.height ?? node.height;
     const locked = Boolean(node.data.locked);
     const styleProps = node.data.styleProps;
+    const parentId =
+      node.parentId && validIds.has(node.parentId) && node.parentId !== node.id
+        ? node.parentId
+        : undefined;
     return {
       id: node.id,
       label: node.data.label ?? '',
@@ -172,12 +228,16 @@ export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
       shape: node.data.shape || 'process',
       shape_id: node.data.shapeId || legacyShapeToCoreId(node.data.shape),
       color: node.data.color || 'slate',
-      ...(typeof measuredW === 'number' && measuredW > 20
+      ...(typeof measuredW === 'number' && measuredW > 6
         ? { width: Math.round(measuredW) }
         : {}),
-      ...(typeof measuredH === 'number' && measuredH > 20
+      ...(typeof measuredH === 'number' && measuredH > 6
         ? { height: Math.round(measuredH) }
         : {}),
+      ...(parentId ? { parent_id: parentId } : {}),
+      ...(node.data.customSvg ? { custom_svg: node.data.customSvg } : {}),
+      ...(node.data.customViewBox ? { custom_viewbox: node.data.customViewBox } : {}),
+      ...(node.data.imageData ? { image_data: node.data.imageData } : {}),
       ...(styleProps && Object.keys(styleProps).length > 0
         ? { style_props: styleProps }
         : {}),
@@ -263,107 +323,4 @@ export function fromReactFlowEdges(edges: DiagramRFEdge[]): DiagramEdgeSpec[] {
       ...(edgeData.locked ? { locked: true } : {}),
     };
   });
-}
-
-export interface ExcalidrawSkeletonNode {
-  type: 'rectangle' | 'diamond' | 'ellipse' | 'arrow';
-  id?: string;
-  x: number;
-  y: number;
-  width?: number;
-  height?: number;
-  strokeColor?: string;
-  backgroundColor?: string;
-  fillStyle?: 'solid' | 'hachure' | 'cross-hatch';
-  roundness?: { type: number } | null;
-  strokeWidth?: number;
-  strokeStyle?: 'solid' | 'dashed' | 'dotted';
-  label?: {
-    text: string;
-    fontSize?: number;
-  };
-  start?: { id: string };
-  end?: { id: string };
-}
-
-/**
- * Convert a React Flow structured graph into an Excalidraw element skeleton array
- * ready for `convertToExcalidrawElements(...)`, preserving shapes, colors, layout
- * positions, labels, and bound connectors.
- */
-export function buildExcalidrawSkeletonFromFlow(
-  nodes: DiagramNodeSpec[],
-  edges: DiagramEdgeSpec[],
-): ExcalidrawSkeletonNode[] {
-  const positioned = nodes.some((n) => !n.position)
-    ? layoutFlowGraph(nodes, edges, 'TB')
-    : nodes;
-
-  const idToDims = new Map<
-    string,
-    { x: number; y: number; width: number; height: number }
-  >();
-  const skeleton: ExcalidrawSkeletonNode[] = [];
-
-  for (const node of positioned) {
-    const dims = resolveNodeDimensions(node);
-    const x = node.position?.x ?? 0;
-    const y = node.position?.y ?? 0;
-    idToDims.set(node.id, { x, y, width: dims.width, height: dims.height });
-
-    const def = getShapeDefinition(node.shape_id || legacyShapeToCoreId(node.shape));
-    const palette = NODE_COLOR_HEX[node.color] ?? NODE_COLOR_HEX.blue;
-    const exType: 'rectangle' | 'diamond' | 'ellipse' =
-      def?.excalidrawHint ??
-      (node.shape === 'decision'
-        ? 'diamond'
-        : node.shape === 'terminal'
-          ? 'ellipse'
-          : 'rectangle');
-
-    const text = node.subtitle?.trim()
-      ? `${node.label}\n${node.subtitle.trim()}`
-      : node.label;
-
-    skeleton.push({
-      type: exType,
-      id: node.id,
-      x,
-      y,
-      width: dims.width,
-      height: dims.height,
-      strokeColor: palette.stroke,
-      backgroundColor: palette.fill,
-      fillStyle: 'solid',
-      strokeWidth: 2,
-      roundness: exType === 'rectangle' ? { type: 3 } : null,
-      label: {
-        text,
-        fontSize: node.shape === 'class' ? 14 : 16,
-      },
-    });
-  }
-
-  for (const edge of edges) {
-    const src = idToDims.get(edge.source);
-    const tgt = idToDims.get(edge.target);
-    if (!src || !tgt) continue;
-
-    skeleton.push({
-      type: 'arrow',
-      id: edge.id,
-      x: Math.round(src.x + src.width / 2),
-      y: Math.round(src.y + src.height / 2),
-      strokeColor: '#475569',
-      strokeWidth: 2,
-      strokeStyle: edge.style === 'dashed' ? 'dashed' : 'solid',
-      start: { id: edge.source },
-      end: { id: edge.target },
-      ...(edge.label?.trim()
-        ? { label: { text: edge.label.trim(), fontSize: 13 } }
-        : {}),
-    });
-  }
-
-  return skeleton;
 }
