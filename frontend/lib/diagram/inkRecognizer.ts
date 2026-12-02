@@ -1,4 +1,5 @@
 import { CORE_SHAPE_MAP } from './coreShapes';
+import { matchPointCloud } from './pointCloudMatcher';
 
 export interface InkPoint {
   x: number;
@@ -21,9 +22,20 @@ export interface InkShapeMatch {
   reason: string;
 }
 
+export interface InkSyntheticVariant {
+  key: string;
+  label: string;
+  subtitleHint: string;
+  svgBody: string;
+  viewBox: string;
+  width: number;
+  height: number;
+}
+
 export interface InkRecognitionResult {
   beautified: BeautifiedSvgResult;
   smoothRaw: BeautifiedSvgResult;
+  syntheticVariants: InkSyntheticVariant[];
   matches: InkShapeMatch[];
 }
 
@@ -156,8 +168,13 @@ function snapSegmentAngle(a: InkPoint, b: InkPoint, toleranceDeg = 14): InkPoint
 function isClosedStroke(pts: InkPoint[], box: BBox): boolean {
   if (pts.length < 4) return false;
   const diag = Math.hypot(box.width, box.height);
+  if (diag < 6) return false;
+  const len = polylineLength(pts);
   const endGap = dist(pts[0], pts[pts.length - 1]);
-  return endGap <= Math.max(18, diag * 0.24);
+  return (
+    endGap <= Math.min(14, Math.max(4, diag * 0.22)) &&
+    len >= Math.max(diag * 1.6, endGap * 2.6)
+  );
 }
 
 function ellipseFitError(pts: InkPoint[], box: BBox): number {
@@ -240,9 +257,13 @@ function analyzeStroke(raw: InkStroke): StrokeMetrics | null {
       const nearY = Math.abs(c.y - box.minY) < box.height * 0.25 || Math.abs(c.y - box.maxY) < box.height * 0.25;
       return nearX && nearY;
     });
-    if (midEdgeVerts.length >= 3 && cornerVerts.length <= 1) {
+    if (
+      (raw.length <= 8 || ellipseErr > 0.11) &&
+      midEdgeVerts.length >= 3 &&
+      cornerVerts.length <= 1
+    ) {
       isDiamond = true;
-    } else if (cornerVerts.length >= 3 && ellipseErr > 0.14) {
+    } else if (ellipseErr > 0.14 && cornerVerts.length >= 3) {
       isAxisRect = true;
     }
   }
@@ -306,8 +327,8 @@ function normalizeToViewBox(strokes: InkStroke[]): {
   globalBox: BBox;
 } {
   const globalBox = computeBBox(strokes);
-  const pad = 10;
-  const targetMax = 104;
+  const pad = 12;
+  const targetMax = 180;
   const scale = targetMax / Math.max(globalBox.width, globalBox.height);
   const w = Math.max(24, globalBox.width * scale);
   const h = Math.max(24, globalBox.height * scale);
@@ -329,6 +350,376 @@ function normalizeToViewBox(strokes: InkStroke[]): {
   };
 }
 
+function closestPointOnSegment(p: InkPoint, a: InkPoint, b: InkPoint): InkPoint {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return a;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return { x: a.x + t * dx, y: a.y + t * dy };
+}
+
+/** Snap dangling start/end points of multi-stroke sketches onto nearby endpoints or segments. */
+function snapMultiStrokeEndpoints(strokes: InkStroke[], maxGap = 16): InkStroke[] {
+  if (strokes.length < 2) return strokes;
+  const cloned = strokes.map((s) => s.map((p) => ({ ...p })));
+  for (let i = 0; i < cloned.length; i++) {
+    const s = cloned[i];
+    if (s.length < 2) continue;
+    // Do not pull closed loops (ellipses/rects/diamonds) away from their natural seam
+    if (isClosedStroke(s, computeBBox([s]))) continue;
+    const origSpan = dist(s[0], s[s.length - 1]);
+    const endIndices = [0, s.length - 1];
+    for (const endIdx of endIndices) {
+      const pt = s[endIdx];
+      const otherEnd = s[endIdx === 0 ? s.length - 1 : 0];
+      let bestTarget: InkPoint | null = null;
+      let bestDist = maxGap;
+
+      for (let j = 0; j < cloned.length; j++) {
+        if (i === j || cloned[j].length < 2) continue;
+        const other = cloned[j];
+        // Prefer snapping onto exact endpoints of other strokes first
+        for (const cand of [other[0], other[other.length - 1]]) {
+          const d = dist(pt, cand);
+          if (d < bestDist) {
+            bestDist = d;
+            bestTarget = { ...cand };
+          }
+        }
+        // Check segment midpoints/projections if no endpoint matched closer
+        if (!bestTarget || bestDist > 6) {
+          for (let k = 1; k < other.length; k++) {
+            const proj = closestPointOnSegment(pt, other[k - 1], other[k]);
+            const d = dist(pt, proj);
+            if (d < bestDist) {
+              bestDist = d;
+              bestTarget = proj;
+            }
+          }
+        }
+      }
+
+      // Guard: never collapse both ends of an open stroke (like a '>' chevron) onto one point
+      if (bestTarget && dist(bestTarget, otherEnd) >= Math.max(8, origSpan * 0.45)) {
+        s[endIdx] = bestTarget;
+      }
+    }
+  }
+  return cloned;
+}
+
+interface ArrowSpec {
+  tail: InkPoint;
+  tip: InkPoint;
+  doubleHeaded: boolean;
+  label: string;
+}
+
+function directionLabelForVector(dx: number, dy: number, doubleHeaded: boolean): string {
+  if (doubleHeaded) return 'Double Arrow';
+  const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (Math.abs(deg) <= 22) return 'Right Arrow';
+  if (Math.abs(deg) >= 158) return 'Left Arrow';
+  if (deg >= -112 && deg <= -68) return 'Up Arrow';
+  if (deg >= 68 && deg <= 112) return 'Down Arrow';
+  return 'Diagonal Arrow';
+}
+
+function detectArrowPattern(metrics: StrokeMetrics[]): ArrowSpec | null {
+  if (metrics.length < 1 || metrics.length > 4) return null;
+  // Require mostly open strokes (no outer rectangle/circle container)
+  if (metrics.some((m) => m.isAxisRect || m.isEllipse || m.isDiamond)) return null;
+
+  // Single-stroke continuous arrow check (shaft + sharp bend into barb)
+  if (metrics.length === 1) {
+    const m = metrics[0];
+    const simp = rdpSimplify(m.pts, Math.max(4, Math.hypot(m.box.width, m.box.height) * 0.06));
+    if (simp.length === 3 || simp.length === 4) {
+      // Longest segment is shaft; trailing short segments form a chevron
+      let maxSegIdx = 0;
+      let maxSegLen = 0;
+      for (let i = 0; i < simp.length - 1; i++) {
+        const l = dist(simp[i], simp[i + 1]);
+        if (l > maxSegLen) {
+          maxSegLen = l;
+          maxSegIdx = i;
+        }
+      }
+      if (maxSegIdx === 0 && maxSegLen > m.length * 0.45) {
+        const tail = simp[0];
+        const tip = simp[1];
+        const barb = dist(tip, simp[2]);
+        const dirDot =
+          (simp[2].x - tip.x) * (tail.x - tip.x) + (simp[2].y - tip.y) * (tail.y - tip.y);
+        if (barb > 6 && barb < maxSegLen * 0.65 && dirDot > 0) {
+          const snappedEnd = snapSegmentAngle(tail, tip, 15);
+          return {
+            tail,
+            tip: snappedEnd,
+            doubleHeaded: false,
+            label: directionLabelForVector(snappedEnd.x - tail.x, snappedEnd.y - tail.y, false),
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  // Multi-stroke arrow: longest open straight-ish stroke = shaft
+  const sorted = [...metrics].sort((a, b) => b.length - a.length);
+  const shaft = sorted[0];
+  const shaftStart = shaft.pts[0];
+  const shaftEnd = shaft.pts[shaft.pts.length - 1];
+  const shaftDirect = dist(shaftStart, shaftEnd);
+  if (shaftDirect < 22 || shaftDirect / Math.max(1, shaft.length) < 0.8) {
+    return null;
+  }
+
+  const others = sorted.slice(1);
+  const proxThresh = Math.max(24, shaftDirect * 0.36);
+
+  const isChevronNear = (anchor: InkPoint): { apex: InkPoint } | null => {
+    // 1 stroke forming V chevron
+    for (const s of others) {
+      if (s.closed || s.length > shaftDirect * 1.1) continue;
+      const dBox = Math.hypot(s.box.cx - anchor.x, s.box.cy - anchor.y);
+      const minEndpointD = Math.min(
+        dist(s.pts[0], anchor),
+        dist(s.pts[s.pts.length - 1], anchor),
+        dBox,
+      );
+      if (minEndpointD > proxThresh) continue;
+      // Find the vertex farthest from the shaft midpoint as chevron apex
+      const shaftMid = {
+        x: (shaftStart.x + shaftEnd.x) / 2,
+        y: (shaftStart.y + shaftEnd.y) / 2,
+      };
+      const simp = rdpSimplify(s.pts, Math.max(3, Math.hypot(s.box.width, s.box.height) * 0.08));
+      if (simp.length >= 3 && simp.length <= 5) {
+        let apex = simp[1];
+        let bestMidDist = -1;
+        for (const p of simp) {
+          const md = dist(p, shaftMid);
+          if (md > bestMidDist) {
+            bestMidDist = md;
+            apex = p;
+          }
+        }
+        return { apex };
+      }
+    }
+    // 2 separate short barb strokes meeting near anchor
+    const nearBarbs = others.filter((s) => {
+      if (s.closed || s.length > shaftDirect * 0.65) return false;
+      return (
+        Math.min(dist(s.pts[0], anchor), dist(s.pts[s.pts.length - 1], anchor)) <= proxThresh
+      );
+    });
+    if (nearBarbs.length === 2) {
+      const a0 = nearBarbs[0].pts[0];
+      const b0 = nearBarbs[1].pts[0];
+      const apex = { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 };
+      return { apex };
+    }
+    return null;
+  };
+
+  const headAtEnd = isChevronNear(shaftEnd);
+  const headAtStart = isChevronNear(shaftStart);
+
+  if (!headAtEnd && !headAtStart) return null;
+
+  let tail: InkPoint;
+  let tip: InkPoint;
+  let doubleHeaded = false;
+
+  if (headAtEnd && headAtStart) {
+    doubleHeaded = true;
+    tail = headAtStart.apex;
+    tip = headAtEnd.apex;
+  } else if (headAtEnd) {
+    tail = shaftStart;
+    tip = headAtEnd.apex;
+  } else {
+    tail = shaftEnd;
+    tip = headAtStart!.apex;
+  }
+
+  // Angle-snap tail -> tip within 15 deg so horizontal/vertical arrows become laser-straight
+  const snappedTip = snapSegmentAngle(tail, tip, 15);
+  // Keep vertical alignment on tail/tip center if cleanly horizontal or vertical
+  const adx = Math.abs(snappedTip.x - tail.x);
+  const ady = Math.abs(snappedTip.y - tail.y);
+  let alignedTail = tail;
+  let alignedTip = snappedTip;
+  if (ady < 4) {
+    const midY = (tail.y + snappedTip.y) / 2;
+    alignedTail = { x: tail.x, y: midY };
+    alignedTip = { x: snappedTip.x, y: midY };
+  } else if (adx < 4) {
+    const midX = (tail.x + snappedTip.x) / 2;
+    alignedTail = { x: midX, y: tail.y };
+    alignedTip = { x: midX, y: snappedTip.y };
+  }
+
+  return {
+    tail: alignedTail,
+    tip: alignedTip,
+    doubleHeaded,
+    label: directionLabelForVector(
+      alignedTip.x - alignedTail.x,
+      alignedTip.y - alignedTail.y,
+      doubleHeaded,
+    ),
+  };
+}
+
+function buildArrowSvgs(
+  spec: ArrowSpec,
+  strokeAttr: string,
+): {
+  primarySvg: string;
+  viewBox: string;
+  width: number;
+  height: number;
+  variants: InkSyntheticVariant[];
+} {
+  const dx = spec.tip.x - spec.tail.x;
+  const dy = spec.tip.y - spec.tail.y;
+  const len = Math.max(40, Math.hypot(dx, dy));
+  const ux = dx / Math.max(1, Math.hypot(dx, dy));
+  const uy = dy / Math.max(1, Math.hypot(dx, dy));
+  const px = -uy;
+  const py = ux;
+
+  // Build clean padded coordinates so shaft + barbs always fit neatly inside viewBox
+  const barbLen = Math.max(13, Math.min(22, len * 0.22));
+  const barbSpread = barbLen * 0.68;
+  const baseBack = barbLen * 0.88;
+
+  const midX = (spec.tail.x + spec.tip.x) / 2;
+  const midY = (spec.tail.y + spec.tip.y) / 2;
+  const p0 = { x: midX - ux * (len / 2), y: midY - uy * (len / 2) };
+  const p1 = { x: midX + ux * (len / 2), y: midY + uy * (len / 2) };
+
+  const allPts = [
+    p0,
+    p1,
+    { x: p1.x - ux * baseBack + px * barbSpread, y: p1.y - uy * baseBack + py * barbSpread },
+    { x: p1.x - ux * baseBack - px * barbSpread, y: p1.y - uy * baseBack - py * barbSpread },
+    { x: p0.x + ux * baseBack + px * barbSpread, y: p0.y + uy * baseBack + py * barbSpread },
+    { x: p0.x + ux * baseBack - px * barbSpread, y: p0.y + uy * baseBack - py * barbSpread },
+  ];
+  const box = computeBBox([allPts]);
+  const pad = 12;
+  const shiftX = pad - box.minX;
+  const shiftY = pad - box.minY;
+  const vw = Math.max(64, Math.round(box.width + pad * 2));
+  const vh = Math.max(48, Math.round(box.height + pad * 2));
+  const vb = `0 0 ${vw} ${vh}`;
+  const outW = Math.max(84, Math.min(240, Math.round(vw * 1.25)));
+  const outH = Math.max(54, Math.min(200, Math.round(vh * 1.25)));
+
+  const s0 = { x: p0.x + shiftX, y: p0.y + shiftY };
+  const s1 = { x: p1.x + shiftX, y: p1.y + shiftY };
+
+  const tipRight = {
+    x: s1.x - ux * baseBack + px * barbSpread,
+    y: s1.y - uy * baseBack + py * barbSpread,
+  };
+  const tipLeft = {
+    x: s1.x - ux * baseBack - px * barbSpread,
+    y: s1.y - uy * baseBack - py * barbSpread,
+  };
+  const tailRight = {
+    x: s0.x + ux * baseBack + px * barbSpread,
+    y: s0.y + uy * baseBack + py * barbSpread,
+  };
+  const tailLeft = {
+    x: s0.x + ux * baseBack - px * barbSpread,
+    y: s0.y + uy * baseBack - py * barbSpread,
+  };
+
+  const openPath = `<path d="M ${r(s0.x)} ${r(s0.y)} L ${r(s1.x)} ${r(s1.y)} M ${r(tipRight.x)} ${r(tipRight.y)} L ${r(s1.x)} ${r(s1.y)} L ${r(tipLeft.x)} ${r(tipLeft.y)}" fill="none" ${strokeAttr} />`;
+
+  const filledShaftEnd = { x: s1.x - ux * (baseBack * 0.85), y: s1.y - uy * (baseBack * 0.85) };
+  const filledHead = `<polygon points="${r(s1.x)},${r(s1.y)} ${r(tipRight.x)},${r(tipRight.y)} ${r(tipLeft.x)},${r(tipLeft.y)}" fill="var(--vm-node-stroke, currentColor)" ${strokeAttr} />`;
+  const filledSvg = `<line x1="${r(s0.x)}" y1="${r(s0.y)}" x2="${r(filledShaftEnd.x)}" y2="${r(filledShaftEnd.y)}" ${strokeAttr} />${filledHead}`;
+
+  const doubleSvg = `<path d="M ${r(s0.x)} ${r(s0.y)} L ${r(s1.x)} ${r(s1.y)} M ${r(tipRight.x)} ${r(tipRight.y)} L ${r(s1.x)} ${r(s1.y)} L ${r(tipLeft.x)} ${r(tipLeft.y)} M ${r(tailRight.x)} ${r(tailRight.y)} L ${r(s0.x)} ${r(s0.y)} L ${r(tailLeft.x)} ${r(tailLeft.y)}" fill="none" ${strokeAttr} />`;
+
+  const bw = barbSpread * 0.42;
+  const bHeadBack = baseBack * 1.1;
+  const bNeck = { x: s1.x - ux * bHeadBack, y: s1.y - uy * bHeadBack };
+  const blockPts = [
+    { x: s0.x + px * bw, y: s0.y + py * bw },
+    { x: bNeck.x + px * bw, y: bNeck.y + py * bw },
+    { x: bNeck.x + px * barbSpread, y: bNeck.y + py * barbSpread },
+    s1,
+    { x: bNeck.x - px * barbSpread, y: bNeck.y - py * barbSpread },
+    { x: bNeck.x - px * bw, y: bNeck.y - py * bw },
+    { x: s0.x - px * bw, y: s0.y - py * bw },
+  ]
+    .map((pt) => `${r(pt.x)},${r(pt.y)}`)
+    .join(' ');
+  const blockSvg = `<polygon points="${blockPts}" fill="var(--vm-node-fill, transparent)" ${strokeAttr} />`;
+
+  const primarySvg = spec.doubleHeaded ? doubleSvg : openPath;
+  const variants: InkSyntheticVariant[] = spec.doubleHeaded
+    ? [
+        {
+          key: 'syn:filled-arrow',
+          label: `Filled ${spec.label}`,
+          subtitleHint: 'Closed arrowhead',
+          svgBody: filledSvg,
+          viewBox: vb,
+          width: outW,
+          height: outH,
+        },
+        {
+          key: 'syn:block-arrow',
+          label: 'Block Arrow',
+          subtitleHint: 'Wide directional block',
+          svgBody: blockSvg,
+          viewBox: vb,
+          width: outW,
+          height: outH,
+        },
+      ]
+    : [
+        {
+          key: 'syn:filled-arrow',
+          label: `Filled ${spec.label}`,
+          subtitleHint: 'Solid directional arrowhead',
+          svgBody: filledSvg,
+          viewBox: vb,
+          width: outW,
+          height: outH,
+        },
+        {
+          key: 'syn:block-arrow',
+          label: `Block ${spec.label}`,
+          subtitleHint: 'Fillable directional block arrow',
+          svgBody: blockSvg,
+          viewBox: vb,
+          width: outW,
+          height: outH,
+        },
+        {
+          key: 'syn:double-arrow',
+          label: 'Bidirectional Arrow',
+          subtitleHint: 'Two-way directional line',
+          svgBody: doubleSvg,
+          viewBox: vb,
+          width: outW,
+          height: outH,
+        },
+      ];
+
+  return { primarySvg, viewBox: vb, width: outW, height: outH, variants };
+}
+
 /**
  * Convert freehand strokes into a straightened, sharp, theme-aware SVG
  * (used both as the Ink-to-Shape first preview and as custom vector shapes).
@@ -336,6 +727,7 @@ function normalizeToViewBox(strokes: InkStroke[]): {
 export function beautifyStrokesToSvg(strokes: InkStroke[]): {
   beautified: BeautifiedSvgResult;
   smoothRaw: BeautifiedSvgResult;
+  syntheticVariants: InkSyntheticVariant[];
   metrics: StrokeMetrics[];
   normBox: BBox;
 } {
@@ -351,6 +743,7 @@ export function beautifyStrokesToSvg(strokes: InkStroke[]): {
     return {
       beautified: empty,
       smoothRaw: empty,
+      syntheticVariants: [],
       metrics: [],
       normBox: { minX: 10, minY: 10, maxX: 110, maxY: 90, width: 100, height: 80, cx: 60, cy: 50 },
     };
@@ -375,12 +768,14 @@ export function beautifyStrokesToSvg(strokes: InkStroke[]): {
     primitiveSummary: 'Smoothed Ink Path',
   };
 
-  const metrics = mapped
+  // Snap dangling multi-stroke ends BEFORE geometric analysis / path straightening
+  const joined = snapMultiStrokeEndpoints(mapped, 16);
+  const metrics = joined
     .map(analyzeStroke)
     .filter((m): m is StrokeMetrics => m !== null);
 
   if (metrics.length === 0) {
-    return { beautified: smoothRaw, smoothRaw, metrics, normBox: globalBox };
+    return { beautified: smoothRaw, smoothRaw, syntheticVariants: [], metrics, normBox: globalBox };
   }
 
   // 1. Check composite Database Cylinder pattern for mathematical crispness
@@ -403,12 +798,32 @@ export function beautifyStrokesToSvg(strokes: InkStroke[]): {
         primitiveSummary: 'Crisp Cylinder Vector',
       },
       smoothRaw,
+      syntheticVariants: [],
       metrics,
       normBox: globalBox,
     };
   }
 
-  // 2. Per-stroke geometric straightening & corner snapping
+  // 2. Check composite Directional Arrow pattern (shaft + chevron / double barbs)
+  const arrowSpec = detectArrowPattern(metrics);
+  if (arrowSpec) {
+    const built = buildArrowSvgs(arrowSpec, strokeAttr);
+    return {
+      beautified: {
+        svgBody: built.primarySvg,
+        viewBox: built.viewBox,
+        width: built.width,
+        height: built.height,
+        primitiveSummary: arrowSpec.label,
+      },
+      smoothRaw,
+      syntheticVariants: built.variants,
+      metrics,
+      normBox: globalBox,
+    };
+  }
+
+  // 3. Per-stroke geometric straightening & corner-snapping with joined endpoints
   const parts: string[] = [];
   const tags: string[] = [];
 
@@ -466,13 +881,28 @@ export function beautifyStrokesToSvg(strokes: InkStroke[]): {
       continue;
     }
 
-    // Open stroke: straighten line segments when angular, or keep smooth curve with snapped endpoints
+    // Open stroke: straighten angular lines (preserving snapped endpoints so joints stay fused)
     const simplified = rdpSimplify(m.pts, Math.max(4, Math.hypot(m.box.width, m.box.height) * 0.055));
     const straightRatio = polylineLength(simplified) / Math.max(1, m.length);
     if (simplified.length <= 6 && straightRatio > 0.88) {
       const snappedPts: InkPoint[] = [simplified[0]];
-      for (let k = 1; k < simplified.length; k++) {
+      for (let k = 1; k < simplified.length - 1; k++) {
         snappedPts.push(snapSegmentAngle(snappedPts[k - 1], simplified[k]));
+      }
+      if (simplified.length > 1) {
+        // Keep exact endpoint if snapped close to another stroke; otherwise angle-snap
+        const lastRaw = simplified[simplified.length - 1];
+        const nearOtherEnd = joined.some(
+          (other, oIdx) =>
+            other !== m.pts &&
+            oIdx >= 0 &&
+            (dist(lastRaw, other[0]) < 1.5 || dist(lastRaw, other[other.length - 1]) < 1.5),
+        );
+        snappedPts.push(
+          nearOtherEnd
+            ? lastRaw
+            : snapSegmentAngle(snappedPts[snappedPts.length - 1], lastRaw),
+        );
       }
       const d = snappedPts
         .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${r(p.x)} ${r(p.y)}`)
@@ -496,6 +926,7 @@ export function beautifyStrokesToSvg(strokes: InkStroke[]): {
       primitiveSummary: `Crisp ${[...new Set(tags)].slice(0, 2).join(' + ')}`,
     },
     smoothRaw,
+    syntheticVariants: [],
     metrics,
     normBox: globalBox,
   };
@@ -506,17 +937,62 @@ export function beautifyStrokesToSvg(strokes: InkStroke[]): {
  * shapes from the 10 diagram categories alongside the straightened custom SVG.
  */
 export function recognizeInkSketch(strokes: InkStroke[]): InkRecognitionResult {
-  const { beautified, smoothRaw, metrics, normBox } = beautifyStrokesToSvg(strokes);
+  const { beautified, smoothRaw, syntheticVariants, metrics, normBox } =
+    beautifyStrokesToSvg(strokes);
   const candidates: InkShapeMatch[] = [];
 
   const push = (shapeId: string, confidence: number, reason: string) => {
     if (!CORE_SHAPE_MAP.has(shapeId)) return;
-    if (candidates.some((c) => c.shapeId === shapeId)) return;
+    const existing = candidates.find((c) => c.shapeId === shapeId);
+    if (existing) {
+      if (confidence > existing.confidence) {
+        existing.confidence = confidence;
+        existing.reason = reason;
+      }
+      return;
+    }
     candidates.push({ shapeId, confidence, reason });
   };
 
   if (metrics.length === 0) {
-    return { beautified, smoothRaw, matches: [] };
+    return { beautified, smoothRaw, syntheticVariants: [], matches: [] };
+  }
+
+  // 0. Direct structural Arrow detection (maps to canonical arrow.* library shapes + orientation)
+  const arrowSpec = detectArrowPattern(metrics);
+  if (arrowSpec) {
+    const dx = arrowSpec.tip.x - arrowSpec.tail.x;
+    const dy = arrowSpec.tip.y - arrowSpec.tail.y;
+    const isVert = Math.abs(dy) > Math.abs(dx);
+    if (arrowSpec.doubleHeaded) {
+      push(isVert ? 'arrow.bidirectional_v' : 'arrow.bidirectional', 0.96, 'Double Arrow');
+      push('arrow.right', 0.78, 'Single directional arrow');
+    } else if (arrowSpec.label === 'Left Arrow') {
+      push('arrow.left', 0.96, 'Left Arrow');
+      push('arrow.block_left', 0.84, 'Block Left Arrow');
+      push('arrow.bidirectional', 0.76, 'Bidirectional Arrow');
+    } else if (arrowSpec.label === 'Up Arrow') {
+      push('arrow.up', 0.96, 'Up Arrow');
+      push('arrow.block_up', 0.84, 'Block Up Arrow');
+      push('arrow.bidirectional_v', 0.76, 'Bidirectional Arrow');
+    } else if (arrowSpec.label === 'Down Arrow') {
+      push('arrow.down', 0.96, 'Down Arrow');
+      push('arrow.block_down', 0.84, 'Block Down Arrow');
+      push('arrow.bidirectional_v', 0.76, 'Bidirectional Arrow');
+    } else {
+      push('arrow.right', 0.96, 'Right Arrow');
+      push('arrow.filled_right', 0.88, 'Filled Right Arrow');
+      push('arrow.block_right', 0.83, 'Block Right Arrow');
+      push('arrow.bidirectional', 0.76, 'Bidirectional Arrow');
+    }
+
+    candidates.sort((a, b) => b.confidence - a.confidence);
+    return {
+      beautified,
+      smoothRaw,
+      syntheticVariants,
+      matches: candidates.slice(0, 6),
+    };
   }
 
   // 1. Database Cylinder match (handles 2-4 stroke sketches)
@@ -560,10 +1036,10 @@ export function recognizeInkSketch(strokes: InkStroke[]): InkRecognitionResult {
       push('flowchart.subprocess', 0.89, 'Box with side bars');
     } else {
       push('flowchart.process', 0.88, 'Rectangle');
+      push('basic.square_rect', 0.86, 'Basic Rectangle');
       push('erd.entity', 0.82, 'Strong Entity');
       push('bpmn.task', 0.78, 'BPMN Task');
       push('c4.system', 0.75, 'C4 Software System');
-      push('uml.package', 0.7, 'Package / Frame');
     }
   } else if (outer.isDiamond) {
     push('flowchart.decision', 0.94, 'Diamond');
@@ -585,27 +1061,30 @@ export function recognizeInkSketch(strokes: InkStroke[]): InkRecognitionResult {
       push('c4.person', 0.76, 'Person / Actor figure');
     } else if (aspect > 1.35) {
       push('flowchart.terminator', 0.89, 'Stadium / Wide oval');
-      push('erd.attribute', 0.86, 'ER Attribute oval');
-      push('uml.use_case', 0.83, 'UML Use Case oval');
+      push('basic.ellipse', 0.87, 'Ellipse');
+      push('erd.attribute', 0.85, 'ER Attribute oval');
+      push('uml.use_case', 0.82, 'UML Use Case oval');
     } else {
       push('bpmn.start', 0.9, 'Circle / Event');
+      push('basic.circle', 0.88, 'Circle');
       push('bpmn.end', 0.84, 'End event circle');
       push('erd.attribute', 0.78, 'Attribute oval');
-      push('flowchart.on_page', 0.75, 'On-page connector');
     }
   } else if (outer.closed && outer.corners.length === 3) {
-    push('bpmn.start_signal', 0.84, 'Triangle shape');
+    push('basic.triangle', 0.89, 'Triangle');
+    push('bpmn.start_signal', 0.82, 'Signal triangle');
     push('flowchart.manual_operation', 0.74, 'Tapered polygon');
   } else if (outer.closed && (outer.corners.length === 5 || outer.corners.length === 6)) {
-    push('flowchart.preparation', 0.86, 'Hexagon / Pentagonal shape');
-    push('net.k8s_pod', 0.8, 'Hexagonal Kubernetes Pod');
-    push('flowchart.off_page', 0.77, 'Off-page connector');
-    push('uml.package', 0.72, 'Tabbed package');
+    push('basic.hexagon', 0.85, 'Hexagon / Pentagonal shape');
+    push('flowchart.preparation', 0.84, 'Preparation hexagon');
+    push('basic.pentagon', 0.81, 'Pentagon');
+    push('net.k8s_pod', 0.77, 'Hexagonal Kubernetes Pod');
+    push('flowchart.off_page', 0.75, 'Off-page connector');
   } else if (outer.closed && outer.corners.length === 4) {
     push('flowchart.io', 0.86, 'Slanted quadrilateral / Parallelogram');
     push('flowchart.decision', 0.78, 'Four-corner polygon');
   } else {
-    // Open / multi-part sketch (stick figure, DFD open store, cloud-like curves, arrows)
+    // Open / multi-part sketch (stick figure, DFD open store, curved/bent arrows)
     const verticalCount = metrics.filter((m) => m.isVerticalLine).length;
     const horizontalCount = metrics.filter((m) => m.isHorizontalLine).length;
     const hasTopCircle = metrics.some(
@@ -617,10 +1096,17 @@ export function recognizeInkSketch(strokes: InkStroke[]): InkRecognitionResult {
     } else if (horizontalCount >= 2 && verticalCount === 0) {
       push('dfd.datastore_yd', 0.84, 'Parallel horizontal lines (DFD store)');
       push('erd.table', 0.74, 'Stacked horizontal dividers');
-    } else {
-      push('net.cloud', 0.72, 'Curved / organic outline');
-      push('flowchart.document', 0.68, 'Document wave outline');
-      push('flowchart.process', 0.65, 'General shape');
+    }
+  }
+
+  // 3. Universal $P Point-Cloud Matcher fusion across all ~50 templates (star, cube, cloud, curved arrows, folders, callouts, etc.)
+  const pcMatches = matchPointCloud(
+    metrics.map((m) => m.pts),
+    { inputClosed: metrics.some((m) => m.closed) },
+  );
+  for (const pm of pcMatches) {
+    if (pm.score >= 0.56) {
+      push(pm.shapeId, pm.score, pm.reason);
     }
   }
 
@@ -628,6 +1114,7 @@ export function recognizeInkSketch(strokes: InkStroke[]): InkRecognitionResult {
   return {
     beautified,
     smoothRaw,
+    syntheticVariants,
     matches: candidates.slice(0, 6),
   };
 }

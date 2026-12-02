@@ -13,6 +13,7 @@ import {
   Cpu,
   FileText,
   Home,
+  Network,
   Palette,
   Search,
   Settings,
@@ -156,6 +157,18 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         run: () => {
           onClose();
           router.push('/app/files');
+        },
+      },
+      {
+        id: 'nav-diagrams',
+        title: 'Go to Diagrams',
+        subtitle: 'Browse, create, and open saved Diagram Studio workspaces',
+        badge: 'Navigation',
+        icon: Network,
+        keywords: 'diagrams flowchart erd uml architecture studio voxdiagram',
+        run: () => {
+          onClose();
+          router.push('/app/diagrams');
         },
       },
       {

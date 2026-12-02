@@ -105,8 +105,10 @@ export function resolveNodeDimensions(node: DiagramNodeSpec): {
 }
 
 /**
- * Compute crisp non-overlapping layout coordinates via Dagre for a set of
- * structured diagram nodes and edges. Child nodes inside frames keep relative positions.
+ * Compute crisp non-overlapping layout coordinates via Dagre for connected
+ * nodes, and stack unconnected/isolated nodes cleanly along the chosen axis
+ * (`TB` = vertical column, `LR` = horizontal row). Child nodes inside frames
+ * keep their frame-relative coordinates.
  */
 export function layoutFlowGraph(
   nodes: DiagramNodeSpec[],
@@ -115,44 +117,159 @@ export function layoutFlowGraph(
 ): DiagramNodeSpec[] {
   if (nodes.length === 0) return [];
 
-  const g = new dagre.graphlib.Graph();
-  g.setDefaultEdgeLabel(() => ({}));
-  g.setGraph({
-    rankdir: direction,
-    nodesep: 68,
-    ranksep: 92,
-    marginx: 32,
-    marginy: 32,
+  const allIds = new Set(nodes.map((n) => n.id));
+  const topLevelNodes = nodes.filter(
+    (n) => !n.parent_id || !allIds.has(n.parent_id),
+  );
+  const topLevelIds = new Set(topLevelNodes.map((n) => n.id));
+  const dimsById = new Map<string, { width: number; height: number }>();
+  for (const node of topLevelNodes) {
+    dimsById.set(node.id, resolveNodeDimensions(node));
+  }
+
+  const validEdges = edges.filter(
+    (e) =>
+      topLevelIds.has(e.source) &&
+      topLevelIds.has(e.target) &&
+      e.source !== e.target,
+  );
+
+  const connectedIds = new Set<string>();
+  for (const e of validEdges) {
+    connectedIds.add(e.source);
+    connectedIds.add(e.target);
+  }
+
+  const connectedNodes = topLevelNodes.filter((n) => connectedIds.has(n.id));
+  const isolatedNodes = topLevelNodes.filter((n) => !connectedIds.has(n.id));
+
+  // Preserve visual reading order along the chosen axis for isolated shapes
+  const sortedIsolated = [...isolatedNodes].sort((a, b) => {
+    const ax = a.position?.x ?? 0;
+    const ay = a.position?.y ?? 0;
+    const bx = b.position?.x ?? 0;
+    const by = b.position?.y ?? 0;
+    if (direction === 'TB') {
+      return ay !== by ? ay - by : ax - bx;
+    }
+    return ax !== bx ? ax - bx : ay - by;
   });
 
-  const allIds = new Set(nodes.map((n) => n.id));
-  const nodeIds = new Set<string>();
-  const dimsById = new Map<string, { width: number; height: number }>();
-  for (const node of nodes) {
-    if (node.parent_id && allIds.has(node.parent_id)) {
-      continue;
-    }
-    const dims = resolveNodeDimensions(node);
-    dimsById.set(node.id, dims);
-    g.setNode(node.id, dims);
-    nodeIds.add(node.id);
-  }
+  const posById = new Map<string, { x: number; y: number }>();
 
-  for (const edge of edges) {
-    if (nodeIds.has(edge.source) && nodeIds.has(edge.target) && edge.source !== edge.target) {
+  if (connectedNodes.length > 0 && validEdges.length > 0) {
+    const g = new dagre.graphlib.Graph();
+    g.setDefaultEdgeLabel(() => ({}));
+    g.setGraph({
+      rankdir: direction,
+      nodesep: 68,
+      ranksep: 92,
+      marginx: 32,
+      marginy: 32,
+    });
+
+    for (const node of connectedNodes) {
+      g.setNode(node.id, dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process);
+    }
+    for (const edge of validEdges) {
       g.setEdge(edge.source, edge.target);
     }
-  }
 
-  dagre.layout(g);
+    dagre.layout(g);
+
+    let connMinX = Infinity;
+    let connMinY = Infinity;
+    let connMaxX = -Infinity;
+    let connMaxY = -Infinity;
+
+    for (const node of connectedNodes) {
+      const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
+      const pos = g.node(node.id);
+      if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+        const x = Math.round(pos.x - dims.width / 2);
+        const y = Math.round(pos.y - dims.height / 2);
+        posById.set(node.id, { x, y });
+        connMinX = Math.min(connMinX, x);
+        connMinY = Math.min(connMinY, y);
+        connMaxX = Math.max(connMaxX, x + dims.width);
+        connMaxY = Math.max(connMaxY, y + dims.height);
+      }
+    }
+
+    if (sortedIsolated.length > 0) {
+      const gap = 56;
+      const baseCenterX = Number.isFinite(connMinX)
+        ? (connMinX + connMaxX) / 2
+        : 180;
+      const baseCenterY = Number.isFinite(connMinY)
+        ? (connMinY + connMaxY) / 2
+        : 140;
+
+      if (direction === 'TB') {
+        let cursorY = Number.isFinite(connMaxY) ? Math.round(connMaxY + 72) : 80;
+        for (const node of sortedIsolated) {
+          const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
+          posById.set(node.id, {
+            x: Math.round(baseCenterX - dims.width / 2),
+            y: cursorY,
+          });
+          cursorY += dims.height + gap;
+        }
+      } else {
+        let cursorX = Number.isFinite(connMaxX) ? Math.round(connMaxX + 84) : 80;
+        for (const node of sortedIsolated) {
+          const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
+          posById.set(node.id, {
+            x: cursorX,
+            y: Math.round(baseCenterY - dims.height / 2),
+          });
+          cursorX += dims.width + gap;
+        }
+      }
+    }
+  } else {
+    // Purely unconnected shapes: stack vertically for TB, horizontally for LR
+    const gap = 56;
+    const startX = 80;
+    const startY = 80;
+    const maxW = Math.max(
+      ...sortedIsolated.map((n) => (dimsById.get(n.id) ?? SHAPE_DIMENSIONS.process).width),
+      120,
+    );
+    const maxH = Math.max(
+      ...sortedIsolated.map((n) => (dimsById.get(n.id) ?? SHAPE_DIMENSIONS.process).height),
+      80,
+    );
+
+    if (direction === 'TB') {
+      let cursorY = startY;
+      for (const node of sortedIsolated) {
+        const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
+        posById.set(node.id, {
+          x: Math.round(startX + (maxW - dims.width) / 2),
+          y: cursorY,
+        });
+        cursorY += dims.height + gap;
+      }
+    } else {
+      let cursorX = startX;
+      for (const node of sortedIsolated) {
+        const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
+        posById.set(node.id, {
+          x: cursorX,
+          y: Math.round(startY + (maxH - dims.height) / 2),
+        });
+        cursorX += dims.width + gap;
+      }
+    }
+  }
 
   return nodes.map((node, index) => {
     if (node.parent_id && allIds.has(node.parent_id)) {
       return node;
     }
-    const dims = dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process;
-    const pos = g.node(node.id);
-    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+    const nextPos = posById.get(node.id);
+    if (!nextPos) {
       return {
         ...node,
         position: { x: 80 + (index % 3) * 260, y: 80 + Math.floor(index / 3) * 150 },
@@ -160,10 +277,7 @@ export function layoutFlowGraph(
     }
     return {
       ...node,
-      position: {
-        x: Math.round(pos.x - dims.width / 2),
-        y: Math.round(pos.y - dims.height / 2),
-      },
+      position: nextPos,
     };
   });
 }

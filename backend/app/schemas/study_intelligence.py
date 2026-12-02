@@ -203,3 +203,4 @@ class DiagramSketchRecognizeResponse(BaseModel):
     guessed_name: str = Field(default="Custom Shape", max_length=120)
     search_keywords: list[str] = Field(default_factory=list)
     suggested_shape_ids: list[str] = Field(default_factory=list)
+    reconstructed_svg: str | None = Field(default=None, max_length=8000)

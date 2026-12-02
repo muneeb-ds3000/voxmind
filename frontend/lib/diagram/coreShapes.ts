@@ -1,4 +1,5 @@
 import type { DiagramNodeShape } from '../api/endpoints';
+import { BASIC_ARROW_SHAPES, CS_MATH_SHAPES } from './shapeCatalogBasic';
 import {
   BPMN_SHAPES,
   C4_SHAPES,
@@ -21,6 +22,7 @@ import type { DiagramShapeDefinition } from './types';
 export { CARDINAL_PORTS };
 
 export const CORE_CATEGORIES = [
+  'Basic Shapes, Arrows & Callouts',
   'Flowchart (ISO 5807)',
   'ERD / Database Schema',
   'BPMN 2.0',
@@ -28,18 +30,21 @@ export const CORE_CATEGORIES = [
   'Data Flow Diagrams (DFD)',
   'UML 2.5 — Structural',
   'UML 2.5 — Behavioral',
+  'CS, Algorithms, AI & Math',
   'Network, Cloud & Infrastructure',
   'UI Wireframes & Mockups',
   'Enterprise & Systems (ArchiMate, SysML, EIP)',
+  'Engineering, Circuits & P&ID',
 ] as const;
 
 export type CoreCategory = (typeof CORE_CATEGORIES)[number];
 
 /**
- * Authoritative built-in diagramming Shapes (10 structured notation groups)
- * strictly separated from the 8 compiled Icon & Stencil packs.
+ * Authoritative built-in diagramming Shapes (13 structured notation groups)
+ * strictly separated from the 6 compiled Icon packs.
  */
 export const CORE_SHAPES: DiagramShapeDefinition[] = [
+  ...BASIC_ARROW_SHAPES,
   ...FLOWCHART_SHAPES,
   ...ERD_SHAPES,
   ...BPMN_SHAPES,
@@ -47,6 +52,7 @@ export const CORE_SHAPES: DiagramShapeDefinition[] = [
   ...DFD_SHAPES,
   ...UML_STRUCTURAL_SHAPES,
   ...UML_BEHAVIORAL_SHAPES,
+  ...CS_MATH_SHAPES,
   ...NETWORK_SHAPES,
   ...WIREFRAME_SHAPES,
   ...ENTERPRISE_SHAPES,
@@ -159,19 +165,14 @@ export const CANVAS_TOOL_SHAPE_MAP = new Map<string, DiagramShapeDefinition>(
  * the authoritative 10-category Shapes or compiled Extended Stencil icons.
  */
 export const RETIRED_SHAPE_ALIASES: Record<string, string> = {
-  // Phase 4 lean primitives -> canonical Flowchart / ERD / Network / UML
+  // Phase 4 lean primitives -> canonical Flowchart / Basic / UML
   'basic.rect': 'flowchart.process',
-  'basic.rounded': 'flowchart.process',
+  'basic.rounded': 'basic.rounded_rect',
   'basic.pill': 'flowchart.terminator',
-  'basic.circle': 'flowchart.on_page',
   'basic.diamond': 'flowchart.decision',
-  'basic.hexagon': 'flowchart.preparation',
   'basic.parallelogram': 'flowchart.io',
-  'basic.triangle': 'drawio.flowchart.extract_or_measurement',
-  'basic.cloud': 'net.cloud',
   'basic.sticky_note': 'uml.note',
   'basic.double_circle': 'uml.activity_final',
-  'basic.pentagon': 'flowchart.off_page',
 
   // Flowchart Phase 3 IDs
   'flowchart.loop_limit': 'flowchart.loop_start',
@@ -188,7 +189,6 @@ export const RETIRED_SHAPE_ALIASES: Record<string, string> = {
   'db.columnar_db': 'drawio.office_databases.database_partition_3',
   'db.data_warehouse': 'drawio.office_databases.database_availability_group',
   'db.queue': 'eip.channel',
-  'erd.relationship': 'erd.relationship',
   'erd.weak_relationship': 'erd.identifying_relationship',
 
   // BPMN Phase 3 aliases
@@ -217,11 +217,6 @@ export const RETIRED_SHAPE_ALIASES: Record<string, string> = {
   'arch.load_balancer': 'net.load_balancer',
   'arch.server': 'net.server_tower',
   'arch.firewall': 'net.firewall',
-  'cs.array': 'flowchart.process',
-  'cs.linked_node': 'flowchart.process',
-  'cs.tree_node': 'flowchart.on_page',
-  'cs.stack': 'flowchart.process',
-  'cs.neural_layer': 'flowchart.process',
   'cs.ai_agent': 'flowchart.preparation',
   'cs.vector_store': 'db.cylinder',
   'cs.folder': 'drawio.aws4.folder',

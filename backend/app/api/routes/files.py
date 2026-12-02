@@ -2097,8 +2097,45 @@ def save_diagram_studio_endpoint(
 
     labels_dict = _load_labels_dict(pc)
     labels_dict["diagram_studio"] = data
+    labels_dict["diagram_studio_migrated"] = True
     pc.narration_labels = json.dumps(labels_dict)
     db.add(pc)
+
+    # Keep the multi-diagram table synchronized with legacy per-file PUT calls
+    from sqlalchemy import select as _select
+    from app.models.diagram import Diagram as _Diagram
+
+    existing_diag = db.scalar(
+        _select(_Diagram)
+        .where(_Diagram.user_id == current_user.id, _Diagram.file_id == file_id)
+        .order_by(_Diagram.updated_at.desc(), _Diagram.id.desc())
+    )
+    flow_nodes = (data.get("flow") or {}).get("nodes") or []
+    flow_edges = (data.get("flow") or {}).get("edges") or []
+    clean_title = (payload.title or Path(uf.original_filename).stem or "Untitled Diagram").strip()[:160]
+    if existing_diag is not None:
+        existing_diag.title = clean_title
+        existing_diag.diagram_type = (payload.diagram_type or "architecture")[:40]
+        existing_diag.node_count = len(flow_nodes)
+        existing_diag.edge_count = len(flow_edges)
+        existing_diag.state_json = serialized
+        existing_diag.ai_generated = bool(payload.ai_generated)
+        existing_diag.updated_at = datetime.now(timezone.utc)
+        db.add(existing_diag)
+    elif len(flow_nodes) > 0 or len(((data.get("whiteboard") or {}).get("elements") or [])) > 0:
+        db.add(
+            _Diagram(
+                user_id=current_user.id,
+                file_id=file_id,
+                title=clean_title,
+                diagram_type=(payload.diagram_type or "architecture")[:40],
+                node_count=len(flow_nodes),
+                edge_count=len(flow_edges),
+                state_json=serialized,
+                ai_generated=bool(payload.ai_generated),
+            )
+        )
+
     db.commit()
     return DiagramStudioState.model_validate(data)
 

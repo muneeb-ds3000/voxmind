@@ -16,10 +16,123 @@ const OUT_ROOT = path.join(REPO_ROOT, 'frontend', 'public', 'diagram-packs');
 const OUT_PACKS_DIR = path.join(OUT_ROOT, 'packs');
 
 // ---------------------------------------------------------------------------
-// Pack Definitions (8 official icon & stencil libraries, lazy-loaded on expand)
+// Pack Definitions:
+//   - 12 Extended Shape Packs (`kind: 'shape'`, mapped into `CORE_CATEGORIES`)
+//   - 6 Pure Vendor/App Icon Libraries (`kind: 'icon'`, shown in `Icons` tab)
 // ---------------------------------------------------------------------------
 
 const PACK_METADATA = [
+  // --- 12 Extended Shape Packs (`kind: 'shape'`) ---
+  {
+    id: 'shapes-basic',
+    label: 'Extended Basic Shapes, Arrows & Polygons',
+    description: 'Draw.io Basic/Block Arrows & Excalidraw 3D, Stars, Polygons, Bubbles, Clouds & Banners.',
+    category: 'Basic Shapes, Arrows & Callouts',
+    targetCategory: 'Basic Shapes, Arrows & Callouts',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-flowchart',
+    label: 'Extended Flowchart & Process Stencils',
+    description: 'Full ISO 5807 Draw.io Flowchart stencils and extended process/control symbols.',
+    category: 'Flowchart (ISO 5807)',
+    targetCategory: 'Flowchart (ISO 5807)',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-erd',
+    label: 'Extended ERD & Data Vault Notation',
+    description: 'Data Vault and extended DB Engineering entity-relationship modelling notation.',
+    category: 'ERD / Database Schema',
+    targetCategory: 'ERD / Database Schema',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-bpmn',
+    label: 'Extended BPMN 2.0 Events & Choreographies',
+    description: 'Full Draw.io BPMN 2.0 event markers, choreographies, conversations & gateways.',
+    category: 'BPMN 2.0',
+    targetCategory: 'BPMN 2.0',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-architecture',
+    label: 'Extended System Design, C4 & Event Storming',
+    description: 'Hexagonal Architecture, System Design, DDD, Event Storming, Team Topologies & Wardley Maps.',
+    category: 'C4 Model',
+    targetCategory: 'C4 Model',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-dfd',
+    label: 'Extended Data Flow, Information Arch & Org Charts',
+    description: 'Data Flow, Data Processing, Information Architecture & Organization Chart shapes.',
+    category: 'Data Flow Diagrams (DFD)',
+    targetCategory: 'Data Flow Diagrams (DFD)',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-uml-structural',
+    label: 'Extended UML Structural & ER Stencils',
+    description: 'Extended UML Component, Deployment & Structural ER diagram stencils.',
+    category: 'UML 2.5 — Structural',
+    targetCategory: 'UML 2.5 — Structural',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-uml-behavioral',
+    label: 'Extended UML Activity & Stick Figure Actors',
+    description: 'UML Activity nodes, state symbols, and collaborative actor/stick-figure diagram shapes.',
+    category: 'UML 2.5 — Behavioral',
+    targetCategory: 'UML 2.5 — Behavioral',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-cs-math',
+    label: 'Extended Algorithms, Arrays, Deep Learning & Math',
+    description: 'Arrays, Linked Lists, Deep Learning layers, DSP, Data Science, Math & Coordinate Grids.',
+    category: 'CS, Algorithms, AI & Math',
+    targetCategory: 'CS, Algorithms, AI & Math',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-wireframes',
+    label: 'Extended UI Wireframes, Mockups & Screen Layouts',
+    description: 'Draw.io UI Mockups, Sitemaps, Android/Bootstrap frames, forms, charts & sticky notes.',
+    category: 'UI Wireframes & Mockups',
+    targetCategory: 'UI Wireframes & Mockups',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-enterprise',
+    label: 'Extended Enterprise, ArchiMate, EIP & Lean VSM',
+    description: 'Draw.io Enterprise Integration Patterns, Lean Value Stream, ArchiMate & Message Queue notation.',
+    category: 'Enterprise & Systems (ArchiMate, SysML, EIP)',
+    targetCategory: 'Enterprise & Systems (ArchiMate, SysML, EIP)',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+  {
+    id: 'shapes-engineering',
+    label: 'Electrical Circuits, Logic Gates, P&ID & Floorplans',
+    description: 'IEEE/IEC Logic Gates, Analog Circuits, Fluid Power, Process P&ID, Chemistry & Floorplans.',
+    category: 'Engineering, Circuits & P&ID',
+    targetCategory: 'Engineering, Circuits & P&ID',
+    kind: 'shape',
+    defaultEnabled: true,
+  },
+
+  // --- 6 Pure Icon Libraries (`kind: 'icon'`) ---
   {
     id: 'aws',
     label: 'AWS Architecture Icons (v4 & 3D)',
@@ -49,9 +162,9 @@ const PACK_METADATA = [
   },
   {
     id: 'devops-data',
-    label: 'Kubernetes, DevOps & Data Stack Icons',
+    label: 'Kubernetes, DevOps, Data Stack & Tech Logos',
     description:
-      'Kubernetes v2, Kafka Streams, Snowflake, HashiCorp, Redis, Grafana, ELK, Veeam & Atlassian icons.',
+      'Kubernetes, Kafka, Snowflake, Databricks, HashiCorp, Redis, Grafana, ELK, Veeam, Citrix & Atlassian icons.',
     category: 'DevOps & Data',
     kind: 'icon',
     defaultEnabled: true,
@@ -60,35 +173,17 @@ const PACK_METADATA = [
     id: 'networking',
     label: 'Cisco, Security & Server Rack Icons',
     description:
-      'Cisco 19, Cisco SAFE, Networks v2, Active Directory, Fortinet, CyberArk, Allied Telesis & Racks.',
+      'Cisco 19, Cisco SAFE, Networks v2, Active Directory, Fortinet, CyberArk, Allied Telesis & Hardware Racks.',
     category: 'Networking & Security',
     kind: 'icon',
     defaultEnabled: true,
   },
   {
-    id: 'engineering',
-    label: 'Electrical, Logic Gates & STEM Icons',
-    description:
-      'IEEE Logic Gates (with exact pin ports), Circuits, P&ID Process, Fluid Power, Chemistry & Floorplans.',
-    category: 'Engineering & STEM',
-    kind: 'icon',
-    defaultEnabled: true,
-  },
-  {
     id: 'ui-icons',
-    label: 'Office, Web Logos, Mobile & Material Icons',
+    label: 'Microsoft Office, Material, iOS & Web Icons',
     description:
-      'Office suite symbols, Web logos, Mobile/iOS/Android icons, Sitemaps, Charts & Google Material Icons.',
-    category: 'UI/UX & Icons',
-    kind: 'icon',
-    defaultEnabled: true,
-  },
-  {
-    id: 'stencils-extended',
-    label: 'Draw.io & Excalidraw Extended Stencils',
-    description:
-      'Extended Draw.io vector stencils (Flowchart, BPMN, EIP, Lean, Office DBs) and curated Excalidraw stencil kits.',
-    category: 'Extended Stencils',
+      'Office suite symbols, Office Databases, Web logos, iOS7, Google Material Icons, Clocks & Signs.',
+    category: 'Office & Pictograms',
     kind: 'icon',
     defaultEnabled: true,
   },
@@ -151,6 +246,7 @@ const EXCALI_DECORATIVE_OR_SKIP = new Set([
   'snowflake.excalidrawlib',
   'bpmn.excalidrawlib',
   'decision-flow-control.excalidrawlib',
+  'original-google-architecture-icons.excalidrawlib',
 ]);
 
 // Superseded legacy Draw.io stencil packs
@@ -540,7 +636,7 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
         ? 'Process P&ID'
         : titleCase(key.replace(/\.xml$/, ''));
     return {
-      packId: 'engineering',
+      packId: 'shapes-engineering',
       category: cat,
       subcategory: sub,
       colorMode: 'theme-tokens',
@@ -552,8 +648,8 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
 
   if (key === 'office/databases.xml') {
     return {
-      packId: 'stencils-extended',
-      category: 'Databases (Office)',
+      packId: 'ui-icons',
+      category: 'Office & Workspace',
       subcategory: 'Office Databases',
       colorMode: 'brand-fixed',
       defaultFill: '#2072B8',
@@ -564,7 +660,7 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
 
   if (key === 'flowchart.xml' && FLOWCHART_DB_STORAGE_NAMES.has(shapeSlug)) {
     return {
-      packId: 'stencils-extended',
+      packId: 'shapes-flowchart',
       category: 'Flowchart Storage & DB',
       subcategory: 'Flowchart Storage',
       colorMode: 'theme-tokens',
@@ -574,16 +670,24 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
     };
   }
 
-  if (key === 'flowchart.xml' || key === 'basic.xml' || key === 'arrows.xml') {
-    const mapCat = {
-      'flowchart.xml': 'Flowchart',
-      'basic.xml': 'Basic & Geometric',
-      'arrows.xml': 'Block Arrows',
-    };
+  if (key === 'flowchart.xml') {
     return {
-      packId: 'stencils-extended',
-      category: mapCat[key],
-      subcategory: mapCat[key],
+      packId: 'shapes-flowchart',
+      category: 'Flowchart',
+      subcategory: 'Extended ISO Stencils',
+      colorMode: 'theme-tokens',
+      defaultFill: null,
+      labelPlacement: 'inside',
+      aspectLocked: false,
+    };
+  }
+
+  if (key === 'basic.xml' || key === 'arrows.xml') {
+    const sub = key === 'arrows.xml' ? 'Block Arrows' : 'Basic Polygons & Stars';
+    return {
+      packId: 'shapes-basic',
+      category: sub,
+      subcategory: sub,
       colorMode: 'theme-tokens',
       defaultFill: null,
       labelPlacement: key === 'arrows.xml' ? 'below' : 'inside',
@@ -593,9 +697,9 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
 
   if (key === 'bpmn.xml') {
     return {
-      packId: 'stencils-extended',
+      packId: 'shapes-bpmn',
       category: 'BPMN 2.0',
-      subcategory: 'BPMN 2.0',
+      subcategory: 'Extended BPMN Stencils',
       colorMode: 'theme-tokens',
       defaultFill: null,
       labelPlacement: 'below',
@@ -604,14 +708,11 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
   }
 
   if (key === 'eip.xml' || key === 'lean_mapping.xml') {
-    const mapCat = {
-      'eip.xml': 'Enterprise Integration',
-      'lean_mapping.xml': 'Lean Value Stream',
-    };
+    const sub = key === 'eip.xml' ? 'Enterprise Integration' : 'Lean Value Stream';
     return {
-      packId: 'stencils-extended',
-      category: mapCat[key],
-      subcategory: mapCat[key],
+      packId: 'shapes-enterprise',
+      category: sub,
+      subcategory: sub,
       colorMode: 'theme-tokens',
       defaultFill: null,
       labelPlacement: 'below',
@@ -619,19 +720,37 @@ function routeDrawioStencilPack(key, rawShapeName, awsMeta) {
     };
   }
 
-  // Everything else (office/*, sitemap, mockup, webicons, weblogos, ios7, android, gmdl, bootstrap, signs)
+  if (
+    key.startsWith('mockup/') ||
+    key === 'sitemap.xml' ||
+    key === 'android/android.xml' ||
+    key === 'bootstrap.xml'
+  ) {
+    const sub = key.startsWith('mockup/')
+      ? `Mockup · ${titleCase(path.basename(key, '.xml').replace(/_/g, ' '))}`
+      : titleCase(path.basename(key, '.xml').replace(/_/g, ' '));
+    return {
+      packId: 'shapes-wireframes',
+      category: 'UI Wireframes & Mockups',
+      subcategory: sub,
+      colorMode: 'theme-tokens',
+      defaultFill: null,
+      labelPlacement: 'below',
+      aspectLocked: false,
+    };
+  }
+
+  // Remaining Draw.io pure icon libraries (office/*, webicons, weblogos, ios7, gmdl, signs)
   const sub = titleCase(path.basename(key, '.xml').replace(/_/g, ' '));
   const isOffice = key.startsWith('office/');
   const isWebIcon = key === 'weblogos.xml' || key === 'webicons.xml';
   return {
     packId: 'ui-icons',
-    category: key.startsWith('mockup/')
-      ? 'UI/UX Mockups'
-      : isOffice
-        ? 'Office & Workspace'
-        : key.startsWith('signs/')
-          ? 'Signs & Symbols'
-          : titleCase(key.replace(/\.xml$/, '')),
+    category: isOffice
+      ? 'Office & Workspace'
+      : key.startsWith('signs/')
+        ? 'Signs & Symbols'
+        : titleCase(key.replace(/\.xml$/, '')),
     subcategory: sub,
     colorMode: isOffice || isWebIcon ? 'brand-fixed' : 'theme-tokens',
     defaultFill: isOffice ? '#2072B8' : isWebIcon ? '#334155' : null,
@@ -1164,6 +1283,7 @@ function routeExcalidrawFile(fn) {
   const f = fn.toLowerCase();
   const baseSub = titleCase(fn.replace(/\.excalidrawlib$/, '').replace(/ \(1\)$/, ''));
 
+  // --- Cloud Providers (`aws`, `azure`, `gcp-cloud`) ---
   if (f.includes('microsoft-fabric') || f.includes('azure')) {
     return {
       packId: 'azure',
@@ -1172,62 +1292,16 @@ function routeExcalidrawFile(fn) {
       colorMode: 'brand-fixed',
     };
   }
-  if (f.includes('oracle-cloud')) {
+  if (f.includes('oracle-cloud') || f.includes('google-icons')) {
     return {
       packId: 'gcp-cloud',
       category: 'Cloud Providers',
-      subcategory: 'Oracle Cloud (OCI)',
+      subcategory: f.includes('oracle') ? 'Oracle Cloud (OCI)' : 'Google Cloud (Excalidraw)',
       colorMode: 'brand-fixed',
     };
   }
-  if (
-    f.includes('uml-er-library') ||
-    f.includes('db-eng') ||
-    f.includes('data-flow') ||
-    f.includes('data-platform') ||
-    f.includes('data-sources') ||
-    f.includes('data-vault') ||
-    f.includes('data-processing') ||
-    f.includes('data-science') ||
-    f === 'mq.excalidrawlib'
-  ) {
-    return {
-      packId: 'stencils-extended',
-      category: baseSub,
-      subcategory: baseSub,
-      colorMode: 'theme-tokens',
-    };
-  }
-  if (
-    f.includes('basic-shapes') ||
-    f.includes('polygons') ||
-    f.includes('stars') ||
-    f.includes('banners') ||
-    f.includes('bubbles') ||
-    f.includes('checkmarks') ||
-    f.includes('an-adjustable-arrow')
-  ) {
-    return {
-      packId: 'stencils-extended',
-      category: baseSub,
-      subcategory: baseSub,
-      colorMode: 'theme-tokens',
-    };
-  }
-  if (
-    f.includes('uml-') ||
-    f.includes('domain-driven-design') ||
-    f.includes('event-storming') ||
-    f.includes('stick-figures') ||
-    f.includes('stick-people')
-  ) {
-    return {
-      packId: 'stencils-extended',
-      category: baseSub,
-      subcategory: baseSub,
-      colorMode: 'theme-tokens',
-    };
-  }
+
+  // --- DevOps, Data Stack & Tech Logos (`devops-data`) ---
   if (
     f.includes('kafka') ||
     f.includes('snowflake') ||
@@ -1243,7 +1317,21 @@ function routeExcalidrawFile(fn) {
     f.includes('red-hat') ||
     f.includes('go-icons') ||
     f.includes('dart-and-flutter') ||
-    f.includes('html-css-js')
+    f.includes('html-css-js') ||
+    f.includes('databricks') ||
+    f.includes('camunda') ||
+    f.includes('data-platform') ||
+    f.includes('data-sources') ||
+    f === 'logos.excalidrawlib' ||
+    f.includes('it-tools-logos') ||
+    f === 'elixir.excalidrawlib' ||
+    f.includes('vmware-architecture') ||
+    f.includes('architecture-diagram-components') ||
+    f.includes('cryptocurrencies') ||
+    f.includes('web3-crypto') ||
+    f.includes('systemdesignicons') ||
+    f.includes('some-common-cloud-apps') ||
+    f.includes('nextflow')
   ) {
     return {
       packId: 'devops-data',
@@ -1252,6 +1340,8 @@ function routeExcalidrawFile(fn) {
       colorMode: 'brand-fixed',
     };
   }
+
+  // --- Networking, Security & Hardware Icons (`networking`) ---
   if (
     f.includes('fortinet') ||
     f.includes('cyberark') ||
@@ -1261,7 +1351,12 @@ function routeExcalidrawFile(fn) {
     f.includes('internet-service') ||
     f.includes('racks-and-servers') ||
     f.includes('fibre-network') ||
-    f.includes('secure_shell')
+    f.includes('secure_shell') ||
+    f.includes('computer-parts') ||
+    f === 'computers.excalidrawlib' ||
+    f === 'printers.excalidrawlib' ||
+    f === 'gadgets.excalidrawlib' ||
+    f.includes('retail-peripherals')
   ) {
     return {
       packId: 'networking',
@@ -1270,23 +1365,120 @@ function routeExcalidrawFile(fn) {
       colorMode: 'brand-fixed',
     };
   }
+
+  // --- Extended Shape Categories (`shapes-*`) ---
   if (
-    f.includes('circuit') ||
-    f.includes('schematic') ||
-    f.includes('electrical') ||
-    f.includes('organic-chemistry') ||
-    f.includes('chemistry') ||
-    f.includes('mathematical') ||
-    f.includes('astronomical') ||
-    f.includes('pathology') ||
-    f.includes('biology') ||
-    f.includes('medicine') ||
-    f.includes('coordinates') ||
-    f.includes('pid')
+    f.includes('basic-shapes') ||
+    f.includes('polygons') ||
+    f.includes('stars') ||
+    f.includes('banners') ||
+    f.includes('bubbles') ||
+    f.includes('checkmarks') ||
+    f.includes('clouds') ||
+    f.includes('3d-shapes') ||
+    f.includes('an-adjustable-arrow')
   ) {
     return {
-      packId: 'engineering',
-      category: 'STEM & Electronics',
+      packId: 'shapes-basic',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (f.includes('flow-chart-symbols')) {
+    return {
+      packId: 'shapes-flowchart',
+      category: 'Flowchart',
+      subcategory: 'Excalidraw Flowchart',
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (f.includes('db-eng') || f.includes('data-vault')) {
+    return {
+      packId: 'shapes-erd',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('c4-architecture') ||
+    f.includes('hexagonal-architecture') ||
+    f.includes('cloud-design-patterns') ||
+    f.includes('system-design') ||
+    f.includes('software-architecture') ||
+    f === 'architecture.excalidrawlib' ||
+    f.includes('basic-system-design') ||
+    f.includes('systems-design-components') ||
+    f.includes('domain-driven-design') ||
+    f.includes('event-storming') ||
+    f.includes('team-topologies') ||
+    f.includes('wardley') ||
+    f.includes('drwnio')
+  ) {
+    return {
+      packId: 'shapes-architecture',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('data-flow') ||
+    f.includes('data-processing') ||
+    f.includes('information-architecture') ||
+    f.includes('organization-chart')
+  ) {
+    return {
+      packId: 'shapes-dfd',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('uml-component-diagram') ||
+    f.includes('uml-deployment-diagram') ||
+    f.includes('uml-er-library')
+  ) {
+    return {
+      packId: 'shapes-uml-structural',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('uml-library-activity-diagram') ||
+    f.includes('uml-') ||
+    f.includes('stick-figures') ||
+    f.includes('stick-people')
+  ) {
+    return {
+      packId: 'shapes-uml-behavioral',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('algorithms-and-data-structures') ||
+    f.includes('deep-learning') ||
+    f.includes('collective-operation') ||
+    f.includes('types-and-values-in-javascript') ||
+    f.includes('code-essentials') ||
+    f.includes('math-teacher-library') ||
+    f.includes('digital-signal-processing') ||
+    f.includes('data-science') ||
+    f.includes('ds-visualizations') ||
+    f === 'gantt.excalidrawlib' ||
+    f.includes('coordinates') ||
+    f.includes('mathematical-symbols') ||
+    f.includes('3d-coordinate-systems-graphs')
+  ) {
+    return {
+      packId: 'shapes-cs-math',
+      category: baseSub,
       subcategory: baseSub,
       colorMode: 'theme-tokens',
     };
@@ -1306,23 +1498,86 @@ function routeExcalidrawFile(fn) {
     f.includes('graphs') ||
     f.includes('post-it') ||
     f.includes('sticky') ||
-    f.includes('google-icons') ||
-    f.includes('it-icons') ||
-    f.includes('microsoft-365') ||
-    f.includes('awesome-icons') ||
-    f.includes('artem-s-icons') ||
-    f.includes('icons') ||
-    f.includes('microsoft-apps')
+    f.includes('screen-resolutions') ||
+    f.includes('desktop-resolutions') ||
+    f.includes('html-input') ||
+    f.includes('dropdowns') ||
+    f.includes('presentation-') ||
+    f.includes('awesome-slides') ||
+    f.includes('customer-journey') ||
+    f.includes('canvases')
   ) {
     return {
-      packId: 'ui-icons',
-      category: 'UI/UX & Icons',
+      packId: 'shapes-wireframes',
+      category: baseSub,
       subcategory: baseSub,
       colorMode: 'theme-tokens',
     };
   }
+  if (
+    f.includes('enterprise-integration-patterns') ||
+    f.includes('archimate') ||
+    f === 'mq.excalidrawlib' ||
+    f.includes('risk-based-test-strategy') ||
+    f.includes('domainstorytelling') ||
+    f.includes('macroeconomics')
+  ) {
+    return {
+      packId: 'shapes-enterprise',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (
+    f.includes('circuit') ||
+    f.includes('schematic') ||
+    f.includes('electrical') ||
+    f.includes('organic-chemistry') ||
+    f.includes('chemistry') ||
+    f.includes('pid') ||
+    f.includes('piping-and-instrumentation') ||
+    f === 'micro.excalidrawlib'
+  ) {
+    return {
+      packId: 'shapes-engineering',
+      category: baseSub,
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+
+  // --- Pure Pictogram & App Icons (`ui-icons`) ---
+  if (
+    f.includes('microsoft-365') ||
+    f.includes('microsoft-apps') ||
+    f.includes('it-icons') ||
+    f.includes('system-icons') ||
+    f.includes('awesome-icons') ||
+    f.includes('artem-s-icons') ||
+    f.includes('comms-platform') ||
+    f.includes('fair-web') ||
+    f.includes('traffic-signs') ||
+    f === 'clocks.excalidrawlib' ||
+    f.includes('office-items') ||
+    f.includes('music-instruments') ||
+    f.includes('music-notation') ||
+    f.includes('astronomical') ||
+    f.includes('pathology') ||
+    f === 'medicine.excalidrawlib' ||
+    f === 'biology.excalidrawlib' ||
+    f.includes('icons')
+  ) {
+    return {
+      packId: 'ui-icons',
+      category: 'Pictograms & App Icons',
+      subcategory: baseSub,
+      colorMode: 'theme-tokens',
+    };
+  }
+
   return {
-    packId: 'stencils-extended',
+    packId: 'shapes-enterprise',
     category: baseSub,
     subcategory: baseSub,
     colorMode: 'theme-tokens',
@@ -1658,6 +1913,7 @@ function main() {
         s.category,
         s.subcategory || '',
         s.tags,
+        meta.kind === 'shape' ? 's' : 'i',
       ]);
 
       // Audit checks

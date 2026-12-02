@@ -1169,20 +1169,74 @@ Reply with ONLY a single valid JSON object (no markdown fences, no prose):
 {
   "guessed_name": "Short Human Shape Name (1-4 words)",
   "search_keywords": ["keyword1", "keyword2", "keyword3"],
-  "suggested_shape_ids": ["id1", "id2"]
+  "suggested_shape_ids": ["id1", "id2"],
+  "reconstructed_svg": "<path d='...' fill='none' stroke='var(--vm-node-stroke)' stroke-width='2.5'/>"
 }
 
 Choose from or match against these canonical VoxMind shape IDs when applicable:
-flowchart.process, flowchart.decision, flowchart.terminator, flowchart.document, flowchart.data, flowchart.preparation,
+arrow.right, arrow.left, arrow.up, arrow.down, arrow.bidirectional, arrow.filled_right, arrow.block_right, arrow.curved_right, arrow.bent_right, arrow.uturn, arrow.cycle,
+basic.square_rect, basic.rounded_rect, basic.circle, basic.ellipse, basic.triangle, basic.pentagon, basic.hexagon, basic.octagon, basic.star, basic.cube, basic.cross, basic.callout, basic.cloud, basic.folder,
+flowchart.process, flowchart.decision, flowchart.terminator, flowchart.document, flowchart.data, flowchart.preparation, flowchart.subprocess, flowchart.delay,
 db.cylinder, db.disk_storage, erd.table, erd.entity, erd.attribute, erd.relationship,
 bpmn.start, bpmn.intermediate, bpmn.end, bpmn.task, bpmn.gateway_xor, bpmn.gateway_and, bpmn.data_store,
 c4.person, c4.system, c4.container, c4.database,
 dfd.process_gs, dfd.datastore_gs,
 uml.class, uml.interface, uml.actor, uml.use_case, uml.component, uml.node, uml.package,
+cs.array, cs.linked_node, cs.tree_node, cs.stack, cs.queue, cs.hash_table, cs.neural_layer,
 net.router, net.switch, net.firewall, net.load_balancer, net.server, net.cloud, net.k8s_pod,
 ui.browser, ui.mobile, ui.button_primary, sysml.block.
 
+Only include "reconstructed_svg" if the sketch is a custom geometric symbol that does not fit any canonical ID above; keep primitives inside a 0 0 100 100 viewBox using stroke="var(--vm-node-stroke)" and fill="none" or fill="var(--vm-node-fill)". Otherwise omit or set "reconstructed_svg" to null.
+
 JSON:"""
+
+_ALLOWED_SVG_TAGS = frozenset({
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polygon",
+    "polyline",
+    "g",
+})
+
+
+def _sanitize_reconstructed_svg(raw: Any) -> str | None:
+    """Validate and clean model-generated inner SVG markup inside a 0..100 box."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or len(cleaned) > 7500:
+        return None
+    # Strip outer <svg ...>...</svg> wrapper if the model emitted one
+    cleaned = re.sub(r"^\s*<svg\b[^>]*>", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"</svg>\s*$", "", cleaned, flags=re.IGNORECASE).strip()
+    if not cleaned:
+        return None
+    # Reject active content / external references
+    low = cleaned.lower()
+    if any(
+        bad in low
+        for bad in (
+            "<script",
+            "<foreignobject",
+            "<iframe",
+            "<image",
+            "<use",
+            "javascript:",
+            "data:text/html",
+            "href=",
+        )
+    ):
+        return None
+    if re.search(r"\bon[a-z]+\s*=", low):
+        return None
+
+    tags = re.findall(r"<\s*/?\s*([a-zA-Z0-9:-]+)", cleaned)
+    if not tags or any(tag.lower() not in _ALLOWED_SVG_TAGS for tag in tags):
+        return None
+    return cleaned
 
 
 def recognize_diagram_sketch(
@@ -1269,8 +1323,11 @@ def recognize_diagram_sketch(
             if len(shape_ids) >= 6:
                 break
 
+    reconstructed_svg = _sanitize_reconstructed_svg(parsed.get("reconstructed_svg"))
+
     return {
         "guessed_name": guessed_name,
         "search_keywords": keywords,
         "suggested_shape_ids": shape_ids,
+        "reconstructed_svg": reconstructed_svg,
     }

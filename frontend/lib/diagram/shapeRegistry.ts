@@ -15,7 +15,7 @@ import type {
   ShapeSearchHit,
 } from './types';
 
-const ENABLED_PACKS_KEY = 'voxmind.diagram.packs.v3';
+const ENABLED_PACKS_KEY = 'voxmind.diagram.packs.v4';
 
 export const DEFAULT_ENABLED_PACK_IDS = [
   'aws',
@@ -23,9 +23,7 @@ export const DEFAULT_ENABLED_PACK_IDS = [
   'gcp-cloud',
   'devops-data',
   'networking',
-  'engineering',
   'ui-icons',
-  'stencils-extended',
 ] as const;
 
 const loadedShapes = new Map<string, DiagramShapeDefinition>();
@@ -293,9 +291,21 @@ export function searchAllShapes(
     }
   }
 
-  if ((kind === 'all' || kind === 'icon') && searchIndexCache) {
-    for (const [id, name, packId, category, subcategory, tags] of searchIndexCache) {
-      if (!includeUnloaded && enabledSet && !enabledSet.has(packId)) {
+  if (searchIndexCache) {
+    const manifestKindByPack = manifestCache
+      ? new Map(manifestCache.map((m) => [m.id, m.kind === 'shape' ? 'shape' : 'icon']))
+      : null;
+
+    for (const [id, name, packId, category, subcategory, tags, kindChar] of searchIndexCache) {
+      const rowKind: 'shape' | 'icon' =
+        kindChar === 's'
+          ? 'shape'
+          : kindChar === 'i'
+            ? 'icon'
+            : (manifestKindByPack?.get(packId) as 'shape' | 'icon' | undefined) ?? 'icon';
+
+      if (kind !== 'all' && rowKind !== kind) continue;
+      if (rowKind === 'icon' && !includeUnloaded && enabledSet && !enabledSet.has(packId)) {
         continue;
       }
       const sc = scoreItem(
@@ -303,12 +313,12 @@ export function searchAllShapes(
         id.toLowerCase(),
         `${category} ${subcategory}`.toLowerCase(),
         tags.toLowerCase(),
-        false,
+        rowKind === 'shape',
       );
       if (sc >= 0) {
         scored.push({
           score: sc,
-          hit: { id, name, packId, kind: 'icon', category, subcategory, tags },
+          hit: { id, name, packId, kind: rowKind, category, subcategory, tags },
         });
       }
     }

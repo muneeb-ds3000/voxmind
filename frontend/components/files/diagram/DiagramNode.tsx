@@ -1,8 +1,16 @@
 'use client';
 
 import { Handle, type NodeProps, NodeResizer, Position } from '@xyflow/react';
-import { Lock } from 'lucide-react';
-import { type CSSProperties, memo, useEffect, useState } from 'react';
+import { Lock, X } from 'lucide-react';
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  memo,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { ParametricShapeSvg } from '@/components/files/diagram/ParametricShapeSvg';
 import type {
@@ -17,7 +25,7 @@ import {
   getShapeDefinition,
   useShapeRegistryVersion,
 } from '@/lib/diagram/shapeRegistry';
-import type { NormalizedPort } from '@/lib/diagram/types';
+import type { DiagramShapeDefinition, NormalizedPort } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
 import type { DiagramRFNode } from '@/lib/utils/diagramLayout';
 
@@ -138,13 +146,125 @@ function stereotypeFor(shapeId: string): string | null {
   }
 }
 
-function PortHandles({ ports }: { ports: NormalizedPort[] }) {
+type BoundaryMode = 'ellipse' | 'diamond' | 'rect';
+
+function inferBoundaryMode(shapeId: string, def?: DiagramShapeDefinition): BoundaryMode {
+  if (
+    def?.excalidrawHint === 'ellipse' ||
+    shapeId.includes('circle') ||
+    shapeId.includes('ellipse') ||
+    shapeId.startsWith('bpmn.start') ||
+    shapeId.startsWith('bpmn.intermediate') ||
+    shapeId.startsWith('bpmn.end') ||
+    shapeId === 'flowchart.on_page' ||
+    shapeId === 'flowchart.or_junction' ||
+    shapeId === 'flowchart.summing_junction' ||
+    shapeId.startsWith('erd.attr') ||
+    shapeId === 'uml.usecase' ||
+    shapeId === 'uml.usecase_ext' ||
+    shapeId === 'uml.use_case' ||
+    shapeId === 'cs.tree_node'
+  ) {
+    return 'ellipse';
+  }
+  if (
+    def?.excalidrawHint === 'diamond' ||
+    shapeId.includes('decision') ||
+    shapeId.includes('relationship') ||
+    shapeId.startsWith('bpmn.gateway')
+  ) {
+    return 'diamond';
+  }
+  return 'rect';
+}
+
+function buildPerimeterPorts(
+  mode: BoundaryMode,
+  basePorts: NormalizedPort[],
+): NormalizedPort[] {
+  const candidates: NormalizedPort[] = [];
+  if (mode === 'ellipse') {
+    const angles = [22.5, 45, 67.5, 112.5, 135, 157.5, 202.5, 225, 247.5, 292.5, 315, 337.5];
+    angles.forEach((deg, idx) => {
+      const rad = (deg * Math.PI) / 180;
+      const x = 0.5 + 0.5 * Math.cos(rad);
+      const y = 0.5 + 0.5 * Math.sin(rad);
+      const side: NormalizedPort['side'] =
+        Math.abs(Math.cos(rad)) > Math.abs(Math.sin(rad))
+          ? Math.cos(rad) >= 0
+            ? 'right'
+            : 'left'
+          : Math.sin(rad) >= 0
+            ? 'bottom'
+            : 'top';
+      candidates.push({ id: `perim-${idx}`, x, y, side });
+    });
+  } else if (mode === 'diamond') {
+    const edges: Array<[number, number, number, number, NormalizedPort['side']]> = [
+      [0.5, 0, 1, 0.5, 'top'],
+      [1, 0.5, 0.5, 1, 'right'],
+      [0.5, 1, 0, 0.5, 'bottom'],
+      [0, 0.5, 0.5, 0, 'left'],
+    ];
+    let pIdx = 0;
+    for (const [x1, y1, x2, y2, side] of edges) {
+      for (const t of [0.25, 0.5, 0.75]) {
+        candidates.push({
+          id: `perim-${pIdx++}`,
+          x: x1 + (x2 - x1) * t,
+          y: y1 + (y2 - y1) * t,
+          side,
+        });
+      }
+    }
+  } else {
+    const steps = [0.2, 0.35, 0.65, 0.8];
+    let pIdx = 0;
+    for (const t of steps) {
+      candidates.push({ id: `perim-${pIdx++}`, x: t, y: 0, side: 'top' });
+      candidates.push({ id: `perim-${pIdx++}`, x: t, y: 1, side: 'bottom' });
+      candidates.push({ id: `perim-${pIdx++}`, x: 0, y: t, side: 'left' });
+      candidates.push({ id: `perim-${pIdx++}`, x: 1, y: t, side: 'right' });
+    }
+  }
+
+  return candidates.filter(
+    (c) => !basePorts.some((bp) => Math.hypot(c.x - bp.x, c.y - bp.y) < 0.08),
+  );
+}
+
+function PortHandles({
+  ports,
+  boundaryMode = 'rect',
+}: {
+  ports: NormalizedPort[];
+  boundaryMode?: BoundaryMode;
+}) {
+  const perimeterPorts = buildPerimeterPorts(boundaryMode, ports);
+
   return (
     <>
+      {perimeterPorts.map((port) => {
+        const position = sideToPosition(port.side);
+        const style: CSSProperties = {
+          left: `${port.x * 100}%`,
+          top: `${port.y * 100}%`,
+          transform: 'translate(-50%, -50%)',
+        };
+        return (
+          <Handle
+            key={port.id}
+            id={port.id}
+            type="source"
+            position={position}
+            style={style}
+            title="Connect anywhere on boundary"
+            className="vm-port-perim !z-10 !size-2.5"
+          />
+        );
+      })}
       {ports.map((port, idx) => {
         const position = sideToPosition(port.side);
-        const type =
-          port.side === 'top' || port.side === 'left' ? 'target' : 'source';
         const style: CSSProperties = {
           left: `${port.x * 100}%`,
           top: `${port.y * 100}%`,
@@ -154,11 +274,11 @@ function PortHandles({ ports }: { ports: NormalizedPort[] }) {
           <Handle
             key={`${port.id}-${idx}`}
             id={`${port.id}-${idx}`}
-            type={type}
+            type="source"
             position={position}
             style={style}
             title={port.id}
-            className="!size-2.5 !border-[1.5px] !border-card !bg-blue opacity-70 transition-all hover:!scale-125 hover:opacity-100"
+            className="vm-port-main !z-20 !size-2.5 !border-[1.5px] !border-card !bg-blue"
           />
         );
       })}
@@ -188,6 +308,52 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   const currentLabel = data.label ?? '';
   const [editing, setEditing] = useState(() => Boolean(data.autoFocus) && !locked);
   const [draft, setDraft] = useState(currentLabel);
+  const labelDragDidMoveRef = useRef(false);
+
+  const updateLabelStyle = (patch: Partial<DiagramNodeStyleProps>) => {
+    const cb = (data as Record<string, unknown>).onUpdateStyle as
+      | ((nodeId: string, stylePatch: Partial<DiagramNodeStyleProps>) => void)
+      | undefined;
+    if (cb) cb(id, patch);
+  };
+
+  const startLabelDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selected || locked || editing || e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+    e.stopPropagation();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const baseX = sp.labelOffsetX ?? 0;
+    const baseY = sp.labelOffsetY ?? 0;
+    labelDragDidMoveRef.current = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startClientX;
+      const dy = ev.clientY - startClientY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+        labelDragDidMoveRef.current = true;
+        updateLabelStyle({
+          labelOffsetX: Math.round(baseX + dx),
+          labelOffsetY: Math.round(baseY + dy),
+        });
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const clearLabelText = () => {
+    const cb = (data as Record<string, unknown>).onRename as
+      | ((nodeId: string, label: string) => void)
+      | undefined;
+    if (cb) cb(id, '');
+  };
 
   const commitInlineRename = () => {
     setEditing(false);
@@ -201,7 +367,10 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   };
 
   const startEditing = () => {
-    if (locked) return;
+    if (locked || labelDragDidMoveRef.current) {
+      labelDragDidMoveRef.current = false;
+      return;
+    }
     setDraft(currentLabel);
     setEditing(true);
   };
@@ -242,8 +411,13 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           setEditing(false);
         }
       }}
-      placeholder="Empty label…"
-      className="nodrag nopan w-full min-w-[72px] rounded border border-blue bg-paper px-1.5 py-0.5 text-center text-[12px] font-semibold text-ink focus:outline-none"
+      placeholder="Type text…"
+      style={{
+        fontFamily: fontFamilyCss(sp.fontFamily),
+        fontSize: sp.fontSize ? `${sp.fontSize}px` : undefined,
+        color: sp.fontColor || undefined,
+      }}
+      className="nodrag nopan w-full min-w-[64px] border-b border-blue/70 bg-transparent px-1 py-0.5 text-center text-[12.5px] font-semibold text-ink focus:outline-none"
     />
   ) : hasLabel ? (
     <div
@@ -251,7 +425,13 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         e.stopPropagation();
         startEditing();
       }}
-      title={locked ? 'Locked' : 'Double-click to edit or clear label'}
+      title={
+        locked
+          ? 'Locked'
+          : selected
+            ? 'Drag to move label · Double-click to edit'
+            : 'Double-click to edit text'
+      }
       style={labelTextStyle}
       className={cn(
         'w-full break-words text-[12.5px] leading-snug',
@@ -263,6 +443,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   ) : null;
 
   const ports = def?.ports?.length ? def.ports : CARDINAL_PORTS;
+  const boundaryMode = inferBoundaryMode(shapeId, def);
   const effectiveFill = sp.fillEnabled === false ? 'none' : sp.fillColor || palette.fillVar;
   const effectiveStroke = sp.strokeEnabled === false ? 'none' : sp.strokeColor || palette.strokeHex;
   const effectiveStrokeWidth = sp.strokeWidth ?? 2;
@@ -291,7 +472,9 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     </span>
   );
 
-  const eraserOverlay = Boolean(data.eraserMarked) ? 'opacity-35 ring-2 ring-coral rounded-lg' : '';
+  const eraserOverlay = Boolean(data.eraserMarked)
+    ? 'vm-node-host grayscale opacity-25 transition-opacity'
+    : 'vm-node-host';
 
   // ---------------------------------------------------------------------------
   // 0a. Freehand Pen Sketch Node (`core.freehand`)
@@ -303,11 +486,10 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
       <div
         className={cn(
           'relative h-full w-full transition-opacity',
-          selected && 'ring-1 ring-blue/70 ring-offset-2 ring-offset-paper rounded',
           eraserOverlay,
         )}
         style={{
-          opacity: data.eraserMarked ? 0.35 : nodeOpacity,
+          opacity: data.eraserMarked ? 0.25 : nodeOpacity,
           ['--vm-node-stroke' as string]: effectiveStroke,
           ['--vm-node-fill' as string]: 'none',
         }}
@@ -351,9 +533,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         }}
         className={cn(
           'group relative flex h-full w-full items-center justify-center rounded-md px-2 py-1 transition-all',
-          selected
-            ? 'ring-2 ring-blue/75 bg-card/35'
-            : 'hover:ring-1 hover:ring-line/80',
+          !selected && 'hover:ring-1 hover:ring-line/70',
           eraserOverlay,
         )}
       >
@@ -364,7 +544,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           color="#3b82f6"
         />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         {editing ? (
           <textarea
@@ -423,7 +603,6 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         className={cn(
           'relative flex h-full w-full items-center justify-center overflow-visible rounded-lg border border-transparent p-1 transition-shadow',
           sp.shadow && 'shadow-lg',
-          selected && 'ring-2 ring-blue/75 ring-offset-2 ring-offset-paper',
           eraserOverlay,
         )}
       >
@@ -435,7 +614,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           color="#3b82f6"
         />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         {data.imageData ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -452,7 +631,17 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         )}
 
         {(editing || hasLabel) && (
-          <div className="pointer-events-auto absolute top-full mt-1.5 w-max max-w-[220px] rounded-md border border-line/70 bg-card/95 px-2 py-0.5 text-center shadow-xs">
+          <div
+            onPointerDown={startLabelDrag}
+            style={{
+              transform: `translate(${sp.labelOffsetX ?? 0}px, ${sp.labelOffsetY ?? 0}px)`,
+            }}
+            className={cn(
+              'group/lbl pointer-events-auto absolute top-full mt-1.5 flex w-max max-w-[220px] items-center gap-1 px-1.5 py-0.5 text-center',
+              selected && !editing && !locked && 'nodrag nopan cursor-move rounded hover:ring-1 hover:ring-blue/50',
+              sp.labelBgEnabled && 'rounded-md border border-line/70 shadow-xs',
+            )}
+          >
             {editing ? (
               <input
                 type="text"
@@ -470,12 +659,28 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
                   }
                 }}
                 placeholder="Image caption…"
-                className="nodrag nopan w-36 bg-transparent text-center text-[11px] font-medium text-ink focus:outline-none"
+                className="nodrag nopan w-36 border-b border-blue/70 bg-transparent text-center text-[11px] font-medium text-ink focus:outline-none"
               />
             ) : (
-              <span style={labelTextStyle} className="text-[11px] text-ink">
-                {currentLabel}
-              </span>
+              <>
+                <span style={labelTextStyle} className="text-[11px] text-ink">
+                  {currentLabel}
+                </span>
+                {selected && !locked && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearLabelText();
+                    }}
+                    title="Delete label"
+                    aria-label="Delete label"
+                    className="hidden rounded p-0.5 text-muted hover:bg-coral-wash/60 hover:text-coral group-hover/lbl:inline-flex"
+                  >
+                    <X className="size-2.5" aria-hidden="true" />
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
@@ -502,7 +707,6 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         className={cn(
           'relative h-full w-full rounded-xl border transition-shadow',
           !sp.strokeColor && palette.borderClass,
-          selected && 'ring-2 ring-blue/70',
           eraserOverlay,
         )}
       >
@@ -513,7 +717,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           color="#3b82f6"
         />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div
           onDoubleClick={(e) => {
@@ -591,13 +795,13 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           sp.rounded === false ? 'rounded-none' : 'rounded-lg',
           !sp.strokeColor && palette.borderClass,
           sp.shadow && 'shadow-xl',
-          selected ? 'ring-2 ring-blue ring-offset-2 ring-offset-paper shadow-lg' : 'shadow-sm',
+          !selected && 'shadow-sm',
           eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={190} minHeight={96} color="#3b82f6" />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div className={cn('shrink-0 border-b px-3 py-1.5 text-center', palette.borderClass, palette.headerClass)}>
           <span className={cn('block text-[8.5px] font-bold uppercase tracking-widest', palette.tagClass)}>
@@ -670,9 +874,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
               : 'rounded-lg',
           !sp.strokeColor && palette.borderClass,
           sp.shadow && 'shadow-xl',
-          selected
-            ? 'ring-2 ring-blue ring-offset-2 ring-offset-paper shadow-lg'
-            : 'shadow-sm hover:shadow-md',
+          !selected && 'shadow-sm hover:shadow-md',
           eraserOverlay,
         )}
       >
@@ -684,7 +886,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           color="#3b82f6"
         />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         {shapeId === 'uml.template_class' && (
           <div className="pointer-events-none absolute -right-2 -top-2.5 z-20 rounded border border-dashed border-ink/60 bg-paper px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-ink shadow-xs">
@@ -754,13 +956,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         style={{ opacity: nodeOpacity }}
         className={cn(
           'relative flex h-full w-full flex-col items-center justify-center rounded-xl transition-shadow',
-          selected && 'drop-shadow-[0_0_8px_rgba(59,130,246,0.45)]',
           eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={140} minHeight={95} color="#3b82f6" />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div className="absolute inset-0">
           {isPerson ? (
@@ -820,13 +1021,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         className={cn(
           'relative flex h-full w-full flex-col rounded-xl border-dashed bg-paper-alt/20',
           !sp.strokeColor && palette.borderClass,
-          selected && 'ring-2 ring-blue/70',
           eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div
           className={cn(
@@ -857,13 +1057,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           'relative flex h-full w-full overflow-hidden rounded-md border bg-paper-alt/25',
           isVert ? 'flex-col' : 'flex-row',
           !sp.strokeColor && palette.borderClass,
-          selected && 'ring-2 ring-blue/70',
           eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div
           className={cn(
@@ -894,13 +1093,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         className={cn(
           'relative flex h-full w-full flex-col rounded-sm border bg-paper-alt/15',
           !sp.strokeColor && palette.borderClass,
-          selected && 'ring-2 ring-blue/70',
           eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={160} minHeight={90} color="#3b82f6" />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div className="flex items-center gap-2">
           <div
@@ -936,13 +1134,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         className={cn(
           'relative flex h-full w-full overflow-hidden border-2 transition-shadow',
           isProc ? 'flex-col rounded-xl' : 'flex-row border-r-0',
-          selected && 'ring-2 ring-blue/70',
           eraserOverlay,
         )}
       >
         <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={120} minHeight={52} color="#3b82f6" />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         {isProc ? (
           <>
@@ -973,39 +1170,56 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         ? 'bottom'
         : 'center';
 
+  const wrapExternalLabel = (posClass: string, alignClass: string): ReactNode => {
+    if (!titleEl) return null;
+    const offsetStyle: CSSProperties =
+      sp.labelOffsetX || sp.labelOffsetY
+        ? { transform: `translate(${sp.labelOffsetX ?? 0}px, ${sp.labelOffsetY ?? 0}px)` }
+        : {};
+    return (
+      <div
+        onPointerDown={startLabelDrag}
+        style={offsetStyle}
+        className={cn(
+          'group/lbl pointer-events-auto absolute z-20 flex w-max max-w-[200px] items-center gap-1 px-1.5 py-0.5',
+          posClass,
+          alignClass,
+          selected && !editing && !locked && 'nodrag nopan cursor-move rounded hover:ring-1 hover:ring-blue/55',
+          sp.labelBgEnabled && 'rounded-md border border-line/70 shadow-xs',
+        )}
+      >
+        <div className="min-w-0 flex-1">{titleEl}</div>
+        {selected && hasLabel && !editing && !locked && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              clearLabelText();
+            }}
+            title="Remove label"
+            aria-label="Remove label"
+            className="hidden shrink-0 rounded p-0.5 text-muted hover:bg-coral-wash/60 hover:text-coral group-hover/lbl:inline-flex"
+          >
+            <X className="size-2.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const renderPositionedLabel = (topPadClass = '') => {
     if (!titleEl && !data.subtitle) return null;
     if (labelPos === 'bottom') {
-      if (!titleEl) return null;
-      return (
-        <div className="pointer-events-auto absolute top-full mt-1.5 w-max max-w-[190px] rounded-md border border-line/70 bg-card/95 px-2 py-0.5 text-center shadow-xs backdrop-blur-xs">
-          {titleEl}
-        </div>
-      );
+      return wrapExternalLabel('top-full mt-1.5', 'text-center');
     }
     if (labelPos === 'top') {
-      if (!titleEl) return null;
-      return (
-        <div className="pointer-events-auto absolute bottom-full mb-1.5 w-max max-w-[190px] rounded-md border border-line/70 bg-card/95 px-2 py-0.5 text-center shadow-xs backdrop-blur-xs">
-          {titleEl}
-        </div>
-      );
+      return wrapExternalLabel('bottom-full mb-1.5', 'text-center');
     }
     if (labelPos === 'left') {
-      if (!titleEl) return null;
-      return (
-        <div className="pointer-events-auto absolute right-full mr-2 w-max max-w-[160px] rounded-md border border-line/70 bg-card/95 px-2 py-0.5 text-right shadow-xs backdrop-blur-xs">
-          {titleEl}
-        </div>
-      );
+      return wrapExternalLabel('right-full mr-2', 'text-right');
     }
     if (labelPos === 'right') {
-      if (!titleEl) return null;
-      return (
-        <div className="pointer-events-auto absolute left-full ml-2 w-max max-w-[160px] rounded-md border border-line/70 bg-card/95 px-2 py-0.5 text-left shadow-xs backdrop-blur-xs">
-          {titleEl}
-        </div>
-      );
+      return wrapExternalLabel('left-full ml-2', 'text-left');
     }
 
     const vJustify =
@@ -1015,15 +1229,39 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           ? 'justify-end pb-2'
           : 'justify-center';
 
+    const centerOffset: CSSProperties =
+      sp.labelOffsetX || sp.labelOffsetY
+        ? { transform: `translate(${sp.labelOffsetX ?? 0}px, ${sp.labelOffsetY ?? 0}px)` }
+        : {};
+
     return (
       <div
+        onPointerDown={hasLabel ? startLabelDrag : undefined}
+        style={centerOffset}
         className={cn(
-          'pointer-events-auto relative z-10 flex h-full w-full flex-col items-center px-3 py-1.5',
+          'group/lbl pointer-events-auto relative z-10 flex h-full w-full flex-col items-center px-3 py-1.5',
           vJustify,
           topPadClass,
+          selected && hasLabel && !editing && !locked && 'nodrag nopan cursor-move',
         )}
       >
-        {titleEl}
+        <div className="flex max-w-full items-center gap-1">
+          {titleEl}
+          {selected && hasLabel && !editing && !locked && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                clearLabelText();
+              }}
+              title="Remove label"
+              aria-label="Remove label"
+              className="hidden shrink-0 rounded p-0.5 text-muted hover:bg-coral-wash/60 hover:text-coral group-hover/lbl:inline-flex"
+            >
+              <X className="size-2.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         {data.subtitle && (
           <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-tight text-muted">
             {data.subtitle}
@@ -1052,7 +1290,6 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         }}
         className={cn(
           'relative flex h-full w-full flex-col items-center justify-center rounded-xl p-0.5 transition-shadow',
-          selected && 'ring-2 ring-blue/70 ring-offset-2 ring-offset-paper',
           eraserOverlay,
         )}
         style={cssVars}
@@ -1065,7 +1302,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           color="#3b82f6"
         />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div className="h-full w-full" style={graphicStyle}>
           <svg
@@ -1102,7 +1339,6 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         }}
         className={cn(
           'relative flex h-full w-full flex-col items-center justify-center rounded-xl p-0.5 transition-shadow',
-          selected && 'ring-2 ring-blue/70 ring-offset-2 ring-offset-paper',
           eraserOverlay,
         )}
         style={cssVars}
@@ -1115,7 +1351,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           color="#3b82f6"
         />
         {lockBadge}
-        <PortHandles ports={ports} />
+        <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
         <div className="h-full w-full" style={graphicStyle}>
           <svg
@@ -1162,7 +1398,6 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
       }}
       className={cn(
         'relative flex h-full w-full items-center justify-center rounded-lg transition-shadow',
-        selected ? 'drop-shadow-[0_0_8px_rgba(59,130,246,0.45)]' : '',
         eraserOverlay,
       )}
     >
@@ -1174,7 +1409,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         color="#3b82f6"
       />
       {lockBadge}
-      <PortHandles ports={ports} />
+      <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
       <div className="absolute inset-0" style={graphicStyle}>
         <ParametricShapeSvg

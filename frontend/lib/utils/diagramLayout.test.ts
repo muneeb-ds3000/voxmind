@@ -64,6 +64,34 @@ describe('diagramLayout helpers', () => {
     expect((lr[0].position?.x ?? 0) < (lr[2].position?.x ?? 0)).toBe(true);
   });
 
+  it('aligns disconnected nodes vertically for Top-Down and horizontally for Left-Right', () => {
+    const isolated: DiagramNodeSpec[] = [
+      { id: 't1', label: 'Terminator', shape: 'terminal', shape_id: 'flowchart.terminator', color: 'slate', width: 164, height: 58, position: { x: 300, y: 80 } },
+      { id: 'd1', label: 'Decision', shape: 'decision', shape_id: 'flowchart.decision', color: 'slate', width: 148, height: 98, position: { x: 80, y: 200 } },
+    ];
+
+    const tb = layoutFlowGraph(isolated, [], 'TB');
+    expect((tb[0].position?.y ?? 0) < (tb[1].position?.y ?? 0)).toBe(true);
+    // Centers aligned vertically along X axis
+    const tbCenter0 = (tb[0].position?.x ?? 0) + 164 / 2;
+    const tbCenter1 = (tb[1].position?.x ?? 0) + 148 / 2;
+    expect(Math.abs(tbCenter0 - tbCenter1)).toBeLessThanOrEqual(2);
+
+    const lr = layoutFlowGraph(isolated, [], 'LR');
+    expect((lr[1].position?.x ?? 0) < (lr[0].position?.x ?? 0)).toBe(true);
+    // Centers aligned horizontally along Y axis
+    const lrCenter0 = (lr[0].position?.y ?? 0) + 58 / 2;
+    const lrCenter1 = (lr[1].position?.y ?? 0) + 98 / 2;
+    expect(Math.abs(lrCenter0 - lrCenter1)).toBeLessThanOrEqual(2);
+
+    // Mixed connected + isolated keeps isolated nodes downstream in both axes
+    const mixedEdges: DiagramEdgeSpec[] = [{ id: 'e1', source: 'n1', target: 'n2', style: 'solid' }];
+    const mixedTb = layoutFlowGraph(SAMPLE_NODES, mixedEdges, 'TB');
+    expect((mixedTb[1].position?.y ?? 0) < (mixedTb[2].position?.y ?? 0)).toBe(true);
+    const mixedLr = layoutFlowGraph(SAMPLE_NODES, mixedEdges, 'LR');
+    expect((mixedLr[1].position?.x ?? 0) < (mixedLr[2].position?.x ?? 0)).toBe(true);
+  });
+
   it('round-trips nodes (including empty labels and slate defaults) and Crow Foot edges cleanly', () => {
     const laidOut = layoutFlowGraph(SAMPLE_NODES, SAMPLE_EDGES, 'TB');
     const rfNodes = toReactFlowNodes(laidOut);

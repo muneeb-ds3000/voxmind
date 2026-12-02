@@ -16,8 +16,9 @@ import {
 } from './shapeRegistry';
 
 describe('coreShapes & shapeRegistry', () => {
-  it('defines all 10 authoritative diagram shape categories with valid ports and aliases', () => {
+  it('defines all 13 authoritative diagram shape categories with valid ports and aliases', () => {
     expect(CORE_CATEGORIES).toEqual([
+      'Basic Shapes, Arrows & Callouts',
       'Flowchart (ISO 5807)',
       'ERD / Database Schema',
       'BPMN 2.0',
@@ -25,15 +26,36 @@ describe('coreShapes & shapeRegistry', () => {
       'Data Flow Diagrams (DFD)',
       'UML 2.5 — Structural',
       'UML 2.5 — Behavioral',
+      'CS, Algorithms, AI & Math',
       'Network, Cloud & Infrastructure',
       'UI Wireframes & Mockups',
       'Enterprise & Systems (ArchiMate, SysML, EIP)',
+      'Engineering, Circuits & P&ID',
     ]);
-    expect(CORE_SHAPES.length).toBeGreaterThanOrEqual(160);
+    expect(CORE_SHAPES.length).toBeGreaterThanOrEqual(200);
     expect(CORE_SHAPE_MAP.size).toBe(CORE_SHAPES.length);
 
-    // Key authoritative domain shapes across all 10 groups
+    // Key authoritative domain shapes across all categories
     const requiredIds = [
+      'arrow.right',
+      'arrow.left',
+      'arrow.up',
+      'arrow.down',
+      'arrow.bidirectional',
+      'arrow.filled_right',
+      'arrow.block_right',
+      'arrow.curved_right',
+      'arrow.bent_right',
+      'arrow.uturn',
+      'arrow.cycle',
+      'basic.star',
+      'basic.cube',
+      'basic.cloud',
+      'basic.callout',
+      'basic.folder',
+      'cs.array',
+      'cs.linked_node',
+      'cs.stack',
       'flowchart.process',
       'flowchart.loop_start',
       'flowchart.internal_storage',
@@ -89,6 +111,10 @@ describe('coreShapes & shapeRegistry', () => {
     expect(legacyShapeToCoreId('class')).toBe('uml.class');
     expect(legacyShapeToCoreId('note')).toBe('uml.note');
     expect(legacyShapeToCoreId('process')).toBe('flowchart.process');
+
+    const arrowHits = searchAllShapes('right arrow', { kind: 'shape' });
+    expect(arrowHits.some((h) => h.id === 'arrow.right')).toBe(true);
+    expect(arrowHits.every((h) => h.kind === 'shape')).toBe(true);
 
     const bpmnHits = searchAllShapes('gateway', { kind: 'shape' });
     expect(bpmnHits.length).toBeGreaterThanOrEqual(5);

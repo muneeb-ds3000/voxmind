@@ -24,6 +24,7 @@ import {
   Home,
   Layers,
   ListTree,
+  Network,
   Settings,
   Zap,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ import { cn } from '@/lib/utils/cn';
 const DESTINATIONS = [
   { href: '/app', label: 'Home', icon: Home, exact: true },
   { href: '/app/files', label: 'My Documents', icon: FileText, exact: false },
+  { href: '/app/diagrams', label: 'Diagrams', icon: Network, exact: false },
   { href: '/app/history', label: 'History', icon: Clock, exact: false },
   { href: '/app/system', label: 'System & Tier', icon: Zap, exact: false },
   { href: '/app/settings', label: 'Settings', icon: Settings, exact: false },

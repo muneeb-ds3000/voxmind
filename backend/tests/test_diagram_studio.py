@@ -9,7 +9,10 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.core.tiers import Tier, reset_tier_cache
-from app.services.study_intelligence import generate_structured_diagram
+from app.services.study_intelligence import (
+    _sanitize_reconstructed_svg,
+    generate_structured_diagram,
+)
 
 
 def _auth(client: TestClient, email: str = "diagram_user@example.com") -> dict[str, str]:
@@ -333,6 +336,25 @@ def test_diagram_tool_nodes_roundtrip_and_recognize_sketch(client: TestClient, m
         assert body["guessed_name"] == "Database Cylinder"
         assert "database" in body["search_keywords"]
         assert "db.cylinder" in body["suggested_shape_ids"]
+        assert body["reconstructed_svg"] is None
+
+        # Valid reconstructed_svg passes through, unsafe script/handler gets stripped
+        mock_vec = '{"guessed_name": "Right Arrow", "search_keywords": ["arrow"], "suggested_shape_ids": ["arrow.right"], "reconstructed_svg": "<svg viewBox=\\"0 0 100 100\\"><path d=\\"M10 50 L85 50\\" stroke=\\"var(--vm-node-stroke)\\"/></svg>"}'
+        with (
+            patch("app.services.models.ollama_client.require_ready", return_value=None),
+            patch("app.services.models.ollama_client.generate_with_image", return_value=mock_vec),
+        ):
+            vec_res = client.post(
+                f"/api/files/{fid}/diagram/recognize-sketch",
+                json={"image_base64": valid_png},
+                headers=headers,
+            )
+        assert vec_res.status_code == 200
+        assert '<path d="M10 50 L85 50"' in vec_res.json()["reconstructed_svg"]
+
+        assert _sanitize_reconstructed_svg('<path d="M0 0 L10 10"/><script>alert(1)</script>') is None
+        assert _sanitize_reconstructed_svg('<rect width="10" height="10" onload="x()"/>') is None
+        assert _sanitize_reconstructed_svg('<foreignObject><div/></foreignObject>') is None
 
         # Invalid base64 -> 400
         bad_res = client.post(
@@ -354,5 +376,141 @@ def test_diagram_tool_nodes_roundtrip_and_recognize_sketch(client: TestClient, m
             headers=headers,
         )
         assert tier_c_res.status_code == 400
+    finally:
+        reset_tier_cache()
+
+
+def test_multi_diagram_crud_legacy_sync_and_standalone_sketch(client: TestClient, monkeypatch):
+    headers_a = _auth(client, email="diagrams_a@example.com")
+    headers_b = _auth(client, email="diagrams_b@example.com")
+
+    # Upload a document and save a legacy diagram via PUT /api/files/{fid}/diagram
+    up = client.post(
+        "/api/files/upload",
+        files={"file": ("legacy_doc.txt", io.BytesIO(b"Architecture overview"), "text/plain")},
+        headers=headers_a,
+    )
+    fid = up.json()["id"]
+    client.put(
+        f"/api/files/{fid}/diagram",
+        json={
+            "active_engine": "flow",
+            "diagram_type": "architecture",
+            "title": "Legacy Synced Diagram",
+            "flow": {
+                "nodes": [
+                    {
+                        "id": "n1",
+                        "label": "API",
+                        "shape": "process",
+                        "color": "blue",
+                        "position": {"x": 10, "y": 20},
+                    }
+                ],
+                "edges": [],
+                "direction": "TB",
+            },
+            "whiteboard": {"elements": [], "app_state": {}},
+        },
+        headers=headers_a,
+    )
+
+    # Create a second diagram linked to the SAME document + a standalone diagram
+    res_linked2 = client.post(
+        "/api/diagrams",
+        json={
+            "title": "Database ERD v2",
+            "file_id": fid,
+            "diagram_type": "architecture",
+            "state": {
+                "active_engine": "flow",
+                "diagram_type": "architecture",
+                "title": "Database ERD v2",
+                "flow": {
+                    "nodes": [
+                        {"id": "db1", "label": "Users", "shape": "database", "color": "mint", "position": {"x": 0, "y": 0}},
+                        {"id": "db2", "label": "Orders", "shape": "database", "color": "amber", "position": {"x": 200, "y": 0}},
+                    ],
+                    "edges": [{"id": "e1", "source": "db1", "target": "db2", "style": "solid"}],
+                    "direction": "LR",
+                },
+                "whiteboard": {"elements": [], "app_state": {}},
+            },
+        },
+        headers=headers_a,
+    )
+    assert res_linked2.status_code == 201
+    linked2_id = res_linked2.json()["id"]
+    assert res_linked2.json()["node_count"] == 2
+    assert len(res_linked2.json()["preview_nodes"]) == 2
+
+    res_standalone = client.post(
+        "/api/diagrams",
+        json={
+            "title": "Standalone Flowchart",
+            "diagram_type": "flowchart",
+            "state": {
+                "active_engine": "flow",
+                "diagram_type": "flowchart",
+                "title": "Standalone Flowchart",
+                "flow": {"nodes": [], "edges": [], "direction": "TB"},
+                "whiteboard": {"elements": [], "app_state": {}},
+            },
+        },
+        headers=headers_a,
+    )
+    assert res_standalone.status_code == 201
+    standalone_id = res_standalone.json()["id"]
+    assert res_standalone.json()["file_id"] is None
+
+    # List filters: all, linked, standalone, search query q
+    all_rows = client.get("/api/diagrams", headers=headers_a).json()
+    assert len(all_rows) >= 3
+    standalone_rows = client.get("/api/diagrams?scope=standalone", headers=headers_a).json()
+    assert any(r["id"] == standalone_id for r in standalone_rows)
+    assert all(r["file_id"] is None for r in standalone_rows)
+
+    q_rows = client.get("/api/diagrams?q=Database", headers=headers_a).json()
+    assert len(q_rows) == 1
+    assert q_rows[0]["id"] == linked2_id
+
+    # Cross-user isolation -> 404
+    assert client.get(f"/api/diagrams/{linked2_id}", headers=headers_b).status_code == 404
+
+    # Update + duplicate + delete
+    upd = client.put(
+        f"/api/diagrams/{standalone_id}",
+        json={"title": "Renamed Flowchart"},
+        headers=headers_a,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["title"] == "Renamed Flowchart"
+
+    dup = client.post(f"/api/diagrams/{linked2_id}/duplicate", headers=headers_a)
+    assert dup.status_code == 201
+    assert "Copy" in dup.json()["title"]
+
+    assert client.delete(f"/api/diagrams/{standalone_id}", headers=headers_a).status_code == 204
+    assert client.get(f"/api/diagrams/{standalone_id}", headers=headers_a).status_code == 404
+
+    # Standalone /api/diagrams/recognize-sketch works without file_id
+    valid_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    reset_tier_cache()
+    try:
+        with (
+            patch("app.services.models.ollama_client.require_ready", return_value=None),
+            patch(
+                "app.services.models.ollama_client.generate_with_image",
+                return_value='{"guessed_name": "Right Arrow", "search_keywords": ["arrow"], "suggested_shape_ids": ["arrow.right"]}',
+            ),
+        ):
+            rec = client.post(
+                "/api/diagrams/recognize-sketch",
+                json={"image_base64": valid_png},
+                headers=headers_a,
+            )
+        assert rec.status_code == 200
+        assert rec.json()["guessed_name"] == "Right Arrow"
     finally:
         reset_tier_cache()

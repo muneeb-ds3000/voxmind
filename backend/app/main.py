@@ -28,6 +28,7 @@ from app.api.routes import (
     auth,
     collections,
     contact,
+    diagrams,
     files,
     history,
     setup,
@@ -37,6 +38,7 @@ from app.api.routes import (
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.collection import DocumentCollection
+from app.models.diagram import Diagram
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.models.user import User
@@ -51,6 +53,8 @@ def _ensure_collection_schema(db) -> None:
     insp = inspect(bind)
     if not insp.has_table(DocumentCollection.__tablename__):
         DocumentCollection.__table__.create(bind=bind, checkfirst=True)
+    if not insp.has_table(Diagram.__tablename__):
+        Diagram.__table__.create(bind=bind, checkfirst=True)
     if insp.has_table(UploadedFile.__tablename__):
         cols = {col["name"] for col in insp.get_columns(UploadedFile.__tablename__)}
         if "collection_id" not in cols:
@@ -118,6 +122,7 @@ app.add_middleware(
 app.include_router(auth.router, prefix=settings.API_PREFIX)
 app.include_router(users.router, prefix=settings.API_PREFIX)
 app.include_router(collections.router, prefix=settings.API_PREFIX)
+app.include_router(diagrams.router, prefix=settings.API_PREFIX)
 app.include_router(files.router, prefix=settings.API_PREFIX)
 app.include_router(audio.router, prefix=settings.API_PREFIX)
 app.include_router(history.router, prefix=settings.API_PREFIX)

@@ -886,3 +886,61 @@ mark[data-active-sentence='true'] {
 .study-hl-dot-coral {
   background-color: var(--hl-coral-dot);
 }
+
+/* ==========================================================================
+   Diagram Studio — Cursors & Hover-Revealed Full-Boundary Connection Ports
+   ========================================================================== */
+.vm-canvas-hand .react-flow__pane,
+.vm-canvas-hand .react-flow__pane::before {
+  cursor: grab !important;
+}
+.vm-canvas-hand .react-flow__pane.dragging,
+.vm-canvas-hand .react-flow__pane.dragging::before {
+  cursor: grabbing !important;
+}
+
+.vm-canvas-select .react-flow__pane,
+.vm-canvas-select .react-flow__pane::before,
+.vm-canvas-select .react-flow__pane.selection,
+.vm-canvas-select .react-flow__pane.selection::before,
+.vm-canvas-select .react-flow__pane.draggable,
+.vm-canvas-select .react-flow__pane.draggable::before,
+.vm-canvas-select .react-flow__node,
+.vm-canvas-select .react-flow__node.selectable,
+.vm-canvas-select .react-flow__node.draggable {
+  cursor: default !important;
+}
+.vm-canvas-select .react-flow__node.draggable.dragging {
+  cursor: grabbing !important;
+}
+.vm-canvas-select .react-flow__handle {
+  cursor: crosshair !important;
+}
+
+/* Cardinal & perimeter handles remain hidden until hovering the node/port or connecting */
+.vm-node-host .vm-port-main {
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+.vm-node-host:hover .vm-port-main,
+.vm-canvas-connecting .vm-node-host .vm-port-main {
+  opacity: 0.9;
+}
+.vm-node-host .vm-port-main:hover {
+  opacity: 1 !important;
+  transform: translate(-50%, -50%) scale(1.25) !important;
+}
+
+.vm-node-host .vm-port-perim {
+  opacity: 0;
+  background-color: var(--blue) !important;
+  border: 1.5px solid var(--card) !important;
+  transition: opacity 100ms ease, transform 100ms ease;
+}
+.vm-canvas-connecting .vm-node-host .vm-port-perim {
+  opacity: 0.42;
+}
+.vm-node-host .vm-port-perim:hover {
+  opacity: 1 !important;
+  transform: translate(-50%, -50%) scale(1.22) !important;
+}

@@ -20,7 +20,7 @@ import { toast } from 'sonner';
 import { ShapeThumbnail } from '@/components/files/diagram/ShapeThumbnail';
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
-import { studyApi } from '@/lib/api/endpoints';
+import { diagramsApi, studyApi } from '@/lib/api/endpoints';
 import { saveCustomShape } from '@/lib/diagram/customShapesStore';
 import {
   type InkPoint,
@@ -40,20 +40,14 @@ import { cn } from '@/lib/utils/cn';
 const PAD_WIDTH = 520;
 const PAD_HEIGHT = 280;
 
+export const PEN_CIRCLE_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='%233b82f6' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='8' r='1.5' fill='%233b82f6'/%3E%3C/svg%3E") 8 8, crosshair`;
+
+export const ERASER_CIRCLE_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='7.5' fill='rgba(148,163,184,0.18)' stroke='%2394a3b8' stroke-width='1.6'/%3E%3C/svg%3E") 10 10, cell`;
+
 export type InkSelectedCandidate =
   | {
-      kind: 'beautified';
-      key: 'beautified';
-      label: string;
-      svgBody: string;
-      viewBox: string;
-      width: number;
-      height: number;
-      subtitleHint: string;
-    }
-  | {
-      kind: 'smoothRaw';
-      key: 'smoothRaw';
+      kind: 'beautified' | 'synthetic' | 'smoothRaw';
+      key: string;
       label: string;
       svgBody: string;
       viewBox: string;
@@ -81,7 +75,7 @@ export interface InkInsertCustomPayload {
 interface InkToShapeModalProps {
   isOpen: boolean;
   onClose: () => void;
-  fileId: number;
+  fileId?: number | null;
   canGenerate: boolean;
   isDark: boolean;
   onInsertMatchedShape: (shapeId: string, customLabel?: string) => void;
@@ -97,11 +91,35 @@ interface InkToShapeModalProps {
   }) => void;
 }
 
-function pointNearStroke(pt: InkPoint, stroke: InkStroke, threshold = 16): boolean {
-  for (let i = 0; i < stroke.length; i++) {
-    if (Math.hypot(pt.x - stroke[i].x, pt.y - stroke[i].y) <= threshold) {
+function distToSegment(p: InkPoint, a: InkPoint, b: InkPoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function pointNearStroke(pt: InkPoint, stroke: InkStroke, threshold = 18): boolean {
+  if (stroke.length === 0) return false;
+  if (stroke.length === 1) {
+    return Math.hypot(pt.x - stroke[0].x, pt.y - stroke[0].y) <= threshold;
+  }
+  for (let i = 1; i < stroke.length; i++) {
+    if (distToSegment(pt, stroke[i - 1], stroke[i]) <= threshold) {
       return true;
     }
+  }
+  return false;
+}
+
+function segmentHitsStroke(a: InkPoint, b: InkPoint, stroke: InkStroke, threshold = 18): boolean {
+  const sweepDist = Math.hypot(b.x - a.x, b.y - a.y);
+  const steps = Math.max(1, Math.min(12, Math.ceil(sweepDist / 10)));
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const probe = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    if (pointNearStroke(probe, stroke, threshold)) return true;
   }
   return false;
 }
@@ -157,13 +175,29 @@ export function InkToShapeModal({
   const [strokes, setStrokes] = useState<InkStroke[]>([]);
   const [activeStroke, setActiveStroke] = useState<InkStroke | null>(null);
   const [padMode, setPadMode] = useState<'write' | 'erase'>('write');
+  const [erasingActive, setErasingActive] = useState(false);
+  const [markedEraseIndices, setMarkedEraseIndices] = useState<Set<number>>(() => new Set());
+  const markedEraseRef = useRef<Set<number>>(new Set());
+  const lastEraserPtRef = useRef<InkPoint | null>(null);
+  const [eraserTrail, setEraserTrail] = useState<Array<{ x: number; y: number; t: number }>>([]);
   const [userPickedKey, setUserPickedKey] = useState<string | null>(null);
   const [customNameOverride, setCustomNameOverride] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<{
     guessedName: string;
     matchedIds: string[];
+    reconstructedSvg?: string | null;
   } | null>(null);
+
+  // Decay Excalidraw-style eraser tail smoothly over 220ms
+  useEffect(() => {
+    if (eraserTrail.length === 0) return;
+    const raf = window.requestAnimationFrame(() => {
+      const now = performance.now();
+      setEraserTrail((prev) => prev.filter((pt) => now - pt.t < 220));
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [eraserTrail]);
 
   const allStrokes = useMemo(
     () => (activeStroke ? [...strokes, activeStroke] : strokes),
@@ -175,28 +209,16 @@ export function InkToShapeModal({
   const candidates = useMemo<InkSelectedCandidate[]>(() => {
     if (strokes.length === 0) return [];
     const list: InkSelectedCandidate[] = [];
-
-    if (recognition.beautified.svgBody) {
-      list.push({
-        kind: 'beautified',
-        key: 'beautified',
-        label: recognition.beautified.primitiveSummary || 'Straightened Shape',
-        svgBody: recognition.beautified.svgBody,
-        viewBox: recognition.beautified.viewBox,
-        width: recognition.beautified.width,
-        height: recognition.beautified.height,
-        subtitleHint: 'Crisp Auto-Straightened Vector',
-      });
-    }
-
+    const libraryCandidates: InkSelectedCandidate[] = [];
     const seenIds = new Set<string>();
+
     if (aiResult) {
       for (const sid of aiResult.matchedIds) {
         if (seenIds.has(sid)) continue;
         const def = getShapeDefinition(sid);
         if (!def) continue;
         seenIds.add(sid);
-        list.push({
+        libraryCandidates.push({
           kind: 'library',
           key: `lib:${sid}`,
           shapeId: sid,
@@ -211,13 +233,64 @@ export function InkToShapeModal({
       const def = getShapeDefinition(m.shapeId);
       if (!def) continue;
       seenIds.add(m.shapeId);
-      list.push({
+      libraryCandidates.push({
         kind: 'library',
         key: `lib:${m.shapeId}`,
         shapeId: m.shapeId,
         label: def.name.replace(/\s*\([^)]*\)$/, ''),
         subtitleHint: `${Math.round(m.confidence * 100)}% · ${m.reason}`,
       });
+    }
+
+    const strongLibraryMatch =
+      Boolean(aiResult && libraryCandidates.length > 0) ||
+      (recognition.matches[0]?.confidence ?? 0) >= 0.72;
+
+    if (strongLibraryMatch) {
+      list.push(...libraryCandidates);
+    }
+
+    if (aiResult?.reconstructedSvg) {
+      list.push({
+        kind: 'synthetic',
+        key: 'ai:vector',
+        label: aiResult.guessedName || 'AI Clean Vector',
+        svgBody: aiResult.reconstructedSvg,
+        viewBox: '0 0 100 100',
+        width: 140,
+        height: 112,
+        subtitleHint: 'AI Clean Vector Redraw',
+      });
+    }
+
+    for (const syn of recognition.syntheticVariants) {
+      list.push({
+        kind: 'synthetic',
+        key: syn.key,
+        label: syn.label,
+        svgBody: syn.svgBody,
+        viewBox: syn.viewBox,
+        width: syn.width,
+        height: syn.height,
+        subtitleHint: syn.subtitleHint,
+      });
+    }
+
+    if (recognition.beautified.svgBody) {
+      list.push({
+        kind: 'beautified',
+        key: 'beautified',
+        label: recognition.beautified.primitiveSummary || 'Straightened Shape',
+        svgBody: recognition.beautified.svgBody,
+        viewBox: recognition.beautified.viewBox,
+        width: recognition.beautified.width,
+        height: recognition.beautified.height,
+        subtitleHint: 'Crisp Auto-Straightened Vector',
+      });
+    }
+
+    if (!strongLibraryMatch) {
+      list.push(...libraryCandidates);
     }
 
     if (recognition.smoothRaw.svgBody) {
@@ -242,8 +315,11 @@ export function InkToShapeModal({
       const firstLoaded = aiResult.matchedIds.find((sid) => getShapeDefinition(sid));
       if (firstLoaded) return `lib:${firstLoaded}`;
     }
+    if (aiResult?.reconstructedSvg) {
+      return 'ai:vector';
+    }
     const topGeo = recognition.matches[0];
-    if (topGeo && topGeo.confidence >= 0.85) {
+    if (topGeo && topGeo.confidence >= 0.72) {
       return `lib:${topGeo.shapeId}`;
     }
     return 'beautified';
@@ -280,6 +356,16 @@ export function InkToShapeModal({
   const toPadPoint = useCallback((e: ReactPointerEvent<SVGSVGElement>): InkPoint => {
     const svg = svgPadRef.current;
     if (!svg) return { x: 0, y: 0 };
+    const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+    if (ctm && typeof DOMPoint !== 'undefined') {
+      const transformed = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+        ctm.inverse(),
+      );
+      return {
+        x: Math.max(0, Math.min(PAD_WIDTH, transformed.x)),
+        y: Math.max(0, Math.min(PAD_HEIGHT, transformed.y)),
+      };
+    }
     const rect = svg.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * PAD_WIDTH;
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * PAD_HEIGHT;
@@ -289,17 +375,33 @@ export function InkToShapeModal({
     };
   }, []);
 
-  const eraseAtPoint = useCallback((pt: InkPoint) => {
-    setStrokes((prev) => prev.filter((s) => !pointNearStroke(pt, s, 18)));
-  }, []);
+  const markEraseSegment = useCallback(
+    (fromPt: InkPoint, toPt: InkPoint) => {
+      let changed = false;
+      for (let i = 0; i < strokes.length; i++) {
+        if (!markedEraseRef.current.has(i) && segmentHitsStroke(fromPt, toPt, strokes[i], 18)) {
+          markedEraseRef.current.add(i);
+          changed = true;
+        }
+      }
+      if (changed) {
+        setMarkedEraseIndices(new Set(markedEraseRef.current));
+      }
+    },
+    [strokes],
+  );
 
   const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = toPadPoint(e);
     if (padMode === 'erase') {
-      eraseAtPoint(pt);
-      setActiveStroke([pt]);
+      markedEraseRef.current.clear();
+      setMarkedEraseIndices(new Set());
+      lastEraserPtRef.current = pt;
+      setErasingActive(true);
+      setEraserTrail([{ x: pt.x, y: pt.y, t: performance.now() }]);
+      markEraseSegment(pt, pt);
       return;
     }
     setAiResult(null);
@@ -309,18 +411,38 @@ export function InkToShapeModal({
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (!activeStroke) return;
     const pt = toPadPoint(e);
     if (padMode === 'erase') {
-      eraseAtPoint(pt);
+      if (!erasingActive) return;
+      const now = performance.now();
+      const prevPt = lastEraserPtRef.current ?? pt;
+      lastEraserPtRef.current = pt;
+      setEraserTrail((curr) => [...curr.filter((p) => now - p.t < 220).slice(-24), { x: pt.x, y: pt.y, t: now }]);
+      markEraseSegment(prevPt, pt);
       return;
     }
+    if (!activeStroke) return;
     const prev = activeStroke[activeStroke.length - 1];
     if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 2) return;
     setActiveStroke((curr) => (curr ? [...curr, pt] : [pt]));
   };
 
   const handlePointerUp = () => {
+    if (padMode === 'erase' && erasingActive) {
+      setErasingActive(false);
+      lastEraserPtRef.current = null;
+      // Clone doomed indices BEFORE clearing ref so React state updater sees the snapshot
+      const doomed = new Set(markedEraseRef.current);
+      markedEraseRef.current.clear();
+      setMarkedEraseIndices(new Set());
+      if (doomed.size > 0) {
+        setStrokes((prev) => prev.filter((_, idx) => !doomed.has(idx)));
+        setAiResult(null);
+        setUserPickedKey(null);
+        setCustomNameOverride(null);
+      }
+      return;
+    }
     if (!activeStroke) return;
     if (padMode === 'write' && activeStroke.length >= 1) {
       setStrokes((prev) => [...prev, activeStroke]);
@@ -355,28 +477,51 @@ export function InkToShapeModal({
     if (!pngBase64) return;
     setAiLoading(true);
     try {
-      const res = await studyApi.recognizeSketch(fileId, pngBase64);
+      const res =
+        typeof fileId === 'number'
+          ? await studyApi.recognizeSketch(fileId, pngBase64)
+          : await diagramsApi.recognizeSketch(pngBase64);
       const collectedIds: string[] = [...res.suggested_shape_ids];
       for (const kw of res.search_keywords.slice(0, 3)) {
-        const hits = searchAllShapes(kw, {
+        const shapeHits = searchAllShapes(kw, {
           limit: 4,
-          kind: 'all',
+          kind: 'shape',
           includeUnloadedPacks: true,
         });
-        for (const h of hits) {
+        for (const h of shapeHits) {
           if (!collectedIds.includes(h.id)) collectedIds.push(h.id);
         }
       }
+      if (collectedIds.length < 3) {
+        for (const kw of res.search_keywords.slice(0, 2)) {
+          const iconHits = searchAllShapes(kw, {
+            limit: 3,
+            kind: 'icon',
+            includeUnloadedPacks: true,
+          });
+          for (const h of iconHits) {
+            if (!collectedIds.includes(h.id)) collectedIds.push(h.id);
+          }
+        }
+      }
       if (collectedIds.length === 0 && res.guessed_name) {
-        const hits = searchAllShapes(res.guessed_name, {
+        const fallbackShapeHits = searchAllShapes(res.guessed_name, {
           limit: 6,
-          kind: 'all',
+          kind: 'shape',
           includeUnloadedPacks: true,
         });
-        for (const h of hits) collectedIds.push(h.id);
+        for (const h of fallbackShapeHits) collectedIds.push(h.id);
+        if (collectedIds.length === 0) {
+          const fallbackIconHits = searchAllShapes(res.guessed_name, {
+            limit: 4,
+            kind: 'icon',
+            includeUnloadedPacks: true,
+          });
+          for (const h of fallbackIconHits) collectedIds.push(h.id);
+        }
       }
 
-      // Warm any matched unloaded icon packs
+      // Warm any matched unloaded shape/icon packs
       const packHits = searchAllShapes(res.search_keywords.join(' ') || res.guessed_name, {
         limit: 8,
         kind: 'all',
@@ -393,6 +538,7 @@ export function InkToShapeModal({
       setAiResult({
         guessedName: res.guessed_name,
         matchedIds: collectedIds.slice(0, 8),
+        reconstructedSvg: res.reconstructed_svg ?? null,
       });
       setUserPickedKey(null);
       if (res.guessed_name) {
@@ -409,9 +555,9 @@ export function InkToShapeModal({
   };
 
   const resolveSvgPayload = () => {
-    if (activeCandidate?.kind === 'smoothRaw') {
+    if (activeCandidate && activeCandidate.kind !== 'library') {
       return {
-        name: customName.trim() || 'Custom Ink Shape',
+        name: customName.trim() || activeCandidate.label || 'Custom Ink Shape',
         svgBody: activeCandidate.svgBody,
         viewBox: activeCandidate.viewBox,
         width: activeCandidate.width,
@@ -599,26 +745,51 @@ export function InkToShapeModal({
             <svg
               ref={svgPadRef}
               viewBox={`0 0 ${PAD_WIDTH} ${PAD_HEIGHT}`}
+              preserveAspectRatio="xMidYMid meet"
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className={cn(
-                'block h-[240px] w-full touch-none select-none',
-                padMode === 'write' ? 'cursor-crosshair' : 'cursor-cell',
-              )}
+              style={{
+                cursor: padMode === 'write' ? PEN_CIRCLE_CURSOR : ERASER_CIRCLE_CURSOR,
+              }}
+              className="block aspect-[520/280] w-full max-h-[270px] touch-none select-none"
             >
-              {allStrokes.map((stroke, idx) => (
-                <path
-                  key={idx}
-                  d={pointsToSmoothSvgPath(stroke)}
-                  fill="none"
-                  stroke={isDark ? '#e2e8f0' : '#0f172a'}
-                  strokeWidth={3.5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
+              {allStrokes.map((stroke, idx) => {
+                const isMarkedErase = idx < strokes.length && markedEraseIndices.has(idx);
+                return (
+                  <path
+                    key={idx}
+                    d={pointsToSmoothSvgPath(stroke)}
+                    fill="none"
+                    stroke={isMarkedErase ? '#94a3b8' : isDark ? '#e2e8f0' : '#0f172a'}
+                    strokeOpacity={isMarkedErase ? 0.25 : 1}
+                    strokeWidth={3.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                );
+              })}
+
+              {/* Excalidraw-style tapered fading eraser tail */}
+              {eraserTrail.length > 1 &&
+                eraserTrail.slice(1).map((pt, idx) => {
+                  const prev = eraserTrail[idx];
+                  const ratio = (idx + 1) / eraserTrail.length;
+                  return (
+                    <line
+                      key={`tail-${idx}`}
+                      x1={prev.x}
+                      y1={prev.y}
+                      x2={pt.x}
+                      y2={pt.y}
+                      stroke="#94a3b8"
+                      strokeOpacity={0.12 + ratio * 0.48}
+                      strokeWidth={2 + ratio * 9}
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
             </svg>
           </div>
 

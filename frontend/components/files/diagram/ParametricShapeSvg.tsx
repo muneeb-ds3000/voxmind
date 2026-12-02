@@ -1,5 +1,6 @@
 'use client';
 
+import { ParametricBasicSvg } from './ParametricBasicSvg';
 import { ParametricTechSvg } from './ParametricTechSvg';
 
 /**
@@ -70,6 +71,18 @@ export function ParametricShapeSvg({
       </linearGradient>
     </defs>
   ) : null;
+
+  const basic = ParametricBasicSvg({
+    shapeId,
+    effectiveFill,
+    stroke,
+    headerFill,
+    strokeWidth,
+    strokeDasharray,
+    className,
+    gradientDef: gradDef,
+  });
+  if (basic) return basic;
 
   const tech = ParametricTechSvg({
     shapeId,

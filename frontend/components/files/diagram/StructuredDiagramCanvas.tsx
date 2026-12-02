@@ -7,6 +7,7 @@ import {
   Background,
   BackgroundVariant,
   type Connection,
+  ConnectionMode,
   Controls,
   getNodesBounds,
   getViewportForBounds,
@@ -64,9 +65,12 @@ import { DiagramEdge } from '@/components/files/diagram/DiagramEdge';
 import { DiagramFormatPanel } from '@/components/files/diagram/DiagramFormatPanel';
 import { DiagramNode } from '@/components/files/diagram/DiagramNode';
 import {
+  ERASER_CIRCLE_CURSOR,
   InkToShapeModal,
   type InkInsertCustomPayload,
+  PEN_CIRCLE_CURSOR,
 } from '@/components/files/diagram/InkToShapeModal';
+import { ParametricShapeSvg } from '@/components/files/diagram/ParametricShapeSvg';
 import { ShapeThumbnail } from '@/components/files/diagram/ShapeThumbnail';
 import type {
   DiagramEdgeRouting,
@@ -162,7 +166,7 @@ export type CanvasToolMode =
   | 'eraser';
 
 interface StructuredDiagramCanvasProps {
-  fileId: number;
+  fileId?: number | null;
   canGenerate: boolean;
   initialState: DiagramFlowState;
   isDark: boolean;
@@ -284,6 +288,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const [tempHandActive, setTempHandActive] = useState(false);
     const [toolLocked, setToolLocked] = useState(false);
     const [armedShapeId, setArmedShapeId] = useState<string | null>(null);
+    const [isConnecting, setIsConnecting] = useState(false);
     const [inkModalOpen, setInkModalOpen] = useState(false);
     const [drawStrokeColor, setDrawStrokeColor] = useState('#64748b');
     const [drawStrokeWidth, setDrawStrokeWidth] = useState(3);
@@ -298,16 +303,40 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       currFlow: InkPoint;
     } | null>(null);
     const [liveFreehand, setLiveFreehand] = useState<InkPoint[] | null>(null);
-    const [eraserScreenTrail, setEraserScreenTrail] = useState<InkPoint[]>([]);
+    const [eraserScreenTrail, setEraserScreenTrail] = useState<
+      Array<{ x: number; y: number; t: number }>
+    >([]);
+    const eraserActiveRef = useRef(false);
+    const [quickInsertMenu, setQuickInsertMenu] = useState<{
+      screenX: number;
+      screenY: number;
+      flowPos: InkPoint;
+    } | null>(null);
     const eraserNodeIdsRef = useRef<Set<string>>(new Set());
     const eraserEdgeIdsRef = useRef<Set<string>>(new Set());
     const preEraseSnapshotRef = useRef<{
       nodes: DiagramRFNode[];
       edges: DiagramRFEdge[];
     } | null>(null);
+    const dragStartSnapshotRef = useRef<{
+      snapshot: DiagramFlowState;
+      nodeId: string;
+      x: number;
+      y: number;
+    } | null>(null);
     const copiedNodeRef = useRef<{
       spec: Omit<DiagramNodeSpec, 'id' | 'position'>;
     } | null>(null);
+
+    // Decay Excalidraw-style canvas eraser tail smoothly over 220ms
+    useEffect(() => {
+      if (eraserScreenTrail.length === 0) return;
+      const raf = window.requestAnimationFrame(() => {
+        const now = performance.now();
+        setEraserScreenTrail((prev) => prev.filter((pt) => now - pt.t < 220));
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }, [eraserScreenTrail]);
 
     // Searchable Palette State: Strict `Shapes` (10 categories) vs `Icons` (8 libraries)
     const [paletteTab, setPaletteTab] = useState<'shapes' | 'icons'>('shapes');
@@ -361,6 +390,9 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const onRenameNodeRef = useRef<(nodeId: string, nextLabel: string) => void>(
       () => {},
     );
+    const onUpdateStyleRef = useRef<
+      (nodeId: string, patch: Partial<DiagramNodeStyleProps>) => void
+    >(() => {});
     const onRenameEdgeRef = useRef<(edgeId: string, nextLabel: string) => void>(
       () => {},
     );
@@ -373,6 +405,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             ...n.data,
             onRename: (nodeId: string, label: string) =>
               onRenameNodeRef.current(nodeId, label),
+            onUpdateStyle: (nodeId: string, patch: Partial<DiagramNodeStyleProps>) =>
+              onUpdateStyleRef.current(nodeId, patch),
           },
         })),
       [],
@@ -398,6 +432,15 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       attachEdgeCallbacks(toReactFlowEdges(initialState.edges)),
     );
 
+    // Live refs so Undo / Redo & event handlers never read stale snapshots
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
+    const edgesRef = useRef(edges);
+    edgesRef.current = edges;
+    const directionRef = useRef(direction);
+    directionRef.current = direction;
+    const lastCoalescedUndoRef = useRef(0);
+
     // Hydrate manifest + compact search index (packs themselves lazy-load ONLY when expanded)
     useEffect(() => {
       let cancelled = false;
@@ -421,8 +464,9 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           edges: fromReactFlowEdges(currEdges),
           direction: currDir,
         });
-        if (pastRef.current.length > 35) pastRef.current.shift();
+        if (pastRef.current.length > 45) pastRef.current.shift();
         futureRef.current = [];
+        lastCoalescedUndoRef.current = 0;
         setHistoryCounts({
           undo: pastRef.current.length,
           redo: 0,
@@ -431,9 +475,27 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       [],
     );
 
+    const pushCoalescedUndoSnapshot = useCallback(() => {
+      const now = Date.now();
+      if (now - lastCoalescedUndoRef.current > 450) {
+        pastRef.current.push({
+          nodes: fromReactFlowNodes(nodesRef.current),
+          edges: fromReactFlowEdges(edgesRef.current),
+          direction: directionRef.current,
+        });
+        if (pastRef.current.length > 45) pastRef.current.shift();
+        futureRef.current = [];
+        setHistoryCounts({
+          undo: pastRef.current.length,
+          redo: 0,
+        });
+      }
+      lastCoalescedUndoRef.current = now;
+    }, []);
+
     useEffect(() => {
       onRenameNodeRef.current = (nodeId: string, nextLabel: string) => {
-        pushUndoSnapshot(nodes, edges, direction);
+        pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
         setNodes((prev) =>
           prev.map((n) =>
             n.id === nodeId ? { ...n, data: { ...n.data, label: nextLabel } } : n,
@@ -441,8 +503,28 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       };
+      onUpdateStyleRef.current = (
+        nodeId: string,
+        patch: Partial<DiagramNodeStyleProps>,
+      ) => {
+        pushCoalescedUndoSnapshot();
+        setNodes((prev) =>
+          prev.map((n) =>
+            n.id === nodeId
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    styleProps: { ...(n.data.styleProps ?? {}), ...patch },
+                  },
+                }
+              : n,
+          ),
+        );
+        onDirtyChange();
+      };
       onRenameEdgeRef.current = (edgeId: string, nextLabel: string) => {
-        pushUndoSnapshot(nodes, edges, direction);
+        pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
         setEdges((prev) =>
           prev.map((e) =>
             e.id === edgeId ? { ...e, label: nextLabel || undefined } : e,
@@ -450,50 +532,60 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       };
-    }, [direction, edges, nodes, onDirtyChange, pushUndoSnapshot, setEdges, setNodes]);
+    }, [onDirtyChange, pushCoalescedUndoSnapshot, pushUndoSnapshot, setEdges, setNodes]);
 
     const onNodesChange = useCallback(
       (changes: Parameters<typeof onNodesChangeBase>[0]) => {
+        const currentNodes = nodesRef.current;
         const removedIds = new Set<string>();
         for (const c of changes.toArray()) {
           if (c.type === 'remove') {
-            if (nodes.find((n) => n.id === c.id)?.data.locked) {
+            if (currentNodes.find((n) => n.id === c.id)?.data.locked) {
               changes.removeForNode(c.id);
             } else {
               removedIds.add(c.id);
             }
           }
         }
-        if (changes.toArray().some((c) => c.type !== 'select')) {
-          onDirtyChange();
-        }
         if (removedIds.size > 0) {
-          const prevById = new Map(nodes.map((n) => [n.id, n]));
+          pushUndoSnapshot(currentNodes, edgesRef.current, directionRef.current);
+          const prevById = new Map(currentNodes.map((n) => [n.id, n]));
+          onDirtyChange();
           onNodesChangeBase(changes);
           setNodes((curr) => detachDeletedParentFrames(curr, removedIds, prevById));
           return;
         }
+        if (changes.toArray().some((c) => c.type !== 'select')) {
+          onDirtyChange();
+        }
         onNodesChangeBase(changes);
       },
-      [nodes, onDirtyChange, onNodesChangeBase, setNodes],
+      [onDirtyChange, onNodesChangeBase, pushUndoSnapshot, setNodes],
     );
 
     const onEdgesChange = useCallback(
       (changes: Parameters<typeof onEdgesChangeBase>[0]) => {
+        const currentEdges = edgesRef.current;
+        let hasValidRemoval = false;
         for (const c of changes.toArray()) {
           if (c.type === 'remove') {
-            const target = edges.find((e) => e.id === c.id);
+            const target = currentEdges.find((e) => e.id === c.id);
             if ((target?.data as { locked?: boolean } | undefined)?.locked) {
               changes.removeForEdge(c.id);
+            } else {
+              hasValidRemoval = true;
             }
           }
+        }
+        if (hasValidRemoval) {
+          pushUndoSnapshot(nodesRef.current, currentEdges, directionRef.current);
         }
         if (changes.toArray().some((c) => c.type !== 'select')) {
           onDirtyChange();
         }
         onEdgesChangeBase(changes);
       },
-      [edges, onDirtyChange, onEdgesChangeBase],
+      [onDirtyChange, onEdgesChangeBase, pushUndoSnapshot],
     );
 
     const onConnect = useCallback(
@@ -751,9 +843,9 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       const prev = pastRef.current.pop();
       if (!prev) return;
       futureRef.current.push({
-        nodes: fromReactFlowNodes(nodes),
-        edges: fromReactFlowEdges(edges),
-        direction,
+        nodes: fromReactFlowNodes(nodesRef.current),
+        edges: fromReactFlowEdges(edgesRef.current),
+        direction: directionRef.current,
       });
       setDirection(prev.direction);
       setNodes(attachNodeCallbacks(toReactFlowNodes(prev.nodes)));
@@ -763,15 +855,15 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         redo: futureRef.current.length,
       });
       onDirtyChange();
-    }, [attachEdgeCallbacks, attachNodeCallbacks, direction, edges, nodes, onDirtyChange, setEdges, setNodes]);
+    }, [attachEdgeCallbacks, attachNodeCallbacks, onDirtyChange, setEdges, setNodes]);
 
     const handleRedo = useCallback(() => {
       const next = futureRef.current.pop();
       if (!next) return;
       pastRef.current.push({
-        nodes: fromReactFlowNodes(nodes),
-        edges: fromReactFlowEdges(edges),
-        direction,
+        nodes: fromReactFlowNodes(nodesRef.current),
+        edges: fromReactFlowEdges(edgesRef.current),
+        direction: directionRef.current,
       });
       setDirection(next.direction);
       setNodes(attachNodeCallbacks(toReactFlowNodes(next.nodes)));
@@ -781,7 +873,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         redo: futureRef.current.length,
       });
       onDirtyChange();
-    }, [attachEdgeCallbacks, attachNodeCallbacks, direction, edges, nodes, onDirtyChange, setEdges, setNodes]);
+    }, [attachEdgeCallbacks, attachNodeCallbacks, onDirtyChange, setEdges, setNodes]);
 
     const buildExportParams = useCallback(() => {
       const viewportEl = wrapperRef.current?.querySelector(
@@ -929,6 +1021,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         },
       ) => {
         if (!selectedNode) return;
+        pushCoalescedUndoSnapshot();
         const { nextShapeDef, ...dataPatch } = patch;
         setNodes((prev) =>
           prev.map((n) => {
@@ -957,12 +1050,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       },
-      [onDirtyChange, selectedNode, setNodes],
+      [onDirtyChange, pushCoalescedUndoSnapshot, selectedNode, setNodes],
     );
 
     const updateSelectedNodeStyle = useCallback(
       (patch: Partial<DiagramNodeStyleProps>) => {
         if (!selectedNode) return;
+        pushCoalescedUndoSnapshot();
         setNodes((prev) =>
           prev.map((n) =>
             n.id === selectedNode.id
@@ -978,12 +1072,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       },
-      [onDirtyChange, selectedNode, setNodes],
+      [onDirtyChange, pushCoalescedUndoSnapshot, selectedNode, setNodes],
     );
 
     const updateSelectedNodeRect = useCallback(
       (patch: { x?: number; y?: number; width?: number; height?: number }) => {
         if (!selectedNode) return;
+        pushCoalescedUndoSnapshot();
         setNodes((prev) =>
           prev.map((n) => {
             if (n.id !== selectedNode.id) return n;
@@ -1007,7 +1102,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       },
-      [onDirtyChange, selectedNode, setNodes],
+      [onDirtyChange, pushCoalescedUndoSnapshot, selectedNode, setNodes],
     );
 
     const zOrderSelectedNode = useCallback(
@@ -1081,6 +1176,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
 
     const toggleSelectedNodeLock = useCallback(() => {
       if (!selectedNode) return;
+      pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
       const nextLocked = !selectedNode.data.locked;
       setNodes((prev) =>
         prev.map((n) =>
@@ -1094,7 +1190,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         ),
       );
       onDirtyChange();
-    }, [onDirtyChange, selectedNode, setNodes]);
+    }, [onDirtyChange, pushUndoSnapshot, selectedNode, setNodes]);
 
     const snapSelectedNodeToGrid = useCallback(() => {
       if (!selectedNode) return;
@@ -1114,6 +1210,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         routing?: DiagramEdgeRouting;
       }) => {
         if (!selectedEdge) return;
+        pushCoalescedUndoSnapshot();
         setEdges((prev) =>
           prev.map((e) => {
             if (e.id !== selectedEdge.id) return e;
@@ -1135,12 +1232,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       },
-      [onDirtyChange, selectedEdge, setEdges],
+      [onDirtyChange, pushCoalescedUndoSnapshot, selectedEdge, setEdges],
     );
 
     const updateSelectedEdgeStyle = useCallback(
       (patch: Partial<DiagramEdgeStyleProps>) => {
         if (!selectedEdge) return;
+        pushCoalescedUndoSnapshot();
         setEdges((prev) =>
           prev.map((e) => {
             if (e.id !== selectedEdge.id) return e;
@@ -1173,12 +1271,12 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       },
-      [onDirtyChange, selectedEdge, setEdges],
+      [onDirtyChange, pushCoalescedUndoSnapshot, selectedEdge, setEdges],
     );
 
     const reverseSelectedEdge = useCallback(() => {
       if (!selectedEdge) return;
-      pushUndoSnapshot(nodes, edges, direction);
+      pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
       setEdges((prev) =>
         prev.map((e) =>
           e.id === selectedEdge.id
@@ -1193,12 +1291,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         ),
       );
       onDirtyChange();
-    }, [direction, edges, nodes, onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges]);
+    }, [onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges]);
 
     const zOrderSelectedEdge = useCallback(
       (op: 'front' | 'back' | 'forward' | 'backward') => {
         if (!selectedEdge) return;
-        const zs = edges.map((e) => e.zIndex ?? 0);
+        pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
+        const zs = edgesRef.current.map((e) => e.zIndex ?? 0);
         const maxZ = zs.length > 0 ? Math.max(...zs) : 0;
         const minZ = zs.length > 0 ? Math.min(...zs) : 0;
         const curZ = selectedEdge.zIndex ?? 0;
@@ -1215,11 +1314,12 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       },
-      [edges, onDirtyChange, selectedEdge, setEdges],
+      [onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges],
     );
 
     const resetSelectedEdgeStyle = useCallback(() => {
       if (!selectedEdge) return;
+      pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
       setEdges((prev) =>
         prev.map((e) =>
           e.id === selectedEdge.id
@@ -1239,10 +1339,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         ),
       );
       onDirtyChange();
-    }, [onDirtyChange, selectedEdge, setEdges]);
+    }, [onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges]);
 
     const toggleSelectedEdgeLock = useCallback(() => {
       if (!selectedEdge) return;
+      pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
       setEdges((prev) =>
         prev.map((e) => {
           if (e.id !== selectedEdge.id) return e;
@@ -1254,7 +1355,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         }),
       );
       onDirtyChange();
-    }, [onDirtyChange, selectedEdge, setEdges]);
+    }, [onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges]);
 
     const deleteSelectedEdge = useCallback(() => {
       if (!selectedEdge) return;
@@ -1263,10 +1364,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         toast.info('Unlock this connector in the Arrange tab before deleting.');
         return;
       }
-      pushUndoSnapshot(nodes, edges, direction);
+      pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
       setEdges((prev) => prev.filter((e) => e.id !== selectedEdge.id));
       onDirtyChange();
-    }, [direction, edges, nodes, onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges]);
+    }, [onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges]);
 
     // -----------------------------------------------------------------------
     // Canvas Keyboard Shortcuts, Temp Ctrl/Space Pan, Copy/Paste & Clipboard Image
@@ -1337,6 +1438,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             setActiveTool('hand');
             setDragBox(null);
             setLiveFreehand(null);
+            setQuickInsertMenu(null);
           }
           return;
         }
@@ -1460,17 +1562,50 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     }, [duplicateSelectedNode, handleRedo, handleUndo, selectedNode, updateSelectedNodeRect]);
 
     // -----------------------------------------------------------------------
-    // Interactive Frame Grouping & Detachment on Drag Stop
+    // Drag Undo Snapshot & Interactive Frame Grouping / Detachment
     // -----------------------------------------------------------------------
+    const handleNodeDragStart = useCallback(
+      (_event: unknown, dragged: DiagramRFNode) => {
+        dragStartSnapshotRef.current = {
+          snapshot: {
+            nodes: fromReactFlowNodes(nodesRef.current),
+            edges: fromReactFlowEdges(edgesRef.current),
+            direction: directionRef.current,
+          },
+          nodeId: dragged.id,
+          x: dragged.position.x,
+          y: dragged.position.y,
+        };
+      },
+      [],
+    );
+
     const handleNodeDragStop = useCallback(
       (_event: unknown, dragged: DiagramRFNode) => {
+        const startInfo = dragStartSnapshotRef.current;
+        dragStartSnapshotRef.current = null;
+        if (
+          startInfo &&
+          startInfo.nodeId === dragged.id &&
+          (Math.abs(dragged.position.x - startInfo.x) > 1 ||
+            Math.abs(dragged.position.y - startInfo.y) > 1)
+        ) {
+          pastRef.current.push(startInfo.snapshot);
+          if (pastRef.current.length > 45) pastRef.current.shift();
+          futureRef.current = [];
+          setHistoryCounts({
+            undo: pastRef.current.length,
+            redo: 0,
+          });
+        }
+
         if (dragged.data.shapeId === 'core.frame') return;
-        const frames = nodes.filter(
+        const frames = nodesRef.current.filter(
           (n) => n.data.shapeId === 'core.frame' && n.id !== dragged.id,
         );
         if (frames.length === 0 && !dragged.parentId) return;
 
-        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const byId = new Map(nodesRef.current.map((n) => [n.id, n]));
         const latestDragged = byId.get(dragged.id) ?? dragged;
         const dragAbs = getAbsoluteNodeRect(latestDragged, byId);
         const cx = dragAbs.x + dragAbs.width / 2;
@@ -1528,7 +1663,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           onDirtyChange();
         }
       },
-      [nodes, onDirtyChange, setNodes],
+      [onDirtyChange, setNodes],
     );
 
     // -----------------------------------------------------------------------
@@ -1608,7 +1743,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 markedEdges.has(e.id)
                   ? {
                       ...e,
-                      style: { ...(e.style ?? {}), stroke: '#ef4444', strokeWidth: 3, opacity: 0.45 },
+                      style: { ...(e.style ?? {}), stroke: '#94a3b8', strokeWidth: 3, opacity: 0.28 },
                     }
                   : e,
               ),
@@ -1622,6 +1757,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const handleOverlayPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);
+      setQuickInsertMenu(null);
       const screenPt = toLocalScreenPoint(e.clientX, e.clientY);
       const flowPt = reactFlow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
 
@@ -1630,10 +1766,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         return;
       }
       if (effectiveTool === 'eraser') {
+        eraserActiveRef.current = true;
         eraserNodeIdsRef.current.clear();
         eraserEdgeIdsRef.current.clear();
-        preEraseSnapshotRef.current = { nodes, edges };
-        setEraserScreenTrail([screenPt]);
+        preEraseSnapshotRef.current = { nodes: nodesRef.current, edges: edgesRef.current };
+        setEraserScreenTrail([{ x: screenPt.x, y: screenPt.y, t: performance.now() }]);
         sweepEraseAt(e.clientX, e.clientY);
         return;
       }
@@ -1656,8 +1793,12 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         }
         return;
       }
-      if (effectiveTool === 'eraser' && eraserScreenTrail.length > 0) {
-        setEraserScreenTrail((curr) => [...curr.slice(-28), screenPt]);
+      if (effectiveTool === 'eraser' && eraserActiveRef.current) {
+        const now = performance.now();
+        setEraserScreenTrail((curr) => [
+          ...curr.filter((p) => now - p.t < 220).slice(-24),
+          { x: screenPt.x, y: screenPt.y, t: now },
+        ]);
         sweepEraseAt(e.clientX, e.clientY);
         return;
       }
@@ -1740,16 +1881,18 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         return;
       }
 
-      if (effectiveTool === 'eraser' && eraserScreenTrail.length > 0) {
-        setEraserScreenTrail([]);
-        const remNodes = eraserNodeIdsRef.current;
-        const remEdges = eraserEdgeIdsRef.current;
+      if (effectiveTool === 'eraser' && eraserActiveRef.current) {
+        eraserActiveRef.current = false;
+        const remNodes = new Set(eraserNodeIdsRef.current);
+        const remEdges = new Set(eraserEdgeIdsRef.current);
+        eraserNodeIdsRef.current.clear();
+        eraserEdgeIdsRef.current.clear();
         const snap = preEraseSnapshotRef.current;
         preEraseSnapshotRef.current = null;
         if (remNodes.size > 0 || remEdges.size > 0) {
-          const cleanPrevNodes = snap?.nodes ?? nodes;
-          const cleanPrevEdges = snap?.edges ?? edges;
-          pushUndoSnapshot(cleanPrevNodes, cleanPrevEdges, direction);
+          const cleanPrevNodes = snap?.nodes ?? nodesRef.current;
+          const cleanPrevEdges = snap?.edges ?? edgesRef.current;
+          pushUndoSnapshot(cleanPrevNodes, cleanPrevEdges, directionRef.current);
           const prevById = new Map(cleanPrevNodes.map((n) => [n.id, n]));
           setNodes(
             detachDeletedParentFrames(
@@ -1768,8 +1911,6 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           );
           onDirtyChange();
         }
-        eraserNodeIdsRef.current.clear();
-        eraserEdgeIdsRef.current.clear();
         return;
       }
 
@@ -1930,19 +2071,60 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       });
     };
 
-    // 10 Authoritative Shape Categories with subcategory lists
+    // Extended shape pack lookup keyed by CORE_CATEGORIES title
+    const shapePackByCategory = useMemo(() => {
+      const m = new Map<string, DiagramPackMeta>();
+      for (const row of manifest) {
+        if (row.kind === 'shape' && row.targetCategory) {
+          m.set(row.targetCategory, row);
+        }
+      }
+      return m;
+    }, [manifest]);
+
+    const totalExtendedShapesCount = useMemo(
+      () =>
+        manifest
+          .filter((row) => row.kind === 'shape')
+          .reduce((acc, row) => acc + (row.count || 0), 0),
+      [manifest],
+    );
+
+    const iconManifest = useMemo(
+      () => manifest.filter((row) => row.kind !== 'shape'),
+      [manifest],
+    );
+
+    // 13 Authoritative Shape Categories (Core + Extended Pack items merged on expand)
     const coreByCategory = useMemo(() => {
       const map = new Map<
         string,
-        { items: DiagramShapeDefinition[]; subcats: Array<[string, number]> }
+        {
+          coreItems: DiagramShapeDefinition[];
+          items: DiagramShapeDefinition[];
+          extCount: number;
+          extPackId?: string;
+          extLoaded: boolean;
+          subcats: Array<[string, number]>;
+        }
       >();
       for (const c of CORE_CATEGORIES) {
-        map.set(c, { items: [], subcats: [] });
+        const extMeta = shapePackByCategory.get(c);
+        map.set(c, {
+          coreItems: [],
+          items: [],
+          extCount: extMeta?.count ?? 0,
+          extPackId: extMeta?.id,
+          extLoaded: extMeta ? isPackLoaded(extMeta.id) : true,
+          subcats: [],
+        });
       }
       for (const s of CORE_SHAPES) {
-        map.get(s.category)?.items.push(s);
+        map.get(s.category)?.coreItems.push(s);
       }
       for (const entry of map.values()) {
+        const extItems = entry.extPackId ? getPackShapeList(entry.extPackId) : [];
+        entry.items = [...entry.coreItems, ...extItems];
         const subMap = new Map<string, number>();
         for (const s of entry.items) {
           const sub = s.subcategory || s.category;
@@ -1951,13 +2133,16 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         entry.subcats = [...subMap.entries()];
       }
       return map;
-    }, []);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shapePackByCategory, registryVersion]);
 
-    // All 8 Official Icon & Stencil Libraries
+    // 6 Pure Vendor & App Icon Libraries (`Icons` tab only)
     const enabledPackSections = useMemo(() => {
+      const iconMetaById = new Map(iconManifest.map((m) => [m.id, m]));
       return enabledPackIds
         .map((packId) => {
-          const meta = manifest.find((m) => m.id === packId);
+          const meta = iconMetaById.get(packId);
+          if (!meta) return null;
           const items = getPackShapeList(packId);
           const subcatMap = new Map<string, number>();
           for (const s of items) {
@@ -1967,15 +2152,15 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           const subcats = [...subcatMap.entries()].sort((a, b) => b[1] - a[1]);
           return {
             packId,
-            label: meta?.label ?? packId,
-            count: meta?.count ?? items.length,
+            label: meta.label,
+            count: meta.count ?? items.length,
             items,
             subcats,
           };
         })
-        .filter((sec) => sec.count > 0 || sec.items.length > 0);
+        .filter((sec): sec is NonNullable<typeof sec> => Boolean(sec && (sec.count > 0 || sec.items.length > 0)));
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [enabledPackIds, manifest, registryVersion]);
+    }, [enabledPackIds, iconManifest, registryVersion]);
 
     // Tab-scoped Search Hits (`Shapes` vs `Icons`)
     const searchHits = useMemo(() => {
@@ -2012,8 +2197,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     }, [searchHits]);
 
     const totalIconsCount = useMemo(
-      () => manifest.reduce((acc, row) => acc + (row.count || 0), 0),
-      [manifest],
+      () => iconManifest.reduce((acc, row) => acc + (row.count || 0), 0),
+      [iconManifest],
     );
 
     const renderGroupFilterInput = (groupKey: string, label: string) => {
@@ -2086,7 +2271,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     : 'text-muted hover:text-ink',
                 )}
               >
-                Icons ({manifest.length || 8})
+                Icons ({iconManifest.length || 6})
               </button>
             </div>
 
@@ -2101,7 +2286,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={
                   paletteTab === 'shapes'
-                    ? `Search ${CORE_SHAPES.length} diagram shapes…`
+                    ? `Search ${(CORE_SHAPES.length + totalExtendedShapesCount).toLocaleString()} diagram shapes…`
                     : `Search ${totalIconsCount.toLocaleString()} icons…`
                 }
                 className="w-full rounded-lg border border-line bg-card py-1.5 pl-8 pr-7 text-[12px] text-ink placeholder:text-muted focus:border-blue focus:outline-none"
@@ -2258,11 +2443,15 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 {CORE_CATEGORIES.map((category) => {
                   const group = coreByCategory.get(category);
                   const allInCat = group?.items ?? [];
+                  const totalCatCount =
+                    (group?.coreItems.length ?? 0) + (group?.extCount ?? 0);
                   const subcats = group?.subcats ?? [];
                   const expanded = Boolean(expandedCats[category]);
                   const q = groupFilterByKey[category] ?? '';
                   const activeSub = groupSubcatByKey[category] ?? 'ALL';
                   const filtered = filterShapesLocally(allInCat, q, activeSub);
+                  const catLimit = packLimitByCat[category] ?? 60;
+                  const visibleShapes = filtered.slice(0, catLimit);
                   return (
                     <div
                       key={category}
@@ -2270,12 +2459,12 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     >
                       <button
                         type="button"
-                        onClick={() => toggleCategory(category)}
+                        onClick={() => toggleCategory(category, group?.extPackId)}
                         className="flex w-full items-center justify-between gap-1.5 px-2.5 py-2 text-left text-[11px] font-semibold text-ink hover:bg-paper-alt/70"
                       >
                         <span className="truncate">{category}</span>
                         <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted">
-                          <span>{allInCat.length}</span>
+                          <span>{totalCatCount}</span>
                           {expanded ? (
                             <ChevronDown className="size-3.5" aria-hidden="true" />
                           ) : (
@@ -2330,40 +2519,60 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                             </div>
                           )}
 
-                          {filtered.length === 0 ? (
+                          {!group?.extLoaded && allInCat.length === 0 ? (
+                            <p className="py-3 text-center text-[11px] text-muted">
+                              Loading extended shapes…
+                            </p>
+                          ) : filtered.length === 0 ? (
                             <p className="py-3 text-center text-[10.5px] text-muted">
                               No matches in {category}.
                             </p>
                           ) : (
-                            <div className="grid grid-cols-3 gap-1.5">
-                              {filtered.map((shape) => {
-                                const armed = armedShapeId === shape.id;
-                                return (
-                                  <button
-                                    key={shape.id}
-                                    type="button"
-                                    draggable
-                                    onDragStart={(e) => handleDragStartShape(e, shape.id)}
-                                    onClick={() => armShapeForPlacement(shape.id)}
-                                    title={`Click to drag-draw on canvas (or drag onto page): ${shape.name}`}
-                                    className={cn(
-                                      'flex flex-col items-center gap-1 rounded-lg border p-1.5 text-center transition-colors',
-                                      armed
-                                        ? 'border-blue bg-blue-wash/65 ring-1 ring-blue/45'
-                                        : 'border-line/80 bg-card hover:border-blue/60 hover:bg-blue-wash/35',
-                                    )}
-                                  >
-                                    <ShapeThumbnail
-                                      shape={shape}
-                                      className="size-8 text-slate-500 dark:text-slate-300"
-                                    />
-                                    <span className="line-clamp-2 w-full text-[9.5px] leading-tight text-ink">
-                                      {shape.name.replace(/\s*\([^)]*\)$/, '')}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            <>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {visibleShapes.map((shape) => {
+                                  const armed = armedShapeId === shape.id;
+                                  return (
+                                    <button
+                                      key={shape.id}
+                                      type="button"
+                                      draggable
+                                      onDragStart={(e) => handleDragStartShape(e, shape.id)}
+                                      onClick={() => armShapeForPlacement(shape.id)}
+                                      title={`Click to drag-draw on canvas (or drag onto page): ${shape.name}`}
+                                      className={cn(
+                                        'flex flex-col items-center gap-1 rounded-lg border p-1.5 text-center transition-colors',
+                                        armed
+                                          ? 'border-blue bg-blue-wash/65 ring-1 ring-blue/45'
+                                          : 'border-line/80 bg-card hover:border-blue/60 hover:bg-blue-wash/35',
+                                      )}
+                                    >
+                                      <ShapeThumbnail
+                                        shape={shape}
+                                        className="size-8 text-slate-500 dark:text-slate-300"
+                                      />
+                                      <span className="line-clamp-2 w-full text-[9.5px] leading-tight text-ink">
+                                        {shape.name.replace(/\s*\([^)]*\)$/, '')}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {filtered.length > catLimit && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPackLimitByCat((prev) => ({
+                                      ...prev,
+                                      [category]: catLimit + 90,
+                                    }))
+                                  }
+                                  className="mt-2 w-full rounded-md border border-line bg-card py-1 text-[11px] font-semibold text-blue-ink hover:bg-blue-wash/40"
+                                >
+                                  Show more ({visibleShapes.length} / {filtered.length})
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       )}
@@ -2528,7 +2737,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-blue/40 bg-blue-wash/60 px-3 py-2 text-[12px] font-semibold text-blue-ink transition-colors hover:bg-blue-wash"
               >
                 <PackagePlus className="size-4 shrink-0" aria-hidden="true" />
-                <span>Manage Icon Packs ({enabledPackIds.length}/{manifest.length || 8})</span>
+                <span>Manage Icon Packs ({enabledPackIds.filter((id) => iconManifest.some((m) => m.id === id)).length}/{iconManifest.length || 6})</span>
               </button>
             ) : (
               <button
@@ -2639,9 +2848,38 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             ref={wrapperRef}
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
+            onPointerDown={(e) => {
+              if (!(e.target as HTMLElement).closest('[data-quick-insert]')) {
+                setQuickInsertMenu(null);
+              }
+            }}
+            onDoubleClick={(e) => {
+              if (effectiveTool === 'draw' || effectiveTool === 'eraser') return;
+              const target = e.target as HTMLElement;
+              if (
+                target.closest(
+                  '.react-flow__node, .react-flow__edge, .react-flow__controls, .react-flow__minimap, [data-quick-insert], [role="toolbar"]',
+                )
+              ) {
+                return;
+              }
+              const rect = wrapperRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              const flowPos = reactFlow.screenToFlowPosition({
+                x: e.clientX,
+                y: e.clientY,
+              });
+              setQuickInsertMenu({
+                screenX: Math.max(12, Math.min(rect.width - 245, e.clientX - rect.left)),
+                screenY: Math.max(56, Math.min(rect.height - 230, e.clientY - rect.top)),
+                flowPos,
+              });
+            }}
             className={cn(
               'relative min-h-0 flex-1',
-              effectiveTool === 'hand' && 'cursor-grab active:cursor-grabbing',
+              effectiveTool === 'hand' && 'vm-canvas-hand cursor-grab active:cursor-grabbing',
+              effectiveTool === 'select' && 'vm-canvas-select',
+              isConnecting && 'vm-canvas-connecting',
             )}
           >
             {/* Hidden image file picker for Image (I) tool */}
@@ -2888,11 +3126,16 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               edgeTypes={EDGE_TYPES}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
+              onNodeDragStart={handleNodeDragStart}
               onNodeDragStop={handleNodeDragStop}
               onConnect={onConnect}
+              onConnectStart={() => setIsConnecting(true)}
+              onConnectEnd={() => setIsConnecting(false)}
+              connectionMode={ConnectionMode.Loose}
               panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
               selectionOnDrag={effectiveTool === 'select'}
               selectionMode={SelectionMode.Partial}
+              zoomOnDoubleClick={false}
               forceColorMode={isDark ? 'dark' : 'light'}
               snapToGrid
               snapGrid={[16, 16]}
@@ -2922,39 +3165,90 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 onPointerMove={handleOverlayPointerMove}
                 onPointerUp={(e) => finishOverlayPointer(e.clientX, e.clientY)}
                 onPointerCancel={(e) => finishOverlayPointer(e.clientX, e.clientY)}
-                className={cn(
-                  'absolute inset-0 z-20 touch-none select-none',
-                  effectiveTool === 'eraser'
-                    ? 'cursor-cell'
-                    : effectiveTool === 'text'
-                      ? 'cursor-text'
-                      : 'cursor-crosshair',
-                )}
+                style={{
+                  cursor:
+                    effectiveTool === 'eraser'
+                      ? ERASER_CIRCLE_CURSOR
+                      : effectiveTool === 'draw'
+                        ? PEN_CIRCLE_CURSOR
+                        : effectiveTool === 'text'
+                          ? 'text'
+                          : 'crosshair',
+                }}
+                className="absolute inset-0 z-20 touch-none select-none"
               >
-                {/* Live Drag-to-Size Preview Ghost (Place / Text / Frame) */}
-                {dragBox && (
-                  <div
-                    style={{
-                      left: Math.min(dragBox.startScreen.x, dragBox.currScreen.x),
-                      top: Math.min(dragBox.startScreen.y, dragBox.currScreen.y),
-                      width: Math.max(2, Math.abs(dragBox.currScreen.x - dragBox.startScreen.x)),
-                      height: Math.max(2, Math.abs(dragBox.currScreen.y - dragBox.startScreen.y)),
-                    }}
-                    className={cn(
-                      'pointer-events-none absolute rounded-lg border-2 border-dashed',
-                      effectiveTool === 'frame'
-                        ? 'border-blue bg-blue-wash/15'
-                        : 'border-blue bg-blue-wash/25',
-                    )}
-                  >
-                    <span className="absolute -bottom-5 right-0 rounded bg-card/90 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-blue-ink shadow-xs">
-                      {Math.round(Math.abs(dragBox.currFlow.x - dragBox.startFlow.x))} ×{' '}
-                      {Math.round(Math.abs(dragBox.currFlow.y - dragBox.startFlow.y))}
-                    </span>
-                  </div>
-                )}
+                {/* Live Drag-to-Size Shape / Text / Frame Preview Ghost */}
+                {dragBox && (() => {
+                  const left = Math.min(dragBox.startScreen.x, dragBox.currScreen.x);
+                  const top = Math.min(dragBox.startScreen.y, dragBox.currScreen.y);
+                  const width = Math.max(4, Math.abs(dragBox.currScreen.x - dragBox.startScreen.x));
+                  const height = Math.max(4, Math.abs(dragBox.currScreen.y - dragBox.startScreen.y));
+                  const flowW = Math.round(Math.abs(dragBox.currFlow.x - dragBox.startFlow.x));
+                  const flowH = Math.round(Math.abs(dragBox.currFlow.y - dragBox.startFlow.y));
 
-                {/* Live Freehand Stroke Preview & Eraser Sweep Trail */}
+                  const armedCustom = armedShapeId ? getCustomShape(armedShapeId) : undefined;
+                  const armedDef =
+                    effectiveTool === 'place' && armedShapeId
+                      ? armedCustom
+                        ? customShapeToDefinition(armedCustom)
+                        : getShapeDefinition(armedShapeId)
+                      : undefined;
+
+                  return (
+                    <div
+                      style={{ left, top, width, height }}
+                      className={cn(
+                        'pointer-events-none absolute flex items-center justify-center rounded-lg border border-dashed',
+                        effectiveTool === 'frame'
+                          ? 'border-blue bg-blue-wash/15'
+                          : 'border-blue/70 bg-blue-wash/10',
+                      )}
+                    >
+                      {armedDef && width >= 14 && height >= 14 && (
+                        <div
+                          className="h-full w-full p-0.5 opacity-85"
+                          style={{
+                            ['--vm-node-fill' as string]: 'var(--card)',
+                            ['--vm-node-stroke' as string]: 'var(--blue)',
+                          }}
+                        >
+                          {armedDef.renderKind === 'parametric' && armedDef.cardKind === 'custom-svg' && armedDef.svgBody ? (
+                            <svg
+                              viewBox={armedDef.viewBox || '0 0 120 100'}
+                              className="h-full w-full overflow-visible"
+                              aria-hidden="true"
+                              dangerouslySetInnerHTML={{ __html: armedDef.svgBody }}
+                            />
+                          ) : armedDef.renderKind === 'parametric' ? (
+                            <ParametricShapeSvg
+                              shapeId={armedDef.id}
+                              fill="var(--card)"
+                              stroke="var(--blue)"
+                              headerFill="var(--blue-wash)"
+                            />
+                          ) : armedDef.svgBody ? (
+                            <svg
+                              viewBox={armedDef.viewBox || '0 0 100 100'}
+                              className="h-full w-full overflow-visible"
+                              aria-hidden="true"
+                              dangerouslySetInnerHTML={{ __html: armedDef.svgBody }}
+                            />
+                          ) : null}
+                        </div>
+                      )}
+                      {effectiveTool === 'text' && width >= 30 && (
+                        <span className="text-[12px] font-medium text-blue-ink/70">
+                          Text box…
+                        </span>
+                      )}
+                      <span className="absolute -bottom-5 right-0 rounded bg-card/90 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-blue-ink shadow-xs">
+                        {flowW} × {flowH}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {/* Live Freehand Stroke Preview & Excalidraw-Style Fading Tapered Eraser Tail */}
                 {(liveFreehand || eraserScreenTrail.length > 1) && (
                   <svg className="pointer-events-none h-full w-full overflow-visible">
                     {liveFreehand && (
@@ -2967,19 +3261,151 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                         strokeLinejoin="round"
                       />
                     )}
-                    {eraserScreenTrail.length > 1 && (
-                      <path
-                        d={pointsToSmoothSvgPath(eraserScreenTrail)}
-                        fill="none"
-                        stroke="#ef4444"
-                        strokeWidth={10}
-                        strokeOpacity={0.35}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
+                    {eraserScreenTrail.length > 1 &&
+                      eraserScreenTrail.slice(1).map((pt, idx) => {
+                        const prev = eraserScreenTrail[idx];
+                        const ratio = (idx + 1) / eraserScreenTrail.length;
+                        return (
+                          <line
+                            key={`ctail-${idx}`}
+                            x1={prev.x}
+                            y1={prev.y}
+                            x2={pt.x}
+                            y2={pt.y}
+                            stroke="#94a3b8"
+                            strokeOpacity={0.12 + ratio * 0.48}
+                            strokeWidth={2 + ratio * 10}
+                            strokeLinecap="round"
+                          />
+                        );
+                      })}
                   </svg>
                 )}
+              </div>
+            )}
+
+            {/* Double-Click Empty Canvas Quick-Insert Popover */}
+            {quickInsertMenu && (
+              <div
+                data-quick-insert="true"
+                style={{
+                  left: quickInsertMenu.screenX,
+                  top: quickInsertMenu.screenY,
+                }}
+                className="absolute z-40 w-[232px] rounded-xl border border-line bg-card/95 p-2 shadow-2xl backdrop-blur-sm"
+              >
+                <div className="mb-1.5 flex items-center justify-between px-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                    Quick Insert Here
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuickInsertMenu(null)}
+                    aria-label="Close quick insert"
+                    className="rounded p-0.5 text-muted hover:text-ink"
+                  >
+                    <X className="size-3" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pos = quickInsertMenu.flowPos;
+                      setQuickInsertMenu(null);
+                      const id = `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+                      insertNodeSpec(
+                        {
+                          id,
+                          label: '',
+                          subtitle: '',
+                          shape: 'note',
+                          shape_id: 'core.text',
+                          color: 'slate',
+                          width: 180,
+                          height: 44,
+                          position: { x: Math.round(pos.x - 40), y: Math.round(pos.y - 18) },
+                        },
+                        { autoFocus: true },
+                      );
+                    }}
+                    className="flex flex-col items-center gap-1 rounded-lg border border-line/70 bg-paper-alt/60 p-1.5 text-[10px] font-semibold text-ink hover:border-blue/60 hover:bg-blue-wash/40"
+                  >
+                    <Type className="size-3.5 text-blue-ink" aria-hidden="true" />
+                    <span>Text</span>
+                  </button>
+                  {[
+                    { id: 'flowchart.process', label: 'Process' },
+                    { id: 'flowchart.decision', label: 'Decision' },
+                    { id: 'flowchart.terminator', label: 'Oval' },
+                    { id: 'db.cylinder', label: 'Database' },
+                    { id: 'uml.class', label: 'Class' },
+                    { id: 'erd.table', label: 'ER Table' },
+                  ].map((item) => {
+                    const def = getShapeDefinition(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          const pos = quickInsertMenu.flowPos;
+                          setQuickInsertMenu(null);
+                          const w = def?.defaultWidth ?? 160;
+                          const h = def?.defaultHeight ?? 90;
+                          void insertShapeAt(item.id, {
+                            x: pos.x - w / 2,
+                            y: pos.y - h / 2,
+                          });
+                        }}
+                        className="flex flex-col items-center gap-1 rounded-lg border border-line/70 bg-paper-alt/60 p-1.5 text-[10px] font-semibold text-ink hover:border-blue/60 hover:bg-blue-wash/40"
+                      >
+                        {def ? (
+                          <ShapeThumbnail shape={def} className="size-4 text-ink" />
+                        ) : (
+                          <Layers className="size-3.5" />
+                        )}
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pos = quickInsertMenu.flowPos;
+                      setQuickInsertMenu(null);
+                      const id = `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+                      const frameNum =
+                        nodesRef.current.filter((n) => n.data.shapeId === 'core.frame').length + 1;
+                      insertNodeSpec({
+                        id,
+                        label: `Frame ${frameNum}`,
+                        subtitle: '',
+                        shape: 'process',
+                        shape_id: 'core.frame',
+                        color: 'slate',
+                        width: 340,
+                        height: 220,
+                        z_index: -10,
+                        position: { x: Math.round(pos.x - 170), y: Math.round(pos.y - 110) },
+                      });
+                    }}
+                    className="flex flex-col items-center gap-1 rounded-lg border border-line/70 bg-paper-alt/60 p-1.5 text-[10px] font-semibold text-ink hover:border-blue/60 hover:bg-blue-wash/40"
+                  >
+                    <BoxSelect className="size-3.5 text-ink" aria-hidden="true" />
+                    <span>Frame</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickInsertMenu(null);
+                      setInkModalOpen(true);
+                    }}
+                    className="flex flex-col items-center gap-1 rounded-lg border border-blue/40 bg-blue-wash/50 p-1.5 text-[10px] font-semibold text-blue-ink hover:bg-blue-wash"
+                  >
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                    <span>Ink Pad</span>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -3199,7 +3625,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               </div>
 
               <div className="grid gap-2.5 overflow-y-auto p-5 sm:grid-cols-2">
-                {manifest.map((pack) => {
+                {iconManifest.map((pack) => {
                   const enabled = enabledPackIds.includes(pack.id);
                   return (
                     <button

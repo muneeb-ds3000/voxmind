@@ -668,6 +668,8 @@ export interface DiagramNodeStyleProps {
   labelBgEnabled?: boolean;
   labelBgColor?: string;
   textOpacity?: number;
+  labelOffsetX?: number;
+  labelOffsetY?: number;
   rotation?: number;
   flipH?: boolean;
   flipV?: boolean;
@@ -768,6 +770,48 @@ export interface DiagramSketchRecognizeResponse {
   guessed_name: string;
   search_keywords: string[];
   suggested_shape_ids: string[];
+  reconstructed_svg?: string | null;
+}
+
+export interface DiagramPreviewNode {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  shape: string;
+  color: string;
+}
+
+export interface DiagramSummary {
+  id: number;
+  file_id?: number | null;
+  filename?: string | null;
+  title: string;
+  diagram_type: string;
+  node_count: number;
+  edge_count: number;
+  ai_generated: boolean;
+  preview_nodes: DiagramPreviewNode[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DiagramDetail extends DiagramSummary {
+  state: DiagramStudioState;
+}
+
+export interface DiagramCreateRequest {
+  title: string;
+  file_id?: number | null;
+  diagram_type?: string;
+  state?: DiagramStudioState;
+}
+
+export interface DiagramUpdateRequest {
+  title?: string;
+  diagram_type?: string;
+  file_id?: number | null;
+  state?: DiagramStudioState;
 }
 
 export interface FileSearchResult {
@@ -827,6 +871,33 @@ export const studyApi = {
     fileId: number,
     payload: { code: string; language?: string | null; action: 'explain' | 'flowchart' },
   ) => api.post<CodeStudyResponse>(`/api/files/${fileId}/code-study`, payload),
+};
+
+export const diagramsApi = {
+  list: (params?: {
+    fileId?: number | null;
+    scope?: 'all' | 'standalone' | 'linked';
+    q?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    if (typeof params?.fileId === 'number') sp.set('file_id', String(params.fileId));
+    if (params?.scope) sp.set('scope', params.scope);
+    if (params?.q?.trim()) sp.set('q', params.q.trim());
+    const qs = sp.toString();
+    return api.get<DiagramSummary[]>(`/api/diagrams${qs ? `?${qs}` : ''}`);
+  },
+  create: (payload: DiagramCreateRequest) =>
+    api.post<DiagramDetail>('/api/diagrams', payload),
+  get: (id: number) => api.get<DiagramDetail>(`/api/diagrams/${id}`),
+  update: (id: number, payload: DiagramUpdateRequest) =>
+    api.put<DiagramDetail>(`/api/diagrams/${id}`, payload),
+  duplicate: (id: number, title?: string) =>
+    api.post<DiagramDetail>(`/api/diagrams/${id}/duplicate`, title ? { title } : {}),
+  remove: (id: number) => api.delete<void>(`/api/diagrams/${id}`),
+  recognizeSketch: (imageBase64: string) =>
+    api.post<DiagramSketchRecognizeResponse>('/api/diagrams/recognize-sketch', {
+      image_base64: imageBase64,
+    }),
 };
 
 export const collectionsApi = {

@@ -487,16 +487,38 @@ export function DiagramFormatPanel({
 
         {selectedNode && tab === 'text' && (
           <>
-            <label className="block space-y-1">
-              <span className="font-semibold text-ink">Label</span>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">Label</span>
+                <div className="flex items-center gap-2">
+                  {(spNode.labelOffsetX || spNode.labelOffsetY) ? (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateNodeStyle({ labelOffsetX: 0, labelOffsetY: 0 })}
+                      className="text-[10px] font-medium text-blue-ink hover:underline"
+                    >
+                      Reset Position
+                    </button>
+                  ) : null}
+                  {selectedNode.data.label ? (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateNode({ label: '' })}
+                      className="text-[10px] font-medium text-coral hover:underline"
+                    >
+                      Clear Label
+                    </button>
+                  ) : null}
+                </div>
+              </div>
               <input
                 type="text"
                 value={selectedNode.data.label ?? ''}
                 onChange={(e) => onUpdateNode({ label: e.target.value })}
-                placeholder="Leave blank for icon-only"
+                placeholder="Type text or leave blank…"
                 className="w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-caption text-ink focus:border-blue focus:outline-none"
               />
-            </label>
+            </div>
 
             <label className="block space-y-1">
               <span className="font-semibold text-ink">

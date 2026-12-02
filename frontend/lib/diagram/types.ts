@@ -60,6 +60,7 @@ export interface DiagramPackMeta {
   description: string;
   category: string;
   kind?: 'shape' | 'icon';
+  targetCategory?: string;
   defaultEnabled: boolean;
   count: number;
   sizeKb: number;
@@ -68,7 +69,7 @@ export interface DiagramPackMeta {
 
 /**
  * Compact tuple serialized in `public/diagram-packs/search-index.json`:
- * [id, name, packId, category, subcategory, tags]
+ * [id, name, packId, category, subcategory, tags, kindChar]
  */
 export type SearchIndexTuple = [
   string,
@@ -77,6 +78,7 @@ export type SearchIndexTuple = [
   string,
   string,
   string,
+  ('s' | 'i')?,
 ];
 
 export interface ShapeSearchHit {
