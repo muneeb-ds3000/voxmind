@@ -557,8 +557,8 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
       >
         <ShapeTransformControls
           isVisible={showTransformControls}
-          minWidth={12}
-          minHeight={12}
+          minWidth={1}
+          minHeight={1}
           keepAspectRatio={aspectLocked}
           allowRotate
           rotation={rotationDeg}

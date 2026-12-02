@@ -84,17 +84,21 @@ export const NODE_COLOR_HEX: Record<
   slate: { stroke: '#475569', fill: '#f1f5f9', fillDark: '#1e293b' },
 };
 
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
 export function resolveNodeDimensions(node: DiagramNodeSpec): {
   width: number;
   height: number;
 } {
   if (
     typeof node.width === 'number' &&
-    node.width > 6 &&
+    node.width > 0.1 &&
     typeof node.height === 'number' &&
-    node.height > 6
+    node.height > 0.1
   ) {
-    return { width: Math.round(node.width), height: Math.round(node.height) };
+    return { width: round3(node.width), height: round3(node.height) };
   }
   const resolvedId = node.shape_id || legacyShapeToCoreId(node.shape);
   const def = getShapeDefinition(resolvedId);
@@ -342,11 +346,11 @@ export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
       shape: node.data.shape || 'process',
       shape_id: node.data.shapeId || legacyShapeToCoreId(node.data.shape),
       color: node.data.color || 'slate',
-      ...(typeof measuredW === 'number' && measuredW > 6
-        ? { width: Math.round(measuredW) }
+      ...(typeof measuredW === 'number' && measuredW > 0.1
+        ? { width: round3(measuredW) }
         : {}),
-      ...(typeof measuredH === 'number' && measuredH > 6
-        ? { height: Math.round(measuredH) }
+      ...(typeof measuredH === 'number' && measuredH > 0.1
+        ? { height: round3(measuredH) }
         : {}),
       ...(parentId ? { parent_id: parentId } : {}),
       ...(node.data.customSvg ? { custom_svg: node.data.customSvg } : {}),
@@ -358,8 +362,8 @@ export function fromReactFlowNodes(nodes: DiagramRFNode[]): DiagramNodeSpec[] {
       ...(typeof node.zIndex === 'number' ? { z_index: node.zIndex } : {}),
       ...(locked ? { locked: true } : {}),
       position: {
-        x: Math.round(node.position.x),
-        y: Math.round(node.position.y),
+        x: round3(node.position.x),
+        y: round3(node.position.y),
       },
     };
   });

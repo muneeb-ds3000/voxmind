@@ -132,8 +132,8 @@ class DiagramNodeSpec(BaseModel):
     shape: DiagramNodeShape = "process"
     shape_id: str | None = Field(default=None, max_length=120)
     color: DiagramNodeColor = "slate"
-    width: float | None = Field(default=None, ge=8, le=4000)
-    height: float | None = Field(default=None, ge=8, le=4000)
+    width: float | None = Field(default=None, gt=0, le=50000)
+    height: float | None = Field(default=None, gt=0, le=50000)
     position: dict[str, float] | None = None
     parent_id: str | None = Field(default=None, max_length=64)
     custom_svg: str | None = Field(default=None, max_length=48000)

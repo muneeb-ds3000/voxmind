@@ -51,7 +51,7 @@ interface BBox {
 }
 
 function r(n: number): number {
-  return Math.round(n * 10) / 10;
+  return Math.round(n * 100) / 100;
 }
 
 function dist(a: InkPoint, b: InkPoint): number {

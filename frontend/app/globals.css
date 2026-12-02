@@ -917,14 +917,23 @@ mark[data-active-sentence='true'] {
   cursor: crosshair !important;
 }
 
-/* Cardinal & perimeter handles remain hidden until hovering the node/port or connecting */
+/* Unselected hover highlights attachment ports; selected click shows ONLY the 8 reshaping handles */
 .vm-node-host .vm-port-main {
   opacity: 0;
   transition: opacity 120ms ease, transform 120ms ease;
 }
-.vm-node-host:hover .vm-port-main,
-.vm-canvas-connecting .vm-node-host .vm-port-main {
-  opacity: 0.9;
+.react-flow__node:not(.selected) .vm-node-host:hover .vm-port-main {
+  opacity: 0.95;
+}
+.react-flow__node.selected .vm-node-host .vm-port-main,
+.react-flow__node.selected .vm-node-host .vm-port-perim {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.vm-canvas-connecting .react-flow__node .vm-node-host .vm-port-main {
+  opacity: 0.95 !important;
+  pointer-events: auto !important;
+  z-index: 45 !important;
 }
 .vm-node-host .vm-port-main:hover {
   opacity: 1 !important;
@@ -937,12 +946,10 @@ mark[data-active-sentence='true'] {
   border: 1.5px solid var(--card) !important;
   transition: opacity 100ms ease, transform 100ms ease;
 }
-.vm-canvas-connecting .vm-port-perim {
-  opacity: 0.42;
+.vm-canvas-connecting .react-flow__node .vm-node-host .vm-port-perim {
+  opacity: 0.42 !important;
+  pointer-events: auto !important;
   z-index: 40 !important;
-}
-.vm-canvas-connecting .vm-node-host .vm-port-main {
-  z-index: 45 !important;
 }
 .vm-node-host .vm-port-perim:hover {
   opacity: 1 !important;

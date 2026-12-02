@@ -4,8 +4,6 @@ import '@xyflow/react/dist/style.css';
 
 import {
   addEdge,
-  Background,
-  BackgroundVariant,
   type Connection,
   ConnectionMode,
   Controls,
@@ -20,6 +18,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useViewport,
 } from '@xyflow/react';
 import { toBlob, toPng, toSvg } from 'html-to-image';
 import {
@@ -47,6 +46,8 @@ import {
   Type,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -62,6 +63,7 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 
+import { CartesianGridBackground } from '@/components/files/diagram/CartesianGridBackground';
 import { DiagramEdge } from '@/components/files/diagram/DiagramEdge';
 import { DiagramFormatPanel } from '@/components/files/diagram/DiagramFormatPanel';
 import { DiagramNode } from '@/components/files/diagram/DiagramNode';
@@ -81,6 +83,7 @@ import type {
   DiagramNodeSpec,
   DiagramNodeStyleProps,
 } from '@/lib/api/endpoints';
+import { ZOOM_PRESETS } from '@/lib/diagram/cartesianGrid';
 import {
   CORE_CATEGORIES,
   CORE_SHAPES,
@@ -282,6 +285,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const registryVersion = useShapeRegistryVersion();
     const customShapes = useCustomShapes();
     const reactFlow = useReactFlow<DiagramRFNode, DiagramRFEdge>();
+    const { zoom: currentZoom } = useViewport();
     const wrapperRef = useRef<HTMLDivElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
 
@@ -1957,7 +1961,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       const screenPt = toLocalScreenPoint(e.clientX, e.clientY);
       if (effectiveTool === 'draw' && liveFreehand) {
         const last = liveFreehand[liveFreehand.length - 1];
-        if (!last || Math.hypot(screenPt.x - last.x, screenPt.y - last.y) >= 2) {
+        if (!last || Math.hypot(screenPt.x - last.x, screenPt.y - last.y) >= 1.5) {
           setLiveFreehand((curr) => (curr ? [...curr, screenPt] : [screenPt]));
         }
         return;
@@ -2005,7 +2009,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         const ox = wrapRect?.left ?? 0;
         const oy = wrapRect?.top ?? 0;
         const flowPts = stroke.map((sp) =>
-          reactFlow.screenToFlowPosition({ x: ox + sp.x, y: oy + sp.y }),
+          reactFlow.screenToFlowPosition(
+            { x: ox + sp.x, y: oy + sp.y },
+            { snapToGrid: false },
+          ),
         );
         if (flowPts.length >= 2) {
           let minX = Infinity;
@@ -2018,15 +2025,29 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             if (p.x > maxX) maxX = p.x;
             if (p.y > maxY) maxY = p.y;
           }
-          const pad = 8;
-          const w = Math.max(18, Math.round(maxX - minX + pad * 2));
-          const h = Math.max(18, Math.round(maxY - minY + pad * 2));
+          const zoom = Math.max(0.05, reactFlow.getZoom());
+          const strokeFlow = drawStrokeWidth / zoom;
+          const pad = Math.max(strokeFlow * 1.5, 4 / zoom);
+          const round3 = (v: number) => Math.round(v * 1000) / 1000;
+          const w = Math.max(strokeFlow * 3, round3(maxX - minX + pad * 2));
+          const h = Math.max(strokeFlow * 3, round3(maxY - minY + pad * 2));
+
+          // Preserve exact coordinates inside a high-res viewBox so freehand strokes
+          // never quantize or reshape at any zoom level (5% - 16,000%).
+          const vbW = 1000;
+          const vbH = Math.max(1, Math.round(1000 * (h / w)));
+          const sx = vbW / w;
+          const sy = vbH / h;
           const localPts = flowPts.map((p) => ({
-            x: p.x - minX + pad,
-            y: p.y - minY + pad,
+            x: (p.x - minX + pad) * sx,
+            y: (p.y - minY + pad) * sy,
           }));
+          const vbStrokeW = Math.max(
+            0.5,
+            Math.round(strokeFlow * sx * 100) / 100,
+          );
           const pathD = pointsToSmoothSvgPath(localPts);
-          const svgBody = `<path d="${pathD}" fill="none" stroke="var(--vm-node-stroke, currentColor)" stroke-width="${drawStrokeWidth}" stroke-linecap="round" stroke-linejoin="round" />`;
+          const svgBody = `<path d="${pathD}" fill="none" stroke="var(--vm-node-stroke, currentColor)" stroke-width="${vbStrokeW}" stroke-linecap="round" stroke-linejoin="round" />`;
           const id = `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
           insertNodeSpec({
             id,
@@ -2038,13 +2059,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             width: w,
             height: h,
             custom_svg: svgBody,
-            custom_viewbox: `0 0 ${w} ${h}`,
+            custom_viewbox: `0 0 ${vbW} ${vbH}`,
             style_props: {
               strokeColor: drawStrokeColor,
               strokeWidth: drawStrokeWidth,
               fillEnabled: false,
             },
-            position: { x: Math.round(minX - pad), y: Math.round(minY - pad) },
+            position: { x: round3(minX - pad), y: round3(minY - pad) },
           });
         }
         return;
@@ -2983,6 +3004,57 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             </div>
 
             <div className="flex items-center gap-1.5">
+              <div
+                aria-label="Canvas zoom controls"
+                className="flex items-center overflow-hidden rounded-md border border-line bg-card"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    void reactFlow.zoomTo(Math.max(0.05, currentZoom / 1.5), { duration: 140 })
+                  }
+                  title="Zoom Out (down to 5%)"
+                  aria-label="Zoom out"
+                  className="px-1.5 py-1 text-ink hover:bg-paper-alt"
+                >
+                  <ZoomOut className="size-3" aria-hidden="true" />
+                </button>
+                <select
+                  aria-label="Zoom percentage"
+                  value={
+                    ZOOM_PRESETS.some((z) => Math.abs(z - currentZoom) < 0.005)
+                      ? String(ZOOM_PRESETS.find((z) => Math.abs(z - currentZoom) < 0.005))
+                      : '__custom__'
+                  }
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (Number.isFinite(val) && val > 0) {
+                      void reactFlow.zoomTo(val, { duration: 160 });
+                    }
+                  }}
+                  className="bg-transparent px-1.5 py-1 text-[11px] font-semibold tabular-nums text-ink focus:outline-none"
+                >
+                  {!ZOOM_PRESETS.some((z) => Math.abs(z - currentZoom) < 0.005) && (
+                    <option value="__custom__">{Math.round(currentZoom * 100)}%</option>
+                  )}
+                  {ZOOM_PRESETS.map((z) => (
+                    <option key={z} value={String(z)} className="bg-card text-ink">
+                      {Math.round(z * 100)}%
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void reactFlow.zoomTo(Math.min(160, currentZoom * 1.5), { duration: 140 })
+                  }
+                  title="Zoom In (up to 16,000%)"
+                  aria-label="Zoom in"
+                  className="px-1.5 py-1 text-ink hover:bg-paper-alt"
+                >
+                  <ZoomIn className="size-3" aria-hidden="true" />
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => void reactFlow.fitView({ padding: 0.2, duration: 250 })}
@@ -3312,11 +3384,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               selectionMode={SelectionMode.Partial}
               zoomOnDoubleClick={false}
               forceColorMode={isDark ? 'dark' : 'light'}
+              minZoom={0.05}
+              maxZoom={160}
               deleteKeyCode={['Backspace', 'Delete']}
               fitView
               fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
             >
-              <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
+              <CartesianGridBackground isDark={isDark} />
               <Controls showInteractive />
               {showMiniMap && (
                 <MiniMap
