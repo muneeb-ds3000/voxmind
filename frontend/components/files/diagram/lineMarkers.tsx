@@ -4,7 +4,7 @@ import type { DiagramEdgeMarkerKind } from '@/lib/api/endpoints';
 
 /**
  * Shared SVG `<marker>` definitions used by both `DiagramEdge` connectors and
- * standalone `InteractiveLineNode` arrows/lines.
+ * standalone `InteractiveLineNode` arrows/lines. All marker tips align flush at `x=14` (`refX=14`).
  */
 export function renderLineMarkerDef(
   markerId: string,
@@ -30,7 +30,7 @@ export function renderLineMarkerDef(
       )}
       {kind === 'arrow' && (
         <path
-          d="M 4 2.5 L 13 7 L 4 11.5"
+          d="M 4 2.5 L 14 7 L 4 11.5"
           fill="none"
           stroke={color}
           strokeWidth="1.6"
@@ -63,7 +63,7 @@ export function renderLineMarkerDef(
       )}
       {kind === 'circle' && (
         <circle
-          cx="8"
+          cx="10.2"
           cy="7"
           r="3.8"
           fill="var(--card)"
@@ -82,7 +82,7 @@ export function renderLineMarkerDef(
       )}
       {kind === 'crow_one' && (
         <path
-          d="M 10 2 L 10 12"
+          d="M 12 2 L 12 12"
           fill="none"
           stroke={color}
           strokeWidth="1.8"
@@ -91,20 +91,20 @@ export function renderLineMarkerDef(
       )}
       {kind === 'crow_zero_one' && (
         <g fill="none" stroke={color} strokeWidth="1.6">
-          <circle cx="5.5" cy="7" r="2.8" fill="var(--card)" />
-          <line x1="11.5" y1="2" x2="11.5" y2="12" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="6.5" cy="7" r="2.8" fill="var(--card)" />
+          <line x1="12.5" y1="2" x2="12.5" y2="12" strokeWidth="1.8" strokeLinecap="round" />
         </g>
       )}
       {(kind === 'crow_one_many' || kind === 'crowfoot') && (
         <g fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round">
           <line x1="6.5" y1="2" x2="6.5" y2="12" />
-          <path d="M 6.5 7 L 14.5 2 M 6.5 7 L 14.5 7 M 6.5 7 L 14.5 12" />
+          <path d="M 6.5 7 L 14 2 M 6.5 7 L 14 7 M 6.5 7 L 14 12" />
         </g>
       )}
       {kind === 'crow_zero_many' && (
         <g fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round">
           <circle cx="4" cy="7" r="2.6" fill="var(--card)" />
-          <path d="M 7 7 L 14.5 2 M 7 7 L 14.5 7 M 7 7 L 14.5 12" />
+          <path d="M 7 7 L 14 2 M 7 7 L 14 7 M 7 7 L 14 12" />
         </g>
       )}
     </marker>

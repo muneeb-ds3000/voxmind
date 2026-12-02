@@ -9,7 +9,13 @@ import {
   getStraightPath,
   useReactFlow,
 } from '@xyflow/react';
-import { type CSSProperties, type PointerEvent as ReactPointerEvent, memo, useState } from 'react';
+import {
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  memo,
+  useState,
+} from 'react';
 
 import { renderLineMarkerDef } from '@/components/files/diagram/lineMarkers';
 import type {
@@ -186,6 +192,36 @@ function DiagramEdgeInner({
     opacity: typeof sp.textOpacity === 'number' ? sp.textOpacity / 100 : 1,
   };
 
+  const startEndpointReconnect = (
+    end: 'source' | 'target',
+    e: ReactMouseEvent<HTMLButtonElement>,
+  ) => {
+    if (locked || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const safeSelectorId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(id)
+        : id.replace(/["\\]/g, '\\$&');
+    const edgeUpdater = document.querySelector(
+      `.react-flow__edge[data-id="${safeSelectorId}"] .react-flow__edgeupdater-${end}`,
+    );
+    if (!edgeUpdater) return;
+    edgeUpdater.dispatchEvent(
+      new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        button: e.button,
+        buttons: e.buttons || 1,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        screenX: e.screenX,
+        screenY: e.screenY,
+      }),
+    );
+  };
+
   return (
     <>
       <defs>
@@ -199,6 +235,7 @@ function DiagramEdgeInner({
         id={id}
         path={edgePath}
         style={edgeStyle}
+        interactionWidth={22}
         markerStart={markerStartKind !== 'none' ? `url(#${markerStartId})` : undefined}
         markerEnd={markerEndKind !== 'none' ? `url(#${markerEndId})` : undefined}
         className={animated ? 'react-flow__edge-path animated' : undefined}
@@ -206,14 +243,26 @@ function DiagramEdgeInner({
 
       {selected && !locked && (
         <EdgeLabelRenderer>
-          <div
+          <button
+            type="button"
+            onMouseDown={(e) => startEndpointReconnect('source', e)}
             style={{ transform: `translate(-50%, -50%) translate(${sourceX}px, ${sourceY}px)` }}
-            className="pointer-events-none absolute z-30 size-2.5 rounded-full border border-white bg-[#29b6f6] shadow-xs"
-          />
-          <div
+            title="Drag start endpoint to reconnect"
+            aria-label="Drag start endpoint to reconnect"
+            className="nodrag nopan group/ep pointer-events-auto absolute z-40 flex size-6 cursor-grab items-center justify-center rounded-full bg-transparent active:cursor-grabbing"
+          >
+            <span className="size-3 rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform group-hover/ep:scale-125 group-hover/ep:bg-emerald-400" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => startEndpointReconnect('target', e)}
             style={{ transform: `translate(-50%, -50%) translate(${targetX}px, ${targetY}px)` }}
-            className="pointer-events-none absolute z-30 size-2.5 rounded-full border border-white bg-[#29b6f6] shadow-xs"
-          />
+            title="Drag end endpoint to reconnect"
+            aria-label="Drag end endpoint to reconnect"
+            className="nodrag nopan group/ep pointer-events-auto absolute z-40 flex size-6 cursor-grab items-center justify-center rounded-full bg-transparent active:cursor-grabbing"
+          >
+            <span className="size-3 rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform group-hover/ep:scale-125 group-hover/ep:bg-emerald-400" />
+          </button>
           <button
             type="button"
             onPointerDown={startCurveDrag}

@@ -1,6 +1,13 @@
 'use client';
 
-import { Handle, type NodeProps, Position, useConnection, useReactFlow } from '@xyflow/react';
+import {
+  Handle,
+  type NodeProps,
+  Position,
+  useConnection,
+  useReactFlow,
+  useUpdateNodeInternals,
+} from '@xyflow/react';
 import { Lock, X } from 'lucide-react';
 import {
   type CSSProperties,
@@ -20,16 +27,17 @@ import type {
   DiagramNodeColor,
   DiagramNodeStyleProps,
 } from '@/lib/api/endpoints';
-import { CARDINAL_PORTS, legacyShapeToCoreId } from '@/lib/diagram/coreShapes';
+import { legacyShapeToCoreId } from '@/lib/diagram/coreShapes';
 import { customShapeToDefinition, getCustomShape } from '@/lib/diagram/customShapesStore';
 import { isInteractiveLineShape } from '@/lib/diagram/lineGeometry';
+import { buildShapeContourPorts } from '@/lib/diagram/shapeBoundary';
 import { computeAutoInsideFontSize } from '@/lib/diagram/shapeDefaults';
 import {
   ensureShapeLoaded,
   getShapeDefinition,
   useShapeRegistryVersion,
 } from '@/lib/diagram/shapeRegistry';
-import type { DiagramShapeDefinition, NormalizedPort } from '@/lib/diagram/types';
+import type { NormalizedPort } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
 import type { DiagramRFNode } from '@/lib/utils/diagramLayout';
 
@@ -150,97 +158,13 @@ function stereotypeFor(shapeId: string): string | null {
   }
 }
 
-type BoundaryMode = 'ellipse' | 'diamond' | 'rect';
-
-function inferBoundaryMode(shapeId: string, def?: DiagramShapeDefinition): BoundaryMode {
-  if (
-    def?.excalidrawHint === 'ellipse' ||
-    shapeId.includes('circle') ||
-    shapeId.includes('ellipse') ||
-    shapeId.startsWith('bpmn.start') ||
-    shapeId.startsWith('bpmn.intermediate') ||
-    shapeId.startsWith('bpmn.end') ||
-    shapeId === 'flowchart.on_page' ||
-    shapeId === 'flowchart.or_junction' ||
-    shapeId === 'flowchart.summing_junction' ||
-    shapeId.startsWith('erd.attr') ||
-    shapeId === 'uml.usecase' ||
-    shapeId === 'uml.usecase_ext' ||
-    shapeId === 'uml.use_case' ||
-    shapeId === 'cs.tree_node'
-  ) {
-    return 'ellipse';
-  }
-  if (
-    def?.excalidrawHint === 'diamond' ||
-    shapeId.includes('decision') ||
-    shapeId.includes('relationship') ||
-    shapeId.startsWith('bpmn.gateway')
-  ) {
-    return 'diamond';
-  }
-  return 'rect';
-}
-
-function buildPerimeterPorts(
-  mode: BoundaryMode,
-  basePorts: NormalizedPort[],
-): NormalizedPort[] {
-  const candidates: NormalizedPort[] = [];
-  if (mode === 'ellipse') {
-    const groups: Array<[NormalizedPort['side'], number[]]> = [
-      ['top', [-128, -108, -72, -52]],
-      ['right', [-38, -18, 18, 38]],
-      ['bottom', [128, 108, 72, 52]],
-      ['left', [-142, -162, 162, 142]],
-    ];
-    for (const [side, degs] of groups) {
-      degs.forEach((deg, idx) => {
-        const rad = (deg * Math.PI) / 180;
-        candidates.push({
-          id: `${side}-s${idx + 1}`,
-          x: 0.5 + 0.5 * Math.cos(rad),
-          y: 0.5 + 0.5 * Math.sin(rad),
-          side,
-        });
-      });
-    }
-  } else if (mode === 'diamond') {
-    const sideSlots: Array<[NormalizedPort['side'], Array<[number, number]>]> = [
-      ['top', [[0.2, 0.3], [0.35, 0.15], [0.65, 0.15], [0.8, 0.3]]],
-      ['right', [[0.7, 0.2], [0.85, 0.35], [0.85, 0.65], [0.7, 0.8]]],
-      ['bottom', [[0.2, 0.7], [0.35, 0.85], [0.65, 0.85], [0.8, 0.7]]],
-      ['left', [[0.3, 0.2], [0.15, 0.35], [0.15, 0.65], [0.3, 0.8]]],
-    ];
-    for (const [side, pts] of sideSlots) {
-      pts.forEach(([x, y], idx) => {
-        candidates.push({ id: `${side}-s${idx + 1}`, x, y, side });
-      });
-    }
-  } else {
-    const steps = [0.2, 0.35, 0.65, 0.8];
-    steps.forEach((t, idx) => {
-      candidates.push({ id: `top-s${idx + 1}`, x: t, y: 0, side: 'top' });
-      candidates.push({ id: `bottom-s${idx + 1}`, x: t, y: 1, side: 'bottom' });
-      candidates.push({ id: `left-s${idx + 1}`, x: 0, y: t, side: 'left' });
-      candidates.push({ id: `right-s${idx + 1}`, x: 1, y: t, side: 'right' });
-    });
-  }
-
-  return candidates.filter(
-    (c) => !basePorts.some((bp) => Math.hypot(c.x - bp.x, c.y - bp.y) < 0.08),
-  );
-}
-
 function PortHandles({
-  ports,
-  boundaryMode = 'rect',
+  mainPorts,
+  perimeterPorts,
 }: {
-  ports: NormalizedPort[];
-  boundaryMode?: BoundaryMode;
+  mainPorts: NormalizedPort[];
+  perimeterPorts: NormalizedPort[];
 }) {
-  const perimeterPorts = buildPerimeterPorts(boundaryMode, ports);
-
   return (
     <>
       {perimeterPorts.map((port) => {
@@ -257,12 +181,12 @@ function PortHandles({
             type="source"
             position={position}
             style={style}
-            title="Connect anywhere on boundary"
-            className="vm-port-perim !z-10 !size-2.5"
+            title="Connect anywhere on shape boundary"
+            className="vm-port-perim !z-10 !h-[2px] !w-[2px] !min-h-0 !min-w-0 !border-0 !bg-transparent"
           />
         );
       })}
-      {ports.map((port, idx) => {
+      {mainPorts.map((port, idx) => {
         const position = sideToPosition(port.side);
         const style: CSSProperties = {
           left: `${port.x * 100}%`,
@@ -277,7 +201,7 @@ function PortHandles({
             position={position}
             style={style}
             title={port.id}
-            className="vm-port-main !z-20 !size-2.5 !border-[1.5px] !border-card !bg-blue"
+            className="vm-port-main !z-20 !h-[2px] !w-[2px] !min-h-0 !min-w-0 !border-0 !bg-transparent"
           />
         );
       })}
@@ -288,6 +212,7 @@ function PortHandles({
 function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<DiagramRFNode>) {
   useShapeRegistryVersion();
   const { getZoom } = useReactFlow();
+  const updateNodeInternals = useUpdateNodeInternals();
   const connectionInProgress = useConnection((c) => c.inProgress);
 
   const shapeId = data.shapeId || legacyShapeToCoreId(data.shape);
@@ -456,8 +381,10 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
     </div>
   ) : null;
 
-  const ports = def?.ports?.length ? def.ports : CARDINAL_PORTS;
-  const boundaryMode = inferBoundaryMode(shapeId, def);
+  const { mainPorts, perimeterPorts, boundaryKey } = buildShapeContourPorts(shapeId, def);
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [boundaryKey, id, updateNodeInternals]);
   const effectiveFill = sp.fillEnabled === false ? 'none' : sp.fillColor || palette.fillVar;
   const effectiveStroke = sp.strokeEnabled === false ? 'none' : sp.strokeColor || palette.strokeHex;
   const effectiveStrokeWidth = sp.strokeWidth ?? 2;
@@ -605,7 +532,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="flex h-full w-full items-center justify-center" style={rotationStyle}>
           {editing ? (
@@ -680,7 +607,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         {data.imageData ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -790,7 +717,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate={false}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div
           onDoubleClick={(e) => {
@@ -864,7 +791,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           borderStyle: sp.strokePattern ?? 'solid',
         }}
         className={cn(
-          'relative flex h-full w-full min-h-[110px] min-w-[200px] flex-col overflow-hidden bg-card transition-shadow',
+          'relative flex h-full w-full min-h-[110px] min-w-[200px] flex-col overflow-visible bg-card transition-shadow',
           sp.rounded === false ? 'rounded-none' : 'rounded-lg',
           !sp.strokeColor && palette.borderClass,
           sp.shadow && 'shadow-xl',
@@ -879,9 +806,16 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           keepAspectRatio={aspectLocked}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
-        <div className={cn('shrink-0 border-b px-3 py-1.5 text-center', palette.borderClass, palette.headerClass)}>
+        <div
+          className={cn(
+            'shrink-0 border-b px-3 py-1.5 text-center',
+            sp.rounded === false ? 'rounded-none' : 'rounded-t-lg',
+            palette.borderClass,
+            palette.headerClass,
+          )}
+        >
           <span className={cn('block text-[8.5px] font-bold uppercase tracking-widest', palette.tagClass)}>
             «table»
           </span>
@@ -966,7 +900,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         {shapeId === 'uml.template_class' && (
           <div className="pointer-events-none absolute -right-2 -top-2.5 z-20 rounded border border-dashed border-ink/60 bg-paper px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-ink shadow-xs">
@@ -1049,7 +983,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="absolute inset-0">
           {isPerson ? (
@@ -1120,7 +1054,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate={false}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div
           className={cn(
@@ -1148,7 +1082,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           borderWidth: `${effectiveStrokeWidth}px`,
         }}
         className={cn(
-          'relative flex h-full w-full overflow-hidden rounded-md border bg-paper-alt/25',
+          'relative flex h-full w-full overflow-visible rounded-md border bg-paper-alt/25',
           isVert ? 'flex-col' : 'flex-row',
           !sp.strokeColor && palette.borderClass,
           eraserOverlay,
@@ -1162,7 +1096,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate={false}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div
           className={cn(
@@ -1204,7 +1138,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate={false}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="flex items-center gap-2">
           <div
@@ -1238,7 +1172,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           backgroundColor: effectiveFill === 'none' ? 'transparent' : effectiveFill,
         }}
         className={cn(
-          'relative flex h-full w-full overflow-hidden border-2 transition-shadow',
+          'relative flex h-full w-full overflow-visible border-2 transition-shadow',
           isProc ? 'flex-col rounded-xl' : 'flex-row border-r-0',
           eraserOverlay,
         )}
@@ -1250,7 +1184,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           keepAspectRatio={aspectLocked}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         {isProc ? (
           <>
@@ -1416,7 +1350,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="relative h-full w-full" style={rotationStyle}>
           <div className="h-full w-full" style={graphicStyle}>
@@ -1469,7 +1403,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
-        <PortHandles ports={ports} boundaryMode={boundaryMode} />
+        <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="relative h-full w-full" style={rotationStyle}>
           <div className="h-full w-full" style={graphicStyle}>
@@ -1531,7 +1465,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         onRotate={(deg) => updateLabelStyle({ rotation: deg })}
       />
       {lockBadge}
-      <PortHandles ports={ports} boundaryMode={boundaryMode} />
+      <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
       <div className="relative flex h-full w-full items-center justify-center" style={rotationStyle}>
         <div className="absolute inset-0" style={graphicStyle}>

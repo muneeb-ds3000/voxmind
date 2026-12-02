@@ -848,7 +848,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 custom_viewbox: customItem.viewBox,
               }
             : {}),
-          ...(def.isContainer ? { z_index: -5 } : {}),
+          ...(def.isContainer
+            ? { z_index: -5 }
+            : isInteractiveLineShape(def.id)
+              ? { z_index: 20 }
+              : {}),
           ...(Object.keys(mergedStyleProps).length > 0
             ? { style_props: mergedStyleProps }
             : {}),
@@ -3141,10 +3145,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               });
             }}
             className={cn(
-              'relative min-h-0 flex-1',
+              'vm-canvas-root relative min-h-0 flex-1',
               effectiveTool === 'hand' && 'vm-canvas-hand cursor-grab active:cursor-grabbing',
               effectiveTool === 'select' && 'vm-canvas-select',
               isConnecting && 'vm-canvas-connecting',
+              Boolean(selectedEdge) && 'vm-edge-selected',
             )}
           >
             {/* Hidden image file picker for Image (I) tool */}
@@ -3396,6 +3401,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               onConnect={onConnect}
               onReconnect={onReconnect}
               edgesReconnectable
+              elevateEdgesOnSelect
+              reconnectRadius={14}
+              onReconnectStart={() => setIsConnecting(true)}
+              onReconnectEnd={() => setIsConnecting(false)}
               onConnectStart={() => setIsConnecting(true)}
               onConnectEnd={() => setIsConnecting(false)}
               connectionMode={ConnectionMode.Loose}

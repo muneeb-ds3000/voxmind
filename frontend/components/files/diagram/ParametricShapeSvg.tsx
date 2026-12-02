@@ -187,7 +187,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.or_junction':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="34" fill={effectiveFill} {...common} />
           <line x1="40" y1="16" x2="40" y2="64" {...common} />
           <line x1="16" y1="40" x2="64" y2="40" {...common} />
@@ -196,7 +196,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.summing_junction':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="34" fill={effectiveFill} {...common} />
           <line x1="18" y1="18" x2="62" y2="62" {...common} />
           <line x1="62" y1="18" x2="18" y2="62" {...common} />
@@ -250,7 +250,7 @@ export function ParametricShapeSvg({
       return (
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
           {gradDef}
-          <path d="M4 16 C4 7, 96 7, 96 16 L96 84 C96 93, 4 93, 4 84 Z" fill={effectiveFill} {...common} />
+          <path d="M 4 16 A 46 9 0 0 1 96 16 L 96 84 A 46 9 0 0 1 4 84 Z" fill={effectiveFill} {...common} />
           <ellipse cx="50" cy="16" rx="46" ry="9" fill={headerFill} {...common} />
         </svg>
       );
@@ -477,7 +477,7 @@ export function ParametricShapeSvg({
       const isSolidEnd = shapeId === 'bpmn.end_terminate';
       const sw = isEnd ? strokeWidth + 2.5 : strokeWidth;
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="33" fill={effectiveFill} stroke={stroke} strokeWidth={sw} />
           {isInt && <circle cx="40" cy="40" r="27" fill="none" stroke={stroke} strokeWidth="1.6" />}
           {isSolidEnd && <circle cx="40" cy="40" r="20" fill={stroke} />}
@@ -590,7 +590,7 @@ export function ParametricShapeSvg({
     case 'bpmn.gateway_event':
     case 'bpmn.gateway_complex':
       return (
-        <svg viewBox="0 0 100 100" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
           {gradDef}
           <polygon points="50,4 96,50 50,96 4,50" fill={effectiveFill} {...common} />
           {shapeId === 'bpmn.gateway_xor' && (
@@ -696,7 +696,7 @@ export function ParametricShapeSvg({
     case 'c4.database':
       return (
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
-          <path d="M6 18 C6 8, 94 8, 94 18 L94 82 C94 92, 6 92, 6 82 Z" fill={effectiveFill} {...common} />
+          <path d="M 6 18 A 44 10 0 0 1 94 18 L 94 82 A 44 10 0 0 1 6 82 Z" fill={effectiveFill} {...common} />
           <ellipse cx="50" cy="18" rx="44" ry="10" fill={headerFill} {...common} />
         </svg>
       );

@@ -917,43 +917,114 @@ mark[data-active-sentence='true'] {
   cursor: crosshair !important;
 }
 
-/* Unselected hover highlights attachment ports; selected click shows ONLY the 8 reshaping handles */
-.vm-node-host .vm-port-main {
+/* Zero-gap 2px Handle anchor boxes with generous ::before hit halo and ::after visual dot */
+.vm-node-host .vm-port-main,
+.vm-node-host .vm-port-perim {
+  width: 2px !important;
+  height: 2px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
   opacity: 0;
-  transition: opacity 120ms ease, transform 120ms ease;
+  pointer-events: none;
+  transition: opacity 120ms ease;
 }
-.react-flow__node:not(.selected) .vm-node-host:hover .vm-port-main {
+
+.vm-node-host .vm-port-main::before,
+.vm-node-host .vm-port-perim::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: transparent;
+}
+
+.vm-node-host .vm-port-main::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: #29b6f6;
+  border: 1.5px solid var(--card);
+  box-shadow: 0 0 0 1px rgba(41, 182, 246, 0.35);
+  transition: transform 100ms ease, background-color 100ms ease, box-shadow 100ms ease;
+}
+
+.vm-node-host .vm-port-perim::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: #38bdf8;
+  border: 1.25px solid var(--card);
+  transition: transform 100ms ease, background-color 100ms ease, box-shadow 100ms ease;
+}
+
+/* Unselected hover highlights contour attachment ports (unless an edge is selected) */
+.vm-canvas-root:not(.vm-edge-selected) .react-flow__node:not(.selected) .vm-node-host:hover .vm-port-main {
   opacity: 0.95;
+  pointer-events: auto;
 }
+.vm-canvas-root:not(.vm-edge-selected) .react-flow__node:not(.selected) .vm-node-host:hover .vm-port-perim {
+  opacity: 0.72;
+  pointer-events: auto;
+}
+
+/* Selected click shows ONLY the 8 reshaping handles */
 .react-flow__node.selected .vm-node-host .vm-port-main,
 .react-flow__node.selected .vm-node-host .vm-port-perim {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+
+/* Selected edge suppresses shape ports until an edge reconnect starts */
+.vm-edge-selected:not(.vm-canvas-connecting) .react-flow__node .vm-node-host .vm-port-main,
+.vm-edge-selected:not(.vm-canvas-connecting) .react-flow__node .vm-node-host .vm-port-perim {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Connecting / reconnecting / endpoint-dragging illuminates exact shape contour ports */
 .vm-canvas-connecting .react-flow__node .vm-node-host .vm-port-main {
-  opacity: 0.95 !important;
+  opacity: 1 !important;
   pointer-events: auto !important;
   z-index: 45 !important;
 }
-.vm-node-host .vm-port-main:hover {
-  opacity: 1 !important;
-  transform: translate(-50%, -50%) scale(1.25) !important;
-}
-
-.vm-node-host .vm-port-perim {
-  opacity: 0;
-  background-color: var(--blue) !important;
-  border: 1.5px solid var(--card) !important;
-  transition: opacity 100ms ease, transform 100ms ease;
-}
 .vm-canvas-connecting .react-flow__node .vm-node-host .vm-port-perim {
-  opacity: 0.42 !important;
+  opacity: 0.82 !important;
   pointer-events: auto !important;
   z-index: 40 !important;
 }
-.vm-node-host .vm-port-perim:hover {
-  opacity: 1 !important;
-  transform: translate(-50%, -50%) scale(1.22) !important;
+
+.vm-node-host .vm-port-main:hover::after,
+.vm-node-host .vm-port-perim:hover::after {
+  background: #10b981 !important;
+  border-color: #ffffff !important;
+  transform: translate(-50%, -50%) scale(1.4);
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.35);
+}
+
+.react-flow__edgeupdater {
+  cursor: grab !important;
+}
+.react-flow__edgeupdater:active {
+  cursor: grabbing !important;
+}
+.react-flow__edge.selected {
+  z-index: 1001 !important;
 }
 
 .vm-resize-handle {

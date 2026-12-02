@@ -2,21 +2,24 @@
 
 import { Background, BackgroundVariant, useViewport } from '@xyflow/react';
 
-import { computeNestedGridLayers } from '@/lib/diagram/cartesianGrid';
+import { computeFixedGridLayers } from '@/lib/diagram/cartesianGrid';
 
 interface CartesianGridBackgroundProps {
   isDark: boolean;
 }
 
 /**
- * 3-layer nested Cartesian coordinate grid where each square physically expands
- * on zoom and recursively subdivides 5x5 inside itself across 5%–16,000% zoom.
+ * Fixed Draw.io 4x4 Cartesian coordinate grid (`10` minor / `40` major) where
+ * boxes scale linearly with zoom without ever resetting or subdividing.
  */
 export function CartesianGridBackground({ isDark }: CartesianGridBackgroundProps) {
   const { zoom } = useViewport();
-  const layers = computeNestedGridLayers(zoom);
-  const maxAlpha = isDark ? 0.25 : 0.30;
+  const layers = computeFixedGridLayers(zoom);
   const rgb = isDark ? '148, 163, 184' : '100, 116, 139';
+  const alphaScale: Record<'minor' | 'major', number> = {
+    minor: isDark ? 0.085 : 0.115,
+    major: isDark ? 0.21 : 0.26,
+  };
 
   return (
     <>
@@ -28,7 +31,7 @@ export function CartesianGridBackground({ isDark }: CartesianGridBackgroundProps
             variant={BackgroundVariant.Lines}
             gap={layer.gap}
             lineWidth={layer.lineWidth}
-            color={`rgba(${rgb}, ${(layer.opacity * maxAlpha).toFixed(3)})`}
+            color={`rgba(${rgb}, ${(layer.opacity * alphaScale[layer.id]).toFixed(3)})`}
           />
         ) : null,
       )}

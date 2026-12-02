@@ -13,11 +13,14 @@ import { renderLineMarkerDef } from '@/components/files/diagram/lineMarkers';
 import type { DiagramNodeStyleProps } from '@/lib/api/endpoints';
 import {
   type LinePoint,
+  isInteractiveLineShape,
   normalizeLineBounds,
   quadraticControlFromMidpoint,
   resolveLineGeometry,
   snapAnglePoint,
 } from '@/lib/diagram/lineGeometry';
+import { getAbsoluteShapeContourPoints } from '@/lib/diagram/shapeBoundary';
+import { getShapeDefinition } from '@/lib/diagram/shapeRegistry';
 import { cn } from '@/lib/utils/cn';
 import type { DiagramRFNode } from '@/lib/utils/diagramLayout';
 
@@ -67,9 +70,10 @@ export function InteractiveLineNode({
   onUpdateGeometry,
   onUpdateStyle,
 }: InteractiveLineNodeProps) {
-  const { getNode, screenToFlowPosition } = useReactFlow<DiagramRFNode>();
+  const { getNode, getNodes, screenToFlowPosition } = useReactFlow<DiagramRFNode>();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(currentLabel);
+  const [snappedEnd, setSnappedEnd] = useState<'start' | 'end' | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -166,6 +170,74 @@ export function InteractiveLineNode({
       ? { x: origin.x + geom.mid.x, y: origin.y + geom.mid.y }
       : null;
 
+    const canvasRoot = containerRef.current?.closest('.vm-canvas-root') ?? null;
+    if (kind !== 'mid' && canvasRoot) {
+      canvasRoot.classList.add('vm-canvas-connecting');
+    }
+
+    const resolveAbsOrigin = (rfNode: DiagramRFNode, byId: Map<string, DiagramRFNode>): LinePoint => {
+      let ox = rfNode.position.x;
+      let oy = rfNode.position.y;
+      let pid = rfNode.parentId;
+      let guard = 0;
+      while (pid && guard < 6) {
+        const parent = byId.get(pid);
+        if (!parent) break;
+        ox += parent.position.x;
+        oy += parent.position.y;
+        pid = parent.parentId;
+        guard++;
+      }
+      return { x: ox, y: oy };
+    };
+
+    const snapToNearbyContour = (pt: LinePoint): { point: LinePoint; snapped: boolean } => {
+      const allNodes = getNodes();
+      const byId = new Map(allNodes.map((n) => [n.id, n]));
+      let bestDist = 14;
+      let bestPt: LinePoint = pt;
+      let matched = false;
+
+      for (const candidate of allNodes) {
+        if (candidate.id === id) continue;
+        const cShapeId = candidate.data.shapeId || '';
+        if (
+          isInteractiveLineShape(cShapeId) ||
+          cShapeId === 'core.freehand' ||
+          cShapeId === 'core.frame'
+        ) {
+          continue;
+        }
+        const cDef = getShapeDefinition(cShapeId);
+        const cWidth =
+          candidate.measured?.width ??
+          candidate.width ??
+          (typeof candidate.style?.width === 'number' ? candidate.style.width : undefined) ??
+          cDef?.defaultWidth ??
+          140;
+        const cHeight =
+          candidate.measured?.height ??
+          candidate.height ??
+          (typeof candidate.style?.height === 'number' ? candidate.style.height : undefined) ??
+          cDef?.defaultHeight ??
+          80;
+        const abs = resolveAbsOrigin(candidate, byId);
+        const pts = getAbsoluteShapeContourPoints(
+          { shapeId: cShapeId, x: abs.x, y: abs.y, width: cWidth, height: cHeight },
+          cDef,
+        );
+        for (const cp of pts) {
+          const d = Math.hypot(pt.x - cp.x, pt.y - cp.y);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPt = { x: cp.x, y: cp.y };
+            matched = true;
+          }
+        }
+      }
+      return { point: bestPt, snapped: matched };
+    };
+
     const onMove = (ev: PointerEvent) => {
       const cursorFlow = screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
 
@@ -174,13 +246,19 @@ export function InteractiveLineNode({
       let nextAbsMid = fixedAbsMid;
 
       if (kind === 'start') {
-        nextAbsStart = ev.shiftKey
+        const angled = ev.shiftKey
           ? snapAnglePoint(fixedAbsEnd, cursorFlow, 15)
           : cursorFlow;
+        const snap = ev.altKey ? { point: angled, snapped: false } : snapToNearbyContour(angled);
+        nextAbsStart = snap.point;
+        setSnappedEnd(snap.snapped ? 'start' : null);
       } else if (kind === 'end') {
-        nextAbsEnd = ev.shiftKey
+        const angled = ev.shiftKey
           ? snapAnglePoint(fixedAbsStart, cursorFlow, 15)
           : cursorFlow;
+        const snap = ev.altKey ? { point: angled, snapped: false } : snapToNearbyContour(angled);
+        nextAbsEnd = snap.point;
+        setSnappedEnd(snap.snapped ? 'end' : null);
       } else {
         // Snap nearly straight back to straight midpoint if within 4px of chord
         const straightX = (fixedAbsStart.x + fixedAbsEnd.x) / 2;
@@ -190,6 +268,7 @@ export function InteractiveLineNode({
           cursorFlow.y - straightY,
         );
         nextAbsMid = distFromStraight < 4 ? null : cursorFlow;
+        setSnappedEnd(null);
       }
 
       const norm = normalizeLineBounds(nextAbsStart, nextAbsEnd, nextAbsMid);
@@ -209,6 +288,10 @@ export function InteractiveLineNode({
     };
 
     const onUp = () => {
+      if (canvasRoot) {
+        canvasRoot.classList.remove('vm-canvas-connecting');
+      }
+      setSnappedEnd(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -329,9 +412,14 @@ export function InteractiveLineNode({
               top: `${geom.start.y}px`,
               transform: 'translate(-50%, -50%)',
             }}
-            title="Drag start endpoint (Shift snaps 15°)"
+            title="Drag start endpoint (snaps to shape contour; Alt bypasses; Shift snaps 15°)"
             aria-label="Drag line start point"
-            className="nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform hover:scale-125"
+            className={cn(
+              'nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] shadow-sm transition-transform hover:scale-125',
+              snappedEnd === 'start'
+                ? 'border-white bg-emerald-400 ring-2 ring-emerald-400/50 scale-125'
+                : 'border-white bg-[#29b6f6]',
+            )}
           />
 
           <button
@@ -359,9 +447,14 @@ export function InteractiveLineNode({
               top: `${geom.end.y}px`,
               transform: 'translate(-50%, -50%)',
             }}
-            title="Drag end endpoint (Shift snaps 15°)"
+            title="Drag end endpoint (snaps to shape contour; Alt bypasses; Shift snaps 15°)"
             aria-label="Drag line end point"
-            className="nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform hover:scale-125"
+            className={cn(
+              'nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] shadow-sm transition-transform hover:scale-125',
+              snappedEnd === 'end'
+                ? 'border-white bg-emerald-400 ring-2 ring-emerald-400/50 scale-125'
+                : 'border-white bg-[#29b6f6]',
+            )}
           />
         </>
       )}

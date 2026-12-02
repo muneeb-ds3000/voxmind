@@ -39,6 +39,7 @@ const HANDLE_STYLE: CSSProperties = {
 
 const LINE_STYLE: CSSProperties = {
   borderColor: '#3b82f6',
+  borderStyle: 'dashed',
 };
 
 /**

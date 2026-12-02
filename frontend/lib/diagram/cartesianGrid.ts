@@ -15,8 +15,11 @@ export const ZOOM_PRESETS = [
   160,
 ] as const;
 
-export interface NestedGridLayer {
-  id: 'outer' | 'mid' | 'inner';
+export const MINOR_GRID_GAP = 10;
+export const MAJOR_GRID_GAP = 40;
+
+export interface FixedGridLayer {
+  id: 'minor' | 'major';
   gap: number;
   lineWidth: number;
   /** Relative opacity in `[0, 1]` before theme color alpha scaling. */
@@ -28,29 +31,31 @@ function clamp01(v: number): number {
 }
 
 /**
- * Fixed world-anchored power-of-5 Cartesian grid hierarchy (`100 * 5^k`).
- * Each box physically grows from 25px -> 125px on screen as you zoom in, while
- * a 5x5 nested sub-grid smoothly fades in inside each box with C0 continuity.
+ * Draw.io-style fixed 4x4 Cartesian grid hierarchy (`gap = 10` minor, `gap = 40` major).
+ * Never rescales or spawns nested inner grids when zooming in (100% -> 512% -> 16,000%):
+ * each grid cell simply scales proportionally on screen. Only fades gracefully when
+ * zoomed far out so sub-4px cells do not moiré into a solid sheet.
  */
-export function computeNestedGridLayers(zoom: number): NestedGridLayer[] {
+export function computeFixedGridLayers(zoom: number): FixedGridLayer[] {
   const safeZoom = Math.max(0.01, zoom);
-  // Choose integer k so `midGap * zoom` falls inside [25, 125) screen px.
-  const k = Math.floor(Math.log(125 / (100 * safeZoom)) / Math.log(5));
-  const midGap = 100 * Math.pow(5, k);
-  const outerGap = midGap * 5;
-  const innerGap = midGap / 5;
+  const minorPx = MINOR_GRID_GAP * safeZoom;
+  const majorPx = MAJOR_GRID_GAP * safeZoom;
 
-  const midPx = midGap * safeZoom;
-  const innerPx = innerGap * safeZoom;
-
-  const tMid = clamp01((midPx - 25) / 100);
-  const midOpacity = 0.42 + 0.58 * tMid;
-  const innerOpacity =
-    innerPx <= 8 ? 0 : clamp01((innerPx - 8) / 17) * 0.42;
+  const minorOpacity = minorPx >= 6 ? 1 : clamp01((minorPx - 3) / 3);
+  const majorOpacity = majorPx >= 6 ? 1 : clamp01((majorPx - 2) / 4);
 
   return [
-    { id: 'inner', gap: innerGap, lineWidth: 0.9, opacity: innerOpacity },
-    { id: 'mid', gap: midGap, lineWidth: 1.1, opacity: midOpacity },
-    { id: 'outer', gap: outerGap, lineWidth: 1.35, opacity: 1 },
+    {
+      id: 'minor',
+      gap: MINOR_GRID_GAP,
+      lineWidth: 0.85,
+      opacity: minorOpacity,
+    },
+    {
+      id: 'major',
+      gap: MAJOR_GRID_GAP,
+      lineWidth: 1.15,
+      opacity: majorOpacity,
+    },
   ];
 }
