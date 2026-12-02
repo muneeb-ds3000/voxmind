@@ -44,7 +44,10 @@ import {
 import { useNotificationsStore } from '@/lib/stores/notifications';
 import { DARK_THEMES, resolveThemeName, usePrefs } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
-import { layoutFlowGraph } from '@/lib/utils/diagramLayout';
+import {
+  assignOptimalEdgeHandles,
+  layoutFlowGraph,
+} from '@/lib/utils/diagramLayout';
 import { formatRelative } from '@/lib/utils/format';
 import type { JobProgress } from '@/types/api';
 
@@ -524,9 +527,13 @@ export function DiagramStudioModal({
         res.flow.edges,
         direction,
       );
+      const routedEdges = assignOptimalEdgeHandles(laidOutNodes, res.flow.edges, {
+        forceReassign: true,
+        direction,
+      });
       const nextFlow: DiagramFlowState = {
         nodes: laidOutNodes,
-        edges: res.flow.edges,
+        edges: routedEdges,
         direction,
       };
       const nextTitle = res.title || title || defaultDocTitle;

@@ -124,6 +124,7 @@ import { cn } from '@/lib/utils/cn';
 import {
   type DiagramRFEdge,
   type DiagramRFNode,
+  assignOptimalEdgeHandles,
   fromReactFlowEdges,
   fromReactFlowNodes,
   layoutFlowGraph,
@@ -467,7 +468,14 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       attachNodeCallbacks(toReactFlowNodes(initialState.nodes)),
     );
     const [edges, setEdges, onEdgesChangeBase] = useEdgesState<DiagramRFEdge>(
-      attachEdgeCallbacks(toReactFlowEdges(initialState.edges)),
+      attachEdgeCallbacks(
+        toReactFlowEdges(
+          assignOptimalEdgeHandles(initialState.nodes, initialState.edges, {
+            forceReassign: false,
+            direction: initialState.direction,
+          }),
+        ),
+      ),
     );
 
     // Live refs so Undo / Redo & event handlers never read stale snapshots
@@ -950,14 +958,20 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         const specNodes = fromReactFlowNodes(nodes);
         const specEdges = fromReactFlowEdges(edges);
         const laidOut = layoutFlowGraph(specNodes, specEdges, dir);
+        const routedEdges = assignOptimalEdgeHandles(laidOut, specEdges, {
+          forceReassign: true,
+          direction: dir,
+        });
         setDirection(dir);
         setNodes(attachNodeCallbacks(toReactFlowNodes(laidOut)));
+        setEdges(attachEdgeCallbacks(toReactFlowEdges(routedEdges)));
         onDirtyChange();
         window.requestAnimationFrame(() => {
           void reactFlow.fitView({ padding: 0.2, duration: 280 });
         });
       },
       [
+        attachEdgeCallbacks,
         attachNodeCallbacks,
         direction,
         edges,
@@ -965,6 +979,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         onDirtyChange,
         pushUndoSnapshot,
         reactFlow,
+        setEdges,
         setNodes,
       ],
     );
@@ -1044,13 +1059,18 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         }),
         loadFlowState: (next: DiagramFlowState) => {
           pushUndoSnapshot(nodes, edges, direction);
-          setDirection(next.direction ?? 'TB');
+          const dir = next.direction ?? 'TB';
+          setDirection(dir);
           const positioned =
             next.nodes.length > 0 && next.nodes.some((n) => !n.position)
-              ? layoutFlowGraph(next.nodes, next.edges, next.direction ?? 'TB')
+              ? layoutFlowGraph(next.nodes, next.edges, dir)
               : next.nodes;
+          const routedEdges = assignOptimalEdgeHandles(positioned, next.edges, {
+            forceReassign: false,
+            direction: dir,
+          });
           setNodes(attachNodeCallbacks(toReactFlowNodes(positioned)));
-          setEdges(attachEdgeCallbacks(toReactFlowEdges(next.edges)));
+          setEdges(attachEdgeCallbacks(toReactFlowEdges(routedEdges)));
           window.requestAnimationFrame(() => {
             void reactFlow.fitView({ padding: 0.2, duration: 280 });
           });

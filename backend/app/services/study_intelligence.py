@@ -959,8 +959,9 @@ def _sanitize_diagram_graph(
     nodes: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     id_remap: dict[str, str] = {}
+    raw_parents: dict[str, str] = {}
 
-    for idx, entry in enumerate(raw_nodes[:18]):
+    for idx, entry in enumerate(raw_nodes[:26]):
         if not isinstance(entry, dict):
             continue
         raw_id = str(entry.get("id") or f"n{idx + 1}").strip()
@@ -983,7 +984,7 @@ def _sanitize_diagram_graph(
         if shape not in _VALID_DIAGRAM_SHAPES:
             if shape_id:
                 sid = shape_id.lower()
-                if sid.startswith("db."):
+                if sid.startswith("db.") or sid == "c4.database":
                     shape = "database"
                 elif sid in {"uml.class", "uml.interface", "uml.abstract", "uml.enum", "erd.entity", "erd.weak_entity"}:
                     shape = "class"
@@ -1001,6 +1002,10 @@ def _sanitize_diagram_graph(
         if color not in _VALID_DIAGRAM_COLORS:
             color = "slate"
 
+        raw_parent = str(entry.get("parent_id") or "").strip()
+        if raw_parent:
+            raw_parents[safe_id] = raw_parent
+
         node_entry: dict[str, Any] = {
             "id": safe_id,
             "label": label,
@@ -1011,16 +1016,48 @@ def _sanitize_diagram_graph(
         }
         if shape_id:
             node_entry["shape_id"] = shape_id
+        if shape_id == "core.frame":
+            node_entry["z_index"] = -10
         nodes.append(node_entry)
 
     if len(nodes) < 2:
         return _fallback_diagram_graph(doc_text, dir_norm)
 
     valid_node_ids = {n["id"] for n in nodes}
+    node_by_id = {n["id"]: n for n in nodes}
+
+    # Resolve valid non-cyclic parent_id references and promote referenced parents to frames
+    parent_ids_used: set[str] = set()
+    for n in nodes:
+        nid = n["id"]
+        raw_p = raw_parents.get(nid)
+        if not raw_p:
+            continue
+        mapped_p = id_remap.get(raw_p)
+        if not mapped_p or mapped_p == nid or mapped_p not in valid_node_ids:
+            continue
+        # Guard against cycles
+        if id_remap.get(raw_parents.get(mapped_p, ""), "") == nid:
+            continue
+        n["parent_id"] = mapped_p
+        parent_ids_used.add(mapped_p)
+
+    for pid in parent_ids_used:
+        pnode = node_by_id.get(pid)
+        if pnode is not None:
+            pnode["shape_id"] = "core.frame"
+            pnode["z_index"] = -10
+            pnode.pop("parent_id", None)
+
+    # Ensure frames precede their children
+    nodes = [n for n in nodes if n.get("shape_id") == "core.frame" or n["id"] in parent_ids_used] + [
+        n for n in nodes if not (n.get("shape_id") == "core.frame" or n["id"] in parent_ids_used)
+    ]
+
     edges: list[dict[str, Any]] = []
     seen_edges: set[tuple[str, str, str]] = set()
     if isinstance(raw_edges, list):
-        for idx, entry in enumerate(raw_edges[:32]):
+        for idx, entry in enumerate(raw_edges[:48]):
             if not isinstance(entry, dict):
                 continue
             src = id_remap.get(str(entry.get("source") or "").strip(), "")
@@ -1107,13 +1144,13 @@ def generate_structured_diagram(
     max_chars = 24000 if tier == Tier.A else 14000
     truncated_text = doc_text[:max_chars]
     focus_clause = (
-        f"\nUSER FOCUS INSTRUCTION:\n{custom_prompt.strip()[:600]}\n"
+        f"\nUSER SPECIFIC REQUEST (HIGHEST PRIORITY — follow requested frames, layers, domains, and components accurately; use Document Text as context when relevant):\n{custom_prompt.strip()[:800]}\n"
         if custom_prompt and custom_prompt.strip()
         else ""
     )
 
     prompt = f"""You are a senior software architect and visual diagram designer.
-Read the document below and design a clear, accurate node-and-edge diagram as STRICT JSON.
+Design a clear, accurate node-and-edge diagram as STRICT JSON.
 
 STYLE GUIDANCE:
 {type_guidance}
@@ -1129,7 +1166,8 @@ JSON SCHEMA & RULES:
         "label": "Short Node Title (2-5 words)",
         "subtitle": "Concise detail, members (`a | b`), or role",
         "shape": "process | decision | database | terminal | class | note",
-        "shape_id": "optional canonical ID such as flowchart.process, flowchart.decision, flowchart.terminator, flowchart.document, db.cylinder, erd.table, erd.entity, bpmn.start, bpmn.task_user, bpmn.gateway_xor, c4.person, c4.system, c4.container, c4.database, dfd.process_gs, dfd.datastore_gs, uml.class, uml.interface, uml.actor, uml.component, net.router, net.load_balancer, sysml.block",
+        "shape_id": "core.frame | flowchart.process | flowchart.decision | flowchart.terminator | flowchart.document | db.cylinder | erd.table | erd.entity | bpmn.start | bpmn.task_user | bpmn.gateway_xor | c4.person | c4.system | c4.container | c4.database | uml.class | uml.interface | uml.actor | uml.component | net.router | net.load_balancer | sysml.block",
+        "parent_id": "optional frame node id when nested inside a core.frame container",
         "color": "blue | mint | amber | coral | purple | slate"
       }}
     ],
@@ -1142,8 +1180,13 @@ JSON SCHEMA & RULES:
       }}
     ]
   }}
-- Aim for 6 to 14 well-connected nodes so the diagram stays readable and accurate.
-- Group related concepts cleanly by color (`blue`, `mint`, `amber`, `coral`, `purple`, `slate`).
+- FRAMES / LAYER CONTAINERS: Whenever the user asks for frames, groups, boundaries, or architectural layers (for example "3 large frames: Front End, Core Architecture, Storage"):
+  1. Create a parent node for EACH requested layer with `"shape_id": "core.frame"` and `"shape": "process"` (e.g. `f_frontend`, `f_core`, `f_storage`) listed FIRST in `"nodes"`.
+  2. Set `"parent_id": "<frame_id>"` on every component belonging inside that layer.
+  3. Connect edges between the component nodes inside the frames (NOT directly to/from `core.frame` nodes).
+- For system architectures: use `"db.cylinder"` (or `"c4.database"`) for databases, caches, and object/blob storage — use `"dfd.datastore_gs"` only for Data Flow Diagrams.
+- Aim for 6 to 16 well-connected components (plus any requested frames).
+- Group related components cleanly by color (`blue`, `mint`, `amber`, `coral`, `purple`, `slate`).
 - Every edge `source` and `target` MUST match an `id` from `nodes`.
 
 DOCUMENT TEXT:

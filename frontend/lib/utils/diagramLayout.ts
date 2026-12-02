@@ -10,7 +10,7 @@ import type {
   DiagramNodeSpec,
   DiagramNodeStyleProps,
 } from '../api/endpoints';
-import { legacyShapeToCoreId } from '../diagram/coreShapes';
+import { CARDINAL_PORTS, legacyShapeToCoreId } from '../diagram/coreShapes';
 import { getShapeDefinition, resolveShapeId } from '../diagram/shapeRegistry';
 
 export interface DiagramFlowNodeData extends Record<string, unknown> {
@@ -110,9 +110,9 @@ export function resolveNodeDimensions(node: DiagramNodeSpec): {
 
 /**
  * Compute crisp non-overlapping layout coordinates via Dagre for connected
- * nodes, and stack unconnected/isolated nodes cleanly along the chosen axis
- * (`TB` = vertical column, `LR` = horizontal row). Child nodes inside frames
- * keep their frame-relative coordinates.
+ * nodes and hierarchical container frames (`parent_id`), stacking
+ * unconnected/isolated nodes cleanly along the chosen axis (`TB` = vertical
+ * column, `LR` = horizontal row).
  */
 export function layoutFlowGraph(
   nodes: DiagramNodeSpec[],
@@ -126,20 +126,135 @@ export function layoutFlowGraph(
     (n) => !n.parent_id || !allIds.has(n.parent_id),
   );
   const topLevelIds = new Set(topLevelNodes.map((n) => n.id));
-  const dimsById = new Map<string, { width: number; height: number }>();
-  for (const node of topLevelNodes) {
-    dimsById.set(node.id, resolveNodeDimensions(node));
+  const childrenByParent = new Map<string, DiagramNodeSpec[]>();
+  const parentOf = new Map<string, string>();
+  for (const node of nodes) {
+    if (node.parent_id && allIds.has(node.parent_id) && node.parent_id !== node.id) {
+      parentOf.set(node.id, node.parent_id);
+      const list = childrenByParent.get(node.parent_id) ?? [];
+      list.push(node);
+      childrenByParent.set(node.parent_id, list);
+    }
   }
 
-  const validEdges = edges.filter(
-    (e) =>
-      topLevelIds.has(e.source) &&
-      topLevelIds.has(e.target) &&
-      e.source !== e.target,
-  );
+  // First lay out children inside each frame so each frame gets exact fitted dimensions
+  const childPosById = new Map<string, { x: number; y: number }>();
+  const frameSizeById = new Map<string, { width: number; height: number }>();
+  const padX = 40;
+  const padTop = 48;
+  const padBottom = 36;
+  const childGap = 44;
+
+  for (const [frameId, children] of childrenByParent.entries()) {
+    if (children.length === 0) continue;
+    const childIdSet = new Set(children.map((c) => c.id));
+    const internalEdges = edges.filter(
+      (e) =>
+        childIdSet.has(e.source) &&
+        childIdSet.has(e.target) &&
+        e.source !== e.target,
+    );
+
+    if (internalEdges.length > 0) {
+      const laidChildren = layoutFlowGraph(children, internalEdges, direction);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const lc of laidChildren) {
+        const d = resolveNodeDimensions(lc);
+        const cx = lc.position?.x ?? 0;
+        const cy = lc.position?.y ?? 0;
+        minX = Math.min(minX, cx);
+        minY = Math.min(minY, cy);
+        maxX = Math.max(maxX, cx + d.width);
+        maxY = Math.max(maxY, cy + d.height);
+      }
+      for (const lc of laidChildren) {
+        const cx = lc.position?.x ?? 0;
+        const cy = lc.position?.y ?? 0;
+        childPosById.set(lc.id, {
+          x: Math.round(cx - minX + padX),
+          y: Math.round(cy - minY + padTop),
+        });
+      }
+      frameSizeById.set(frameId, {
+        width: Math.max(260, Math.round(maxX - minX + padX * 2)),
+        height: Math.max(150, Math.round(maxY - minY + padTop + padBottom)),
+      });
+    } else {
+      // Peer layer children without internal edges arrange perpendicular to main axis
+      // TB stacks layers vertically -> siblings sit side-by-side horizontally inside frame
+      // LR flows layers left-to-right -> siblings stack vertically inside frame
+      if (direction === 'TB') {
+        const maxH = Math.max(...children.map((c) => resolveNodeDimensions(c).height), 68);
+        let cursorX = padX;
+        for (const c of children) {
+          const d = resolveNodeDimensions(c);
+          childPosById.set(c.id, {
+            x: cursorX,
+            y: Math.round(padTop + (maxH - d.height) / 2),
+          });
+          cursorX += d.width + childGap;
+        }
+        const totalW = cursorX - childGap + padX;
+        frameSizeById.set(frameId, {
+          width: Math.max(260, Math.round(totalW)),
+          height: Math.max(150, Math.round(padTop + maxH + padBottom)),
+        });
+      } else {
+        const maxW = Math.max(...children.map((c) => resolveNodeDimensions(c).width), 140);
+        let cursorY = padTop;
+        for (const c of children) {
+          const d = resolveNodeDimensions(c);
+          childPosById.set(c.id, {
+            x: Math.round(padX + (maxW - d.width) / 2),
+            y: cursorY,
+          });
+          cursorY += d.height + childGap;
+        }
+        const totalH = cursorY - childGap + padBottom;
+        frameSizeById.set(frameId, {
+          width: Math.max(260, Math.round(maxW + padX * 2)),
+          height: Math.max(150, Math.round(totalH)),
+        });
+      }
+    }
+  }
+
+  const dimsById = new Map<string, { width: number; height: number }>();
+  for (const node of topLevelNodes) {
+    dimsById.set(
+      node.id,
+      frameSizeById.get(node.id) ?? resolveNodeDimensions(node),
+    );
+  }
+
+  const liftToTop = (id: string): string => {
+    let curr = id;
+    let guard = 0;
+    while (parentOf.has(curr) && guard < 6) {
+      curr = parentOf.get(curr)!;
+      guard++;
+    }
+    return curr;
+  };
+
+  const liftedEdges: Array<{ source: string; target: string }> = [];
+  const liftedSeen = new Set<string>();
+  for (const e of edges) {
+    const sTop = liftToTop(e.source);
+    const tTop = liftToTop(e.target);
+    if (!topLevelIds.has(sTop) || !topLevelIds.has(tTop) || sTop === tTop) continue;
+    const key = `${sTop}->${tTop}`;
+    if (!liftedSeen.has(key)) {
+      liftedSeen.add(key);
+      liftedEdges.push({ source: sTop, target: tTop });
+    }
+  }
 
   const connectedIds = new Set<string>();
-  for (const e of validEdges) {
+  for (const e of liftedEdges) {
     connectedIds.add(e.source);
     connectedIds.add(e.target);
   }
@@ -161,21 +276,21 @@ export function layoutFlowGraph(
 
   const posById = new Map<string, { x: number; y: number }>();
 
-  if (connectedNodes.length > 0 && validEdges.length > 0) {
+  if (connectedNodes.length > 0 && liftedEdges.length > 0) {
     const g = new dagre.graphlib.Graph();
     g.setDefaultEdgeLabel(() => ({}));
     g.setGraph({
       rankdir: direction,
-      nodesep: 68,
-      ranksep: 92,
-      marginx: 32,
-      marginy: 32,
+      nodesep: 76,
+      ranksep: 108,
+      marginx: 36,
+      marginy: 36,
     });
 
     for (const node of connectedNodes) {
       g.setNode(node.id, dimsById.get(node.id) ?? SHAPE_DIMENSIONS.process);
     }
-    for (const edge of validEdges) {
+    for (const edge of liftedEdges) {
       g.setEdge(edge.source, edge.target);
     }
 
@@ -232,7 +347,7 @@ export function layoutFlowGraph(
       }
     }
   } else {
-    // Purely unconnected shapes: stack vertically for TB, horizontally for LR
+    // Purely unconnected top-level shapes/frames: stack vertically for TB, horizontally for LR
     const gap = 56;
     const startX = 80;
     const startY = 80;
@@ -268,22 +383,210 @@ export function layoutFlowGraph(
     }
   }
 
-  return nodes.map((node, index) => {
-    if (node.parent_id && allIds.has(node.parent_id)) {
-      return node;
-    }
-    const nextPos = posById.get(node.id);
-    if (!nextPos) {
+  return sortNodesParentsFirst(
+    nodes.map((node, index) => {
+      if (node.parent_id && allIds.has(node.parent_id)) {
+        const relPos = childPosById.get(node.id) ?? node.position ?? { x: padX, y: padTop };
+        return {
+          ...node,
+          position: relPos,
+        };
+      }
+      const fSize = frameSizeById.get(node.id);
+      const nextPos = posById.get(node.id);
       return {
         ...node,
-        position: { x: 80 + (index % 3) * 260, y: 80 + Math.floor(index / 3) * 150 },
+        ...(fSize ? { width: fSize.width, height: fSize.height, z_index: -10 } : {}),
+        position: nextPos ?? {
+          x: 80 + (index % 3) * 260,
+          y: 80 + Math.floor(index / 3) * 150,
+        },
       };
+    }),
+  );
+}
+
+type Side = 'top' | 'right' | 'bottom' | 'left';
+
+const DEFAULT_SIDE_SLOTS: Record<Side, [string, string, string, string, string]> = {
+  top: ['top-s1', 'top-s2', 'n-0', 'top-s3', 'top-s4'],
+  right: ['right-s1', 'right-s2', 'e-1', 'right-s3', 'right-s4'],
+  bottom: ['bottom-s1', 'bottom-s2', 's-2', 'bottom-s3', 'bottom-s4'],
+  left: ['left-s1', 'left-s2', 'w-3', 'left-s3', 'left-s4'],
+};
+
+function resolveCenterHandleId(shapeId: string | null | undefined, side: Side): string {
+  const def = shapeId ? getShapeDefinition(shapeId) : undefined;
+  const ports = def?.ports?.length ? def.ports : CARDINAL_PORTS;
+  const matchIdx = ports.findIndex((p) => p.side === side);
+  if (matchIdx >= 0) {
+    return `${ports[matchIdx].id}-${matchIdx}`;
+  }
+  return DEFAULT_SIDE_SLOTS[side][2];
+}
+
+function getSlotsForSide(shapeId: string | null | undefined, side: Side): string[] {
+  const center = resolveCenterHandleId(shapeId, side);
+  return [`${side}-s1`, `${side}-s2`, center, `${side}-s3`, `${side}-s4`];
+}
+
+function pickSpreadSlotIndices(count: number): number[] {
+  if (count <= 1) return [2];
+  if (count === 2) return [1, 3];
+  if (count === 3) return [0, 2, 4];
+  if (count === 4) return [0, 1, 3, 4];
+  return Array.from({ length: count }, (_, i) => i % 5);
+}
+
+/**
+ * Assign facing cardinal & multi-slot handles across edges based on node
+ * absolute geometry so:
+ *  - sequential chains enter one face and exit the opposite face cleanly,
+ *  - multi-target fan-outs distribute sequentially without crossing lines,
+ *  - bidirectional (`A <-> B`) pairs occupy separate parallel slots.
+ */
+export function assignOptimalEdgeHandles(
+  nodes: DiagramNodeSpec[],
+  edges: DiagramEdgeSpec[],
+  options?: { forceReassign?: boolean; direction?: 'TB' | 'LR' },
+): DiagramEdgeSpec[] {
+  if (nodes.length === 0 || edges.length === 0) return edges;
+
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const absRect = new Map<
+    string,
+    { cx: number; cy: number; x: number; y: number; w: number; h: number }
+  >();
+
+  for (const n of nodes) {
+    let x = n.position?.x ?? 0;
+    let y = n.position?.y ?? 0;
+    let pid = n.parent_id ?? null;
+    let hops = 0;
+    while (pid && hops < 6) {
+      const parent = byId.get(pid);
+      if (!parent) break;
+      x += parent.position?.x ?? 0;
+      y += parent.position?.y ?? 0;
+      pid = parent.parent_id ?? null;
+      hops++;
     }
-    return {
-      ...node,
-      position: nextPos,
-    };
+    const dims = resolveNodeDimensions(n);
+    absRect.set(n.id, {
+      x,
+      y,
+      w: dims.width,
+      h: dims.height,
+      cx: x + dims.width / 2,
+      cy: y + dims.height / 2,
+    });
+  }
+
+  const chosen = edges.map((e) => {
+    const sRect = absRect.get(e.source);
+    const tRect = absRect.get(e.target);
+    let srcSide: Side = options?.direction === 'LR' ? 'right' : 'bottom';
+    let tgtSide: Side = options?.direction === 'LR' ? 'left' : 'top';
+
+    if (sRect && tRect) {
+      const dx = tRect.cx - sRect.cx;
+      const dy = tRect.cy - sRect.cy;
+      const horizGap = Math.abs(dx) - (sRect.w + tRect.w) / 2;
+      const vertGap = Math.abs(dy) - (sRect.h + tRect.h) / 2;
+
+      if (horizGap > vertGap + 8) {
+        srcSide = dx >= 0 ? 'right' : 'left';
+        tgtSide = dx >= 0 ? 'left' : 'right';
+      } else if (vertGap > horizGap + 8) {
+        srcSide = dy >= 0 ? 'bottom' : 'top';
+        tgtSide = dy >= 0 ? 'top' : 'bottom';
+      } else if (Math.abs(dy) >= Math.abs(dx)) {
+        srcSide = dy >= 0 ? 'bottom' : 'top';
+        tgtSide = dy >= 0 ? 'top' : 'bottom';
+      } else {
+        srcSide = dx >= 0 ? 'right' : 'left';
+        tgtSide = dx >= 0 ? 'left' : 'right';
+      }
+    }
+    return { edge: e, srcSide, tgtSide };
   });
+
+  type EndAttach = {
+    edgeIdx: number;
+    role: 'source' | 'target';
+    nodeId: string;
+    otherNodeId: string;
+    side: Side;
+  };
+  const attachmentsByNodeSide = new Map<string, EndAttach[]>();
+
+  chosen.forEach((item, idx) => {
+    const sKey = `${item.edge.source}::${item.srcSide}`;
+    const tKey = `${item.edge.target}::${item.tgtSide}`;
+    const sArr = attachmentsByNodeSide.get(sKey) ?? [];
+    sArr.push({
+      edgeIdx: idx,
+      role: 'source',
+      nodeId: item.edge.source,
+      otherNodeId: item.edge.target,
+      side: item.srcSide,
+    });
+    attachmentsByNodeSide.set(sKey, sArr);
+
+    const tArr = attachmentsByNodeSide.get(tKey) ?? [];
+    tArr.push({
+      edgeIdx: idx,
+      role: 'target',
+      nodeId: item.edge.target,
+      otherNodeId: item.edge.source,
+      side: item.tgtSide,
+    });
+    attachmentsByNodeSide.set(tKey, tArr);
+  });
+
+  const resolvedHandles = edges.map((e) => ({
+    source_handle: e.source_handle ?? null,
+    target_handle: e.target_handle ?? null,
+  }));
+
+  const force = options?.forceReassign ?? false;
+
+  for (const group of attachmentsByNodeSide.values()) {
+    const side = group[0].side;
+    const nodeShapeId = byId.get(group[0].nodeId)?.shape_id;
+    const slots = getSlotsForSide(nodeShapeId, side);
+    const horizontal = side === 'top' || side === 'bottom';
+
+    const sorted = [...group].sort((a, b) => {
+      const aOther = absRect.get(a.otherNodeId);
+      const bOther = absRect.get(b.otherNodeId);
+      const aCoord = horizontal ? (aOther?.cx ?? 0) : (aOther?.cy ?? 0);
+      const bCoord = horizontal ? (bOther?.cx ?? 0) : (bOther?.cy ?? 0);
+      if (Math.abs(aCoord - bCoord) > 2) return aCoord - bCoord;
+      // Separate outgoing vs incoming edges between the same node pair
+      if (a.role !== b.role) return a.role === 'source' ? -1 : 1;
+      return a.edgeIdx - b.edgeIdx;
+    });
+
+    const indices = pickSpreadSlotIndices(sorted.length);
+    sorted.forEach((att, pos) => {
+      const handleId = slots[indices[pos]];
+      const targetEdge = edges[att.edgeIdx];
+      if (att.role === 'source') {
+        if (force || !targetEdge.source_handle) {
+          resolvedHandles[att.edgeIdx].source_handle = handleId;
+        }
+      } else if (force || !targetEdge.target_handle) {
+        resolvedHandles[att.edgeIdx].target_handle = handleId;
+      }
+    });
+  }
+
+  return edges.map((e, i) => ({
+    ...e,
+    source_handle: resolvedHandles[i].source_handle,
+    target_handle: resolvedHandles[i].target_handle,
+  }));
 }
 
 export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {

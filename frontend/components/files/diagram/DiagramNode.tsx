@@ -188,48 +188,43 @@ function buildPerimeterPorts(
 ): NormalizedPort[] {
   const candidates: NormalizedPort[] = [];
   if (mode === 'ellipse') {
-    const angles = [22.5, 45, 67.5, 112.5, 135, 157.5, 202.5, 225, 247.5, 292.5, 315, 337.5];
-    angles.forEach((deg, idx) => {
-      const rad = (deg * Math.PI) / 180;
-      const x = 0.5 + 0.5 * Math.cos(rad);
-      const y = 0.5 + 0.5 * Math.sin(rad);
-      const side: NormalizedPort['side'] =
-        Math.abs(Math.cos(rad)) > Math.abs(Math.sin(rad))
-          ? Math.cos(rad) >= 0
-            ? 'right'
-            : 'left'
-          : Math.sin(rad) >= 0
-            ? 'bottom'
-            : 'top';
-      candidates.push({ id: `perim-${idx}`, x, y, side });
-    });
-  } else if (mode === 'diamond') {
-    const edges: Array<[number, number, number, number, NormalizedPort['side']]> = [
-      [0.5, 0, 1, 0.5, 'top'],
-      [1, 0.5, 0.5, 1, 'right'],
-      [0.5, 1, 0, 0.5, 'bottom'],
-      [0, 0.5, 0.5, 0, 'left'],
+    const groups: Array<[NormalizedPort['side'], number[]]> = [
+      ['top', [-128, -108, -72, -52]],
+      ['right', [-38, -18, 18, 38]],
+      ['bottom', [128, 108, 72, 52]],
+      ['left', [-142, -162, 162, 142]],
     ];
-    let pIdx = 0;
-    for (const [x1, y1, x2, y2, side] of edges) {
-      for (const t of [0.25, 0.5, 0.75]) {
+    for (const [side, degs] of groups) {
+      degs.forEach((deg, idx) => {
+        const rad = (deg * Math.PI) / 180;
         candidates.push({
-          id: `perim-${pIdx++}`,
-          x: x1 + (x2 - x1) * t,
-          y: y1 + (y2 - y1) * t,
+          id: `${side}-s${idx + 1}`,
+          x: 0.5 + 0.5 * Math.cos(rad),
+          y: 0.5 + 0.5 * Math.sin(rad),
           side,
         });
-      }
+      });
+    }
+  } else if (mode === 'diamond') {
+    const sideSlots: Array<[NormalizedPort['side'], Array<[number, number]>]> = [
+      ['top', [[0.2, 0.3], [0.35, 0.15], [0.65, 0.15], [0.8, 0.3]]],
+      ['right', [[0.7, 0.2], [0.85, 0.35], [0.85, 0.65], [0.7, 0.8]]],
+      ['bottom', [[0.2, 0.7], [0.35, 0.85], [0.65, 0.85], [0.8, 0.7]]],
+      ['left', [[0.3, 0.2], [0.15, 0.35], [0.15, 0.65], [0.3, 0.8]]],
+    ];
+    for (const [side, pts] of sideSlots) {
+      pts.forEach(([x, y], idx) => {
+        candidates.push({ id: `${side}-s${idx + 1}`, x, y, side });
+      });
     }
   } else {
     const steps = [0.2, 0.35, 0.65, 0.8];
-    let pIdx = 0;
-    for (const t of steps) {
-      candidates.push({ id: `perim-${pIdx++}`, x: t, y: 0, side: 'top' });
-      candidates.push({ id: `perim-${pIdx++}`, x: t, y: 1, side: 'bottom' });
-      candidates.push({ id: `perim-${pIdx++}`, x: 0, y: t, side: 'left' });
-      candidates.push({ id: `perim-${pIdx++}`, x: 1, y: t, side: 'right' });
-    }
+    steps.forEach((t, idx) => {
+      candidates.push({ id: `top-s${idx + 1}`, x: t, y: 0, side: 'top' });
+      candidates.push({ id: `bottom-s${idx + 1}`, x: t, y: 1, side: 'bottom' });
+      candidates.push({ id: `left-s${idx + 1}`, x: 0, y: t, side: 'left' });
+      candidates.push({ id: `right-s${idx + 1}`, x: 1, y: t, side: 'right' });
+    });
   }
 
   return candidates.filter(
@@ -1266,7 +1261,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           </>
         ) : (
           <>
-            <div className={cn('flex w-10 shrink-0 items-center justify-center border-r border-line/70 font-mono text-[10.5px] font-bold text-ink', palette.headerClass)}>
+            <div className={cn('flex min-w-[44px] max-w-[84px] shrink-0 items-center justify-center border-r border-line/70 px-1.5 text-center font-mono text-[10.5px] font-bold leading-tight text-ink', palette.headerClass)}>
               {data.subtitle || 'D1'}
             </div>
             <div className="flex flex-1 items-center justify-center px-3 text-center">{titleEl}</div>

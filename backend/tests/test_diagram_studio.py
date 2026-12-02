@@ -514,3 +514,41 @@ def test_multi_diagram_crud_legacy_sync_and_standalone_sketch(client: TestClient
         assert rec.json()["guessed_name"] == "Right Arrow"
     finally:
         reset_tier_cache()
+
+
+def test_sanitize_diagram_graph_preserves_frames_and_parent_ids():
+    from app.services.study_intelligence import _sanitize_diagram_graph
+
+    raw = """{
+      "title": "3-Layer E-Commerce System",
+      "nodes": [
+        {"id": "c1", "label": "Web App", "shape": "terminal", "color": "blue", "parent_id": "f1"},
+        {"id": "c2", "label": "Order API", "shape": "process", "color": "mint", "parent_id": "f2"},
+        {"id": "c3", "label": "Postgres DB", "shape": "database", "shape_id": "db.cylinder", "color": "purple", "parent_id": "f3"},
+        {"id": "f1", "label": "Front End", "shape": "process", "shape_id": "core.frame", "color": "blue"},
+        {"id": "f2", "label": "Core Architecture", "shape": "process", "shape_id": "core.frame", "color": "mint"},
+        {"id": "f3", "label": "Storage", "shape": "process", "color": "purple"},
+        {"id": "bad", "label": "Orphan Check", "shape": "process", "parent_id": "nonexistent"}
+      ],
+      "edges": [
+        {"source": "c1", "target": "c2", "label": "HTTPS"},
+        {"source": "c2", "target": "c3", "label": "SQL"}
+      ]
+    }"""
+    res = _sanitize_diagram_graph(
+        raw, doc_text="E-Commerce", diagram_type="architecture", direction="TB"
+    )
+    nodes = res["flow"]["nodes"]
+    # Parent frames must precede children, even when listed later in model output
+    first_three_ids = [n["id"] for n in nodes[:3]]
+    assert set(first_three_ids) == {"f1", "f2", "f3"}
+    for fnode in nodes[:3]:
+        assert fnode["shape_id"] == "core.frame"
+        assert fnode["z_index"] == -10
+
+    by_id = {n["id"]: n for n in nodes}
+    assert by_id["c1"]["parent_id"] == "f1"
+    assert by_id["c2"]["parent_id"] == "f2"
+    assert by_id["c3"]["parent_id"] == "f3"
+    assert "parent_id" not in by_id["bad"]
+    assert len(res["flow"]["edges"]) == 2

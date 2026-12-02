@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DiagramEdgeSpec, DiagramNodeSpec } from '../api/endpoints';
 import {
+  assignOptimalEdgeHandles,
   fromReactFlowEdges,
   fromReactFlowNodes,
   layoutFlowGraph,
@@ -163,5 +164,60 @@ describe('diagramLayout helpers', () => {
     expect(back[1]?.custom_svg).toBe('<path d="M 2 2 L 10 10" />');
     expect(back[1]?.custom_viewbox).toBe('0 0 14 14');
     expect(back[2]?.image_data).toBe('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  it('auto-sizes 3 layer frames around nested components and assigns zero-tangle multi-slot handles', () => {
+    const framedNodes: DiagramNodeSpec[] = [
+      { id: 'f1', label: 'Front End', shape: 'process', shape_id: 'core.frame', color: 'blue' },
+      { id: 'f2', label: 'Core Architecture', shape: 'process', shape_id: 'core.frame', color: 'mint' },
+      { id: 'f3', label: 'Storage', shape: 'process', shape_id: 'core.frame', color: 'purple' },
+      { id: 'fe1', label: 'Web App', shape: 'terminal', shape_id: 'flowchart.terminator', color: 'blue', parent_id: 'f1' },
+      { id: 'fe2', label: 'Mobile App', shape: 'terminal', shape_id: 'flowchart.terminator', color: 'blue', parent_id: 'f1' },
+      { id: 'gw', label: 'API Gateway', shape: 'process', color: 'mint', parent_id: 'f2' },
+      { id: 's1', label: 'Auth Service', shape: 'process', color: 'mint', parent_id: 'f2' },
+      { id: 's2', label: 'Catalog Service', shape: 'process', color: 'mint', parent_id: 'f2' },
+      { id: 's3', label: 'Order Service', shape: 'process', color: 'mint', parent_id: 'f2' },
+      { id: 'db1', label: 'Product DB', shape: 'database', shape_id: 'db.cylinder', color: 'purple', parent_id: 'f3' },
+    ];
+    const framedEdges: DiagramEdgeSpec[] = [
+      { id: 'e1', source: 'fe1', target: 'gw', label: 'HTTPS' },
+      { id: 'e2', source: 'fe2', target: 'gw', label: 'HTTPS' },
+      { id: 'e3', source: 'gw', target: 's1', label: 'Route' },
+      { id: 'e4', source: 'gw', target: 's2', label: 'Route' },
+      { id: 'e5', source: 'gw', target: 's3', label: 'Route' },
+      { id: 'e6', source: 's2', target: 'db1', label: 'Query' },
+      { id: 'e7', source: 'gw', target: 'fe1', label: 'Response' },
+    ];
+
+    const tbNodes = layoutFlowGraph(framedNodes, framedEdges, 'TB');
+    const byId = new Map(tbNodes.map((n) => [n.id, n]));
+    // Frame f1 is above f2, which is above f3
+    expect((byId.get('f1')!.position?.y ?? 0) < (byId.get('f2')!.position?.y ?? 0)).toBe(true);
+    expect((byId.get('f2')!.position?.y ?? 0) < (byId.get('f3')!.position?.y ?? 0)).toBe(true);
+    // Frames expand generously around their children
+    expect(byId.get('f2')!.width).toBeGreaterThan(400);
+    expect(byId.get('f2')!.z_index).toBe(-10);
+
+    const routed = assignOptimalEdgeHandles(tbNodes, framedEdges, {
+      forceReassign: true,
+      direction: 'TB',
+    });
+    const rById = new Map(routed.map((e) => [e.id, e]));
+    // Gateway -> s1, s2, s3 fans out across 3 distinct ordered bottom slots matching left-to-right child X
+    const targetSlots = [
+      { x: byId.get('s1')!.position!.x, handle: rById.get('e3')!.source_handle },
+      { x: byId.get('s2')!.position!.x, handle: rById.get('e4')!.source_handle },
+      { x: byId.get('s3')!.position!.x, handle: rById.get('e5')!.source_handle },
+    ].sort((a, b) => a.x - b.x);
+    expect(new Set(targetSlots.map((t) => t.handle)).size).toBe(3);
+    expect(targetSlots.map((t) => t.handle)).toEqual(['bottom-s1', 's-2', 'bottom-s4']);
+
+    // Sequential flow through gw enters top and exits bottom (never leaving through the top entry port)
+    expect(rById.get('e1')!.target_handle).toMatch(/top|n-0/);
+    expect(rById.get('e4')!.source_handle).toBe('s-2');
+
+    // Bidirectional pair fe1 <-> gw separates onto parallel distinct slots
+    expect(rById.get('e1')!.source_handle).not.toBe(rById.get('e7')!.target_handle);
+    expect(rById.get('e1')!.target_handle).not.toBe(rById.get('e7')!.source_handle);
   });
 });
