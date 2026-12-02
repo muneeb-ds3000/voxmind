@@ -312,7 +312,7 @@ export function ParametricShapeSvg({
     case 'flowchart.on_page':
     case 'dfd.process_yd':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
           {gradDef}
           <circle cx="40" cy="40" r="35" fill={effectiveFill} {...common} />
         </svg>

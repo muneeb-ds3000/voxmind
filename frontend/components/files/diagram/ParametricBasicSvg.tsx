@@ -45,6 +45,21 @@ export function ParametricBasicSvg({
     // =========================================================================
     // Arrows (clean geometric open, filled, block, curved, elbow, cycle)
     // =========================================================================
+    case 'arrow.line':
+      return (
+        <svg viewBox="0 0 120 40" className={className} aria-hidden="true">
+          <line x1="10" y1="20" x2="110" y2="20" {...arrowCommon} />
+        </svg>
+      );
+
+    case 'arrow.dashed_right':
+      return (
+        <svg viewBox="0 0 120 60" className={className} aria-hidden="true">
+          <line x1="10" y1="30" x2="80" y2="30" stroke={stroke} strokeWidth={arrowCommon.strokeWidth} strokeDasharray="6 4" vectorEffect={ve} strokeLinecap="round" />
+          <polygon points="110,30 78,12 78,48" fill={stroke} {...common} />
+        </svg>
+      );
+
     case 'arrow.right':
       return (
         <svg viewBox="0 0 120 60" className={className} aria-hidden="true">
@@ -188,9 +203,9 @@ export function ParametricBasicSvg({
 
     case 'basic.circle':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
           {gradientDef}
-          <circle cx="40" cy="40" r="36" fill={effectiveFill} {...common} />
+          <ellipse cx="40" cy="40" rx="36" ry="36" fill={effectiveFill} {...common} />
         </svg>
       );
 
@@ -228,7 +243,7 @@ export function ParametricBasicSvg({
 
     case 'basic.octagon':
       return (
-        <svg viewBox="0 0 100 100" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="30,4 70,4 96,30 96,70 70,96 30,96 4,70 4,30" fill={effectiveFill} {...common} />
         </svg>
@@ -236,7 +251,7 @@ export function ParametricBasicSvg({
 
     case 'basic.star':
       return (
-        <svg viewBox="0 0 100 96" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 96" preserveAspectRatio="none" className={className} aria-hidden="true">
           {gradientDef}
           <polygon
             points="50,5 62,36 96,36 68,57 79,90 50,70 21,90 32,57 4,36 38,36"

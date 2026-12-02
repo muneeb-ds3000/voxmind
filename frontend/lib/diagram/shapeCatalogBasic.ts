@@ -28,7 +28,27 @@ function makeBasic(list: BasicSeed[]): DiagramShapeDefinition[] {
 // 0. Basic Shapes, Arrows & Callouts
 // ============================================================================
 export const BASIC_ARROW_SHAPES: DiagramShapeDefinition[] = makeBasic([
-  // Arrows
+  // Arrows & Interactive 1D Lines
+  {
+    id: 'arrow.line',
+    name: 'Line',
+    category: 'Basic Shapes, Arrows & Callouts',
+    subcategory: 'Arrows',
+    tags: 'line straight segment connector divider vector rule',
+    defaultWidth: 136,
+    defaultHeight: 44,
+    labelPlacement: 'below',
+  },
+  {
+    id: 'arrow.dashed_right',
+    name: 'Dashed Arrow',
+    category: 'Basic Shapes, Arrows & Callouts',
+    subcategory: 'Arrows',
+    tags: 'arrow dashed dotted dependency async direction line',
+    defaultWidth: 136,
+    defaultHeight: 56,
+    labelPlacement: 'below',
+  },
   {
     id: 'arrow.right',
     name: 'Right Arrow',

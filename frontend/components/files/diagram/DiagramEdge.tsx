@@ -7,9 +7,11 @@ import {
   getBezierPath,
   getSmoothStepPath,
   getStraightPath,
+  useReactFlow,
 } from '@xyflow/react';
-import { type CSSProperties, memo, useState } from 'react';
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, memo, useState } from 'react';
 
+import { renderLineMarkerDef } from '@/components/files/diagram/lineMarkers';
 import type {
   DiagramEdgeMarkerKind,
   DiagramEdgeRouting,
@@ -33,111 +35,6 @@ function fontFamilyCss(family?: DiagramFontFamily): string {
   }
 }
 
-function renderMarkerDef(
-  markerId: string,
-  kind: DiagramEdgeMarkerKind,
-  size: number,
-  color: string,
-) {
-  if (kind === 'none') return null;
-
-  return (
-    <marker
-      id={markerId}
-      viewBox="0 0 16 14"
-      markerWidth={size + 4}
-      markerHeight={size + 2}
-      refX="14"
-      refY="7"
-      orient="auto-start-reverse"
-      markerUnits="userSpaceOnUse"
-    >
-      {kind === 'arrowclosed' && (
-        <path d="M 3 2.5 L 14 7 L 3 11.5 z" fill={color} stroke="none" />
-      )}
-      {kind === 'arrow' && (
-        <path
-          d="M 4 2.5 L 13 7 L 4 11.5"
-          fill="none"
-          stroke={color}
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-      {kind === 'triangle' && (
-        <path
-          d="M 3 2 L 14 7 L 3 12 z"
-          fill="var(--card)"
-          stroke={color}
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-      )}
-      {kind === 'trianglefilled' && (
-        <path d="M 3 2 L 14 7 L 3 12 z" fill={color} stroke="none" />
-      )}
-      {kind === 'diamond' && (
-        <path
-          d="M 2 7 L 8 2.5 L 14 7 L 8 11.5 z"
-          fill="var(--card)"
-          stroke={color}
-          strokeWidth="1.5"
-        />
-      )}
-      {kind === 'diamondfilled' && (
-        <path d="M 2 7 L 8 2.5 L 14 7 L 8 11.5 z" fill={color} stroke="none" />
-      )}
-      {kind === 'circle' && (
-        <circle
-          cx="8"
-          cy="7"
-          r="3.8"
-          fill="var(--card)"
-          stroke={color}
-          strokeWidth="1.6"
-        />
-      )}
-      {kind === 'cross' && (
-        <path
-          d="M 4 3 L 12 11 M 12 3 L 4 11"
-          fill="none"
-          stroke={color}
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
-      )}
-      {kind === 'crow_one' && (
-        <path
-          d="M 10 2 L 10 12"
-          fill="none"
-          stroke={color}
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
-      )}
-      {kind === 'crow_zero_one' && (
-        <g fill="none" stroke={color} strokeWidth="1.6">
-          <circle cx="5.5" cy="7" r="2.8" fill="var(--card)" />
-          <line x1="11.5" y1="2" x2="11.5" y2="12" strokeWidth="1.8" strokeLinecap="round" />
-        </g>
-      )}
-      {(kind === 'crow_one_many' || kind === 'crowfoot') && (
-        <g fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round">
-          <line x1="6.5" y1="2" x2="6.5" y2="12" />
-          <path d="M 6.5 7 L 14.5 2 M 6.5 7 L 14.5 7 M 6.5 7 L 14.5 12" />
-        </g>
-      )}
-      {kind === 'crow_zero_many' && (
-        <g fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round">
-          <circle cx="4" cy="7" r="2.6" fill="var(--card)" />
-          <path d="M 7 7 L 14.5 2 M 7 7 L 14.5 7 M 7 7 L 14.5 12" />
-        </g>
-      )}
-    </marker>
-  );
-}
-
 function DiagramEdgeInner({
   id,
   sourceX,
@@ -152,12 +49,14 @@ function DiagramEdgeInner({
   data,
   style,
 }: EdgeProps<DiagramRFEdge>) {
+  const { getZoom } = useReactFlow();
   const edgeData = (data ?? {}) as {
     routing?: DiagramEdgeRouting;
     style?: 'solid' | 'dashed';
     styleProps?: DiagramEdgeStyleProps;
     locked?: boolean;
     onRenameEdge?: (edgeId: string, label: string) => void;
+    onUpdateEdgeStyle?: (edgeId: string, patch: Partial<DiagramEdgeStyleProps>) => void;
   };
   const sp: DiagramEdgeStyleProps = edgeData.styleProps ?? {};
   const routing: DiagramEdgeRouting = edgeData.routing ?? 'smoothstep';
@@ -167,7 +66,18 @@ function DiagramEdgeInner({
   let labelX = 0;
   let labelY = 0;
 
-  if (routing === 'straight') {
+  const hasCurveOffset =
+    Math.abs(sp.curveOffsetX ?? 0) > 1 || Math.abs(sp.curveOffsetY ?? 0) > 1;
+
+  if (hasCurveOffset) {
+    const midX = (sourceX + targetX) / 2 + (sp.curveOffsetX ?? 0);
+    const midY = (sourceY + targetY) / 2 + (sp.curveOffsetY ?? 0);
+    const cx = 2 * midX - 0.5 * (sourceX + targetX);
+    const cy = 2 * midY - 0.5 * (sourceY + targetY);
+    edgePath = `M ${sourceX} ${sourceY} Q ${cx} ${cy} ${targetX} ${targetY}`;
+    labelX = midX;
+    labelY = midY;
+  } else if (routing === 'straight') {
     [edgePath, labelX, labelY] = getStraightPath({
       sourceX,
       sourceY,
@@ -194,6 +104,35 @@ function DiagramEdgeInner({
       borderRadius: routing === 'step' ? 0 : 10,
     });
   }
+
+  const startCurveDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (locked || e.button !== 0 || !edgeData.onUpdateEdgeStyle) return;
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const baseOX = sp.curveOffsetX ?? 0;
+    const baseOY = sp.curveOffsetY ?? 0;
+
+    const onMove = (ev: PointerEvent) => {
+      const zoom = Math.max(0.1, getZoom());
+      const dx = (ev.clientX - startClientX) / zoom;
+      const dy = (ev.clientY - startClientY) / zoom;
+      edgeData.onUpdateEdgeStyle?.(id, {
+        curveOffsetX: Math.round(baseOX + dx),
+        curveOffsetY: Math.round(baseOY + dy),
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   const currentLabel = typeof label === 'string' ? label : '';
   const [editing, setEditing] = useState(false);
@@ -251,9 +190,9 @@ function DiagramEdgeInner({
     <>
       <defs>
         {markerStartKind !== 'none' &&
-          renderMarkerDef(markerStartId, markerStartKind, markerStartSize, strokeColor)}
+          renderLineMarkerDef(markerStartId, markerStartKind, markerStartSize, strokeColor)}
         {markerEndKind !== 'none' &&
-          renderMarkerDef(markerEndId, markerEndKind, markerEndSize, strokeColor)}
+          renderLineMarkerDef(markerEndId, markerEndKind, markerEndSize, strokeColor)}
       </defs>
 
       <BaseEdge
@@ -264,6 +203,31 @@ function DiagramEdgeInner({
         markerEnd={markerEndKind !== 'none' ? `url(#${markerEndId})` : undefined}
         className={animated ? 'react-flow__edge-path animated' : undefined}
       />
+
+      {selected && !locked && (
+        <EdgeLabelRenderer>
+          <div
+            style={{ transform: `translate(-50%, -50%) translate(${sourceX}px, ${sourceY}px)` }}
+            className="pointer-events-none absolute z-30 size-2.5 rounded-full border border-white bg-[#29b6f6] shadow-xs"
+          />
+          <div
+            style={{ transform: `translate(-50%, -50%) translate(${targetX}px, ${targetY}px)` }}
+            className="pointer-events-none absolute z-30 size-2.5 rounded-full border border-white bg-[#29b6f6] shadow-xs"
+          />
+          <button
+            type="button"
+            onPointerDown={startCurveDrag}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              edgeData.onUpdateEdgeStyle?.(id, { curveOffsetX: 0, curveOffsetY: 0 });
+            }}
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
+            title="Drag to curve connector (double-click to reset)"
+            aria-label="Drag to curve connector"
+            className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"
+          />
+        </EdgeLabelRenderer>
+      )}
 
       {(currentLabel.trim().length > 0 || editing) && (
         <EdgeLabelRenderer>

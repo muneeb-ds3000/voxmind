@@ -18,6 +18,7 @@ import {
   RotateCcw,
   RotateCw,
   Trash2,
+  Type,
   Underline,
   Unlock,
 } from 'lucide-react';
@@ -33,6 +34,10 @@ import type {
   DiagramNodeStyleProps,
   DiagramStrokePattern,
 } from '@/lib/api/endpoints';
+import {
+  defaultLineGeometryForShape,
+  isInteractiveLineShape,
+} from '@/lib/diagram/lineGeometry';
 import type { DiagramShapeDefinition } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
 import type { DiagramRFEdge, DiagramRFNode } from '@/lib/utils/diagramLayout';
@@ -119,6 +124,7 @@ interface DiagramFormatPanelProps {
   onDeleteNode: () => void;
   onToggleNodeLock: () => void;
   onSnapNodeToGrid: () => void;
+  onAddTextBoxBelow?: () => void;
   onCopyNodeStyle: () => void;
   onPasteNodeStyle: () => void;
   onSetDefaultNodeStyle: () => void;
@@ -163,6 +169,7 @@ export function DiagramFormatPanel({
   onDeleteNode,
   onToggleNodeLock,
   onSnapNodeToGrid,
+  onAddTextBoxBelow,
   onCopyNodeStyle,
   onPasteNodeStyle,
   onSetDefaultNodeStyle,
@@ -419,6 +426,68 @@ export function DiagramFormatPanel({
                 </div>
               </div>
             </div>
+
+            {/* Standalone Directional Line Start / End Markers & Straighten */}
+            {isInteractiveLineShape(selectedNode.data.shapeId) && (() => {
+              const lineDefaults = defaultLineGeometryForShape(
+                selectedNode.data.shapeId,
+                nodeW,
+                nodeH,
+              );
+              const curStart = spNode.lineMarkerStart ?? lineDefaults.markerStart;
+              const curEnd = spNode.lineMarkerEnd ?? lineDefaults.markerEnd;
+              const isCurved = Boolean(spNode.lineControl);
+              return (
+                <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
+                  <span className="block font-semibold text-ink">Line Endpoints &amp; Curve</span>
+                  <div className="grid grid-cols-3 items-center gap-1.5">
+                    <span className="text-[10px] text-muted">Start</span>
+                    <select
+                      aria-label="Line start marker"
+                      value={curStart}
+                      onChange={(e) =>
+                        onUpdateNodeStyle({
+                          lineMarkerStart: e.target.value as DiagramEdgeMarkerKind,
+                        })
+                      }
+                      className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
+                    >
+                      {MARKER_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-[10px] text-muted">End</span>
+                    <select
+                      aria-label="Line end marker"
+                      value={curEnd}
+                      onChange={(e) =>
+                        onUpdateNodeStyle({
+                          lineMarkerEnd: e.target.value as DiagramEdgeMarkerKind,
+                        })
+                      }
+                      className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
+                    >
+                      {MARKER_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {isCurved && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateNodeStyle({ lineControl: null })}
+                      className="w-full rounded-md border border-line bg-card px-2 py-1 text-[10px] font-medium text-blue-ink hover:border-blue/50"
+                    >
+                      Straighten Line
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Opacity, Rounded, Shadow */}
             <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
@@ -747,6 +816,16 @@ export function DiagramFormatPanel({
               >
                 Clear Formatting
               </button>
+              {onAddTextBoxBelow && selectedNode.data.shapeId !== 'core.text' && (
+                <button
+                  type="button"
+                  onClick={onAddTextBoxBelow}
+                  className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-md border border-blue/40 bg-blue-wash/50 px-2 py-1.5 font-semibold text-blue-ink hover:bg-blue-wash"
+                >
+                  <Type className="size-3.5" aria-hidden="true" />
+                  <span>+ Add Separate Text Box Below</span>
+                </button>
+              )}
             </div>
           </>
         )}
@@ -1032,6 +1111,18 @@ export function DiagramFormatPanel({
                   </button>
                 ))}
               </div>
+              {(Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
+                Math.abs(spEdge.curveOffsetY ?? 0) > 1) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateEdgeStyle({ curveOffsetX: 0, curveOffsetY: 0 })
+                  }
+                  className="w-full rounded-md border border-line bg-card px-2 py-1 text-[10px] font-medium text-blue-ink hover:border-blue/50"
+                >
+                  Reset Manual Curve Offset
+                </button>
+              )}
             </div>
 
             {/* Line Stroke, Color & Pattern */}

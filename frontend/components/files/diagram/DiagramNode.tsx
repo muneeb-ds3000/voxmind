@@ -1,6 +1,6 @@
 'use client';
 
-import { Handle, type NodeProps, NodeResizer, Position } from '@xyflow/react';
+import { Handle, type NodeProps, Position, useConnection, useReactFlow } from '@xyflow/react';
 import { Lock, X } from 'lucide-react';
 import {
   type CSSProperties,
@@ -12,7 +12,9 @@ import {
   useState,
 } from 'react';
 
+import { InteractiveLineNode } from '@/components/files/diagram/InteractiveLineNode';
 import { ParametricShapeSvg } from '@/components/files/diagram/ParametricShapeSvg';
+import { ShapeTransformControls } from '@/components/files/diagram/ShapeTransformControls';
 import type {
   DiagramFontFamily,
   DiagramNodeColor,
@@ -20,6 +22,8 @@ import type {
 } from '@/lib/api/endpoints';
 import { CARDINAL_PORTS, legacyShapeToCoreId } from '@/lib/diagram/coreShapes';
 import { customShapeToDefinition, getCustomShape } from '@/lib/diagram/customShapesStore';
+import { isInteractiveLineShape } from '@/lib/diagram/lineGeometry';
+import { computeAutoInsideFontSize } from '@/lib/diagram/shapeDefaults';
 import {
   ensureShapeLoaded,
   getShapeDefinition,
@@ -286,8 +290,10 @@ function PortHandles({
   );
 }
 
-function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
+function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<DiagramRFNode>) {
   useShapeRegistryVersion();
+  const { getZoom } = useReactFlow();
+  const connectionInProgress = useConnection((c) => c.inProgress);
 
   const shapeId = data.shapeId || legacyShapeToCoreId(data.shape);
   const customStored = getCustomShape(shapeId);
@@ -298,6 +304,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   const palette = COLOR_VARIANTS[color] ?? COLOR_VARIANTS.slate;
   const sp: DiagramNodeStyleProps = data.styleProps ?? {};
   const locked = Boolean(data.locked);
+  const showTransformControls = Boolean(selected) && !locked && !connectionInProgress;
 
   useEffect(() => {
     if (!def && shapeId && !shapeId.startsWith('custom.')) {
@@ -309,6 +316,18 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   const [editing, setEditing] = useState(() => Boolean(data.autoFocus) && !locked);
   const [draft, setDraft] = useState(currentLabel);
   const labelDragDidMoveRef = useRef(false);
+
+  useEffect(() => {
+    const onEditTrigger = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string }>).detail;
+      if (detail?.nodeId === id && !locked) {
+        setDraft(currentLabel);
+        setEditing(true);
+      }
+    };
+    window.addEventListener('voxmind:edit-diagram-node', onEditTrigger);
+    return () => window.removeEventListener('voxmind:edit-diagram-node', onEditTrigger);
+  }, [currentLabel, id, locked]);
 
   const updateLabelStyle = (patch: Partial<DiagramNodeStyleProps>) => {
     const cb = (data as Record<string, unknown>).onUpdateStyle as
@@ -328,9 +347,10 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
     labelDragDidMoveRef.current = false;
 
     const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startClientX;
-      const dy = ev.clientY - startClientY;
-      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      const zoom = Math.max(0.1, getZoom());
+      const dx = (ev.clientX - startClientX) / zoom;
+      const dy = (ev.clientY - startClientY) / zoom;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
         labelDragDidMoveRef.current = true;
         updateLabelStyle({
           labelOffsetX: Math.round(baseX + dx),
@@ -377,10 +397,14 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
 
   const isAbstract = shapeId === 'uml.abstract';
   const isObject = shapeId === 'uml.object';
+  const resolvedW = typeof width === 'number' && width > 6 ? width : (def?.defaultWidth ?? 160);
+  const resolvedH = typeof height === 'number' && height > 6 ? height : (def?.defaultHeight ?? 84);
+  const autoInsideFontSize =
+    sp.fontSize ?? computeAutoInsideFontSize(currentLabel, resolvedW, resolvedH, shapeId);
 
   const labelTextStyle: CSSProperties = {
     fontFamily: fontFamilyCss(sp.fontFamily),
-    fontSize: sp.fontSize ? `${sp.fontSize}px` : undefined,
+    fontSize: `${sp.fontSize ?? 12.5}px`,
     fontWeight: sp.fontBold === false ? 400 : 600,
     fontStyle: sp.fontItalic || isAbstract ? 'italic' : undefined,
     textDecoration:
@@ -396,14 +420,15 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   const hasLabel = currentLabel.trim().length > 0;
 
   const titleEl = editing ? (
-    <input
-      type="text"
+    <textarea
       value={draft}
       autoFocus
+      rows={Math.max(1, Math.min(4, draft.split('\n').length))}
+      onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commitInlineRename}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
           commitInlineRename();
         } else if (e.key === 'Escape') {
@@ -414,10 +439,10 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
       placeholder="Type text…"
       style={{
         fontFamily: fontFamilyCss(sp.fontFamily),
-        fontSize: sp.fontSize ? `${sp.fontSize}px` : undefined,
+        fontSize: `${autoInsideFontSize}px`,
         color: sp.fontColor || undefined,
       }}
-      className="nodrag nopan w-full min-w-[64px] border-b border-blue/70 bg-transparent px-1 py-0.5 text-center text-[12.5px] font-semibold text-ink focus:outline-none"
+      className="nodrag nopan w-full min-w-[56px] resize-none border-b border-blue/70 bg-transparent px-1 py-0.5 text-center font-semibold leading-snug text-ink focus:outline-none"
     />
   ) : hasLabel ? (
     <div
@@ -425,16 +450,10 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         e.stopPropagation();
         startEditing();
       }}
-      title={
-        locked
-          ? 'Locked'
-          : selected
-            ? 'Drag to move label · Double-click to edit'
-            : 'Double-click to edit text'
-      }
+      title={locked ? 'Locked' : 'Double-click or press Enter to edit text'}
       style={labelTextStyle}
       className={cn(
-        'w-full break-words text-[12.5px] leading-snug',
+        'w-full whitespace-pre-wrap break-words leading-snug',
         !sp.fontColor && 'text-ink',
       )}
     >
@@ -449,17 +468,59 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
   const effectiveStrokeWidth = sp.strokeWidth ?? 2;
   const effectiveDash = dashArrayFor(sp.strokePattern);
   const nodeOpacity = typeof sp.opacity === 'number' ? sp.opacity / 100 : 1;
-  const aspectLocked = sp.aspectLocked ?? Boolean(def?.aspectLocked);
+  const aspectLocked = Boolean(sp.aspectLocked);
 
-  const transformParts: string[] = [];
-  if (typeof sp.rotation === 'number' && sp.rotation !== 0) {
-    transformParts.push(`rotate(${sp.rotation}deg)`);
+  // ---------------------------------------------------------------------------
+  // 0. Interactive Standalone Directional Lines & Arrows (Start / Mid Curve / End)
+  // ---------------------------------------------------------------------------
+  if (isInteractiveLineShape(shapeId)) {
+    const onRename = (data as Record<string, unknown>).onRename as
+      | ((nodeId: string, label: string) => void)
+      | undefined;
+    const onUpdateGeometry = (data as Record<string, unknown>).onUpdateGeometry as
+      | ((
+          nodeId: string,
+          nextPos: { x: number; y: number },
+          nextSize: { width: number; height: number },
+          stylePatch: Partial<DiagramNodeStyleProps>,
+        ) => void)
+      | undefined;
+    const onUpdateStyle = (data as Record<string, unknown>).onUpdateStyle as
+      | ((nodeId: string, stylePatch: Partial<DiagramNodeStyleProps>) => void)
+      | undefined;
+
+    return (
+      <InteractiveLineNode
+        id={id}
+        shapeId={shapeId}
+        width={resolvedW}
+        height={resolvedH}
+        selected={Boolean(selected)}
+        locked={locked}
+        eraserMarked={Boolean(data.eraserMarked)}
+        currentLabel={currentLabel}
+        effectiveStroke={effectiveStroke}
+        effectiveStrokeWidth={effectiveStrokeWidth}
+        nodeOpacity={nodeOpacity}
+        styleProps={sp}
+        labelTextStyle={labelTextStyle}
+        onRename={onRename}
+        onUpdateGeometry={onUpdateGeometry}
+        onUpdateStyle={onUpdateStyle}
+      />
+    );
   }
-  if (sp.flipH) transformParts.push('scaleX(-1)');
-  if (sp.flipV) transformParts.push('scaleY(-1)');
+
+  const flipParts: string[] = [];
+  if (sp.flipH) flipParts.push('scaleX(-1)');
+  if (sp.flipV) flipParts.push('scaleY(-1)');
+  const rotationDeg = typeof sp.rotation === 'number' ? sp.rotation : 0;
+  const rotationStyle: CSSProperties =
+    rotationDeg !== 0 ? { transform: `rotate(${rotationDeg}deg)` } : {};
+
   const graphicStyle: CSSProperties = {
     opacity: nodeOpacity,
-    ...(transformParts.length > 0 ? { transform: transformParts.join(' ') } : {}),
+    ...(flipParts.length > 0 ? { transform: flipParts.join(' ') } : {}),
     ...(sp.shadow ? { filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.32))' } : {}),
   };
 
@@ -494,15 +555,17 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           ['--vm-node-fill' as string]: 'none',
         }}
       >
-        <NodeResizer
-          isVisible={Boolean(selected) && !locked}
+        <ShapeTransformControls
+          isVisible={showTransformControls}
           minWidth={12}
           minHeight={12}
-          keepAspectRatio={Boolean(sp.aspectLocked)}
-          color="#3b82f6"
+          keepAspectRatio={aspectLocked}
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
-        <div className="h-full w-full" style={graphicStyle}>
+        <div className="h-full w-full" style={{ ...rotationStyle, ...graphicStyle, transform: [rotationDeg !== 0 ? `rotate(${rotationDeg}deg)` : '', ...flipParts].filter(Boolean).join(' ') || undefined }}>
           <svg
             viewBox={vb}
             preserveAspectRatio="none"
@@ -532,55 +595,61 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           borderWidth: sp.strokeEnabled === true ? `${effectiveStrokeWidth}px` : undefined,
         }}
         className={cn(
-          'group relative flex h-full w-full items-center justify-center rounded-md px-2 py-1 transition-all',
+          'group relative flex h-full w-full items-center justify-center rounded-md px-2 py-1 transition-colors',
           !selected && 'hover:ring-1 hover:ring-line/70',
           eraserOverlay,
         )}
       >
-        <NodeResizer
-          isVisible={Boolean(selected) && !locked}
+        <ShapeTransformControls
+          isVisible={showTransformControls}
           minWidth={48}
           minHeight={28}
-          color="#3b82f6"
+          keepAspectRatio={aspectLocked}
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
-        {editing ? (
-          <textarea
-            value={draft}
-            autoFocus
-            rows={Math.max(1, draft.split('\n').length)}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commitInlineRename}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                e.preventDefault();
-                commitInlineRename();
-              } else if (e.key === 'Escape') {
-                setDraft(currentLabel);
-                setEditing(false);
-              }
-            }}
-            placeholder="Type text…"
-            style={labelTextStyle}
-            className="nodrag nopan h-full w-full resize-none rounded border border-blue bg-paper/90 px-1.5 py-0.5 text-[14px] text-ink focus:outline-none"
-          />
-        ) : (
-          <div
-            style={{
-              ...labelTextStyle,
-              fontSize: sp.fontSize ? `${sp.fontSize}px` : '15px',
-            }}
-            className={cn(
-              'w-full whitespace-pre-wrap break-words leading-snug',
-              !sp.fontColor && 'text-ink',
-              !hasLabel && 'italic text-muted',
-            )}
-          >
-            {hasLabel ? currentLabel : 'Double-click to type…'}
-          </div>
-        )}
+        <div className="flex h-full w-full items-center justify-center" style={rotationStyle}>
+          {editing ? (
+            <textarea
+              value={draft}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              rows={Math.max(1, draft.split('\n').length)}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitInlineRename}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  commitInlineRename();
+                } else if (e.key === 'Escape') {
+                  setDraft(currentLabel);
+                  setEditing(false);
+                }
+              }}
+              placeholder="Type text…"
+              style={labelTextStyle}
+              className="nodrag nopan h-full w-full resize-none rounded border border-blue bg-paper/90 px-1.5 py-0.5 text-[14px] text-ink focus:outline-none"
+            />
+          ) : (
+            <div
+              style={{
+                ...labelTextStyle,
+                fontSize: sp.fontSize ? `${sp.fontSize}px` : '15px',
+              }}
+              className={cn(
+                'w-full whitespace-pre-wrap break-words leading-snug',
+                !sp.fontColor && 'text-ink',
+                !hasLabel && 'italic text-muted',
+              )}
+            >
+              {hasLabel ? currentLabel : 'Double-click to type…'}
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -606,12 +675,14 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer
-          isVisible={Boolean(selected) && !locked}
+        <ShapeTransformControls
+          isVisible={showTransformControls}
           minWidth={48}
           minHeight={48}
           keepAspectRatio={sp.aspectLocked !== false}
-          color="#3b82f6"
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
@@ -621,7 +692,13 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           <img
             src={data.imageData}
             alt={currentLabel || 'Inserted diagram image'}
-            style={graphicStyle}
+            style={{
+              ...graphicStyle,
+              transform:
+                [rotationDeg !== 0 ? `rotate(${rotationDeg}deg)` : '', ...flipParts]
+                  .filter(Boolean)
+                  .join(' ') || undefined,
+            }}
             className="pointer-events-none h-full w-full select-none rounded-md object-contain"
           />
         ) : (
@@ -710,11 +787,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer
-          isVisible={Boolean(selected) && !locked}
+        <ShapeTransformControls
+          isVisible={showTransformControls}
           minWidth={160}
           minHeight={100}
-          color="#3b82f6"
+          keepAspectRatio={aspectLocked}
+          allowRotate={false}
         />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
@@ -799,7 +877,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={190} minHeight={96} color="#3b82f6" />
+        <ShapeTransformControls
+          isVisible={showTransformControls}
+          minWidth={190}
+          minHeight={96}
+          keepAspectRatio={aspectLocked}
+        />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
@@ -863,7 +946,7 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${effectiveStrokeWidth}px`,
           borderStyle: sp.strokePattern ?? 'solid',
-          ...(transformParts.length > 0 ? { transform: transformParts.join(' ') } : {}),
+          ...(rotationDeg !== 0 ? { transform: `rotate(${rotationDeg}deg)` } : {}),
         }}
         className={cn(
           'relative flex h-full w-full min-h-[96px] min-w-[160px] flex-col overflow-visible bg-card transition-shadow',
@@ -878,12 +961,14 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer
-          isVisible={Boolean(selected) && !locked}
+        <ShapeTransformControls
+          isVisible={showTransformControls}
           minWidth={150}
           minHeight={90}
           keepAspectRatio={aspectLocked}
-          color="#3b82f6"
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
@@ -959,7 +1044,15 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={140} minHeight={95} color="#3b82f6" />
+        <ShapeTransformControls
+          isVisible={showTransformControls}
+          minWidth={140}
+          minHeight={95}
+          keepAspectRatio={aspectLocked}
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+        />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
@@ -1024,7 +1117,13 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
+        <ShapeTransformControls
+          isVisible={showTransformControls}
+          minWidth={180}
+          minHeight={120}
+          keepAspectRatio={aspectLocked}
+          allowRotate={false}
+        />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
@@ -1060,7 +1159,13 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={180} minHeight={120} color="#3b82f6" />
+        <ShapeTransformControls
+          isVisible={showTransformControls}
+          minWidth={180}
+          minHeight={120}
+          keepAspectRatio={aspectLocked}
+          allowRotate={false}
+        />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
@@ -1096,7 +1201,13 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={160} minHeight={90} color="#3b82f6" />
+        <ShapeTransformControls
+          isVisible={showTransformControls}
+          minWidth={160}
+          minHeight={90}
+          keepAspectRatio={aspectLocked}
+          allowRotate={false}
+        />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
@@ -1137,7 +1248,12 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           eraserOverlay,
         )}
       >
-        <NodeResizer isVisible={Boolean(selected) && !locked} minWidth={120} minHeight={52} color="#3b82f6" />
+        <ShapeTransformControls
+          isVisible={showTransformControls}
+          minWidth={120}
+          minHeight={52}
+          keepAspectRatio={aspectLocked}
+        />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
@@ -1229,38 +1345,39 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
           ? 'justify-end pb-2'
           : 'justify-center';
 
-    const centerOffset: CSSProperties =
-      sp.labelOffsetX || sp.labelOffsetY
-        ? { transform: `translate(${sp.labelOffsetX ?? 0}px, ${sp.labelOffsetY ?? 0}px)` }
-        : {};
+    const fittedTitle =
+      hasLabel && !editing ? (
+        <div
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEditing();
+          }}
+          title={locked ? 'Locked' : 'Double-click or press Enter to edit text'}
+          style={{
+            ...labelTextStyle,
+            fontSize: `${autoInsideFontSize}px`,
+          }}
+          className={cn(
+            'w-full whitespace-pre-wrap break-words leading-snug',
+            !sp.fontColor && 'text-ink',
+          )}
+        >
+          {currentLabel}
+        </div>
+      ) : (
+        titleEl
+      );
 
     return (
       <div
-        onPointerDown={hasLabel ? startLabelDrag : undefined}
-        style={centerOffset}
         className={cn(
-          'group/lbl pointer-events-auto relative z-10 flex h-full w-full flex-col items-center px-3 py-1.5',
+          'pointer-events-none relative z-10 flex h-full w-full flex-col items-center px-2.5 py-1.5',
           vJustify,
           topPadClass,
-          selected && hasLabel && !editing && !locked && 'nodrag nopan cursor-move',
         )}
       >
-        <div className="flex max-w-full items-center gap-1">
-          {titleEl}
-          {selected && hasLabel && !editing && !locked && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                clearLabelText();
-              }}
-              title="Remove label"
-              aria-label="Remove label"
-              className="hidden shrink-0 rounded p-0.5 text-muted hover:bg-coral-wash/60 hover:text-coral group-hover/lbl:inline-flex"
-            >
-              <X className="size-2.5" aria-hidden="true" />
-            </button>
-          )}
+        <div className="pointer-events-auto flex max-w-full items-center gap-1">
+          {fittedTitle}
         </div>
         {data.subtitle && (
           <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-tight text-muted">
@@ -1294,32 +1411,36 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         )}
         style={cssVars}
       >
-        <NodeResizer
-          isVisible={Boolean(selected) && !locked}
+        <ShapeTransformControls
+          isVisible={showTransformControls}
           minWidth={40}
           minHeight={36}
-          keepAspectRatio={Boolean(sp.aspectLocked)}
-          color="#3b82f6"
+          keepAspectRatio={aspectLocked}
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
-        <div className="h-full w-full" style={graphicStyle}>
-          <svg
-            viewBox={resolvedCustomVb}
-            className="h-full w-full overflow-visible"
-            aria-hidden="true"
-            dangerouslySetInnerHTML={{ __html: resolvedCustomSvg }}
-          />
+        <div className="relative h-full w-full" style={rotationStyle}>
+          <div className="h-full w-full" style={graphicStyle}>
+            <svg
+              viewBox={resolvedCustomVb}
+              className="h-full w-full overflow-visible"
+              aria-hidden="true"
+              dangerouslySetInnerHTML={{ __html: resolvedCustomSvg }}
+            />
+          </div>
+
+          {labelPos === 'center' && (
+            <div className="pointer-events-auto absolute inset-2 flex items-center justify-center">
+              {renderPositionedLabel()}
+            </div>
+          )}
         </div>
 
-        {labelPos === 'center' ? (
-          <div className="pointer-events-auto absolute inset-2 flex items-center justify-center">
-            {renderPositionedLabel()}
-          </div>
-        ) : (
-          renderPositionedLabel()
-        )}
+        {labelPos !== 'center' && renderPositionedLabel()}
       </div>
     );
   }
@@ -1343,32 +1464,36 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         )}
         style={cssVars}
       >
-        <NodeResizer
-          isVisible={Boolean(selected) && !locked}
+        <ShapeTransformControls
+          isVisible={showTransformControls}
           minWidth={36}
           minHeight={36}
           keepAspectRatio={aspectLocked}
-          color="#3b82f6"
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
         />
         {lockBadge}
         <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
-        <div className="h-full w-full" style={graphicStyle}>
-          <svg
-            viewBox={def.viewBox || '0 0 100 100'}
-            className="h-full w-full overflow-visible"
-            aria-hidden="true"
-            dangerouslySetInnerHTML={{ __html: def.svgBody }}
-          />
+        <div className="relative h-full w-full" style={rotationStyle}>
+          <div className="h-full w-full" style={graphicStyle}>
+            <svg
+              viewBox={def.viewBox || '0 0 100 100'}
+              className="h-full w-full overflow-visible"
+              aria-hidden="true"
+              dangerouslySetInnerHTML={{ __html: def.svgBody }}
+            />
+          </div>
+
+          {labelPos === 'center' && (
+            <div className="pointer-events-auto absolute inset-2 flex items-center justify-center">
+              {renderPositionedLabel()}
+            </div>
+          )}
         </div>
 
-        {labelPos === 'center' ? (
-          <div className="pointer-events-auto absolute inset-2 flex items-center justify-center">
-            {renderPositionedLabel()}
-          </div>
-        ) : (
-          renderPositionedLabel()
-        )}
+        {labelPos !== 'center' && renderPositionedLabel()}
       </div>
     );
   }
@@ -1401,32 +1526,38 @@ function DiagramNodeInner({ id, data, selected }: NodeProps<DiagramRFNode>) {
         eraserOverlay,
       )}
     >
-      <NodeResizer
-        isVisible={Boolean(selected) && !locked}
+      <ShapeTransformControls
+        isVisible={showTransformControls}
         minWidth={36}
         minHeight={24}
         keepAspectRatio={aspectLocked}
-        color="#3b82f6"
+        allowRotate
+        rotation={rotationDeg}
+        onRotate={(deg) => updateLabelStyle({ rotation: deg })}
       />
       {lockBadge}
       <PortHandles ports={ports} boundaryMode={boundaryMode} />
 
-      <div className="absolute inset-0" style={graphicStyle}>
-        <ParametricShapeSvg
-          shapeId={shapeId}
-          fill={effectiveFill}
-          stroke={effectiveStroke}
-          headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
-          strokeWidth={effectiveStrokeWidth}
-          strokeDasharray={effectiveDash}
-          gradientId={gradId}
-          gradientColor={sp.gradientColor}
-          gradientDirection={sp.gradientDirection}
-          rounded={sp.rounded}
-        />
+      <div className="relative flex h-full w-full items-center justify-center" style={rotationStyle}>
+        <div className="absolute inset-0" style={graphicStyle}>
+          <ParametricShapeSvg
+            shapeId={shapeId}
+            fill={effectiveFill}
+            stroke={effectiveStroke}
+            headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
+            strokeWidth={effectiveStrokeWidth}
+            strokeDasharray={effectiveDash}
+            gradientId={gradId}
+            gradientColor={sp.gradientColor}
+            gradientDirection={sp.gradientDirection}
+            rounded={sp.rounded}
+          />
+        </div>
+
+        {labelPos === 'center' && renderPositionedLabel(topPad)}
       </div>
 
-      {renderPositionedLabel(topPad)}
+      {labelPos !== 'center' && renderPositionedLabel(topPad)}
     </div>
   );
 }

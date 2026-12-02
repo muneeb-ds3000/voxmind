@@ -16,6 +16,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  reconnectEdge,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -95,6 +96,12 @@ import {
   type InkPoint,
   pointsToSmoothSvgPath,
 } from '@/lib/diagram/inkRecognizer';
+import {
+  defaultLineGeometryForShape,
+  isInteractiveLineShape,
+  normalizeLineBounds,
+} from '@/lib/diagram/lineGeometry';
+import { defaultInitialLabelForShape } from '@/lib/diagram/shapeDefaults';
 import {
   ensureShapeLoaded,
   filterShapesLocally,
@@ -393,9 +400,20 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const onUpdateStyleRef = useRef<
       (nodeId: string, patch: Partial<DiagramNodeStyleProps>) => void
     >(() => {});
+    const onUpdateNodeGeometryRef = useRef<
+      (
+        nodeId: string,
+        nextPosition: { x: number; y: number },
+        nextSize: { width: number; height: number },
+        stylePatch: Partial<DiagramNodeStyleProps>,
+      ) => void
+    >(() => {});
     const onRenameEdgeRef = useRef<(edgeId: string, nextLabel: string) => void>(
       () => {},
     );
+    const onUpdateEdgeStyleRef = useRef<
+      (edgeId: string, patch: Partial<DiagramEdgeStyleProps>) => void
+    >(() => {});
 
     const attachNodeCallbacks = useCallback(
       (rfNodes: DiagramRFNode[]): DiagramRFNode[] =>
@@ -407,6 +425,18 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               onRenameNodeRef.current(nodeId, label),
             onUpdateStyle: (nodeId: string, patch: Partial<DiagramNodeStyleProps>) =>
               onUpdateStyleRef.current(nodeId, patch),
+            onUpdateGeometry: (
+              nodeId: string,
+              nextPosition: { x: number; y: number },
+              nextSize: { width: number; height: number },
+              stylePatch: Partial<DiagramNodeStyleProps>,
+            ) =>
+              onUpdateNodeGeometryRef.current(
+                nodeId,
+                nextPosition,
+                nextSize,
+                stylePatch,
+              ),
           },
         })),
       [],
@@ -420,6 +450,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             ...(e.data ?? {}),
             onRenameEdge: (edgeId: string, label: string) =>
               onRenameEdgeRef.current(edgeId, label),
+            onUpdateEdgeStyle: (
+              edgeId: string,
+              patch: Partial<DiagramEdgeStyleProps>,
+            ) => onUpdateEdgeStyleRef.current(edgeId, patch),
           },
         })),
       [],
@@ -523,12 +557,66 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         );
         onDirtyChange();
       };
+      onUpdateNodeGeometryRef.current = (
+        nodeId: string,
+        nextPosition: { x: number; y: number },
+        nextSize: { width: number; height: number },
+        stylePatch: Partial<DiagramNodeStyleProps>,
+      ) => {
+        pushCoalescedUndoSnapshot();
+        setNodes((prev) =>
+          prev.map((n) =>
+            n.id === nodeId
+              ? {
+                  ...n,
+                  position: nextPosition,
+                  width: nextSize.width,
+                  height: nextSize.height,
+                  style: {
+                    ...(n.style ?? {}),
+                    width: nextSize.width,
+                    height: nextSize.height,
+                  },
+                  data: {
+                    ...n.data,
+                    styleProps: { ...(n.data.styleProps ?? {}), ...stylePatch },
+                  },
+                }
+              : n,
+          ),
+        );
+        onDirtyChange();
+      };
       onRenameEdgeRef.current = (edgeId: string, nextLabel: string) => {
         pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
         setEdges((prev) =>
           prev.map((e) =>
             e.id === edgeId ? { ...e, label: nextLabel || undefined } : e,
           ),
+        );
+        onDirtyChange();
+      };
+      onUpdateEdgeStyleRef.current = (
+        edgeId: string,
+        patch: Partial<DiagramEdgeStyleProps>,
+      ) => {
+        pushCoalescedUndoSnapshot();
+        setEdges((prev) =>
+          prev.map((e) => {
+            if (e.id !== edgeId) return e;
+            const prevData = (e.data ?? {}) as Record<string, unknown>;
+            const nextSp: DiagramEdgeStyleProps = {
+              ...((prevData.styleProps as DiagramEdgeStyleProps) ?? {}),
+              ...patch,
+            };
+            return {
+              ...e,
+              data: {
+                ...prevData,
+                styleProps: nextSp,
+              },
+            };
+          }),
         );
         onDirtyChange();
       };
@@ -633,6 +721,17 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       [attachEdgeCallbacks, direction, edges, nodes, onDirtyChange, pushUndoSnapshot, setEdges],
     );
 
+    const onReconnect = useCallback(
+      (oldEdge: DiagramRFEdge, newConnection: Connection) => {
+        pushUndoSnapshot(nodesRef.current, edgesRef.current, directionRef.current);
+        setEdges((els) =>
+          attachEdgeCallbacks(reconnectEdge(oldEdge, newConnection, els)),
+        );
+        onDirtyChange();
+      },
+      [attachEdgeCallbacks, onDirtyChange, pushUndoSnapshot, setEdges],
+    );
+
     const getViewportCenterFlow = useCallback((): InkPoint => {
       const wrap = wrapperRef.current;
       if (!wrap) return { x: 240, y: 180 };
@@ -668,6 +767,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         options?: {
           size?: { width: number; height: number };
           labelOverride?: string;
+          lineEndpoints?: { start: InkPoint; end: InkPoint };
         },
       ) => {
         const customItem = getCustomShape(shapeId);
@@ -686,15 +786,42 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         };
         const defStyle = defaultNodeStyleRef.current;
         const defaultColor: DiagramNodeColor = defStyle?.color ?? 'slate';
-        const width = Math.round(options?.size?.width ?? def.defaultWidth);
-        const height = Math.round(options?.size?.height ?? def.defaultHeight);
+        const initialLabel =
+          options?.labelOverride !== undefined
+            ? options.labelOverride
+            : defaultInitialLabelForShape(def);
+
+        let width = Math.round(options?.size?.width ?? def.defaultWidth);
+        let height = Math.round(options?.size?.height ?? def.defaultHeight);
+        let finalPos = { x: Math.round(pos.x), y: Math.round(pos.y) };
+        const extraStyleProps: Partial<DiagramNodeStyleProps> = {};
+
+        if (isInteractiveLineShape(def.id) && options?.lineEndpoints) {
+          const base = defaultLineGeometryForShape(def.id, width, height);
+          const norm = normalizeLineBounds(
+            options.lineEndpoints.start,
+            options.lineEndpoints.end,
+            null,
+          );
+          finalPos = { x: norm.x, y: norm.y };
+          width = norm.width;
+          height = norm.height;
+          extraStyleProps.lineStart = norm.localStart;
+          extraStyleProps.lineEnd = norm.localEnd;
+          extraStyleProps.lineControl = null;
+          extraStyleProps.lineMarkerStart = base.markerStart;
+          extraStyleProps.lineMarkerEnd = base.markerEnd;
+          extraStyleProps.strokePattern = base.strokePattern;
+        }
+
+        const mergedStyleProps: DiagramNodeStyleProps = {
+          ...(defStyle?.styleProps ?? {}),
+          ...extraStyleProps,
+        };
 
         const nextSpec: DiagramNodeSpec = {
           id,
-          label:
-            options?.labelOverride !== undefined
-              ? options.labelOverride
-              : def.name.replace(/\s*\([^)]*\)$/, ''),
+          label: initialLabel,
           subtitle:
             def.defaultSubtitle ??
             (def.supportsCompartments ? '+field: Type | +method()' : ''),
@@ -710,11 +837,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               }
             : {}),
           ...(def.isContainer ? { z_index: -5 } : {}),
-          ...(defStyle?.styleProps ? { style_props: { ...defStyle.styleProps } } : {}),
-          position: {
-            x: Math.round(pos.x),
-            y: Math.round(pos.y),
-          },
+          ...(Object.keys(mergedStyleProps).length > 0
+            ? { style_props: mergedStyleProps }
+            : {}),
+          position: finalPos,
         };
         insertNodeSpec(nextSpec);
       },
@@ -1200,6 +1326,33 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       });
     }, [selectedNode, updateSelectedNodeRect]);
 
+    const addTextBoxBelowSelectedNode = useCallback(() => {
+      if (!selectedNode) return;
+      const w = selectedNode.measured?.width ?? selectedNode.width ?? 160;
+      const h = selectedNode.measured?.height ?? selectedNode.height ?? 84;
+      const boxW = 180;
+      const boxH = 38;
+      const id = `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      insertNodeSpec(
+        {
+          id,
+          label: '',
+          subtitle: '',
+          shape: 'note',
+          shape_id: 'core.text',
+          color: 'slate',
+          width: boxW,
+          height: boxH,
+          ...(selectedNode.parentId ? { parent_id: selectedNode.parentId } : {}),
+          position: {
+            x: Math.round(selectedNode.position.x + w / 2 - boxW / 2),
+            y: Math.round(selectedNode.position.y + h + 10),
+          },
+        },
+        { autoFocus: true },
+      );
+    }, [insertNodeSpec, selectedNode]);
+
     // -----------------------------------------------------------------------
     // Edge Mutation Callbacks for Format Panel
     // -----------------------------------------------------------------------
@@ -1523,6 +1676,22 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             setInkModalOpen(true);
             return;
           }
+        }
+
+        if (
+          selectedNode &&
+          !selectedNode.data.locked &&
+          (e.key === 'Enter' || e.key === 'F2') &&
+          !mod &&
+          !e.altKey
+        ) {
+          e.preventDefault();
+          window.dispatchEvent(
+            new CustomEvent('voxmind:edit-diagram-node', {
+              detail: { nodeId: selectedNode.id },
+            }),
+          );
+          return;
         }
 
         if (
@@ -1937,6 +2106,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             void insertShapeAt(armedShapeId, {
               x: box.startFlow.x - defW / 2,
               y: box.startFlow.y - defH / 2,
+            });
+          } else if (isInteractiveLineShape(armedShapeId)) {
+            void insertShapeAt(armedShapeId, undefined, {
+              lineEndpoints: { start: box.startFlow, end: box.currFlow },
             });
           } else {
             void insertShapeAt(
@@ -3129,6 +3302,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               onNodeDragStart={handleNodeDragStart}
               onNodeDragStop={handleNodeDragStop}
               onConnect={onConnect}
+              onReconnect={onReconnect}
+              edgesReconnectable
               onConnectStart={() => setIsConnecting(true)}
               onConnectEnd={() => setIsConnecting(false)}
               connectionMode={ConnectionMode.Loose}
@@ -3137,11 +3312,9 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               selectionMode={SelectionMode.Partial}
               zoomOnDoubleClick={false}
               forceColorMode={isDark ? 'dark' : 'light'}
-              snapToGrid
-              snapGrid={[16, 16]}
               deleteKeyCode={['Backspace', 'Delete']}
               fitView
-              fitViewOptions={{ padding: 0.2 }}
+              fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
             >
               <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
               <Controls showInteractive />
@@ -3193,6 +3366,60 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                         ? customShapeToDefinition(armedCustom)
                         : getShapeDefinition(armedShapeId)
                       : undefined;
+
+                  if (
+                    effectiveTool === 'place' &&
+                    armedShapeId &&
+                    isInteractiveLineShape(armedShapeId)
+                  ) {
+                    const sx = dragBox.startScreen.x;
+                    const sy = dragBox.startScreen.y;
+                    const ex = dragBox.currScreen.x;
+                    const ey = dragBox.currScreen.y;
+                    const len = Math.round(Math.hypot(flowW, flowH));
+                    return (
+                      <div className="pointer-events-none absolute inset-0">
+                        <svg className="h-full w-full overflow-visible">
+                          <defs>
+                            <marker
+                              id="vm-drag-arrow"
+                              viewBox="0 0 12 12"
+                              refX="10"
+                              refY="6"
+                              markerWidth="8"
+                              markerHeight="8"
+                              orient="auto-start-reverse"
+                            >
+                              <path d="M 1 2 L 10 6 L 1 10 z" fill="#3b82f6" />
+                            </marker>
+                          </defs>
+                          <line
+                            x1={sx}
+                            y1={sy}
+                            x2={ex}
+                            y2={ey}
+                            stroke="#3b82f6"
+                            strokeWidth={2.5}
+                            strokeDasharray="6 4"
+                            strokeLinecap="round"
+                            markerEnd={
+                              armedShapeId !== 'arrow.line'
+                                ? 'url(#vm-drag-arrow)'
+                                : undefined
+                            }
+                          />
+                          <circle cx={sx} cy={sy} r={4} fill="#29b6f6" stroke="#ffffff" strokeWidth={1.5} />
+                          <circle cx={ex} cy={ey} r={4} fill="#29b6f6" stroke="#ffffff" strokeWidth={1.5} />
+                        </svg>
+                        <span
+                          style={{ left: ex + 10, top: ey + 10 }}
+                          className="absolute rounded bg-card/90 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-blue-ink shadow-xs"
+                        >
+                          {len} px
+                        </span>
+                      </div>
+                    );
+                  }
 
                   return (
                     <div
@@ -3338,6 +3565,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     { id: 'flowchart.process', label: 'Process' },
                     { id: 'flowchart.decision', label: 'Decision' },
                     { id: 'flowchart.terminator', label: 'Oval' },
+                    { id: 'arrow.filled_right', label: 'Arrow' },
                     { id: 'db.cylinder', label: 'Database' },
                     { id: 'uml.class', label: 'Class' },
                     { id: 'erd.table', label: 'ER Table' },
@@ -3445,6 +3673,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           onDeleteNode={deleteSelectedNode}
           onToggleNodeLock={toggleSelectedNodeLock}
           onSnapNodeToGrid={snapSelectedNodeToGrid}
+          onAddTextBoxBelow={addTextBoxBelowSelectedNode}
           onCopyNodeStyle={() => {
             if (!selectedNode) return;
             setCopiedNodeStyle({

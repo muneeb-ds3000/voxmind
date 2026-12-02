@@ -674,6 +674,11 @@ export interface DiagramNodeStyleProps {
   flipH?: boolean;
   flipV?: boolean;
   aspectLocked?: boolean;
+  lineStart?: { x: number; y: number };
+  lineEnd?: { x: number; y: number };
+  lineControl?: { x: number; y: number } | null;
+  lineMarkerStart?: DiagramEdgeMarkerKind;
+  lineMarkerEnd?: DiagramEdgeMarkerKind;
 }
 
 export interface DiagramEdgeStyleProps {
@@ -684,6 +689,8 @@ export interface DiagramEdgeStyleProps {
   markerEnd?: DiagramEdgeMarkerKind;
   markerStartSize?: number;
   markerEndSize?: number;
+  curveOffsetX?: number;
+  curveOffsetY?: number;
   opacity?: number;
   shadow?: boolean;
   fontFamily?: DiagramFontFamily;

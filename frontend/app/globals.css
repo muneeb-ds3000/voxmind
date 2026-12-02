@@ -937,10 +937,21 @@ mark[data-active-sentence='true'] {
   border: 1.5px solid var(--card) !important;
   transition: opacity 100ms ease, transform 100ms ease;
 }
-.vm-canvas-connecting .vm-node-host .vm-port-perim {
+.vm-canvas-connecting .vm-port-perim {
   opacity: 0.42;
+  z-index: 40 !important;
+}
+.vm-canvas-connecting .vm-node-host .vm-port-main {
+  z-index: 45 !important;
 }
 .vm-node-host .vm-port-perim:hover {
   opacity: 1 !important;
   transform: translate(-50%, -50%) scale(1.22) !important;
+}
+
+.vm-resize-handle {
+  transition: transform 90ms ease;
+}
+.vm-resize-handle:hover {
+  transform: scale(1.25);
 }
