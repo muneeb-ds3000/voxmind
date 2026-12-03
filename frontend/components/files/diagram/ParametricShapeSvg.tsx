@@ -309,6 +309,39 @@ export function ParametricShapeSvg({
         </svg>
       );
 
+    case 'flowchart.collate':
+      return (
+        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+          {gradDef}
+          <polygon points="6,4 74,4 40,40 74,76 6,76 40,40" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'flowchart.sort':
+      return (
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradDef}
+          <polygon points="50,3 97,50 50,97 3,50" fill={effectiveFill} {...common} />
+          <line x1="3" y1="50" x2="97" y2="50" {...common} />
+        </svg>
+      );
+
+    case 'flowchart.merge':
+      return (
+        <svg viewBox="0 0 100 90" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradDef}
+          <polygon points="4,4 96,4 50,86" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'flowchart.extract':
+      return (
+        <svg viewBox="0 0 100 90" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradDef}
+          <polygon points="50,4 96,86 4,86" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
     case 'flowchart.on_page':
     case 'dfd.process_yd':
       return (

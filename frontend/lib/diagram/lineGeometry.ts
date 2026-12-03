@@ -33,6 +33,8 @@ export interface ResolvedLineGeometry {
   mid: LinePoint | null;
   waypoints: LinePoint[];
   bendMode: DiagramLineBendMode;
+  roundedCorners: boolean;
+  cornerRadius: number;
   markerStart: DiagramEdgeMarkerKind;
   markerEnd: DiagramEdgeMarkerKind;
   strokePattern: DiagramStrokePattern;
@@ -62,6 +64,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'none',
         strokePattern: 'solid',
@@ -73,6 +77,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'arrowclosed',
         strokePattern: 'dashed',
@@ -84,6 +90,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'arrow',
         strokePattern: 'solid',
@@ -95,6 +103,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'arrow',
         strokePattern: 'solid',
@@ -106,6 +116,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'arrow',
         strokePattern: 'solid',
@@ -117,6 +129,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'arrow',
         markerEnd: 'arrow',
         strokePattern: 'solid',
@@ -128,6 +142,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'arrow',
         markerEnd: 'arrow',
         strokePattern: 'solid',
@@ -139,6 +155,8 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'arrowclosed',
         strokePattern: 'solid',
@@ -149,7 +167,9 @@ export function defaultLineGeometryForShape(
         end: { x: w - padX, y: h * 0.34 },
         mid: { x: w * 0.46, y: h * 0.22 },
         waypoints: [{ x: w * 0.46, y: h * 0.22 }],
-        bendMode: 'curve',
+        bendMode: 'arc',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'arrow',
         strokePattern: 'solid',
@@ -162,11 +182,24 @@ export function defaultLineGeometryForShape(
         mid: null,
         waypoints: [],
         bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
         markerStart: 'none',
         markerEnd: 'arrow',
         strokePattern: 'solid',
       };
   }
+}
+
+/** Collapse waypoints to a single center point when switching to `'arc'` mode. */
+export function collapseWaypointsForMode(
+  waypoints: LinePoint[],
+  mode: DiagramLineBendMode,
+): LinePoint[] {
+  if (mode === 'arc' && waypoints.length > 1) {
+    return [waypoints[Math.floor(waypoints.length / 2)]];
+  }
+  return waypoints;
 }
 
 export function resolveLineGeometry(
@@ -177,7 +210,7 @@ export function resolveLineGeometry(
 ): ResolvedLineGeometry {
   const base = defaultLineGeometryForShape(shapeId, width, height);
   const resolvedMid = sp?.lineControl === undefined ? base.mid : sp.lineControl;
-  const resolvedWaypoints =
+  const rawWaypoints =
     sp?.lineWaypoints !== undefined
       ? sp.lineWaypoints
       : resolvedMid
@@ -185,7 +218,8 @@ export function resolveLineGeometry(
         : [];
   const resolvedBendMode: DiagramLineBendMode =
     sp?.lineBendMode ??
-    (sp?.lineWaypoints === undefined && sp?.lineControl ? 'curve' : base.bendMode);
+    (sp?.lineWaypoints === undefined && sp?.lineControl ? 'arc' : base.bendMode);
+  const resolvedWaypoints = collapseWaypointsForMode(rawWaypoints, resolvedBendMode);
 
   return {
     start: sp?.lineStart ?? base.start,
@@ -193,6 +227,8 @@ export function resolveLineGeometry(
     mid: resolvedWaypoints[0] ?? resolvedMid,
     waypoints: resolvedWaypoints,
     bendMode: resolvedBendMode,
+    roundedCorners: sp?.lineRounded ?? base.roundedCorners,
+    cornerRadius: sp?.lineCornerRadius ?? base.cornerRadius,
     markerStart: sp?.lineMarkerStart ?? base.markerStart,
     markerEnd: sp?.lineMarkerEnd ?? base.markerEnd,
     strokePattern: sp?.strokePattern ?? base.strokePattern,
@@ -214,13 +250,63 @@ export function quadraticControlFromMidpoint(
   };
 }
 
+function cubicPointAt(
+  p1: LinePoint,
+  c1: LinePoint,
+  c2: LinePoint,
+  p2: LinePoint,
+  t: number,
+): LinePoint {
+  const mt = 1 - t;
+  const mt2 = mt * mt;
+  const t2 = t * t;
+  return {
+    x:
+      mt2 * mt * p1.x +
+      3 * mt2 * t * c1.x +
+      3 * mt * t2 * c2.x +
+      t2 * t * p2.x,
+    y:
+      mt2 * mt * p1.y +
+      3 * mt2 * t * c1.y +
+      3 * mt * t2 * c2.y +
+      t2 * t * p2.y,
+  };
+}
+
+function quadPointAt(
+  p0: LinePoint,
+  ctrl: LinePoint,
+  p2: LinePoint,
+  t: number,
+): LinePoint {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * p0.x + 2 * mt * t * ctrl.x + t * t * p2.x,
+    y: mt * mt * p0.y + 2 * mt * t * ctrl.y + t * t * p2.y,
+  };
+}
+
+function catmullControls(points: LinePoint[], segIdx: number): { c1: LinePoint; c2: LinePoint } {
+  const p0 = points[Math.max(0, segIdx - 1)];
+  const p1 = points[segIdx];
+  const p2 = points[segIdx + 1];
+  const p3 = points[Math.min(points.length - 1, segIdx + 2)];
+  return {
+    c1: { x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6 },
+    c2: { x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6 },
+  };
+}
+
 /**
  * Build an SVG `<path>` `d` string from ordered control vertices (`[start, ...waypoints, end]`)
- * supporting crisp angular `'polyline'` segments or smooth interpolating `'curve'` splines.
+ * supporting crisp or rounded `'polyline'` bends, single-midpoint `'arc'` curves, or
+ * smooth multi-point interpolating `'curve'` splines.
  */
 export function buildLinePath(
   points: LinePoint[],
   mode: DiagramLineBendMode = 'polyline',
+  cornerRadius = 0,
 ): string {
   if (points.length < 2) return '';
   const r = (v: number) => Math.round(v * 100) / 100;
@@ -228,12 +314,45 @@ export function buildLinePath(
     return `M ${r(points[0].x)} ${r(points[0].y)} L ${r(points[1].x)} ${r(points[1].y)}`;
   }
 
+  if (mode === 'arc') {
+    const mid = points[Math.floor(points.length / 2)];
+    const last = points[points.length - 1];
+    const ctrl = quadraticControlFromMidpoint(points[0], last, mid);
+    return `M ${r(points[0].x)} ${r(points[0].y)} Q ${r(ctrl.x)} ${r(ctrl.y)} ${r(last.x)} ${r(last.y)}`;
+  }
+
   if (mode === 'polyline') {
-    const segs = points
-      .slice(1)
-      .map((p) => `L ${r(p.x)} ${r(p.y)}`)
-      .join(' ');
-    return `M ${r(points[0].x)} ${r(points[0].y)} ${segs}`;
+    if (cornerRadius <= 0) {
+      const segs = points
+        .slice(1)
+        .map((p) => `L ${r(p.x)} ${r(p.y)}`)
+        .join(' ');
+      return `M ${r(points[0].x)} ${r(points[0].y)} ${segs}`;
+    }
+
+    const parts: string[] = [`M ${r(points[0].x)} ${r(points[0].y)}`];
+    for (let i = 1; i < points.length - 1; i++) {
+      const prev = points[i - 1];
+      const curr = points[i];
+      const next = points[i + 1];
+      const dx1 = curr.x - prev.x;
+      const dy1 = curr.y - prev.y;
+      const dx2 = next.x - curr.x;
+      const dy2 = next.y - curr.y;
+      const len1 = Math.hypot(dx1, dy1);
+      const len2 = Math.hypot(dx2, dy2);
+      if (len1 < 0.5 || len2 < 0.5) {
+        parts.push(`L ${r(curr.x)} ${r(curr.y)}`);
+        continue;
+      }
+      const rad = Math.min(cornerRadius, len1 * 0.45, len2 * 0.45);
+      const inPt = { x: curr.x - (dx1 / len1) * rad, y: curr.y - (dy1 / len1) * rad };
+      const outPt = { x: curr.x + (dx2 / len2) * rad, y: curr.y + (dy2 / len2) * rad };
+      parts.push(`L ${r(inPt.x)} ${r(inPt.y)} Q ${r(curr.x)} ${r(curr.y)} ${r(outPt.x)} ${r(outPt.y)}`);
+    }
+    const last = points[points.length - 1];
+    parts.push(`L ${r(last.x)} ${r(last.y)}`);
+    return parts.join(' ');
   }
 
   if (points.length === 3) {
@@ -244,21 +363,53 @@ export function buildLinePath(
   // Smooth Catmull-Rom -> cubic Bezier passing through every waypoint
   const parts: string[] = [`M ${r(points[0].x)} ${r(points[0].y)}`];
   for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
+    const { c1, c2 } = catmullControls(points, i);
     const p2 = points[i + 1];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-    const c1x = p1.x + (p2.x - p0.x) / 6;
-    const c1y = p1.y + (p2.y - p0.y) / 6;
-    const c2x = p2.x - (p3.x - p1.x) / 6;
-    const c2y = p2.y - (p3.y - p1.y) / 6;
-    parts.push(`C ${r(c1x)} ${r(c1y)}, ${r(c2x)} ${r(c2y)}, ${r(p2.x)} ${r(p2.y)}`);
+    parts.push(`C ${r(c1.x)} ${r(c1.y)}, ${r(c2.x)} ${r(c2.y)}, ${r(p2.x)} ${r(p2.y)}`);
   }
   return parts.join(' ');
 }
 
-/** Return midpoint `(P[i] + P[i+1]) / 2` for every consecutive segment in `points`. */
-export function computeSegmentMidpoints(points: LinePoint[]): LinePoint[] {
+/**
+ * Return midpoint split handles directly ON the rendered path for each segment:
+ * - `'polyline'`: straight segment midpoints `(P[i] + P[i+1]) / 2`
+ * - `'curve'`: exact quadratic `B(0.25) / B(0.75)` or Catmull-Rom cubic `B(0.5)` points
+ * - `'arc'`: single center midpoint when unbent (`points.length === 2`), or `[]` when bent
+ */
+export function computeSegmentMidpoints(
+  points: LinePoint[],
+  mode: DiagramLineBendMode = 'polyline',
+): LinePoint[] {
+  if (points.length < 2) return [];
+  if (mode === 'arc') {
+    if (points.length === 2) {
+      return [
+        {
+          x: (points[0].x + points[1].x) / 2,
+          y: (points[0].y + points[1].y) / 2,
+        },
+      ];
+    }
+    return [];
+  }
+
+  if (mode === 'curve' && points.length === 3) {
+    const ctrl = quadraticControlFromMidpoint(points[0], points[2], points[1]);
+    return [
+      quadPointAt(points[0], ctrl, points[2], 0.25),
+      quadPointAt(points[0], ctrl, points[2], 0.75),
+    ];
+  }
+
+  if (mode === 'curve' && points.length >= 4) {
+    const out: LinePoint[] = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const { c1, c2 } = catmullControls(points, i);
+      out.push(cubicPointAt(points[i], c1, c2, points[i + 1], 0.5));
+    }
+    return out;
+  }
+
   const out: LinePoint[] = [];
   for (let i = 0; i < points.length - 1; i++) {
     out.push({
@@ -269,18 +420,39 @@ export function computeSegmentMidpoints(points: LinePoint[]): LinePoint[] {
   return out;
 }
 
-/** Arc-length midpoint along a multi-point polyline, ideal for anchoring line labels. */
-export function computePolylineLabelAnchor(points: LinePoint[]): LinePoint {
+/** Arc-length midpoint along the rendered line/spline, ideal for anchoring line labels. */
+export function computePolylineLabelAnchor(
+  points: LinePoint[],
+  mode: DiagramLineBendMode = 'polyline',
+): LinePoint {
   if (points.length === 0) return { x: 0, y: 0 };
   if (points.length === 1) return points[0];
+  if ((mode === 'arc' && points.length >= 3) || (mode === 'curve' && points.length === 3)) {
+    return points[Math.floor(points.length / 2)];
+  }
+
+  let samplePts: LinePoint[] = points;
+  if (mode === 'curve' && points.length >= 4) {
+    samplePts = [points[0]];
+    for (let i = 0; i < points.length - 1; i++) {
+      const { c1, c2 } = catmullControls(points, i);
+      for (let step = 1; step <= 8; step++) {
+        samplePts.push(cubicPointAt(points[i], c1, c2, points[i + 1], step / 8));
+      }
+    }
+  }
+
   let totalLen = 0;
   const segLens: number[] = [];
-  for (let i = 0; i < points.length - 1; i++) {
-    const len = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+  for (let i = 0; i < samplePts.length - 1; i++) {
+    const len = Math.hypot(
+      samplePts[i + 1].x - samplePts[i].x,
+      samplePts[i + 1].y - samplePts[i].y,
+    );
     segLens.push(len);
     totalLen += len;
   }
-  if (totalLen < 1e-4) return points[0];
+  if (totalLen < 1e-4) return samplePts[0];
   const half = totalLen / 2;
   let acc = 0;
   for (let i = 0; i < segLens.length; i++) {
@@ -288,13 +460,13 @@ export function computePolylineLabelAnchor(points: LinePoint[]): LinePoint {
     if (acc + len >= half) {
       const t = len > 0 ? (half - acc) / len : 0.5;
       return {
-        x: points[i].x + (points[i + 1].x - points[i].x) * t,
-        y: points[i].y + (points[i + 1].y - points[i].y) * t,
+        x: samplePts[i].x + (samplePts[i + 1].x - samplePts[i].x) * t,
+        y: samplePts[i].y + (samplePts[i + 1].y - samplePts[i].y) * t,
       };
     }
     acc += len;
   }
-  return points[Math.floor(points.length / 2)];
+  return samplePts[Math.floor(samplePts.length / 2)];
 }
 
 /** Distance squared from point `p` to segment `[a, b]`. */
@@ -364,9 +536,16 @@ export function normalizeMultiPointLineBounds(
   mode: DiagramLineBendMode = 'polyline',
   pad = 22,
 ): NormalizedMultiPointLineBounds {
-  const pts: LinePoint[] = [absStart, absEnd, ...absWaypoints];
-  if (mode === 'curve' && absWaypoints.length === 1) {
-    pts.push(quadraticControlFromMidpoint(absStart, absEnd, absWaypoints[0]));
+  const effectiveWps = collapseWaypointsForMode(absWaypoints, mode);
+  const pts: LinePoint[] = [absStart, absEnd, ...effectiveWps];
+  if ((mode === 'curve' || mode === 'arc') && effectiveWps.length === 1) {
+    pts.push(quadraticControlFromMidpoint(absStart, absEnd, effectiveWps[0]));
+  } else if (mode === 'curve' && effectiveWps.length >= 2) {
+    const full = [absStart, ...effectiveWps, absEnd];
+    for (let i = 0; i < full.length - 1; i++) {
+      const { c1, c2 } = catmullControls(full, i);
+      pts.push(c1, c2);
+    }
   }
 
   let minX = Infinity;
@@ -395,7 +574,7 @@ export function normalizeMultiPointLineBounds(
     y: Math.round((p.y - boxY) * 10) / 10,
   });
 
-  const localWaypoints = absWaypoints.map(toLocal);
+  const localWaypoints = effectiveWps.map(toLocal);
 
   return {
     x: boxX,

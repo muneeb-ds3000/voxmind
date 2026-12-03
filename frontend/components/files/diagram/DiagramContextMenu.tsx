@@ -42,6 +42,7 @@ interface DiagramContextMenuProps {
   locked: boolean;
   hasCopiedNode: boolean;
   bendMode: DiagramLineBendMode;
+  roundedCorners?: boolean;
   edgeRouting?: DiagramEdgeRouting;
   hasWaypoints: boolean;
   onClose: () => void;
@@ -59,6 +60,7 @@ interface DiagramContextMenuProps {
   onAddWaypoint: () => void;
   onClearWaypoints: () => void;
   onChangeBendMode: (mode: DiagramLineBendMode) => void;
+  onToggleRoundedCorners?: () => void;
   onChangeEdgeRouting?: (routing: DiagramEdgeRouting) => void;
   onEditStyle: () => void;
   onEditText: () => void;
@@ -120,6 +122,7 @@ export function DiagramContextMenu({
   locked,
   hasCopiedNode,
   bendMode,
+  roundedCorners,
   edgeRouting,
   hasWaypoints,
   onClose,
@@ -137,6 +140,7 @@ export function DiagramContextMenu({
   onAddWaypoint,
   onClearWaypoints,
   onChangeBendMode,
+  onToggleRoundedCorners,
   onChangeEdgeRouting,
   onEditStyle,
   onEditText,
@@ -303,7 +307,7 @@ export function DiagramContextMenu({
                 {lineSubOpen && (
                   <div
                     className={cn(
-                      'absolute top-0 z-[96] w-44 rounded-xl border border-line bg-card p-1.5 shadow-2xl',
+                      'absolute top-0 z-[96] w-52 rounded-xl border border-line bg-card p-1.5 shadow-2xl',
                       subLeft ? 'right-full mr-1' : 'left-full ml-1',
                     )}
                   >
@@ -313,10 +317,25 @@ export function DiagramContextMenu({
                       onClick={() => exec(() => onChangeBendMode('polyline'))}
                     />
                     <MenuItem
-                      label="Smooth Curve"
+                      label="Smooth Curve (Multi)"
                       active={bendMode === 'curve'}
                       onClick={() => exec(() => onChangeBendMode('curve'))}
                     />
+                    <MenuItem
+                      label="Single Curve (1 Dot)"
+                      active={bendMode === 'arc'}
+                      onClick={() => exec(() => onChangeBendMode('arc'))}
+                    />
+                    {onToggleRoundedCorners && (
+                      <>
+                        <div className="my-1 h-px bg-line/70" />
+                        <MenuItem
+                          label={roundedCorners ? 'Rounded Bends (On)' : 'Round Bend Corners'}
+                          active={Boolean(roundedCorners)}
+                          onClick={() => exec(onToggleRoundedCorners)}
+                        />
+                      </>
+                    )}
                     {menu.kind === 'edge' && onChangeEdgeRouting && (
                       <>
                         <div className="my-1 h-px bg-line/70" />

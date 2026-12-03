@@ -1436,11 +1436,23 @@ function routeExcalidrawFile(fn) {
       colorMode: 'theme-tokens',
     };
   }
-  if (
-    f.includes('uml-component-diagram') ||
-    f.includes('uml-deployment-diagram') ||
-    f.includes('uml-er-library')
-  ) {
+  if (f.includes('uml-component-diagram')) {
+    return {
+      packId: 'shapes-uml-structural',
+      category: '3. Component Diagram',
+      subcategory: '3. Component Diagram',
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (f.includes('uml-deployment-diagram')) {
+    return {
+      packId: 'shapes-uml-structural',
+      category: '4. Deployment Diagram',
+      subcategory: '4. Deployment Diagram',
+      colorMode: 'theme-tokens',
+    };
+  }
+  if (f.includes('uml-er-library')) {
     return {
       packId: 'shapes-uml-structural',
       category: baseSub,
@@ -1448,8 +1460,15 @@ function routeExcalidrawFile(fn) {
       colorMode: 'theme-tokens',
     };
   }
+  if (f.includes('uml-library-activity-diagram')) {
+    return {
+      packId: 'shapes-uml-behavioral',
+      category: '9. Activity Diagram',
+      subcategory: '9. Activity Diagram',
+      colorMode: 'theme-tokens',
+    };
+  }
   if (
-    f.includes('uml-library-activity-diagram') ||
     f.includes('uml-') ||
     f.includes('stick-figures') ||
     f.includes('stick-people')
@@ -1821,7 +1840,7 @@ function main() {
           }))
         : [];
 
-    const route = routeExcalidrawFile(fn);
+    const fileRoute = routeExcalidrawFile(fn);
     const fileSlug = slugify(fn.replace(/\.excalidrawlib$/, ''));
 
     items.forEach((item, idx) => {
@@ -1835,8 +1854,19 @@ function main() {
         );
         label = textNode
           ? textNode.text.trim().split('\n')[0].slice(0, 48)
-          : `${route.subcategory} ${idx + 1}`;
+          : `${fileRoute.subcategory} ${idx + 1}`;
       }
+
+      const isMisplacedLifeline =
+        fn.toLowerCase().includes('it-icons') && label.toLowerCase().includes('lifeline');
+      const route = isMisplacedLifeline
+        ? {
+            packId: 'shapes-uml-behavioral',
+            category: '11. Sequence Diagram',
+            subcategory: '11. Sequence Diagram',
+            colorMode: 'theme-tokens',
+          }
+        : fileRoute;
 
       const compiled = compileExcalidrawItem(els, label, route.colorMode);
       if (compiled.skipReason) {

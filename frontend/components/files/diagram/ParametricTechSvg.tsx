@@ -107,12 +107,72 @@ export function ParametricTechSvg({
         </svg>
       );
 
+    case 'uml.constraint':
+      return (
+        <svg viewBox="0 0 120 56" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect
+            x="3"
+            y="3"
+            width="114"
+            height="50"
+            rx="4"
+            fill={effectiveFill}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            strokeDasharray={strokeDasharray ?? '5 4'}
+            vectorEffect={ve}
+          />
+        </svg>
+      );
+
+    case 'uml.qualifier':
+      return (
+        <svg viewBox="0 0 110 42" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="3" y="3" width="104" height="36" rx="1" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'uml.module':
+      return (
+        <svg viewBox="0 0 140 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="16" y="4" width="120" height="72" rx="2" fill={effectiveFill} {...common} />
+          <rect x="3" y="16" width="24" height="14" fill={headerFill} {...common} />
+          <rect x="3" y="48" width="24" height="14" fill={headerFill} {...common} />
+        </svg>
+      );
+
+    case 'uml.subsystem':
+      return (
+        <svg viewBox="0 0 140 86" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="3" y="4" width="134" height="78" rx="3" fill={effectiveFill} {...common} />
+          <text x="58" y="16" textAnchor="middle" fill={stroke} fontSize="7.5" fontWeight="700">
+            «subsystem»
+          </text>
+          <path d="M118 10 v7 m-8 0 h16 v6 m-16 -6 v6 m8 -6 v6" fill="none" stroke={stroke} strokeWidth="1.4" vectorEffect={ve} />
+        </svg>
+      );
+
     case 'uml.required_interface':
       return (
         <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
           {gradientDef}
           <line x1="6" y1="40" x2="30" y2="40" {...common} />
           <path d="M56 18 A22 22 0 0 0 56 62" fill="none" {...common} strokeWidth={strokeWidth + 0.5} />
+        </svg>
+      );
+
+    case 'uml.provided_required_interface':
+      return (
+        <svg viewBox="0 0 90 80" className={className} aria-hidden="true">
+          {gradientDef}
+          <line x1="4" y1="40" x2="26" y2="40" {...common} />
+          <circle cx="42" cy="40" r="14" fill={effectiveFill} {...common} />
+          <path d="M44 18 A22 22 0 0 1 44 62" fill="none" {...common} strokeWidth={strokeWidth + 0.3} />
+          <line x1="66" y1="40" x2="86" y2="40" {...common} />
         </svg>
       );
 
@@ -240,10 +300,72 @@ export function ParametricTechSvg({
       );
 
     case 'uml.decision_merge':
+    case 'uml.choice_state':
       return (
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="50,4 96,50 50,96 4,50" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'uml.submachine_state':
+      return (
+        <svg viewBox="0 0 140 72" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="3" y="3" width="134" height="66" rx="16" ry="16" fill={effectiveFill} {...common} />
+          <g stroke={stroke} strokeWidth="1.4" fill="none" vectorEffect={ve}>
+            <rect x="102" y="48" width="12" height="8" rx="2" />
+            <rect x="120" y="48" width="12" height="8" rx="2" />
+            <line x1="114" y1="52" x2="120" y2="52" />
+          </g>
+        </svg>
+      );
+
+    case 'uml.orthogonal_state':
+      return (
+        <svg viewBox="0 0 160 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="3" y="3" width="154" height="94" rx="16" ry="16" fill={effectiveFill} {...common} />
+          <line x1="3" y1="26" x2="157" y2="26" {...common} />
+          <line
+            x1="3"
+            y1="62"
+            x2="157"
+            y2="62"
+            stroke={stroke}
+            strokeWidth="1.5"
+            strokeDasharray="5 4"
+            vectorEffect={ve}
+          />
+        </svg>
+      );
+
+    case 'uml.call_behavior':
+      return (
+        <svg viewBox="0 0 140 66" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="3" y="3" width="134" height="60" rx="14" ry="14" fill={effectiveFill} {...common} />
+          <path d="M122 44 v8 m-7 0 h14 v7 m-14 -7 v7 m7 -7 v7" fill="none" stroke={stroke} strokeWidth="1.5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.input_pin':
+      return (
+        <svg viewBox="0 0 60 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="8" y="8" width="44" height="44" rx="2" fill={effectiveFill} {...common} />
+          <path d="M18 30 H42 M35 23 L42 30 L35 37" fill="none" {...common} />
+        </svg>
+      );
+
+    case 'uml.expansion_node':
+      return (
+        <svg viewBox="0 0 112 38" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="3" y="3" width="106" height="32" rx="2" fill={effectiveFill} {...common} />
+          <line x1="30" y1="3" x2="30" y2="35" {...common} />
+          <line x1="56" y1="3" x2="56" y2="35" {...common} />
+          <line x1="82" y1="3" x2="82" y2="35" {...common} />
         </svg>
       );
 
@@ -341,6 +463,132 @@ export function ParametricTechSvg({
           <line x1="50" y1="43" x2="36" y2="60" {...common} />
           <line x1="50" y1="43" x2="64" y2="60" {...common} />
           <line x1="50" y1="64" x2="50" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.boundary_lifeline':
+      return (
+        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+          {gradientDef}
+          <line x1="20" y1="12" x2="20" y2="48" {...common} />
+          <line x1="20" y1="30" x2="34" y2="30" {...common} />
+          <circle cx="55" cy="30" r="20" fill={headerFill} {...common} />
+          <line x1="50" y1="50" x2="50" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.control_lifeline':
+      return (
+        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+          {gradientDef}
+          <circle cx="50" cy="33" r="21" fill={headerFill} {...common} />
+          <path d="M44 12 L54 4 M44 12 L54 19" fill="none" {...common} />
+          <line x1="50" y1="54" x2="50" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.entity_lifeline':
+      return (
+        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+          {gradientDef}
+          <circle cx="50" cy="28" r="21" fill={headerFill} {...common} />
+          <line x1="26" y1="49" x2="74" y2="49" {...common} />
+          <line x1="50" y1="49" x2="50" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.database_lifeline':
+      return (
+        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+          {gradientDef}
+          <path d="M24 14 A26 6 0 0 1 76 14 L76 48 A26 6 0 0 1 24 48 Z" fill={effectiveFill} {...common} />
+          <ellipse cx="50" cy="14" rx="26" ry="6" fill={headerFill} {...common} />
+          <line x1="50" y1="54" x2="50" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.queue_lifeline':
+      return (
+        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+          {gradientDef}
+          <path d="M22 14 L78 14 A8 16 0 0 1 78 46 L22 46 A8 16 0 0 1 22 14 Z" fill={effectiveFill} {...common} />
+          <ellipse cx="78" cy="30" rx="8" ry="16" fill={headerFill} {...common} />
+          <line x1="50" y1="46" x2="50" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.collections_lifeline':
+      return (
+        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="24" y="8" width="64" height="34" rx="2" fill={effectiveFill} {...common} />
+          <rect x="14" y="16" width="64" height="34" rx="2" fill={headerFill} {...common} />
+          <line x1="50" y1="50" x2="50" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.active_lifeline':
+      return (
+        <svg viewBox="0 0 120 200" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="6" y="4" width="108" height="44" rx="3" fill={headerFill} {...common} />
+          <line x1="16" y1="4" x2="16" y2="48" {...common} />
+          <line x1="104" y1="4" x2="104" y2="48" {...common} />
+          <line x1="60" y1="48" x2="60" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
+        </svg>
+      );
+
+    case 'uml.found_message':
+      return (
+        <svg viewBox="0 0 90 40" className={className} aria-hidden="true">
+          <circle cx="14" cy="20" r="7" fill={stroke} stroke="none" />
+          <line x1="21" y1="20" x2="80" y2="20" {...common} />
+          <polyline points="68,12 80,20 68,28" fill="none" {...common} />
+        </svg>
+      );
+
+    case 'uml.lost_message':
+      return (
+        <svg viewBox="0 0 90 40" className={className} aria-hidden="true">
+          <line x1="8" y1="20" x2="67" y2="20" {...common} />
+          <polyline points="55,12 67,20 55,28" fill="none" {...common} />
+          <circle cx="76" cy="20" r="7" fill={stroke} stroke="none" />
+        </svg>
+      );
+
+    case 'uml.continuation':
+      return (
+        <svg viewBox="0 0 140 44" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <rect x="3" y="3" width="134" height="38" rx="19" ry="19" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'uml.boundary_object':
+      return (
+        <svg viewBox="0 0 96 80" className={className} aria-hidden="true">
+          {gradientDef}
+          <line x1="12" y1="12" x2="12" y2="68" {...common} />
+          <line x1="12" y1="40" x2="28" y2="40" {...common} />
+          <circle cx="58" cy="40" r="30" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'uml.control_object':
+      return (
+        <svg viewBox="0 0 80 90" className={className} aria-hidden="true">
+          {gradientDef}
+          <circle cx="40" cy="50" r="30" fill={effectiveFill} {...common} />
+          <path d="M32 20 L46 8 M32 20 L46 30" fill="none" {...common} />
+        </svg>
+      );
+
+    case 'uml.entity_object':
+      return (
+        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+          {gradientDef}
+          <circle cx="40" cy="36" r="29" fill={effectiveFill} {...common} />
+          <line x1="10" y1="68" x2="70" y2="68" {...common} />
         </svg>
       );
 

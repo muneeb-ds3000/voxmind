@@ -5,8 +5,11 @@ import { describe, expect, it } from 'vitest';
 import {
   buildShapeContourPorts,
   getAbsoluteShapeContourPoints,
+  mapMeetViewport,
   resolveShapeBoundary,
+  transformPortForNode,
 } from './shapeBoundary';
+import type { DiagramShapeDefinition } from './types';
 
 describe('shapeBoundary', () => {
   it('places cylinder ports directly on the curved ellipses and vertical walls', () => {
@@ -82,5 +85,89 @@ describe('shapeBoundary', () => {
 
     const frame = resolveShapeBoundary('core.frame');
     expect(frame).toEqual({ kind: 'card-rect', ix: 0, iy: 0 });
+  });
+
+  it('places flowchart terminator pill ports strictly on the curved pill caps instead of an inscribed ellipse', () => {
+    const profile = resolveShapeBoundary('flowchart.terminator', {
+      id: 'flowchart.terminator',
+      name: 'Terminator',
+      category: 'Flowchart (ISO 5807)',
+      tags: '',
+      source: 'drawio',
+      defaultWidth: 184,
+      defaultHeight: 68,
+      resizable: true,
+      labelPlacement: 'inside',
+      renderKind: 'parametric',
+      colorMode: 'theme-tokens',
+      ports: [],
+      legacyShape: 'terminal',
+      excalidrawHint: 'ellipse',
+    });
+    expect(profile.kind).toBe('pill');
+
+    const { mainPorts, perimeterPorts } = buildShapeContourPorts('flowchart.terminator', undefined, {
+      width: 184,
+      height: 68,
+    });
+    expect(mainPorts.find((p) => p.id === 'w')?.x).toBeCloseTo(2 / 120, 4);
+    expect(mainPorts.find((p) => p.id === 'e')?.x).toBeCloseTo(118 / 120, 4);
+
+    // Top/bottom flat ports sit flush on iy = 2/50 and 1 - 2/50
+    const topPorts = perimeterPorts.filter((p) => p.side === 'top');
+    expect(topPorts.length).toBeGreaterThanOrEqual(2);
+    for (const tp of topPorts) {
+      expect(tp.y).toBeCloseTo(2 / 50, 4);
+    }
+  });
+
+  it('maps meet-aspect shapes cleanly inside tall boxes and filters crowded sub-ports', () => {
+    const mockAlertDef: DiagramShapeDefinition = {
+      id: 'drawio.mockup_form_elements.alert_textbox',
+      name: 'Alert Textbox',
+      category: 'UI Wireframes & Mockups',
+      tags: '',
+      source: 'drawio',
+      defaultWidth: 110,
+      defaultHeight: 40,
+      resizable: true,
+      labelPlacement: 'below',
+      renderKind: 'stencil-svg',
+      viewBox: '0 0 713 70',
+      svgBody: '<rect />',
+      colorMode: 'theme-tokens',
+      ports: [
+        { id: 'n', x: 0.5, y: 0, side: 'top' },
+        { id: 'e', x: 1, y: 0.5, side: 'right' },
+        { id: 's', x: 0.5, y: 1, side: 'bottom' },
+        { id: 'w', x: 0, y: 0.5, side: 'left' },
+      ],
+      legacyShape: 'process',
+    };
+
+    const { mainPorts, perimeterPorts } = buildShapeContourPorts(mockAlertDef.id, mockAlertDef, {
+      width: 110,
+      height: 40,
+    });
+    const renH = 110 * (70 / 713);
+    const expectedTopY = (40 - renH) / 2 / 40;
+    const expectedBotY = 1 - expectedTopY;
+    expect(mainPorts.find((p) => p.id === 'n')?.y).toBeCloseTo(expectedTopY, 3);
+    expect(mainPorts.find((p) => p.id === 's')?.y).toBeCloseTo(expectedBotY, 3);
+    // 10.8px tall side edges are < 11px from e/w main ports -> vertical sub-ports pruned cleanly
+    expect(perimeterPorts.filter((p) => p.side === 'left' || p.side === 'right')).toHaveLength(0);
+    expect(mapMeetViewport({ x: 0, y: 0 }, 713, 70, 110, 40).y).toBeCloseTo(expectedTopY, 3);
+  });
+
+  it('rotates shape ports in world pixel aspect ratio and updates side orientation', () => {
+    const transformed = transformPortForNode(
+      { id: 'n', x: 0.5, y: 0, side: 'top' },
+      200,
+      100,
+      90,
+    );
+    expect(transformed.x).toBeCloseTo(0.75, 4);
+    expect(transformed.y).toBeCloseTo(0.5, 4);
+    expect(transformed.side).toBe('right');
   });
 });

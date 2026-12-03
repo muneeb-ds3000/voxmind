@@ -91,8 +91,8 @@
     "targetCategory": "UML 2.5 — Behavioral",
     "kind": "shape",
     "defaultEnabled": true,
-    "count": 35,
-    "sizeKb": 86,
+    "count": 36,
+    "sizeKb": 87,
     "file": "/diagram-packs/packs/shapes-uml-behavioral.json"
   },
   {
@@ -205,8 +205,8 @@
     "category": "Office & Pictograms",
     "kind": "icon",
     "defaultEnabled": true,
-    "count": 1676,
-    "sizeKb": 3201,
+    "count": 1675,
+    "sizeKb": 3200,
     "file": "/diagram-packs/packs/ui-icons.json"
   }
 ]

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildLinePath,
+  collapseWaypointsForMode,
   computePolylineLabelAnchor,
   computeSegmentMidpoints,
   defaultLineGeometryForShape,
@@ -119,5 +120,61 @@ describe('lineGeometry', () => {
     const snapped = snapAnglePoint({ x: 0, y: 0 }, { x: 100, y: 3 }, 15);
     expect(snapped.x).toBeCloseTo(100, 0);
     expect(Math.abs(snapped.y)).toBeLessThan(1);
+  });
+
+  it('rounds polyline bend corners cleanly and keeps curve split dots directly on the spline', () => {
+    const cornerPts = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+    ];
+    const sharp = buildLinePath(cornerPts, 'polyline', 0);
+    const rounded = buildLinePath(cornerPts, 'polyline', 14);
+    expect(sharp).toBe('M 0 0 L 100 0 L 100 100');
+    expect(rounded).toBe('M 0 0 L 86 0 Q 100 0 100 14 L 100 100');
+
+    // Clamp radius on short segments (length 20 -> max rad = 9)
+    const clamped = buildLinePath(
+      [
+        { x: 0, y: 0 },
+        { x: 20, y: 0 },
+        { x: 20, y: 20 },
+      ],
+      'polyline',
+      30,
+    );
+    expect(clamped).toBe('M 0 0 L 11 0 Q 20 0 20 9 L 20 20');
+
+    // In 3-point curve mode, midpoints must lie ON quadratic Bezier B(0.25) & B(0.75)
+    const pts3 = [
+      { x: 0, y: 0 },
+      { x: 50, y: 80 },
+      { x: 100, y: 0 },
+    ];
+    const ctrl = quadraticControlFromMidpoint(pts3[0], pts3[2], pts3[1]);
+    const curveMids = computeSegmentMidpoints(pts3, 'curve');
+    expect(curveMids).toHaveLength(2);
+    const b25x = 0.5625 * pts3[0].x + 0.375 * ctrl.x + 0.0625 * pts3[2].x;
+    const b25y = 0.5625 * pts3[0].y + 0.375 * ctrl.y + 0.0625 * pts3[2].y;
+    const b75x = 0.0625 * pts3[0].x + 0.375 * ctrl.x + 0.5625 * pts3[2].x;
+    const b75y = 0.0625 * pts3[0].y + 0.375 * ctrl.y + 0.5625 * pts3[2].y;
+    expect(curveMids[0].x).toBeCloseTo(b25x, 5);
+    expect(curveMids[0].y).toBeCloseTo(b25y, 5);
+    expect(curveMids[1].x).toBeCloseTo(b75x, 5);
+    expect(curveMids[1].y).toBeCloseTo(b75y, 5);
+
+    // Arc (1-dot curve) mode shows 1 midpoint when straight, 0 split dots when bent, and collapses multi-waypoints
+    expect(computeSegmentMidpoints([pts3[0], pts3[2]], 'arc')).toEqual([{ x: 50, y: 0 }]);
+    expect(computeSegmentMidpoints(pts3, 'arc')).toEqual([]);
+    expect(
+      collapseWaypointsForMode(
+        [
+          { x: 20, y: 40 },
+          { x: 50, y: 90 },
+          { x: 80, y: 40 },
+        ],
+        'arc',
+      ),
+    ).toEqual([{ x: 50, y: 90 }]);
   });
 });

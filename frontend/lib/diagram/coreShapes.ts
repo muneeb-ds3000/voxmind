@@ -170,13 +170,11 @@ export const RETIRED_SHAPE_ALIASES: Record<string, string> = {
   'basic.rounded': 'basic.rounded_rect',
   'basic.pill': 'flowchart.terminator',
   'basic.diamond': 'flowchart.decision',
-  'basic.parallelogram': 'flowchart.io',
   'basic.sticky_note': 'uml.note',
   'basic.double_circle': 'uml.activity_final',
 
   // Flowchart Phase 3 IDs
   'flowchart.loop_limit': 'flowchart.loop_start',
-  'flowchart.collate': 'drawio.flowchart.collate',
 
   // Database Phase 3 IDs -> ERD / DFD / Flowchart / EIP
   'db.lined_cylinder': 'erd.database',

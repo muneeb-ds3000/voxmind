@@ -38,6 +38,7 @@ import type {
   DiagramStrokePattern,
 } from '@/lib/api/endpoints';
 import {
+  collapseWaypointsForMode,
   defaultLineGeometryForShape,
   isInteractiveLineShape,
 } from '@/lib/diagram/lineGeometry';
@@ -477,8 +478,10 @@ export function DiagramFormatPanel({
               const curBendMode: DiagramLineBendMode =
                 spNode.lineBendMode ??
                 (spNode.lineWaypoints === undefined && spNode.lineControl
-                  ? 'curve'
+                  ? 'arc'
                   : lineDefaults.bendMode);
+              const curRounded = spNode.lineRounded ?? lineDefaults.roundedCorners;
+              const curCornerRadius = spNode.lineCornerRadius ?? lineDefaults.cornerRadius;
               const hasBends =
                 Boolean(spNode.lineWaypoints && spNode.lineWaypoints.length > 0) ||
                 Boolean(spNode.lineControl);
@@ -509,19 +512,31 @@ export function DiagramFormatPanel({
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1 pt-0.5">
+                  <div className="grid grid-cols-3 gap-1 pt-0.5">
                     {(
                       [
-                        { id: 'polyline', label: 'Bend Points' },
-                        { id: 'curve', label: 'Smooth Curve' },
+                        { id: 'polyline', label: 'Bend Pts', title: 'Recursive polyline bend points' },
+                        { id: 'curve', label: 'Smooth', title: 'Multi-point smooth spline curve' },
+                        { id: 'arc', label: 'Single Arc', title: 'Classic single-midpoint curve' },
                       ] as const
                     ).map((bm) => (
                       <button
                         key={bm.id}
                         type="button"
-                        onClick={() => onUpdateNodeStyle({ lineBendMode: bm.id })}
+                        title={bm.title}
+                        onClick={() => {
+                          const existingWps =
+                            spNode.lineWaypoints ??
+                            (spNode.lineControl ? [spNode.lineControl] : []);
+                          const nextWps = collapseWaypointsForMode(existingWps, bm.id);
+                          onUpdateNodeStyle({
+                            lineBendMode: bm.id,
+                            lineWaypoints: nextWps,
+                            lineControl: null,
+                          });
+                        }}
                         className={cn(
-                          'rounded-md border px-2 py-1 text-[10px] font-medium transition-colors',
+                          'rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors',
                           curBendMode === bm.id
                             ? 'border-blue bg-blue-wash/70 text-blue-ink'
                             : 'border-line bg-card text-muted hover:text-ink',
@@ -531,6 +546,47 @@ export function DiagramFormatPanel({
                       </button>
                     ))}
                   </div>
+                  {curBendMode === 'polyline' && (
+                    <div className="space-y-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateNodeStyle({
+                            lineRounded: !curRounded,
+                            lineCornerRadius: curCornerRadius || 14,
+                          })
+                        }
+                        className={cn(
+                          'flex w-full items-center justify-between rounded-md border px-2 py-1 text-[10px] font-medium transition-colors',
+                          curRounded
+                            ? 'border-blue bg-blue-wash/60 text-blue-ink'
+                            : 'border-line bg-card text-muted hover:text-ink',
+                        )}
+                      >
+                        <span>Round Bend Corners</span>
+                        <span>{curRounded ? 'On' : 'Off'}</span>
+                      </button>
+                      {curRounded && (
+                        <div className="flex items-center gap-2 text-[10px]">
+                          <span className="text-muted">Radius</span>
+                          <input
+                            type="range"
+                            min={4}
+                            max={32}
+                            step={2}
+                            value={curCornerRadius}
+                            onChange={(e) =>
+                              onUpdateNodeStyle({ lineCornerRadius: Number(e.target.value) })
+                            }
+                            className="h-1 flex-1 accent-blue"
+                          />
+                          <span className="w-6 text-right tabular-nums text-muted">
+                            {curCornerRadius}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {hasBends && (
                     <button
                       type="button"
@@ -1168,36 +1224,93 @@ export function DiagramFormatPanel({
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-2 gap-1 pt-1">
-                {(
-                  [
-                    { id: 'polyline', label: 'Bend Points' },
-                    { id: 'curve', label: 'Smooth Curve' },
-                  ] as const
-                ).map((bm) => {
-                  const activeBendMode: DiagramLineBendMode =
-                    spEdge.bendMode ??
-                    (Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
-                    Math.abs(spEdge.curveOffsetY ?? 0) > 1
-                      ? 'curve'
-                      : 'polyline');
-                  return (
-                    <button
-                      key={bm.id}
-                      type="button"
-                      onClick={() => onUpdateEdgeStyle({ bendMode: bm.id })}
-                      className={cn(
-                        'rounded-md border px-2 py-1 text-[10px] font-medium transition-colors',
-                        activeBendMode === bm.id
-                          ? 'border-blue bg-blue-wash/70 text-blue-ink'
-                          : 'border-line bg-card text-muted hover:text-ink',
-                      )}
-                    >
-                      {bm.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {(() => {
+                const activeBendMode: DiagramLineBendMode =
+                  spEdge.bendMode ??
+                  (Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
+                  Math.abs(spEdge.curveOffsetY ?? 0) > 1
+                    ? 'arc'
+                    : 'polyline');
+                const curRounded = spEdge.roundedCorners ?? edgeRouting === 'smoothstep';
+                const curCornerRadius = spEdge.cornerRadius ?? 12;
+                return (
+                  <>
+                    <div className="grid grid-cols-3 gap-1 pt-1">
+                      {(
+                        [
+                          { id: 'polyline', label: 'Bend Pts', title: 'Recursive polyline bend points' },
+                          { id: 'curve', label: 'Smooth', title: 'Multi-point smooth spline curve' },
+                          { id: 'arc', label: 'Single Arc', title: 'Classic single-midpoint curve' },
+                        ] as const
+                      ).map((bm) => (
+                        <button
+                          key={bm.id}
+                          type="button"
+                          title={bm.title}
+                          onClick={() => {
+                            const nextWps = spEdge.waypoints
+                              ? collapseWaypointsForMode(spEdge.waypoints, bm.id)
+                              : undefined;
+                            onUpdateEdgeStyle({
+                              bendMode: bm.id,
+                              ...(nextWps ? { waypoints: nextWps } : {}),
+                            });
+                          }}
+                          className={cn(
+                            'rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors',
+                            activeBendMode === bm.id
+                              ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                              : 'border-line bg-card text-muted hover:text-ink',
+                          )}
+                        >
+                          {bm.label}
+                        </button>
+                      ))}
+                    </div>
+                    {activeBendMode === 'polyline' && (
+                      <div className="space-y-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateEdgeStyle({
+                              roundedCorners: !curRounded,
+                              cornerRadius: curCornerRadius || 12,
+                            })
+                          }
+                          className={cn(
+                            'flex w-full items-center justify-between rounded-md border px-2 py-1 text-[10px] font-medium transition-colors',
+                            curRounded
+                              ? 'border-blue bg-blue-wash/60 text-blue-ink'
+                              : 'border-line bg-card text-muted hover:text-ink',
+                          )}
+                        >
+                          <span>Round Bend Corners</span>
+                          <span>{curRounded ? 'On' : 'Off'}</span>
+                        </button>
+                        {curRounded && (
+                          <div className="flex items-center gap-2 text-[10px]">
+                            <span className="text-muted">Radius</span>
+                            <input
+                              type="range"
+                              min={4}
+                              max={32}
+                              step={2}
+                              value={curCornerRadius}
+                              onChange={(e) =>
+                                onUpdateEdgeStyle({ cornerRadius: Number(e.target.value) })
+                              }
+                              className="h-1 flex-1 accent-blue"
+                            />
+                            <span className="w-6 text-right tabular-nums text-muted">
+                              {curCornerRadius}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               {(Boolean(spEdge.waypoints && spEdge.waypoints.length > 0) ||
                 Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
                 Math.abs(spEdge.curveOffsetY ?? 0) > 1) && (

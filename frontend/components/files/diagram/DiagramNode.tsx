@@ -15,6 +15,7 @@ import {
   type ReactNode,
   memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -30,13 +31,20 @@ import type {
 import { legacyShapeToCoreId } from '@/lib/diagram/coreShapes';
 import { customShapeToDefinition, getCustomShape } from '@/lib/diagram/customShapesStore';
 import { isInteractiveLineShape } from '@/lib/diagram/lineGeometry';
-import { buildShapeContourPorts } from '@/lib/diagram/shapeBoundary';
+import {
+  buildShapeContourPorts,
+  shouldUseMeasuredSvgContour,
+} from '@/lib/diagram/shapeBoundary';
 import { computeAutoInsideFontSize } from '@/lib/diagram/shapeDefaults';
 import {
   ensureShapeLoaded,
   getShapeDefinition,
   useShapeRegistryVersion,
 } from '@/lib/diagram/shapeRegistry';
+import {
+  ensureSvgContourMeasured,
+  useSvgContourVersion,
+} from '@/lib/diagram/svgContourSampler';
 import { cssBorderStyleFor, strokeDashArrayFor } from '@/lib/diagram/strokePatterns';
 import type { NormalizedPort } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
@@ -145,6 +153,12 @@ function stereotypeFor(shapeId: string): string | null {
     case 'uml.class':
     case 'uml.template_class':
       return '«class»';
+    case 'uml.active_class':
+      return '«active»';
+    case 'uml.data_type':
+      return '«dataType»';
+    case 'uml.signal_class':
+      return '«signal»';
     case 'uml.object':
     case 'uml.state':
       return null;
@@ -206,9 +220,11 @@ function PortHandles({
 
 function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<DiagramRFNode>) {
   useShapeRegistryVersion();
+  useSvgContourVersion();
   const { getZoom } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const connectionInProgress = useConnection((c) => c.inProgress);
+  const svgHostRef = useRef<HTMLDivElement>(null);
 
   const shapeId = data.shapeId || legacyShapeToCoreId(data.shape);
   const customStored = getCustomShape(shapeId);
@@ -376,8 +392,35 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
     </div>
   ) : null;
 
-  const { mainPorts, perimeterPorts, boundaryKey } = buildShapeContourPorts(shapeId, def);
-  useEffect(() => {
+  const resolvedCustomSvg = data.customSvg || customStored?.svgBody;
+  const resolvedCustomVb = data.customViewBox || customStored?.viewBox || '0 0 120 100';
+  const contourKey =
+    shapeId === 'core.custom_svg'
+      ? `custom:${resolvedCustomSvg?.length ?? 0}:${resolvedCustomVb}:${(resolvedCustomSvg ?? '').slice(0, 48)}`
+      : shapeId;
+
+  useLayoutEffect(() => {
+    if (!shouldUseMeasuredSvgContour(shapeId, def)) return;
+    const svgEl = svgHostRef.current?.querySelector('svg') as SVGSVGElement | null;
+    if (!svgEl) return;
+    const vb =
+      shapeId === 'core.custom_svg' || shapeId.startsWith('custom.')
+        ? resolvedCustomVb
+        : def?.viewBox;
+    ensureSvgContourMeasured(contourKey, svgEl, vb);
+  }, [contourKey, def, resolvedCustomSvg, resolvedCustomVb, shapeId]);
+
+  const rotationDeg = typeof sp.rotation === 'number' ? sp.rotation : 0;
+  const { mainPorts, perimeterPorts, boundaryKey } = buildShapeContourPorts(shapeId, def, {
+    width: resolvedW,
+    height: resolvedH,
+    rotation: rotationDeg,
+    flipH: Boolean(sp.flipH),
+    flipV: Boolean(sp.flipV),
+    customViewBox: resolvedCustomVb,
+    contourKey,
+  });
+  useLayoutEffect(() => {
     updateNodeInternals(id);
   }, [boundaryKey, id, updateNodeInternals]);
   const effectiveFill = sp.fillEnabled === false ? 'none' : sp.fillColor || palette.fillVar;
@@ -443,7 +486,6 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
   const flipParts: string[] = [];
   if (sp.flipH) flipParts.push('scaleX(-1)');
   if (sp.flipV) flipParts.push('scaleY(-1)');
-  const rotationDeg = typeof sp.rotation === 'number' ? sp.rotation : 0;
   const rotationStyle: CSSProperties =
     rotationDeg !== 0 ? { transform: `rotate(${rotationDeg}deg)` } : {};
 
@@ -950,6 +992,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
               : sp.rounded === false
                 ? 'rounded-none'
                 : 'rounded-lg',
+            shapeId === 'uml.active_class' && 'px-2 before:pointer-events-none before:absolute before:inset-y-0 before:left-1.5 before:w-px before:bg-current before:opacity-45 after:pointer-events-none after:absolute after:inset-y-0 after:right-1.5 after:w-px after:bg-current after:opacity-45',
             !sp.strokeColor && palette.borderClass,
             !selected && !sp.shadow && 'shadow-sm hover:shadow-md',
           )}
@@ -1352,8 +1395,10 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
     }
 
     const vJustify =
-      sp.verticalAlign === 'top'
-        ? 'justify-start pt-2'
+      sp.verticalAlign === 'top' ||
+      (!sp.verticalAlign &&
+        (shapeId === 'uml.lifeline' || shapeId === 'uml.active_lifeline'))
+        ? 'justify-start pt-2.5'
         : sp.verticalAlign === 'bottom'
           ? 'justify-end pb-2'
           : 'justify-center';
@@ -1402,8 +1447,6 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
   };
 
   // Custom Ink Beautified SVG Shape (`core.custom_svg` or `custom.*`)
-  const resolvedCustomSvg = data.customSvg || customStored?.svgBody;
-  const resolvedCustomVb = data.customViewBox || customStored?.viewBox || '0 0 120 100';
   if (
     resolvedCustomSvg &&
     (def?.cardKind === 'custom-svg' || shapeId === 'core.custom_svg' || shapeId.startsWith('custom.'))
@@ -1419,7 +1462,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           startEditing();
         }}
         className={cn(
-          'relative flex h-full w-full flex-col items-center justify-center rounded-xl p-0.5 transition-shadow',
+          'relative flex h-full w-full flex-col items-center justify-center rounded-xl transition-shadow',
           eraserOverlay,
         )}
         style={cssVars}
@@ -1441,7 +1484,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="relative h-full w-full" style={rotationStyle}>
-          <div className="h-full w-full" style={graphicStyle}>
+          <div ref={svgHostRef} className="h-full w-full" style={graphicStyle}>
             <svg
               viewBox={resolvedCustomVb}
               className="h-full w-full overflow-visible"
@@ -1476,7 +1519,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           startEditing();
         }}
         className={cn(
-          'relative flex h-full w-full flex-col items-center justify-center rounded-xl p-0.5 transition-shadow',
+          'relative flex h-full w-full flex-col items-center justify-center rounded-xl transition-shadow',
           eraserOverlay,
         )}
         style={cssVars}
@@ -1498,7 +1541,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="relative h-full w-full" style={rotationStyle}>
-          <div className="h-full w-full" style={graphicStyle}>
+          <div ref={svgHostRef} className="h-full w-full" style={graphicStyle}>
             <svg
               viewBox={def.viewBox || '0 0 100 100'}
               className="h-full w-full overflow-visible"
@@ -1564,7 +1607,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
       <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
       <div className="relative flex h-full w-full items-center justify-center" style={rotationStyle}>
-        <div className="absolute inset-0" style={graphicStyle}>
+        <div ref={svgHostRef} className="absolute inset-0" style={graphicStyle}>
           <ParametricShapeSvg
             shapeId={shapeId}
             fill={effectiveFill}

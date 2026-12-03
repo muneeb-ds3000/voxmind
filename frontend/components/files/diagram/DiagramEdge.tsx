@@ -16,6 +16,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   memo,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -30,6 +31,7 @@ import type {
 } from '@/lib/api/endpoints';
 import {
   buildLinePath,
+  collapseWaypointsForMode,
   computePolylineLabelAnchor,
   computeSegmentMidpoints,
   type LinePoint,
@@ -67,14 +69,18 @@ function DiagramEdgeInner({
   style,
 }: EdgeProps<DiagramRFEdge>) {
   const { getZoom, screenToFlowPosition } = useReactFlow();
-  const edgeData = (data ?? {}) as {
-    routing?: DiagramEdgeRouting;
-    style?: 'solid' | 'dashed';
-    styleProps?: DiagramEdgeStyleProps;
-    locked?: boolean;
-    onRenameEdge?: (edgeId: string, label: string) => void;
-    onUpdateEdgeStyle?: (edgeId: string, patch: Partial<DiagramEdgeStyleProps>) => void;
-  };
+  const edgeData = useMemo(
+    () =>
+      (data ?? {}) as {
+        routing?: DiagramEdgeRouting;
+        style?: 'solid' | 'dashed';
+        styleProps?: DiagramEdgeStyleProps;
+        locked?: boolean;
+        onRenameEdge?: (edgeId: string, label: string) => void;
+        onUpdateEdgeStyle?: (edgeId: string, patch: Partial<DiagramEdgeStyleProps>) => void;
+      },
+    [data],
+  );
   const sp: DiagramEdgeStyleProps = edgeData.styleProps ?? {};
   const routing: DiagramEdgeRouting = edgeData.routing ?? 'smoothstep';
   const locked = Boolean(edgeData.locked);
@@ -82,9 +88,9 @@ function DiagramEdgeInner({
   const hasLegacyCurve =
     Math.abs(sp.curveOffsetX ?? 0) > 1 || Math.abs(sp.curveOffsetY ?? 0) > 1;
   const bendMode: DiagramLineBendMode =
-    sp.bendMode ?? (hasLegacyCurve ? 'curve' : 'polyline');
+    sp.bendMode ?? (hasLegacyCurve ? 'arc' : 'polyline');
 
-  const activeWaypoints: LinePoint[] =
+  const rawWaypoints: LinePoint[] =
     Array.isArray(sp.waypoints) && sp.waypoints.length > 0
       ? sp.waypoints
       : hasLegacyCurve
@@ -95,6 +101,9 @@ function DiagramEdgeInner({
             },
           ]
         : [];
+  const activeWaypoints = collapseWaypointsForMode(rawWaypoints, bendMode);
+  const roundedCorners = sp.roundedCorners ?? routing === 'smoothstep';
+  const cornerRadius = sp.cornerRadius ?? 12;
 
   let edgePath = '';
   let baseAnchorX = 0;
@@ -107,11 +116,11 @@ function DiagramEdgeInner({
       ...activeWaypoints,
       { x: targetX, y: targetY },
     ];
-    edgePath = buildLinePath(fullPoints, bendMode);
-    const anchor = computePolylineLabelAnchor(fullPoints);
+    edgePath = buildLinePath(fullPoints, bendMode, roundedCorners ? cornerRadius : 0);
+    const anchor = computePolylineLabelAnchor(fullPoints, bendMode);
     baseAnchorX = anchor.x;
     baseAnchorY = anchor.y;
-    segMidpoints = computeSegmentMidpoints(fullPoints);
+    segMidpoints = computeSegmentMidpoints(fullPoints, bendMode);
   } else if (routing === 'straight') {
     [edgePath, baseAnchorX, baseAnchorY] = getStraightPath({
       sourceX,
@@ -138,7 +147,7 @@ function DiagramEdgeInner({
       targetX,
       targetY,
       targetPosition,
-      borderRadius: routing === 'step' ? 0 : 10,
+      borderRadius: roundedCorners ? cornerRadius : 0,
     });
     segMidpoints = [{ x: baseAnchorX, y: baseAnchorY }];
   }
@@ -198,11 +207,13 @@ function DiagramEdgeInner({
       const nextWaypoints =
         mode.kind === 'waypoint'
           ? baseWaypoints.map((wp, i) => (i === mode.idx ? roundedPt : wp))
-          : (() => {
-              const inserted = [...baseWaypoints];
-              inserted.splice(mode.segIdx, 0, roundedPt);
-              return inserted;
-            })();
+          : bendMode === 'arc'
+            ? [roundedPt]
+            : (() => {
+                const inserted = [...baseWaypoints];
+                inserted.splice(mode.segIdx, 0, roundedPt);
+                return inserted;
+              })();
 
       edgeData.onUpdateEdgeStyle?.(id, {
         waypoints: nextWaypoints,
@@ -380,9 +391,11 @@ function DiagramEdgeInner({
               onPointerDown={(e) => startWaypointDrag({ kind: 'mid', segIdx }, e)}
               style={{ transform: `translate(-50%, -50%) translate(${mp.x}px, ${mp.y}px)` }}
               title={
-                bendMode === 'polyline'
-                  ? 'Drag to bend & split segment'
-                  : 'Drag to curve segment'
+                bendMode === 'arc'
+                  ? 'Drag to arc connector'
+                  : bendMode === 'polyline'
+                    ? 'Drag to bend & split segment'
+                    : 'Drag to split & curve spline'
               }
               aria-label={`Bend connector segment ${segIdx + 1}`}
               className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"

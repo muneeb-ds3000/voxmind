@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { renderLineMarkerDef } from '@/components/files/diagram/lineMarkers';
-import type { DiagramNodeStyleProps } from '@/lib/api/endpoints';
+import type { DiagramLineEndpointAnchor, DiagramNodeStyleProps } from '@/lib/api/endpoints';
 import {
   buildLinePath,
   computePolylineLabelAnchor,
@@ -105,10 +105,14 @@ export function InteractiveLineNode({
 
   const geom = resolveLineGeometry(shapeId, width, height, styleProps);
   const fullPoints: LinePoint[] = [geom.start, ...geom.waypoints, geom.end];
-  const segMidpoints = computeSegmentMidpoints(fullPoints);
-  const labelAnchor = computePolylineLabelAnchor(fullPoints);
+  const segMidpoints = computeSegmentMidpoints(fullPoints, geom.bendMode);
+  const labelAnchor = computePolylineLabelAnchor(fullPoints, geom.bendMode);
 
-  const pathD = buildLinePath(fullPoints, geom.bendMode);
+  const pathD = buildLinePath(
+    fullPoints,
+    geom.bendMode,
+    geom.roundedCorners ? geom.cornerRadius : 0,
+  );
   const strokeDash = strokeDashArrayFor(geom.strokePattern);
   const strokeColor =
     effectiveStroke === 'none'
@@ -239,11 +243,18 @@ export function InteractiveLineNode({
       return { x: ox, y: oy };
     };
 
-    const snapToNearbyContour = (pt: LinePoint): { point: LinePoint; snapped: boolean } => {
+    const snapToNearbyContour = (
+      pt: LinePoint,
+    ): {
+      point: LinePoint;
+      snapped: boolean;
+      anchor: DiagramLineEndpointAnchor | null;
+    } => {
       const allNodes = getNodes();
       const byId = new Map(allNodes.map((n) => [n.id, n]));
       let bestDist = 14;
       let bestPt: LinePoint = pt;
+      let bestAnchor: DiagramLineEndpointAnchor | null = null;
       let matched = false;
 
       for (const candidate of allNodes) {
@@ -270,8 +281,19 @@ export function InteractiveLineNode({
           cDef?.defaultHeight ??
           80;
         const abs = resolveAbsOrigin(candidate, byId);
+        const csp = candidate.data.styleProps;
         const pts = getAbsoluteShapeContourPoints(
-          { shapeId: cShapeId, x: abs.x, y: abs.y, width: cWidth, height: cHeight },
+          {
+            shapeId: cShapeId,
+            x: abs.x,
+            y: abs.y,
+            width: cWidth,
+            height: cHeight,
+            rotation: csp?.rotation ?? 0,
+            flipH: Boolean(csp?.flipH),
+            flipV: Boolean(csp?.flipV),
+            customViewBox: candidate.data.customViewBox,
+          },
           cDef,
         );
         for (const cp of pts) {
@@ -279,11 +301,12 @@ export function InteractiveLineNode({
           if (d < bestDist) {
             bestDist = d;
             bestPt = { x: cp.x, y: cp.y };
+            bestAnchor = { nodeId: candidate.id, portId: cp.id };
             matched = true;
           }
         }
       }
-      return { point: bestPt, snapped: matched };
+      return { point: bestPt, snapped: matched, anchor: bestAnchor };
     };
 
     const onMove = (ev: PointerEvent) => {
@@ -292,23 +315,34 @@ export function InteractiveLineNode({
       let nextAbsStart = fixedAbsStart;
       let nextAbsEnd = fixedAbsEnd;
       let nextAbsWaypoints = fixedAbsWaypoints;
+      let nextStartAnchor = styleProps.lineStartAnchor ?? null;
+      let nextEndAnchor = styleProps.lineEndAnchor ?? null;
 
       if (targetHandle.kind === 'start') {
         const anchor = fixedAbsWaypoints[0] ?? fixedAbsEnd;
         const angled = ev.shiftKey ? snapAnglePoint(anchor, cursorFlow, 15) : cursorFlow;
-        const snap = ev.altKey ? { point: angled, snapped: false } : snapToNearbyContour(angled);
+        const snap = ev.altKey
+          ? { point: angled, snapped: false, anchor: null }
+          : snapToNearbyContour(angled);
         nextAbsStart = snap.point;
+        nextStartAnchor = snap.anchor;
         setSnappedEnd(snap.snapped ? 'start' : null);
       } else if (targetHandle.kind === 'end') {
         const anchor = fixedAbsWaypoints[fixedAbsWaypoints.length - 1] ?? fixedAbsStart;
         const angled = ev.shiftKey ? snapAnglePoint(anchor, cursorFlow, 15) : cursorFlow;
-        const snap = ev.altKey ? { point: angled, snapped: false } : snapToNearbyContour(angled);
+        const snap = ev.altKey
+          ? { point: angled, snapped: false, anchor: null }
+          : snapToNearbyContour(angled);
         nextAbsEnd = snap.point;
+        nextEndAnchor = snap.anchor;
         setSnappedEnd(snap.snapped ? 'end' : null);
       } else if (targetHandle.kind === 'waypoint') {
         nextAbsWaypoints = fixedAbsWaypoints.map((wp, idx) =>
           idx === targetHandle.idx ? cursorFlow : wp,
         );
+        setSnappedEnd(null);
+      } else if (geom.bendMode === 'arc') {
+        nextAbsWaypoints = [cursorFlow];
         setSnappedEnd(null);
       } else {
         // Segment midpoint drag splits segment `segIdx` cleanly by inserting a new waypoint
@@ -336,6 +370,8 @@ export function InteractiveLineNode({
           lineWaypoints: norm.localWaypoints,
           lineControl: null,
           lineBendMode: geom.bendMode,
+          ...(targetHandle.kind === 'start' ? { lineStartAnchor: nextStartAnchor } : {}),
+          ...(targetHandle.kind === 'end' ? { lineEndAnchor: nextEndAnchor } : {}),
         },
       );
     };
@@ -536,7 +572,11 @@ export function InteractiveLineNode({
               type="button"
               onPointerDown={(e) => startHandleDrag({ kind: 'mid', segIdx }, e)}
               onDoubleClick={(e) => {
-                if (segIdx === 0 && geom.waypoints.length === 1 && geom.bendMode === 'curve') {
+                if (
+                  segIdx === 0 &&
+                  geom.waypoints.length === 1 &&
+                  (geom.bendMode === 'curve' || geom.bendMode === 'arc')
+                ) {
                   e.stopPropagation();
                   onUpdateStyle?.(id, { lineWaypoints: [], lineControl: null });
                 }
@@ -547,9 +587,11 @@ export function InteractiveLineNode({
                 transform: 'translate(-50%, -50%)',
               }}
               title={
-                geom.bendMode === 'polyline'
-                  ? 'Drag midpoint to bend & split segment'
-                  : 'Drag midpoint to bend curve'
+                geom.bendMode === 'arc'
+                  ? 'Drag midpoint to arc line'
+                  : geom.bendMode === 'polyline'
+                    ? 'Drag midpoint to bend & split segment'
+                    : 'Drag midpoint to split & curve spline'
               }
               aria-label={`Bend segment ${segIdx + 1}`}
               className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"

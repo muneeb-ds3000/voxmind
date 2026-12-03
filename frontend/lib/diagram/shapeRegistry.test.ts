@@ -69,10 +69,23 @@ describe('coreShapes & shapeRegistry', () => {
       'dfd.process_gs',
       'dfd.datastore_gs',
       'uml.template_class',
-      'uml.object',
+      'uml.active_class',
+      'uml.module',
       'uml.provided_interface',
+      'uml.provided_required_interface',
+      'uml.boundary_lifeline',
+      'uml.control_lifeline',
+      'uml.entity_lifeline',
+      'uml.database_lifeline',
+      'uml.boundary_object',
+      'uml.control_object',
+      'uml.entity_object',
       'uml.combined_fragment',
       'uml.timing_waveform',
+      'uml.object',
+      'flowchart.collate',
+      'basic.parallelogram',
+      'basic.trapezoid',
       'net.router',
       'net.k8s_pod',
       'ui.browser',
@@ -84,6 +97,9 @@ describe('coreShapes & shapeRegistry', () => {
     for (const id of requiredIds) {
       expect(getShapeDefinition(id)).toBeDefined();
     }
+
+    expect(getShapeDefinition('basic.parallelogram')?.id).toBe('basic.parallelogram');
+    expect(getShapeDefinition('flowchart.collate')?.id).toBe('flowchart.collate');
 
     // Backward-compatible retired alias resolution
     expect(resolveShapeId('basic.rect')).toBe('flowchart.process');

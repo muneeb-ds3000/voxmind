@@ -105,7 +105,9 @@ import {
   type InkPoint,
   pointsToSmoothSvgPath,
 } from '@/lib/diagram/inkRecognizer';
+import { syncBoundInteractiveLines } from '@/lib/diagram/lineBindings';
 import {
+  collapseWaypointsForMode,
   defaultLineGeometryForShape,
   insertWaypointOnNearestSegment,
   isInteractiveLineShape,
@@ -305,9 +307,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     );
     const [showMiniMap, setShowMiniMap] = useState(true);
 
-    // Excalidraw-inspired Canvas Tool Dock state (Hand tool by default)
-    const [activeTool, setActiveTool] = useState<CanvasToolMode>('hand');
+    // Excalidraw-inspired Canvas Tool Dock state (Select tool by default)
+    const [activeTool, setActiveTool] = useState<CanvasToolMode>('select');
     const [tempHandActive, setTempHandActive] = useState(false);
+    const [isTempPanning, setIsTempPanning] = useState(false);
     const [toolLocked, setToolLocked] = useState(false);
     const [armedShapeId, setArmedShapeId] = useState<string | null>(null);
     const [isConnecting, setIsConnecting] = useState(false);
@@ -571,8 +574,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         patch: Partial<DiagramNodeStyleProps>,
       ) => {
         pushCoalescedUndoSnapshot();
-        setNodes((prev) =>
-          prev.map((n) =>
+        const geometryDirty =
+          'rotation' in patch || 'flipH' in patch || 'flipV' in patch;
+        setNodes((prev) => {
+          const next = prev.map((n) =>
             n.id === nodeId
               ? {
                   ...n,
@@ -582,8 +587,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                   },
                 }
               : n,
-          ),
-        );
+          );
+          return geometryDirty
+            ? syncBoundInteractiveLines(next, new Set([nodeId]))
+            : next;
+        });
         onDirtyChange();
       };
       onUpdateNodeGeometryRef.current = (
@@ -593,8 +601,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         stylePatch: Partial<DiagramNodeStyleProps>,
       ) => {
         pushCoalescedUndoSnapshot();
-        setNodes((prev) =>
-          prev.map((n) =>
+        setNodes((prev) => {
+          const next = prev.map((n) =>
             n.id === nodeId
               ? {
                   ...n,
@@ -612,8 +620,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                   },
                 }
               : n,
-          ),
-        );
+          );
+          return isInteractiveLineShape(
+            next.find((item) => item.id === nodeId)?.data.shapeId,
+          )
+            ? next
+            : syncBoundInteractiveLines(next, new Set([nodeId]));
+        });
         onDirtyChange();
       };
       onRenameEdgeRef.current = (edgeId: string, nextLabel: string) => {
@@ -654,13 +667,25 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const onNodesChange = useCallback(
       (changes: Parameters<typeof onNodesChangeBase>[0]) => {
         const currentNodes = nodesRef.current;
+        const arrChanges = changes.toArray();
         const removedIds = new Set<string>();
-        for (const c of changes.toArray()) {
+        const changedIds = new Set<string>();
+        const movedLineIds = new Set<string>();
+        for (const c of arrChanges) {
           if (c.type === 'remove') {
             if (currentNodes.find((n) => n.id === c.id)?.data.locked) {
               changes.removeForNode(c.id);
             } else {
               removedIds.add(c.id);
+            }
+          } else if (c.type === 'position' || c.type === 'dimensions') {
+            const targetNode = currentNodes.find((n) => n.id === c.id);
+            if (targetNode) {
+              if (c.type === 'position' && isInteractiveLineShape(targetNode.data.shapeId)) {
+                movedLineIds.add(c.id);
+              } else {
+                changedIds.add(c.id);
+              }
             }
           }
         }
@@ -669,13 +694,40 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           const prevById = new Map(currentNodes.map((n) => [n.id, n]));
           onDirtyChange();
           onNodesChangeBase(changes);
-          setNodes((curr) => detachDeletedParentFrames(curr, removedIds, prevById));
+          setNodes((curr) =>
+            syncBoundInteractiveLines(
+              detachDeletedParentFrames(curr, removedIds, prevById),
+              new Set(),
+              { removedNodeIds: removedIds },
+            ),
+          );
           return;
         }
-        if (changes.toArray().some((c) => c.type !== 'select')) {
+        if (arrChanges.some((c) => c.type !== 'select')) {
           onDirtyChange();
         }
         onNodesChangeBase(changes);
+        if (changedIds.size > 0 || movedLineIds.size > 0) {
+          setNodes((curr) => {
+            const byId = new Map(curr.map((n) => [n.id, n]));
+            // Only detach a dragged line if NEITHER of its attached endpoint shapes moved in the same drag
+            const detachedLineIds = new Set<string>();
+            for (const lid of movedLineIds) {
+              const ln = byId.get(lid);
+              const sp = ln?.data.styleProps;
+              const startBoundMoved = Boolean(
+                sp?.lineStartAnchor && changedIds.has(sp.lineStartAnchor.nodeId),
+              );
+              const endBoundMoved = Boolean(
+                sp?.lineEndAnchor && changedIds.has(sp.lineEndAnchor.nodeId),
+              );
+              if (!startBoundMoved && !endBoundMoved) {
+                detachedLineIds.add(lid);
+              }
+            }
+            return syncBoundInteractiveLines(curr, changedIds, { detachedLineIds });
+          });
+        }
       },
       [onDirtyChange, onNodesChangeBase, pushUndoSnapshot, setNodes],
     );
@@ -878,7 +930,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
     const armShapeForPlacement = useCallback((shapeId: string) => {
       setArmedShapeId((curr) => {
         if (curr === shapeId) {
-          setActiveTool('hand');
+          setActiveTool('select');
           return null;
         }
         setActiveTool('place');
@@ -910,7 +962,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             },
           });
           if (!toolLocked) {
-            setActiveTool('hand');
+            setActiveTool('select');
           }
         } catch {
           toast.error('Could not read selected image file.');
@@ -956,7 +1008,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           event.preventDefault();
           void insertShapeAt(shapeId, flowPos);
           setArmedShapeId(null);
-          setActiveTool('hand');
+          setActiveTool('select');
           return;
         }
         const droppedFile = event.dataTransfer.files?.[0];
@@ -1223,8 +1275,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       (patch: Partial<DiagramNodeStyleProps>) => {
         if (!selectedNode) return;
         pushCoalescedUndoSnapshot();
-        setNodes((prev) =>
-          prev.map((n) =>
+        const geometryDirty =
+          'rotation' in patch || 'flipH' in patch || 'flipV' in patch;
+        setNodes((prev) => {
+          const next = prev.map((n) =>
             n.id === selectedNode.id
               ? {
                   ...n,
@@ -1234,8 +1288,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                   },
                 }
               : n,
-          ),
-        );
+          );
+          return geometryDirty
+            ? syncBoundInteractiveLines(next, new Set([selectedNode.id]))
+            : next;
+        });
         onDirtyChange();
       },
       [onDirtyChange, pushCoalescedUndoSnapshot, selectedNode, setNodes],
@@ -1245,8 +1302,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       (patch: { x?: number; y?: number; width?: number; height?: number }) => {
         if (!selectedNode) return;
         pushCoalescedUndoSnapshot();
-        setNodes((prev) =>
-          prev.map((n) => {
+        setNodes((prev) => {
+          const next = prev.map((n) => {
             if (n.id !== selectedNode.id) return n;
             const nextW = patch.width ?? n.measured?.width ?? n.width;
             const nextH = patch.height ?? n.measured?.height ?? n.height;
@@ -1264,8 +1321,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 y: patch.y ?? n.position.y,
               },
             };
-          }),
-        );
+          });
+          return isInteractiveLineShape(selectedNode.data.shapeId)
+            ? next
+            : syncBoundInteractiveLines(next, new Set([selectedNode.id]));
+        });
         onDirtyChange();
       },
       [onDirtyChange, pushCoalescedUndoSnapshot, selectedNode, setNodes],
@@ -1599,6 +1659,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         h,
         selectedNode.data.styleProps,
       );
+      const spLine = selectedNode.data.styleProps ?? {};
       updateSelectedNodeStyle({
         lineStart: geom.end,
         lineEnd: geom.start,
@@ -1607,6 +1668,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         lineMarkerStart: geom.markerEnd,
         lineMarkerEnd: geom.markerStart,
         lineBendMode: geom.bendMode,
+        lineStartAnchor: spLine.lineEndAnchor ?? null,
+        lineEndAnchor: spLine.lineStartAnchor ?? null,
       });
     }, [selectedNode, updateSelectedNodeStyle]);
 
@@ -1851,7 +1914,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         if (e.key === 'Escape') {
           if (!isTextInput(el)) {
             setArmedShapeId(null);
-            setActiveTool('hand');
+            setActiveTool('select');
             setDragBox(null);
             setLiveFreehand(null);
             setQuickInsertMenu(null);
@@ -2438,7 +2501,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           }
           if (!toolLocked) {
             setArmedShapeId(null);
-            setActiveTool('hand');
+            setActiveTool('select');
           }
           return;
         }
@@ -2465,7 +2528,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             },
             { autoFocus: true },
           );
-          if (!toolLocked) setActiveTool('hand');
+          if (!toolLocked) setActiveTool('select');
           return;
         }
 
@@ -2529,7 +2592,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             ]),
           );
           onDirtyChange();
-          if (!toolLocked) setActiveTool('hand');
+          if (!toolLocked) setActiveTool('select');
         }
       }
       void clientX;
@@ -3390,6 +3453,41 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             ref={wrapperRef}
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
+            onPointerDownCapture={(e) => {
+              if (e.button === 0 && !e.altKey && (tempHandActive || e.ctrlKey)) {
+                const target = e.target as HTMLElement | null;
+                if (
+                  target?.closest(
+                    'button, input, textarea, select, [role="menu"], .react-flow__controls, .react-flow__minimap, .vm-floating-ui',
+                  )
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                const startVp = reactFlow.getViewport();
+                const startX = e.clientX;
+                const startY = e.clientY;
+                setIsTempPanning(true);
+
+                const onPanMove = (ev: PointerEvent) => {
+                  void reactFlow.setViewport({
+                    x: startVp.x + (ev.clientX - startX),
+                    y: startVp.y + (ev.clientY - startY),
+                    zoom: startVp.zoom,
+                  });
+                };
+                const onPanEnd = () => {
+                  setIsTempPanning(false);
+                  window.removeEventListener('pointermove', onPanMove);
+                  window.removeEventListener('pointerup', onPanEnd);
+                  window.removeEventListener('pointercancel', onPanEnd);
+                };
+                window.addEventListener('pointermove', onPanMove);
+                window.addEventListener('pointerup', onPanEnd);
+                window.addEventListener('pointercancel', onPanEnd);
+              }
+            }}
             onPointerDown={(e) => {
               if (!(e.target as HTMLElement).closest('[data-quick-insert]')) {
                 setQuickInsertMenu(null);
@@ -3419,8 +3517,11 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             }}
             className={cn(
               'vm-canvas-root relative min-h-0 flex-1',
-              effectiveTool === 'hand' && 'vm-canvas-hand cursor-grab active:cursor-grabbing',
-              effectiveTool === 'select' && 'vm-canvas-select',
+              (effectiveTool === 'hand' || tempHandActive) &&
+                !isTempPanning &&
+                'vm-canvas-hand cursor-grab',
+              isTempPanning && 'vm-canvas-hand cursor-grabbing',
+              effectiveTool === 'select' && !tempHandActive && 'vm-canvas-select',
               isConnecting && 'vm-canvas-connecting',
               Boolean(selectedEdge) && 'vm-edge-selected',
             )}
@@ -3435,7 +3536,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             />
 
             {/* Floating Top-Center Canvas Tool Dock (Excalidraw-inspired tools natively on Structured Canvas) */}
-            <div className="pointer-events-none absolute left-1/2 top-2.5 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5">
+            <div className="vm-floating-ui pointer-events-none absolute left-1/2 top-2.5 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5">
               <div
                 role="toolbar"
                 aria-label="Canvas drawing and editing tools"
@@ -3447,7 +3548,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     setArmedShapeId(null);
                     setActiveTool('hand');
                   }}
-                  title="Hand Tool (H) — Default pan mode (or hold Ctrl / Space anytime)"
+                  title="Hand Tool (H) — Drag to pan canvas (or hold Ctrl / Space anytime)"
                   className={cn(
                     'inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-colors',
                     effectiveTool === 'hand'
@@ -3465,7 +3566,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     setArmedShapeId(null);
                     setActiveTool('select');
                   }}
-                  title="Select Tool (V) — Drag marquee box to select multiple items"
+                  title="Select Tool (V) — Default marquee box & pointer selection tool"
                   className={cn(
                     'inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-colors',
                     effectiveTool === 'select'
@@ -3618,7 +3719,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                     type="button"
                     onClick={() => {
                       setArmedShapeId(null);
-                      setActiveTool('hand');
+                      setActiveTool('select');
                     }}
                     className="rounded p-0.5 text-muted hover:text-ink"
                     aria-label="Cancel shape placement"
@@ -3766,7 +3867,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
             >
               <CartesianGridBackground isDark={isDark} />
-              <Controls showInteractive />
+              <Controls showFitView={false} showInteractive />
               {showMiniMap && (
                 <MiniMap
                   pannable
@@ -4279,12 +4380,15 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             ? (spEdge.bendMode ??
               (Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
               Math.abs(spEdge.curveOffsetY ?? 0) > 1
-                ? 'curve'
+                ? 'arc'
                 : 'polyline'))
             : (spNode.lineBendMode ??
               (spNode.lineWaypoints === undefined && spNode.lineControl
-                ? 'curve'
+                ? 'arc'
                 : 'polyline'));
+          const activeRoundedCorners = selectedEdge
+            ? (spEdge.roundedCorners ?? (edgeData.routing ?? 'smoothstep') === 'smoothstep')
+            : Boolean(spNode.lineRounded);
           const activeHasWaypoints = selectedEdge
             ? Boolean(spEdge.waypoints && spEdge.waypoints.length > 0) ||
               Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
@@ -4302,6 +4406,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               }
               hasCopiedNode={Boolean(copiedNodeRef.current)}
               bendMode={activeBendMode}
+              roundedCorners={activeRoundedCorners}
               edgeRouting={edgeData.routing ?? 'smoothstep'}
               hasWaypoints={activeHasWaypoints}
               onClose={() => setContextMenu(null)}
@@ -4391,9 +4496,47 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               }}
               onChangeBendMode={(mode) => {
                 if (selectedEdge) {
-                  updateSelectedEdgeStyle({ bendMode: mode });
+                  const nextWps = spEdge.waypoints
+                    ? collapseWaypointsForMode(spEdge.waypoints, mode)
+                    : undefined;
+                  updateSelectedEdgeStyle({
+                    bendMode: mode,
+                    ...(nextWps ? { waypoints: nextWps } : {}),
+                  });
                 } else if (selectedNode) {
-                  updateSelectedNodeStyle({ lineBendMode: mode });
+                  const existing =
+                    spNode.lineWaypoints ??
+                    (spNode.lineControl ? [spNode.lineControl] : []);
+                  const nextWps = collapseWaypointsForMode(existing, mode);
+                  updateSelectedNodeStyle({
+                    lineBendMode: mode,
+                    lineWaypoints: nextWps,
+                    lineControl: null,
+                  });
+                }
+              }}
+              onToggleRoundedCorners={() => {
+                if (selectedEdge) {
+                  const cur =
+                    spEdge.roundedCorners ??
+                    (edgeData.routing ?? 'smoothstep') === 'smoothstep';
+                  const nextRounded = !cur;
+                  updateSelectedEdgeStyle({
+                    roundedCorners: nextRounded,
+                    cornerRadius: spEdge.cornerRadius ?? 12,
+                    ...(nextRounded && activeBendMode !== 'polyline'
+                      ? { bendMode: 'polyline' }
+                      : {}),
+                  });
+                } else if (selectedNode) {
+                  const nextRounded = !spNode.lineRounded;
+                  updateSelectedNodeStyle({
+                    lineRounded: nextRounded,
+                    lineCornerRadius: spNode.lineCornerRadius ?? 14,
+                    ...(nextRounded && activeBendMode !== 'polyline'
+                      ? { lineBendMode: 'polyline' }
+                      : {}),
+                  });
                 }
               }}
               onChangeEdgeRouting={

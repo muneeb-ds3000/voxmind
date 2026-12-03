@@ -283,6 +283,47 @@ export function ParametricBasicSvg({
         </svg>
       );
 
+    case 'basic.parallelogram':
+      return (
+        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <polygon points="18,2 118,2 102,58 2,58" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'basic.trapezoid':
+      return (
+        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <polygon points="22,4 98,4 116,60 4,60" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'basic.right_triangle':
+      return (
+        <svg viewBox="0 0 100 90" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <polygon points="4,4 96,86 4,86" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'basic.chevron':
+      return (
+        <svg viewBox="0 0 130 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <polygon points="4,6 102,6 126,32 102,58 4,58 24,32" fill={effectiveFill} {...common} />
+        </svg>
+      );
+
+    case 'basic.cylinder_h':
+      return (
+        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+          {gradientDef}
+          <path d="M18 4 L104 4 A12 28 0 0 1 104 60 L18 60 A12 28 0 0 1 18 4 Z" fill={effectiveFill} {...common} />
+          <ellipse cx="18" cy="32" rx="12" ry="28" fill={headerFill} {...common} />
+        </svg>
+      );
+
     case 'basic.callout':
       return (
         <svg viewBox="0 0 140 90" preserveAspectRatio="none" className={className} aria-hidden="true">

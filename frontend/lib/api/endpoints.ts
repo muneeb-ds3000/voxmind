@@ -635,7 +635,12 @@ export type DiagramStrokePattern =
   | 'dotted_wide';
 export type DiagramLabelPosition = 'auto' | 'center' | 'top' | 'bottom' | 'left' | 'right';
 export type DiagramEdgeRouting = 'smoothstep' | 'step' | 'default' | 'straight';
-export type DiagramLineBendMode = 'polyline' | 'curve';
+export type DiagramLineBendMode = 'polyline' | 'curve' | 'arc';
+
+export interface DiagramLineEndpointAnchor {
+  nodeId: string;
+  portId: string;
+}
 export type DiagramEdgeMarkerKind =
   | 'none'
   | 'arrowclosed'
@@ -711,6 +716,10 @@ export interface DiagramNodeStyleProps {
   lineControl?: { x: number; y: number } | null;
   lineWaypoints?: Array<{ x: number; y: number }>;
   lineBendMode?: DiagramLineBendMode;
+  lineRounded?: boolean;
+  lineCornerRadius?: number;
+  lineStartAnchor?: DiagramLineEndpointAnchor | null;
+  lineEndAnchor?: DiagramLineEndpointAnchor | null;
   lineMarkerStart?: DiagramEdgeMarkerKind;
   lineMarkerEnd?: DiagramEdgeMarkerKind;
 }
@@ -727,6 +736,8 @@ export interface DiagramEdgeStyleProps {
   curveOffsetY?: number;
   waypoints?: Array<{ x: number; y: number }>;
   bendMode?: DiagramLineBendMode;
+  roundedCorners?: boolean;
+  cornerRadius?: number;
   labelOffsetX?: number;
   labelOffsetY?: number;
   opacity?: number;
