@@ -624,24 +624,56 @@ export type DiagramNodeColor =
   | 'slate';
 
 export type DiagramFontFamily = 'sans' | 'serif' | 'mono' | 'hand';
-export type DiagramStrokePattern = 'solid' | 'dashed' | 'dotted';
+export type DiagramStrokePattern =
+  | 'solid'
+  | 'dashed'
+  | 'dashed_wide'
+  | 'long_dash'
+  | 'dash_dot'
+  | 'dotted_dense'
+  | 'dotted'
+  | 'dotted_wide';
 export type DiagramLabelPosition = 'auto' | 'center' | 'top' | 'bottom' | 'left' | 'right';
 export type DiagramEdgeRouting = 'smoothstep' | 'step' | 'default' | 'straight';
+export type DiagramLineBendMode = 'polyline' | 'curve';
 export type DiagramEdgeMarkerKind =
   | 'none'
   | 'arrowclosed'
+  | 'arrowclosed_thin'
   | 'arrow'
+  | 'arrow_thin'
+  | 'open_half'
+  | 'trianglefilled_thin'
+  | 'half_filled'
+  | 'circlefilled'
+  | 'diamondfilled'
+  | 'diamondfilled_thin'
+  | 'classic_open'
+  | 'arrow_barbed'
   | 'triangle'
   | 'trianglefilled'
-  | 'diamond'
-  | 'diamondfilled'
+  | 'triangle_thin'
+  | 'half_hollow'
   | 'circle'
+  | 'diamond'
+  | 'diamond_thin'
+  | 'box'
+  | 'box_filled'
+  | 'socket'
+  | 'slash'
   | 'cross'
+  | 'circle_plus'
+  | 'circle_small'
+  | 'tee'
   | 'crow_one'
-  | 'crow_zero_one'
+  | 'crow_only_one'
+  | 'crow_many'
   | 'crow_one_many'
+  | 'crow_zero_one'
   | 'crow_zero_many'
-  | 'crowfoot';
+  | 'crowfoot'
+  | 'double_triangle'
+  | 'double_trianglefilled';
 
 export interface DiagramNodeStyleProps {
   fillEnabled?: boolean;
@@ -677,6 +709,8 @@ export interface DiagramNodeStyleProps {
   lineStart?: { x: number; y: number };
   lineEnd?: { x: number; y: number };
   lineControl?: { x: number; y: number } | null;
+  lineWaypoints?: Array<{ x: number; y: number }>;
+  lineBendMode?: DiagramLineBendMode;
   lineMarkerStart?: DiagramEdgeMarkerKind;
   lineMarkerEnd?: DiagramEdgeMarkerKind;
 }
@@ -691,6 +725,10 @@ export interface DiagramEdgeStyleProps {
   markerEndSize?: number;
   curveOffsetX?: number;
   curveOffsetY?: number;
+  waypoints?: Array<{ x: number; y: number }>;
+  bendMode?: DiagramLineBendMode;
+  labelOffsetX?: number;
+  labelOffsetY?: number;
   opacity?: number;
   shadow?: boolean;
   fontFamily?: DiagramFontFamily;
@@ -761,7 +799,7 @@ export interface DiagramStudioState {
 }
 
 export interface DiagramGenerateRequest {
-  diagram_type: 'flowchart' | 'architecture' | 'class' | 'concept' | 'sequence';
+  diagram_type?: 'auto' | 'flowchart' | 'architecture' | 'class' | 'concept' | 'sequence';
   prompt?: string;
   direction?: 'TB' | 'LR';
 }
@@ -901,6 +939,8 @@ export const diagramsApi = {
   duplicate: (id: number, title?: string) =>
     api.post<DiagramDetail>(`/api/diagrams/${id}/duplicate`, title ? { title } : {}),
   remove: (id: number) => api.delete<void>(`/api/diagrams/${id}`),
+  generate: (payload: DiagramGenerateRequest) =>
+    api.post<DiagramGenerateResponse>('/api/diagrams/generate', payload),
   recognizeSketch: (imageBase64: string) =>
     api.post<DiagramSketchRecognizeResponse>('/api/diagrams/recognize-sketch', {
       image_base64: imageBase64,

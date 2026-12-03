@@ -25,6 +25,8 @@ from app.schemas.diagram import (
     DiagramUpdateRequest,
 )
 from app.schemas.study_intelligence import (
+    DiagramGenerateRequest,
+    DiagramGenerateResponse,
     DiagramSketchRecognizeRequest,
     DiagramSketchRecognizeResponse,
     DiagramStudioState,
@@ -335,6 +337,39 @@ def recognize_standalone_sketch_endpoint(
         ) from exc
 
     return DiagramSketchRecognizeResponse.model_validate(recognized)
+
+
+@router.post(
+    "/generate",
+    response_model=DiagramGenerateResponse,
+    summary="Generate a standalone structured diagram from a prompt via local AI",
+)
+def generate_standalone_diagram_endpoint(
+    payload: DiagramGenerateRequest,
+    current_user: CurrentUser,
+) -> DiagramGenerateResponse:
+    _ = current_user
+    if not payload.prompt.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Describe the diagram you would like to generate.",
+        )
+    tier = _ensure_study_ai_available()
+    try:
+        generated = study_intelligence.generate_structured_diagram(
+            "",
+            diagram_type=payload.diagram_type,
+            custom_prompt=payload.prompt,
+            direction=payload.direction,
+            tier=tier,
+        )
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    return DiagramGenerateResponse.model_validate(generated)
 
 
 @router.get(

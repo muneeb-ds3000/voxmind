@@ -181,10 +181,10 @@ class DiagramStudioState(BaseModel):
 
 
 class DiagramGenerateRequest(BaseModel):
-    diagram_type: Literal["flowchart", "architecture", "class", "concept", "sequence"] = (
-        "architecture"
+    diagram_type: Literal["auto", "flowchart", "architecture", "class", "concept", "sequence"] = (
+        "auto"
     )
-    prompt: str = Field(default="", max_length=600)
+    prompt: str = Field(default="", max_length=1200)
     direction: Literal["TB", "LR"] = "TB"
 
 

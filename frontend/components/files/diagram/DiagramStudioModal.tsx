@@ -62,16 +62,9 @@ interface DiagramStudioModalProps {
   onDiagramsChanged?: () => void;
 }
 
-const DIAGRAM_TYPE_OPTIONS: Array<{
-  value: DiagramGenerateRequest['diagram_type'];
-  label: string;
-}> = [
-  { value: 'architecture', label: 'Architecture / System' },
-  { value: 'flowchart', label: 'Flowchart / Process' },
-  { value: 'class', label: 'UML / Class Diagram' },
-  { value: 'concept', label: 'Concept / Mind Map' },
-  { value: 'sequence', label: 'Sequence / Steps' },
-];
+const VALID_DIAGRAM_TYPES = new Set<
+  'architecture' | 'flowchart' | 'class' | 'concept' | 'sequence'
+>(['architecture', 'flowchart', 'class', 'concept', 'sequence']);
 
 const EMPTY_FLOW: DiagramFlowState = {
   nodes: [],
@@ -109,7 +102,7 @@ export function DiagramStudioModal({
 
   const [activeDiagramId, setActiveDiagramId] = useState<number | null>(null);
   const [diagramType, setDiagramType] =
-    useState<DiagramGenerateRequest['diagram_type']>('architecture');
+    useState<NonNullable<DiagramGenerateRequest['diagram_type']>>('architecture');
   const [direction, setDirection] = useState<'TB' | 'LR'>('TB');
   const [customPrompt, setCustomPrompt] = useState('');
   const [title, setTitle] = useState('');
@@ -243,10 +236,11 @@ export function DiagramStudioModal({
       ai_generated?: boolean;
       state: DiagramStudioState;
     }) => {
-      const validType = DIAGRAM_TYPE_OPTIONS.some(
-        (opt) => opt.value === detail.diagram_type,
+      const rawType = (detail.diagram_type || '').toLowerCase();
+      const validType = VALID_DIAGRAM_TYPES.has(
+        rawType as 'architecture' | 'flowchart' | 'class' | 'concept' | 'sequence',
       )
-        ? (detail.diagram_type as DiagramGenerateRequest['diagram_type'])
+        ? (rawType as 'architecture' | 'flowchart' | 'class' | 'concept' | 'sequence')
         : 'architecture';
       setActiveDiagramId(detail.id);
       setDiagramType(validType);
@@ -506,8 +500,9 @@ export function DiagramStudioModal({
   };
 
   const handleGenerateAi = async () => {
-    if (typeof fileId !== 'number') {
-      toast.info('AI document diagram generation is available inside uploaded documents.');
+    const promptText = customPrompt.trim();
+    if (typeof fileId !== 'number' && !promptText) {
+      toast.info('Describe what diagram you want AI to build (e.g. E-commerce architecture with 3 frames).');
       return;
     }
     if (!canGenerate) {
@@ -517,11 +512,18 @@ export function DiagramStudioModal({
     setGenerating(true);
     setLiveProgress(null);
     try {
-      const res = await studyApi.generateDiagram(fileId, {
-        diagram_type: diagramType,
-        prompt: customPrompt.trim(),
-        direction,
-      });
+      const res =
+        typeof fileId === 'number'
+          ? await studyApi.generateDiagram(fileId, {
+              diagram_type: 'auto',
+              prompt: promptText,
+              direction,
+            })
+          : await diagramsApi.generate({
+              diagram_type: 'auto',
+              prompt: promptText,
+              direction,
+            });
       const laidOutNodes = layoutFlowGraph(
         res.flow.nodes,
         res.flow.edges,
@@ -536,7 +538,13 @@ export function DiagramStudioModal({
         edges: routedEdges,
         direction,
       };
+      const resolvedType = VALID_DIAGRAM_TYPES.has(
+        res.diagram_type as 'architecture' | 'flowchart' | 'class' | 'concept' | 'sequence',
+      )
+        ? (res.diagram_type as 'architecture' | 'flowchart' | 'class' | 'concept' | 'sequence')
+        : diagramType;
       const nextTitle = res.title || title || defaultDocTitle;
+      setDiagramType(resolvedType);
       setFlowState(nextFlow);
       setTitle(nextTitle);
       setAiGenerated(true);
@@ -551,7 +559,7 @@ export function DiagramStudioModal({
       // Mirror freshly generated diagram into multi-diagram store
       const payload: DiagramStudioState = {
         active_engine: 'flow',
-        diagram_type: diagramType,
+        diagram_type: resolvedType,
         title: nextTitle,
         flow: nextFlow,
         whiteboard: savedWhiteboardRef.current,
@@ -560,14 +568,14 @@ export function DiagramStudioModal({
       if (activeDiagramId !== null) {
         await diagramsApi.update(activeDiagramId, {
           title: nextTitle,
-          diagram_type: diagramType,
+          diagram_type: resolvedType,
           state: payload,
         });
       } else {
         const created = await diagramsApi.create({
           title: nextTitle,
-          file_id: fileId,
-          diagram_type: diagramType,
+          file_id: typeof fileId === 'number' ? fileId : null,
+          diagram_type: resolvedType,
           state: payload,
         });
         setActiveDiagramId(created.id);
@@ -584,7 +592,7 @@ export function DiagramStudioModal({
         kind: 'ai',
         title: 'Diagram ready',
         description: nextTitle,
-        href: `/app/files/${fileId}`,
+        href: typeof fileId === 'number' ? `/app/files/${fileId}` : '/app/diagrams',
       });
     } catch (err) {
       toast.error(
@@ -816,110 +824,70 @@ export function DiagramStudioModal({
         </div>
       </header>
 
-      {/* AI Generation Toolbar (Document-linked) or Standalone Banner */}
+      {/* Unified Smart AI Generation Toolbar (Document-aware & Prompt-driven) */}
       <div className="border-b border-line bg-paper-alt/90 px-4 py-2 sm:px-6">
-        {typeof fileId === 'number' ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="inline-flex items-center gap-1 rounded-md border border-blue/25 bg-blue-wash/70 px-2 py-1 text-[11px] font-bold text-blue-ink"
-              title="Controls what type of diagram the local AI generates from your document"
-            >
-              <Sparkles className="size-3" aria-hidden="true" />
-              <span>AI Generator</span>
-            </span>
-            <select
-              aria-label="AI Diagram type"
-              value={diagramType}
-              onChange={(e) => {
-                setDiagramType(
-                  e.target.value as DiagramGenerateRequest['diagram_type'],
-                );
-                setDirty(true);
-              }}
-              className="rounded-lg border border-line bg-card px-2.5 py-1.5 text-caption font-medium text-ink focus:border-blue focus:outline-none"
-            >
-              {DIAGRAM_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-flex items-center gap-1 rounded-md border border-blue/25 bg-blue-wash/70 px-2 py-1 text-[11px] font-bold text-blue-ink"
+            title="Local AI automatically picks the best diagram type from your prompt and uses the document only when relevant"
+          >
+            <Sparkles className="size-3" aria-hidden="true" />
+            <span>AI Generator</span>
+          </span>
 
-            <select
-              aria-label="Layout direction"
-              value={direction}
-              onChange={(e) => setDirection(e.target.value as 'TB' | 'LR')}
-              className="rounded-lg border border-line bg-card px-2.5 py-1.5 text-caption font-medium text-ink focus:border-blue focus:outline-none"
-            >
-              <option value="TB">Top &rarr; Bottom</option>
-              <option value="LR">Left &rarr; Right</option>
-            </select>
+          <select
+            aria-label="Layout direction"
+            value={direction}
+            onChange={(e) => setDirection(e.target.value as 'TB' | 'LR')}
+            className="rounded-lg border border-line bg-card px-2.5 py-1.5 text-caption font-medium text-ink focus:border-blue focus:outline-none"
+          >
+            <option value="TB">Top &rarr; Bottom</option>
+            <option value="LR">Left &rarr; Right</option>
+          </select>
 
-            <input
-              type="text"
-              value={customPrompt}
-              onChange={(e) => setCustomPrompt(e.target.value)}
-              placeholder="Optional focus (e.g. Decorator Pattern hierarchy or Auth request flow)…"
-              className="min-w-[220px] flex-1 rounded-lg border border-line bg-card px-3 py-1.5 text-caption text-ink placeholder:text-muted focus:border-blue focus:outline-none"
-            />
-
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!canGenerate || generating}
-              loading={generating}
-              onClick={() => void handleGenerateAi()}
-              leadingIcon={<Sparkles className="size-3.5" aria-hidden="true" />}
-              title={
-                canGenerate
-                  ? 'Generate structured nodes and edges from this document using local AI'
-                  : 'AI diagram generation requires Tier A or Tier B hardware'
+          <input
+            type="text"
+            value={customPrompt}
+            onChange={(e) => setCustomPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !generating && canGenerate) {
+                e.preventDefault();
+                void handleGenerateAi();
               }
-            >
-              {generating
-                ? liveProgress?.stage || 'Designing diagram…'
-                : 'Generate with AI'}
-            </Button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted">
-            <div className="flex items-center gap-2">
-              <Info className="size-3.5 text-blue-ink" aria-hidden="true" />
-              <span>
-                Standalone diagram mode — sketch shapes with{' '}
-                <strong className="text-ink">Ink to Shape (K)</strong>, save multiple diagrams to{' '}
-                <strong className="text-ink">Diagrams</strong>, or export portable{' '}
-                <strong className="text-ink">.voxdiagram</strong> files.
-              </span>
-            </div>
-            <select
-              aria-label="Diagram category"
-              value={diagramType}
-              onChange={(e) => {
-                setDiagramType(
-                  e.target.value as DiagramGenerateRequest['diagram_type'],
-                );
-                setDirty(true);
-              }}
-              className="rounded-lg border border-line bg-card px-2 py-1 text-[11px] font-medium text-ink focus:border-blue focus:outline-none"
-            >
-              {DIAGRAM_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+            }}
+            placeholder={
+              typeof fileId === 'number'
+                ? 'Describe any diagram (related to this file or completely standalone, e.g. "3-layer E-commerce architecture")…'
+                : 'Describe any diagram to generate with local AI (e.g. "Microservices architecture with API Gateway & Redis")…'
+            }
+            className="min-w-[240px] flex-1 rounded-lg border border-line bg-card px-3 py-1.5 text-caption text-ink placeholder:text-muted focus:border-blue focus:outline-none"
+          />
 
-        {showTips && typeof fileId === 'number' && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!canGenerate || generating}
+            loading={generating}
+            onClick={() => void handleGenerateAi()}
+            leadingIcon={<Sparkles className="size-3.5" aria-hidden="true" />}
+            title={
+              canGenerate
+                ? 'Generate structured nodes and edges with local AI'
+                : 'AI diagram generation requires Tier A or Tier B hardware'
+            }
+          >
+            {generating
+              ? liveProgress?.stage || 'Designing diagram…'
+              : 'Generate with AI'}
+          </Button>
+        </div>
+
+        {showTips && (
           <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-blue/25 bg-blue-wash/45 px-3 py-1.5 text-[11px] text-ink">
             <div className="flex items-center gap-2">
               <Info className="size-3.5 shrink-0 text-blue-ink" aria-hidden="true" />
               <span>
-                <strong>Tip:</strong> Local AI works best with{' '}
-                <strong>6–15 nodes</strong>. Click any sidebar shape then drag on canvas to draw &amp; size it, hold{' '}
-                <strong>Ctrl</strong> to pan, or save/open editable <strong>.voxdiagram</strong> files anytime.
+                <strong>Tip:</strong> Ask for any diagram type naturally (frames, ERDs, sequences, flowcharts, or concepts) — AI uses file context when your prompt relates to it and draws independently otherwise. Click any line midpoint to bend, or right-click any item for quick actions.
               </span>
             </div>
             <button

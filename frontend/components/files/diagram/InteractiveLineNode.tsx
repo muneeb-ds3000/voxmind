@@ -1,8 +1,10 @@
 'use client';
 
 import { useReactFlow } from '@xyflow/react';
+import { X } from 'lucide-react';
 import {
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
@@ -12,15 +14,18 @@ import {
 import { renderLineMarkerDef } from '@/components/files/diagram/lineMarkers';
 import type { DiagramNodeStyleProps } from '@/lib/api/endpoints';
 import {
-  type LinePoint,
+  buildLinePath,
+  computePolylineLabelAnchor,
+  computeSegmentMidpoints,
   isInteractiveLineShape,
-  normalizeLineBounds,
-  quadraticControlFromMidpoint,
+  type LinePoint,
+  normalizeMultiPointLineBounds,
   resolveLineGeometry,
   snapAnglePoint,
 } from '@/lib/diagram/lineGeometry';
 import { getAbsoluteShapeContourPoints } from '@/lib/diagram/shapeBoundary';
 import { getShapeDefinition } from '@/lib/diagram/shapeRegistry';
+import { strokeDashArrayFor } from '@/lib/diagram/strokePatterns';
 import { cn } from '@/lib/utils/cn';
 import type { DiagramRFNode } from '@/lib/utils/diagramLayout';
 
@@ -48,9 +53,18 @@ interface InteractiveLineNodeProps {
   onUpdateStyle?: (nodeId: string, stylePatch: Partial<DiagramNodeStyleProps>) => void;
 }
 
+type LineHandleTarget =
+  | { kind: 'start' }
+  | { kind: 'end' }
+  | { kind: 'waypoint'; idx: number }
+  | { kind: 'mid'; segIdx: number };
+
 /**
- * Draw.io-style standalone directional line / arrow rendered inside a node
- * with 2 solid blue endpoint handles + 1 translucent middle curve handle.
+ * Draw.io-style standalone directional line / arrow supporting:
+ * - Solid endpoint handles with magnetic shape-contour snapping
+ * - Recursive polyline segment-splitting midpoints (3 -> 5 -> 7+ points)
+ * - Smooth spline Curve mode toggle & double-click waypoint removal
+ * - Double-click-anywhere inline text placement + free label dragging & removal
  */
 export function InteractiveLineNode({
   id,
@@ -70,11 +84,12 @@ export function InteractiveLineNode({
   onUpdateGeometry,
   onUpdateStyle,
 }: InteractiveLineNodeProps) {
-  const { getNode, getNodes, screenToFlowPosition } = useReactFlow<DiagramRFNode>();
+  const { getNode, getNodes, getZoom, screenToFlowPosition } = useReactFlow<DiagramRFNode>();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(currentLabel);
   const [snappedEnd, setSnappedEnd] = useState<'start' | 'end' | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const labelDragMovedRef = useRef(false);
 
   useEffect(() => {
     const onOpenEdit = (ev: Event) => {
@@ -89,24 +104,12 @@ export function InteractiveLineNode({
   }, [currentLabel, id, locked]);
 
   const geom = resolveLineGeometry(shapeId, width, height, styleProps);
-  const midPt: LinePoint = geom.mid ?? {
-    x: (geom.start.x + geom.end.x) / 2,
-    y: (geom.start.y + geom.end.y) / 2,
-  };
-  const ctrlPt = geom.mid
-    ? quadraticControlFromMidpoint(geom.start, geom.end, geom.mid)
-    : null;
+  const fullPoints: LinePoint[] = [geom.start, ...geom.waypoints, geom.end];
+  const segMidpoints = computeSegmentMidpoints(fullPoints);
+  const labelAnchor = computePolylineLabelAnchor(fullPoints);
 
-  const pathD = ctrlPt
-    ? `M ${geom.start.x} ${geom.start.y} Q ${ctrlPt.x} ${ctrlPt.y} ${geom.end.x} ${geom.end.y}`
-    : `M ${geom.start.x} ${geom.start.y} L ${geom.end.x} ${geom.end.y}`;
-
-  const strokeDash =
-    geom.strokePattern === 'dotted'
-      ? '2 4'
-      : geom.strokePattern === 'dashed'
-        ? '7 5'
-        : undefined;
+  const pathD = buildLinePath(fullPoints, geom.bendMode);
+  const strokeDash = strokeDashArrayFor(geom.strokePattern);
   const strokeColor =
     effectiveStroke === 'none'
       ? 'var(--ink)'
@@ -152,26 +155,71 @@ export function InteractiveLineNode({
     return { x: abs.x - rfNode.position.x, y: abs.y - rfNode.position.y };
   };
 
+  const handleSvgDoubleClick = (e: ReactMouseEvent<SVGPathElement>) => {
+    if (locked) return;
+    e.stopPropagation();
+    const hasCustomOffset =
+      Math.abs(styleProps.labelOffsetX ?? 0) > 0 || Math.abs(styleProps.labelOffsetY ?? 0) > 0;
+    if (!currentLabel.trim() && !hasCustomOffset && onUpdateStyle) {
+      const origin = getNodeAbsoluteOrigin();
+      const clickFlow = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      onUpdateStyle(id, {
+        labelOffsetX: Math.round(clickFlow.x - (origin.x + labelAnchor.x)),
+        labelOffsetY: Math.round(clickFlow.y - (origin.y + labelAnchor.y)),
+      });
+    }
+    setDraft(currentLabel);
+    setEditing(true);
+  };
+
+  const removeWaypoint = (idx: number) => {
+    if (locked || !onUpdateGeometry) return;
+    const origin = getNodeAbsoluteOrigin();
+    const parentOrigin = getParentOrigin();
+    const absStart = { x: origin.x + geom.start.x, y: origin.y + geom.start.y };
+    const absEnd = { x: origin.x + geom.end.x, y: origin.y + geom.end.y };
+    const nextAbsWps = geom.waypoints
+      .filter((_, i) => i !== idx)
+      .map((wp) => ({ x: origin.x + wp.x, y: origin.y + wp.y }));
+    const norm = normalizeMultiPointLineBounds(absStart, absEnd, nextAbsWps, geom.bendMode);
+    onUpdateGeometry(
+      id,
+      {
+        x: Math.round(norm.x - parentOrigin.x),
+        y: Math.round(norm.y - parentOrigin.y),
+      },
+      { width: norm.width, height: norm.height },
+      {
+        lineStart: norm.localStart,
+        lineEnd: norm.localEnd,
+        lineWaypoints: norm.localWaypoints,
+        lineControl: null,
+        lineBendMode: geom.bendMode,
+      },
+    );
+  };
+
   const startHandleDrag = (
-    kind: 'start' | 'end' | 'mid',
+    targetHandle: LineHandleTarget,
     e: ReactPointerEvent<HTMLButtonElement>,
   ) => {
     if (locked || e.button !== 0 || !onUpdateGeometry) return;
     e.stopPropagation();
     e.preventDefault();
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture(e.pointerId);
 
     const origin = getNodeAbsoluteOrigin();
     const parentOrigin = getParentOrigin();
     const fixedAbsStart: LinePoint = { x: origin.x + geom.start.x, y: origin.y + geom.start.y };
     const fixedAbsEnd: LinePoint = { x: origin.x + geom.end.x, y: origin.y + geom.end.y };
-    const fixedAbsMid: LinePoint | null = geom.mid
-      ? { x: origin.x + geom.mid.x, y: origin.y + geom.mid.y }
-      : null;
+    const fixedAbsWaypoints: LinePoint[] = geom.waypoints.map((wp) => ({
+      x: origin.x + wp.x,
+      y: origin.y + wp.y,
+    }));
 
+    const isEndpoint = targetHandle.kind === 'start' || targetHandle.kind === 'end';
     const canvasRoot = containerRef.current?.closest('.vm-canvas-root') ?? null;
-    if (kind !== 'mid' && canvasRoot) {
+    if (isEndpoint && canvasRoot) {
       canvasRoot.classList.add('vm-canvas-connecting');
     }
 
@@ -243,35 +291,38 @@ export function InteractiveLineNode({
 
       let nextAbsStart = fixedAbsStart;
       let nextAbsEnd = fixedAbsEnd;
-      let nextAbsMid = fixedAbsMid;
+      let nextAbsWaypoints = fixedAbsWaypoints;
 
-      if (kind === 'start') {
-        const angled = ev.shiftKey
-          ? snapAnglePoint(fixedAbsEnd, cursorFlow, 15)
-          : cursorFlow;
+      if (targetHandle.kind === 'start') {
+        const anchor = fixedAbsWaypoints[0] ?? fixedAbsEnd;
+        const angled = ev.shiftKey ? snapAnglePoint(anchor, cursorFlow, 15) : cursorFlow;
         const snap = ev.altKey ? { point: angled, snapped: false } : snapToNearbyContour(angled);
         nextAbsStart = snap.point;
         setSnappedEnd(snap.snapped ? 'start' : null);
-      } else if (kind === 'end') {
-        const angled = ev.shiftKey
-          ? snapAnglePoint(fixedAbsStart, cursorFlow, 15)
-          : cursorFlow;
+      } else if (targetHandle.kind === 'end') {
+        const anchor = fixedAbsWaypoints[fixedAbsWaypoints.length - 1] ?? fixedAbsStart;
+        const angled = ev.shiftKey ? snapAnglePoint(anchor, cursorFlow, 15) : cursorFlow;
         const snap = ev.altKey ? { point: angled, snapped: false } : snapToNearbyContour(angled);
         nextAbsEnd = snap.point;
         setSnappedEnd(snap.snapped ? 'end' : null);
-      } else {
-        // Snap nearly straight back to straight midpoint if within 4px of chord
-        const straightX = (fixedAbsStart.x + fixedAbsEnd.x) / 2;
-        const straightY = (fixedAbsStart.y + fixedAbsEnd.y) / 2;
-        const distFromStraight = Math.hypot(
-          cursorFlow.x - straightX,
-          cursorFlow.y - straightY,
+      } else if (targetHandle.kind === 'waypoint') {
+        nextAbsWaypoints = fixedAbsWaypoints.map((wp, idx) =>
+          idx === targetHandle.idx ? cursorFlow : wp,
         );
-        nextAbsMid = distFromStraight < 4 ? null : cursorFlow;
+        setSnappedEnd(null);
+      } else {
+        // Segment midpoint drag splits segment `segIdx` cleanly by inserting a new waypoint
+        nextAbsWaypoints = [...fixedAbsWaypoints];
+        nextAbsWaypoints.splice(targetHandle.segIdx, 0, cursorFlow);
         setSnappedEnd(null);
       }
 
-      const norm = normalizeLineBounds(nextAbsStart, nextAbsEnd, nextAbsMid);
+      const norm = normalizeMultiPointLineBounds(
+        nextAbsStart,
+        nextAbsEnd,
+        nextAbsWaypoints,
+        geom.bendMode,
+      );
       onUpdateGeometry(
         id,
         {
@@ -282,7 +333,9 @@ export function InteractiveLineNode({
         {
           lineStart: norm.localStart,
           lineEnd: norm.localEnd,
-          lineControl: norm.localMid,
+          lineWaypoints: norm.localWaypoints,
+          lineControl: null,
+          lineBendMode: geom.bendMode,
         },
       );
     };
@@ -302,16 +355,46 @@ export function InteractiveLineNode({
     window.addEventListener('pointercancel', onUp);
   };
 
+  const startLabelDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selected || locked || editing || e.button !== 0 || !onUpdateStyle) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
+    e.stopPropagation();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const baseOX = styleProps.labelOffsetX ?? 0;
+    const baseOY = styleProps.labelOffsetY ?? 0;
+    labelDragMovedRef.current = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const zoom = Math.max(0.05, getZoom());
+      const dx = (ev.clientX - startClientX) / zoom;
+      const dy = (ev.clientY - startClientY) / zoom;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        labelDragMovedRef.current = true;
+        onUpdateStyle(id, {
+          labelOffsetX: Math.round(baseOX + dx),
+          labelOffsetY: Math.round(baseOY + dy),
+        });
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const userOffX = styleProps.labelOffsetX ?? 0;
+  const userOffY = styleProps.labelOffsetY ?? 0;
+  const autoLiftY =
+    selected && !editing && userOffX === 0 && userOffY === 0 ? -20 : 0;
+
   return (
     <div
       ref={containerRef}
-      onDoubleClick={(e) => {
-        e.stopPropagation();
-        if (!locked) {
-          setDraft(currentLabel);
-          setEditing(true);
-        }
-      }}
       style={{ opacity: eraserMarked ? 0.25 : nodeOpacity }}
       className={cn(
         'vm-node-host relative h-full w-full select-none',
@@ -330,17 +413,19 @@ export function InteractiveLineNode({
             renderLineMarkerDef(markerEndId, geom.markerEnd, 14, strokeColor)}
         </defs>
 
-        {/* Generous invisible hit target so clicking/dragging the line itself feels effortless */}
+        {/* Generous hit target so clicking/double-clicking anywhere on the line works */}
         <path
           d={pathD}
           fill="none"
           stroke="transparent"
-          strokeWidth={18}
+          strokeWidth={20}
           strokeLinecap="round"
+          strokeLinejoin="round"
+          onDoubleClick={handleSvgDoubleClick}
           style={{ pointerEvents: 'stroke' }}
         />
 
-        {/* Visible directional line / curve */}
+        {/* Visible directional polyline / smooth curve */}
         <path
           d={pathD}
           fill="none"
@@ -351,26 +436,32 @@ export function InteractiveLineNode({
           strokeLinejoin="round"
           markerStart={geom.markerStart !== 'none' ? `url(#${markerStartId})` : undefined}
           markerEnd={geom.markerEnd !== 'none' ? `url(#${markerEndId})` : undefined}
-          style={
-            styleProps.shadow
-              ? { filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.35))' }
-              : undefined
-          }
+          style={styleProps.shadow ? { filter: 'var(--vm-shape-shadow)' } : undefined}
         />
       </svg>
 
-      {/* Midpoint text label on the line */}
+      {/* Movable & Removable Midpoint / Custom Text Label */}
       {(editing || currentLabel.trim().length > 0) && (
         <div
+          onPointerDown={startLabelDrag}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (!locked && !labelDragMovedRef.current) {
+              setDraft(currentLabel);
+              setEditing(true);
+            }
+            labelDragMovedRef.current = false;
+          }}
           style={{
-            left: `${midPt.x}px`,
-            top: `${midPt.y}px`,
+            left: `${labelAnchor.x + userOffX}px`,
+            top: `${labelAnchor.y + userOffY + autoLiftY}px`,
             transform: 'translate(-50%, -50%)',
           }}
           className={cn(
-            'pointer-events-auto absolute z-20 rounded px-1.5 py-0.5 text-center text-[11px]',
+            'group/llbl nodrag nopan pointer-events-auto absolute z-50 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-center text-[11px]',
             styleProps.labelBgEnabled !== false &&
-              'border border-line/70 bg-card/90 shadow-xs backdrop-blur-xs',
+              'border border-line/70 bg-card/95 shadow-xs backdrop-blur-xs',
+            selected && !editing && !locked && 'cursor-move ring-1 ring-blue/65',
           )}
         >
           {editing ? (
@@ -394,19 +485,36 @@ export function InteractiveLineNode({
               className="nodrag nopan w-28 border-b border-blue bg-transparent text-center text-[11px] font-medium text-ink focus:outline-none"
             />
           ) : (
-            <span style={labelTextStyle} className="whitespace-nowrap text-[11px] font-medium text-ink">
-              {currentLabel}
-            </span>
+            <>
+              <span style={labelTextStyle} className="whitespace-nowrap text-[11px] font-medium text-ink">
+                {currentLabel}
+              </span>
+              {selected && !locked && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRename?.(id, '');
+                    onUpdateStyle?.(id, { labelOffsetX: 0, labelOffsetY: 0 });
+                  }}
+                  title="Remove label"
+                  aria-label="Remove label"
+                  className="hidden shrink-0 rounded p-0.5 text-muted hover:bg-coral-wash/60 hover:text-coral group-hover/llbl:inline-flex"
+                >
+                  <X className="size-2.5" aria-hidden="true" />
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
 
-      {/* Draw.io 3-Point Handles when selected: Start Dot, Mid Curve Dot, End Dot */}
+      {/* Draw.io Multi-Point Line Handles: Start, Interior Waypoints, Split Midpoints, End */}
       {selected && !locked && (
         <>
           <button
             type="button"
-            onPointerDown={(e) => startHandleDrag('start', e)}
+            onPointerDown={(e) => startHandleDrag({ kind: 'start' }, e)}
             style={{
               left: `${geom.start.x}px`,
               top: `${geom.start.y}px`,
@@ -417,31 +525,60 @@ export function InteractiveLineNode({
             className={cn(
               'nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] shadow-sm transition-transform hover:scale-125',
               snappedEnd === 'start'
-                ? 'border-white bg-emerald-400 ring-2 ring-emerald-400/50 scale-125'
+                ? 'scale-125 border-white bg-emerald-400 ring-2 ring-emerald-400/50'
                 : 'border-white bg-[#29b6f6]',
             )}
           />
 
-          <button
-            type="button"
-            onPointerDown={(e) => startHandleDrag('mid', e)}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              onUpdateStyle?.(id, { lineControl: null });
-            }}
-            style={{
-              left: `${midPt.x}px`,
-              top: `${midPt.y}px`,
-              transform: 'translate(-50%, -50%)',
-            }}
-            title="Drag to curve line (double-click to straighten)"
-            aria-label="Drag to curve line"
-            className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"
-          />
+          {segMidpoints.map((mp, segIdx) => (
+            <button
+              key={`mid-${segIdx}`}
+              type="button"
+              onPointerDown={(e) => startHandleDrag({ kind: 'mid', segIdx }, e)}
+              onDoubleClick={(e) => {
+                if (segIdx === 0 && geom.waypoints.length === 1 && geom.bendMode === 'curve') {
+                  e.stopPropagation();
+                  onUpdateStyle?.(id, { lineWaypoints: [], lineControl: null });
+                }
+              }}
+              style={{
+                left: `${mp.x}px`,
+                top: `${mp.y}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              title={
+                geom.bendMode === 'polyline'
+                  ? 'Drag midpoint to bend & split segment'
+                  : 'Drag midpoint to bend curve'
+              }
+              aria-label={`Bend segment ${segIdx + 1}`}
+              className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"
+            />
+          ))}
+
+          {geom.waypoints.map((wp, wpIdx) => (
+            <button
+              key={`wp-${wpIdx}`}
+              type="button"
+              onPointerDown={(e) => startHandleDrag({ kind: 'waypoint', idx: wpIdx }, e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                removeWaypoint(wpIdx);
+              }}
+              style={{
+                left: `${wp.x}px`,
+                top: `${wp.y}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              title="Drag bend point (double-click to remove)"
+              aria-label={`Move bend point ${wpIdx + 1}`}
+              className="nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-move rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform hover:scale-125"
+            />
+          ))}
 
           <button
             type="button"
-            onPointerDown={(e) => startHandleDrag('end', e)}
+            onPointerDown={(e) => startHandleDrag({ kind: 'end' }, e)}
             style={{
               left: `${geom.end.x}px`,
               top: `${geom.end.y}px`,
@@ -452,7 +589,7 @@ export function InteractiveLineNode({
             className={cn(
               'nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] shadow-sm transition-transform hover:scale-125',
               snappedEnd === 'end'
-                ? 'border-white bg-emerald-400 ring-2 ring-emerald-400/50 scale-125'
+                ? 'scale-125 border-white bg-emerald-400 ring-2 ring-emerald-400/50'
                 : 'border-white bg-[#29b6f6]',
             )}
           />

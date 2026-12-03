@@ -1087,12 +1087,30 @@ def _sanitize_diagram_graph(
                 }
             )
 
+    raw_detected_type = str(parsed.get("diagram_type") or "").strip().lower()
+    detected_type = (
+        raw_detected_type
+        if raw_detected_type in {"architecture", "flowchart", "class", "concept", "sequence"}
+        else None
+    )
+    if not detected_type:
+        shape_set = {n.get("shape") for n in nodes}
+        if "class" in shape_set:
+            detected_type = "class"
+        elif "decision" in shape_set:
+            detected_type = "flowchart"
+        elif "database" in shape_set:
+            detected_type = "architecture"
+        else:
+            detected_type = "architecture" if diagram_type == "auto" else diagram_type
+
     title = str(parsed.get("title") or "").strip()[:100]
     if not title:
         title = nodes[0]["label"]
 
     return {
         "title": title,
+        "diagram_type": detected_type if diagram_type == "auto" else diagram_type,
         "flow": {
             "nodes": nodes,
             "edges": edges,
@@ -1105,19 +1123,27 @@ def _sanitize_diagram_graph(
 def generate_structured_diagram(
     doc_text: str,
     *,
-    diagram_type: str = "architecture",
+    diagram_type: str = "auto",
     custom_prompt: str = "",
     direction: str = "TB",
     tier: Tier = Tier.A,
 ) -> dict[str, Any]:
     """Generate a rich structured node-and-edge diagram graph using local AI."""
     dir_norm = direction if direction in _VALID_DIAGRAM_DIRECTIONS else "TB"
-    if not doc_text or not doc_text.strip():
+    has_doc = bool(doc_text and doc_text.strip())
+    has_prompt = bool(custom_prompt and custom_prompt.strip())
+    if not has_doc and not has_prompt:
         out = _fallback_diagram_graph("", dir_norm)
-        out["diagram_type"] = diagram_type
+        out["diagram_type"] = "architecture" if diagram_type == "auto" else diagram_type
         return out
 
     type_guidance = {
+        "auto": (
+            'Automatically choose the best diagram paradigm ("architecture", "flowchart", "class", '
+            '"concept", or "sequence") for the request and return it in "diagram_type". '
+            'Select appropriate semantic `shape_id` values (`db.cylinder`, `c4.database`, `flowchart.decision`, '
+            '`flowchart.terminator`, `uml.class`, `uml.interface`, `erd.table`, `bpmn.task_user`, `core.frame`).'
+        ),
         "flowchart": (
             'Create a control/process flowchart. Use "terminal" for Start/End nodes, '
             '"decision" for branching checks (with "Yes"/"No" edge labels), and "process" for steps.'
@@ -1142,10 +1168,25 @@ def generate_structured_diagram(
     }.get(diagram_type, "Create a clear structured system/concept diagram.")
 
     max_chars = 24000 if tier == Tier.A else 14000
-    truncated_text = doc_text[:max_chars]
-    focus_clause = (
-        f"\nUSER SPECIFIC REQUEST (HIGHEST PRIORITY — follow requested frames, layers, domains, and components accurately; use Document Text as context when relevant):\n{custom_prompt.strip()[:800]}\n"
-        if custom_prompt and custom_prompt.strip()
+    truncated_text = doc_text[:max_chars] if has_doc else ""
+    if has_prompt and has_doc:
+        focus_clause = (
+            "\nUSER REQUEST & DOCUMENT GROUNDING POLICY:\n"
+            f'User Request: "{custom_prompt.strip()[:1000]}"\n'
+            "- Prioritize the User Request strictly (obey exact layers, frames, domains, and requested components).\n"
+            "- If the User Request asks about the document/file or concepts inside it, ground details accurately in DOCUMENT TEXT below.\n"
+            "- If the User Request specifies an independent system/topic unrelated to DOCUMENT TEXT (for example e-commerce, banking, auth flow, or custom architecture), design ONLY what the user requested without importing unrelated facts from DOCUMENT TEXT.\n"
+        )
+    elif has_prompt:
+        focus_clause = (
+            f"\nUSER SPECIFIC REQUEST (design strictly from this specification):\n{custom_prompt.strip()[:1000]}\n"
+        )
+    else:
+        focus_clause = ""
+
+    doc_section = (
+        f'\nDOCUMENT TEXT (optional reference context when relevant):\n"""\n{truncated_text}\n"""\n'
+        if has_doc
         else ""
     )
 
@@ -1160,6 +1201,7 @@ JSON SCHEMA & RULES:
 - Format:
   {{
     "title": "Short Diagram Title",
+    "diagram_type": "architecture | flowchart | class | concept | sequence",
     "nodes": [
       {{
         "id": "n1",
@@ -1188,22 +1230,16 @@ JSON SCHEMA & RULES:
 - Aim for 6 to 16 well-connected components (plus any requested frames).
 - Group related components cleanly by color (`blue`, `mint`, `amber`, `coral`, `purple`, `slate`).
 - Every edge `source` and `target` MUST match an `id` from `nodes`.
-
-DOCUMENT TEXT:
-\"\"\"
-{truncated_text}
-\"\"\"
-
+{doc_section}
 JSON:"""
 
     raw = _call_llm(prompt, tier=tier, temperature=0.25)
     result = _sanitize_diagram_graph(
         raw,
-        doc_text=doc_text,
+        doc_text=doc_text if has_doc else custom_prompt,
         diagram_type=diagram_type,
         direction=dir_norm,
     )
-    result["diagram_type"] = diagram_type
     return result
 
 

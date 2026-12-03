@@ -552,3 +552,87 @@ def test_sanitize_diagram_graph_preserves_frames_and_parent_ids():
     assert by_id["c3"]["parent_id"] == "f3"
     assert "parent_id" not in by_id["bad"]
     assert len(res["flow"]["edges"]) == 2
+
+
+def test_auto_and_standalone_prompt_diagram_generation(client: TestClient, monkeypatch):
+    captured_prompts: list[str] = []
+
+    def fake_llm(prompt: str, *, tier=Tier.A, temperature=0.25):
+        captured_prompts.append(prompt)
+        return """{
+          "title": "Checkout State Machine",
+          "diagram_type": "flowchart",
+          "nodes": [
+            {"id": "s1", "label": "Cart Review", "shape": "terminal", "color": "blue"},
+            {"id": "d1", "label": "Payment Valid?", "shape": "decision", "color": "amber"},
+            {"id": "p1", "label": "Confirm Order", "shape": "process", "color": "mint"}
+          ],
+          "edges": [
+            {"source": "s1", "target": "d1", "label": "submit"},
+            {"source": "d1", "target": "p1", "label": "Yes"}
+          ]
+        }"""
+
+    # Standalone prompt-only call works even with empty doc_text
+    with patch("app.services.study_intelligence._call_llm", side_effect=fake_llm):
+        out = generate_structured_diagram(
+            "",
+            diagram_type="auto",
+            custom_prompt="Draw a checkout approval flowchart",
+            direction="TB",
+            tier=Tier.A,
+        )
+    assert out["is_fallback"] is False
+    assert out["diagram_type"] == "flowchart"
+    assert len(out["flow"]["nodes"]) == 3
+    assert "DOCUMENT TEXT" not in captured_prompts[-1]
+
+    # Hybrid file + prompt mode instructs independent or document-grounded adherence
+    with patch("app.services.study_intelligence._call_llm", side_effect=fake_llm):
+        hybrid = generate_structured_diagram(
+            "Operating systems manage CPU scheduling and virtual memory.",
+            diagram_type="auto",
+            custom_prompt="Draw an e-commerce checkout flow",
+            direction="LR",
+            tier=Tier.A,
+        )
+    assert hybrid["diagram_type"] == "flowchart"
+    assert "USER REQUEST & DOCUMENT GROUNDING POLICY" in captured_prompts[-1]
+
+    # Endpoint POST /api/diagrams/generate validates empty prompts and respects Tier gate
+    headers = _auth(client, email="standalone_ai@example.com")
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "A")
+    reset_tier_cache()
+    try:
+        bad = client.post(
+            "/api/diagrams/generate",
+            json={"diagram_type": "auto", "prompt": "   ", "direction": "TB"},
+            headers=headers,
+        )
+        assert bad.status_code == 400
+
+        with patch("app.services.study_intelligence._call_llm", side_effect=fake_llm):
+            ok = client.post(
+                "/api/diagrams/generate",
+                json={
+                    "diagram_type": "auto",
+                    "prompt": "Draw a checkout flowchart",
+                    "direction": "TB",
+                },
+                headers=headers,
+            )
+        assert ok.status_code == 200
+        assert ok.json()["diagram_type"] == "flowchart"
+        assert len(ok.json()["flow"]["nodes"]) == 3
+
+        monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+        reset_tier_cache()
+        blocked = client.post(
+            "/api/diagrams/generate",
+            json={"diagram_type": "auto", "prompt": "Draw a checkout flowchart"},
+            headers=headers,
+        )
+        assert blocked.status_code == 400
+    finally:
+        reset_tier_cache()
+

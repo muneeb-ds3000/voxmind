@@ -120,7 +120,7 @@ function LoginWorkspaceEntry() {
 
   if (view === 'slides') {
     return (
-      <div className="w-full max-w-5xl">
+      <div className="flex w-full max-w-[1440px] flex-1 flex-col justify-center 2xl:max-w-[1560px]">
         <DesktopOnboardingDeck
           initialSlide={returnSlide}
           onOpenLogin={() => setView('form')}

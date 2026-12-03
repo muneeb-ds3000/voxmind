@@ -3,9 +3,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildLinePath,
+  computePolylineLabelAnchor,
+  computeSegmentMidpoints,
   defaultLineGeometryForShape,
+  insertWaypointOnNearestSegment,
   isInteractiveLineShape,
   normalizeLineBounds,
+  normalizeMultiPointLineBounds,
   quadraticControlFromMidpoint,
   resolveLineGeometry,
   snapAnglePoint,
@@ -51,10 +56,55 @@ describe('lineGeometry', () => {
     expect(norm.localMid!.y).toBeLessThanOrEqual(norm.height);
   });
 
+  it('supports recursive polyline splitting and smooth spline curving across multiple waypoints', () => {
+    const pts3 = [
+      { x: 0, y: 0 },
+      { x: 50, y: 80 },
+      { x: 100, y: 0 },
+    ];
+    expect(buildLinePath(pts3, 'polyline')).toBe('M 0 0 L 50 80 L 100 0');
+    expect(buildLinePath(pts3, 'curve')).toContain('Q ');
+
+    const mids = computeSegmentMidpoints(pts3);
+    expect(mids).toEqual([
+      { x: 25, y: 40 },
+      { x: 75, y: 40 },
+    ]);
+
+    const nextInterior = insertWaypointOnNearestSegment(pts3, { x: 80, y: 20 });
+    expect(nextInterior).toHaveLength(2);
+    expect(nextInterior[0]).toEqual({ x: 50, y: 80 });
+    expect(nextInterior[1]).toEqual({ x: 80, y: 20 });
+
+    const pts4 = [pts3[0], ...nextInterior, pts3[2]];
+    expect(buildLinePath(pts4, 'curve')).toContain('C ');
+    const anchor = computePolylineLabelAnchor([
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+    ]);
+    expect(anchor.x).toBeCloseTo(100, 4);
+    expect(anchor.y).toBeCloseTo(0, 4);
+
+    const multiNorm = normalizeMultiPointLineBounds(
+      { x: 10, y: 20 },
+      { x: 210, y: 120 },
+      [
+        { x: 80, y: -10 },
+        { x: 160, y: 160 },
+      ],
+      'polyline',
+    );
+    expect(multiNorm.localWaypoints).toHaveLength(2);
+    expect(multiNorm.localWaypoints[0].y).toBeGreaterThan(0);
+    expect(multiNorm.localWaypoints[1].y).toBeLessThan(multiNorm.height);
+  });
+
   it('preserves default orientation markers and merges custom overrides', () => {
     const bidir = defaultLineGeometryForShape('arrow.bidirectional', 140, 60);
     expect(bidir.markerStart).toBe('arrow');
     expect(bidir.markerEnd).toBe('arrow');
+    expect(bidir.bendMode).toBe('polyline');
 
     const overridden = resolveLineGeometry('arrow.right', 140, 60, {
       lineMarkerEnd: 'diamondfilled',
@@ -62,6 +112,7 @@ describe('lineGeometry', () => {
     });
     expect(overridden.markerEnd).toBe('diamondfilled');
     expect(overridden.mid).toBeNull();
+    expect(overridden.waypoints).toEqual([]);
   });
 
   it('snaps angles cleanly to 15-degree steps when Shift is held', () => {

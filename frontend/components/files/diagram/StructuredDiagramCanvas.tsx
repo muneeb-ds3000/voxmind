@@ -64,6 +64,10 @@ import {
 import { toast } from 'sonner';
 
 import { CartesianGridBackground } from '@/components/files/diagram/CartesianGridBackground';
+import {
+  DiagramContextMenu,
+  type DiagramContextMenuState,
+} from '@/components/files/diagram/DiagramContextMenu';
 import { DiagramEdge } from '@/components/files/diagram/DiagramEdge';
 import { DiagramFormatPanel } from '@/components/files/diagram/DiagramFormatPanel';
 import { DiagramNode } from '@/components/files/diagram/DiagramNode';
@@ -79,6 +83,7 @@ import type {
   DiagramEdgeRouting,
   DiagramEdgeStyleProps,
   DiagramFlowState,
+  DiagramLineBendMode,
   DiagramNodeColor,
   DiagramNodeSpec,
   DiagramNodeStyleProps,
@@ -93,6 +98,7 @@ import {
   customShapeToDefinition,
   deleteCustomShape,
   getCustomShape,
+  saveCustomShape,
   useCustomShapes,
 } from '@/lib/diagram/customShapesStore';
 import {
@@ -101,9 +107,13 @@ import {
 } from '@/lib/diagram/inkRecognizer';
 import {
   defaultLineGeometryForShape,
+  insertWaypointOnNearestSegment,
   isInteractiveLineShape,
   normalizeLineBounds,
+  normalizeMultiPointLineBounds,
+  resolveLineGeometry,
 } from '@/lib/diagram/lineGeometry';
+import { strokeDashArrayFor } from '@/lib/diagram/strokePatterns';
 import { defaultInitialLabelForShape } from '@/lib/diagram/shapeDefaults';
 import {
   ensureShapeLoaded,
@@ -323,6 +333,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       screenX: number;
       screenY: number;
       flowPos: InkPoint;
+    } | null>(null);
+    const [contextMenu, setContextMenu] = useState<DiagramContextMenuState | null>(
+      null,
+    );
+    const [formatTabRequest, setFormatTabRequest] = useState<{
+      tab: 'style' | 'text' | 'arrange';
+      nonce: number;
     } | null>(null);
     const eraserNodeIdsRef = useRef<Set<string>>(new Set());
     const eraserEdgeIdsRef = useRef<Set<string>>(new Set());
@@ -697,12 +714,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           ? { ...def.styleProps }
           : { markerEnd: 'arrowclosed' };
         const routing: DiagramEdgeRouting = def?.routing ?? 'smoothstep';
-        const dashArray =
-          sp.strokePattern === 'dotted'
-            ? '2 4'
-            : sp.strokePattern === 'dashed'
-              ? '7 5'
-              : undefined;
+        const dashArray = strokeDashArrayFor(sp.strokePattern);
         setEdges((eds) =>
           attachEdgeCallbacks(
             addEdge(
@@ -720,7 +732,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 data: {
                   routing,
                   edge_type: routing,
-                  style: sp.strokePattern === 'dashed' ? 'dashed' : 'solid',
+                  style: sp.strokePattern && sp.strokePattern !== 'solid' ? 'dashed' : 'solid',
                   styleProps: sp,
                 },
               },
@@ -1428,12 +1440,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               ...((prevData.styleProps as DiagramEdgeStyleProps) ?? {}),
               ...patch,
             };
-            const dash =
-              nextSp.strokePattern === 'dotted'
-                ? '2 4'
-                : nextSp.strokePattern === 'dashed'
-                  ? '7 5'
-                  : undefined;
+            const dash = strokeDashArrayFor(nextSp.strokePattern);
             return {
               ...e,
               style: {
@@ -1444,7 +1451,10 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               },
               data: {
                 ...prevData,
-                style: nextSp.strokePattern === 'dashed' ? 'dashed' : 'solid',
+                style:
+                  nextSp.strokePattern && nextSp.strokePattern !== 'solid'
+                    ? 'dashed'
+                    : 'solid',
                 styleProps: nextSp,
               },
             };
@@ -1550,6 +1560,231 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       onDirtyChange();
     }, [onDirtyChange, pushUndoSnapshot, selectedEdge, setEdges]);
 
+    const resolveAbsNodeOrigin = useCallback(
+      (node: DiagramRFNode, allNodes: DiagramRFNode[]) => {
+        const byId = new Map(allNodes.map((n) => [n.id, n]));
+        let ox = node.position.x;
+        let oy = node.position.y;
+        let pid = node.parentId;
+        let guard = 0;
+        while (pid && guard < 6) {
+          const parent = byId.get(pid);
+          if (!parent) break;
+          ox += parent.position.x;
+          oy += parent.position.y;
+          pid = parent.parentId;
+          guard++;
+        }
+        return { x: ox, y: oy };
+      },
+      [],
+    );
+
+    const resolveParentOriginForNode = useCallback(
+      (node: DiagramRFNode, allNodes: DiagramRFNode[]) => {
+        if (!node.parentId) return { x: 0, y: 0 };
+        const abs = resolveAbsNodeOrigin(node, allNodes);
+        return { x: abs.x - node.position.x, y: abs.y - node.position.y };
+      },
+      [resolveAbsNodeOrigin],
+    );
+
+    const reverseSelectedLineNode = useCallback(() => {
+      if (!selectedNode || !isInteractiveLineShape(selectedNode.data.shapeId)) return;
+      const w = selectedNode.measured?.width ?? selectedNode.width ?? 140;
+      const h = selectedNode.measured?.height ?? selectedNode.height ?? 60;
+      const geom = resolveLineGeometry(
+        selectedNode.data.shapeId,
+        w,
+        h,
+        selectedNode.data.styleProps,
+      );
+      updateSelectedNodeStyle({
+        lineStart: geom.end,
+        lineEnd: geom.start,
+        lineWaypoints: [...geom.waypoints].reverse(),
+        lineControl: null,
+        lineMarkerStart: geom.markerEnd,
+        lineMarkerEnd: geom.markerStart,
+        lineBendMode: geom.bendMode,
+      });
+    }, [selectedNode, updateSelectedNodeStyle]);
+
+    const addWaypointAtFlowPos = useCallback(
+      (flowPos: InkPoint) => {
+        if (selectedEdge) {
+          const eData = (selectedEdge.data ?? {}) as { styleProps?: DiagramEdgeStyleProps };
+          const sp = eData.styleProps ?? {};
+          const srcNode = nodes.find((n) => n.id === selectedEdge.source);
+          const tgtNode = nodes.find((n) => n.id === selectedEdge.target);
+          const srcAbs = srcNode
+            ? (() => {
+                const o = resolveAbsNodeOrigin(srcNode, nodes);
+                return {
+                  x: o.x + (srcNode.measured?.width ?? srcNode.width ?? 140) / 2,
+                  y: o.y + (srcNode.measured?.height ?? srcNode.height ?? 80) / 2,
+                };
+              })()
+            : flowPos;
+          const tgtAbs = tgtNode
+            ? (() => {
+                const o = resolveAbsNodeOrigin(tgtNode, nodes);
+                return {
+                  x: o.x + (tgtNode.measured?.width ?? tgtNode.width ?? 140) / 2,
+                  y: o.y + (tgtNode.measured?.height ?? tgtNode.height ?? 80) / 2,
+                };
+              })()
+            : flowPos;
+          const curWps =
+            sp.waypoints && sp.waypoints.length > 0
+              ? sp.waypoints
+              : Math.abs(sp.curveOffsetX ?? 0) > 1 || Math.abs(sp.curveOffsetY ?? 0) > 1
+                ? [
+                    {
+                      x: (srcAbs.x + tgtAbs.x) / 2 + (sp.curveOffsetX ?? 0),
+                      y: (srcAbs.y + tgtAbs.y) / 2 + (sp.curveOffsetY ?? 0),
+                    },
+                  ]
+                : [];
+          const nextWps = insertWaypointOnNearestSegment(
+            [srcAbs, ...curWps, tgtAbs],
+            flowPos,
+          );
+          updateSelectedEdgeStyle({
+            waypoints: nextWps,
+            curveOffsetX: 0,
+            curveOffsetY: 0,
+          });
+          return;
+        }
+        if (selectedNode && isInteractiveLineShape(selectedNode.data.shapeId)) {
+          const w = selectedNode.measured?.width ?? selectedNode.width ?? 140;
+          const h = selectedNode.measured?.height ?? selectedNode.height ?? 60;
+          const geom = resolveLineGeometry(
+            selectedNode.data.shapeId,
+            w,
+            h,
+            selectedNode.data.styleProps,
+          );
+          const absOrigin = resolveAbsNodeOrigin(selectedNode, nodes);
+          const parentOrigin = resolveParentOriginForNode(selectedNode, nodes);
+          const absStart = { x: absOrigin.x + geom.start.x, y: absOrigin.y + geom.start.y };
+          const absEnd = { x: absOrigin.x + geom.end.x, y: absOrigin.y + geom.end.y };
+          const absWps = geom.waypoints.map((wp) => ({
+            x: absOrigin.x + wp.x,
+            y: absOrigin.y + wp.y,
+          }));
+          const nextAbsWps = insertWaypointOnNearestSegment(
+            [absStart, ...absWps, absEnd],
+            flowPos,
+          );
+          const norm = normalizeMultiPointLineBounds(
+            absStart,
+            absEnd,
+            nextAbsWps,
+            geom.bendMode,
+          );
+          onUpdateNodeGeometryRef.current(
+            selectedNode.id,
+            {
+              x: Math.round(norm.x - parentOrigin.x),
+              y: Math.round(norm.y - parentOrigin.y),
+            },
+            { width: norm.width, height: norm.height },
+            {
+              lineStart: norm.localStart,
+              lineEnd: norm.localEnd,
+              lineWaypoints: norm.localWaypoints,
+              lineControl: null,
+              lineBendMode: geom.bendMode,
+            },
+          );
+        }
+      },
+      [
+        nodes,
+        resolveAbsNodeOrigin,
+        resolveParentOriginForNode,
+        selectedEdge,
+        selectedNode,
+        updateSelectedEdgeStyle,
+      ],
+    );
+
+    const copySelectedNodeAsImage = useCallback(async () => {
+      if (!selectedNode) return;
+      const safeId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(selectedNode.id)
+          : selectedNode.id.replace(/["\\]/g, '\\$&');
+      const nodeEl = document.querySelector(`.react-flow__node[data-id="${safeId}"]`) as HTMLElement | null;
+      if (!nodeEl) return;
+      try {
+        const blob = await toBlob(nodeEl, {
+          pixelRatio: 2,
+          filter: (dom) => {
+            if (!(dom instanceof Element)) return true;
+            return !dom.classList.contains('react-flow__handle') &&
+              !dom.classList.contains('vm-resize-handle') &&
+              !dom.classList.contains('vm-resize-line');
+          },
+        });
+        if (!blob) throw new Error('empty');
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        toast.success('Copied shape image to clipboard.');
+      } catch {
+        toast.error('Could not copy shape as image.');
+      }
+    }, [selectedNode]);
+
+    const copySelectedNodeAsSvg = useCallback(async () => {
+      if (!selectedNode) return;
+      const safeId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(selectedNode.id)
+          : selectedNode.id.replace(/["\\]/g, '\\$&');
+      const nodeEl = document.querySelector(`.react-flow__node[data-id="${safeId}"]`) as HTMLElement | null;
+      if (!nodeEl) return;
+      try {
+        const dataUrl = await toSvg(nodeEl, {
+          filter: (dom) => {
+            if (!(dom instanceof Element)) return true;
+            return !dom.classList.contains('react-flow__handle') &&
+              !dom.classList.contains('vm-resize-handle') &&
+              !dom.classList.contains('vm-resize-line');
+          },
+        });
+        const svgMarkup = decodeURIComponent(dataUrl.split(',')[1] ?? '');
+        await navigator.clipboard.writeText(svgMarkup);
+        toast.success('Copied SVG markup to clipboard.');
+      } catch {
+        toast.error('Could not copy SVG.');
+      }
+    }, [selectedNode]);
+
+    const addSelectedNodeToScratchpad = useCallback(() => {
+      if (!selectedNode) return;
+      const w = Math.round(selectedNode.measured?.width ?? selectedNode.width ?? 140);
+      const h = Math.round(selectedNode.measured?.height ?? selectedNode.height ?? 90);
+      const safeId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(selectedNode.id)
+          : selectedNode.id.replace(/["\\]/g, '\\$&');
+      const svgEl = document.querySelector(`.react-flow__node[data-id="${safeId}"] svg`) as SVGElement | null;
+      const vb = svgEl?.getAttribute('viewBox') || `0 0 ${w} ${h}`;
+      const body =
+        svgEl?.innerHTML ||
+        `<rect x="2" y="2" width="${Math.max(20, w - 4)}" height="${Math.max(20, h - 4)}" rx="8" fill="var(--vm-node-fill)" stroke="var(--vm-node-stroke)" stroke-width="2" />`;
+      const saved = saveCustomShape({
+        name: selectedNode.data.label?.trim() || 'Saved Shape',
+        svgBody: body,
+        viewBox: vb,
+        defaultWidth: w,
+        defaultHeight: h,
+      });
+      toast.success(`Added "${saved.name}" to My Custom Shapes.`);
+    }, [selectedNode]);
+
     // -----------------------------------------------------------------------
     // Canvas Keyboard Shortcuts, Temp Ctrl/Space Pan, Copy/Paste & Clipboard Image
     // -----------------------------------------------------------------------
@@ -1646,15 +1881,29 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           handleRedo();
           return;
         }
-        if (mod && e.key.toLowerCase() === 'c' && selectedNode) {
+        if (
+          mod &&
+          (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x') &&
+          selectedNode
+        ) {
           const [spec] = fromReactFlowNodes([selectedNode]);
           if (spec) {
             const { id: _i, position: _p, ...rest } = spec;
             void _i;
             void _p;
             copiedNodeRef.current = { spec: { ...rest, locked: false } };
-            toast.success('Copied shape — press Ctrl+V to paste.');
+            if (e.key.toLowerCase() === 'x') {
+              e.preventDefault();
+              deleteSelectedNode();
+            } else {
+              toast.success('Copied shape — press Ctrl+V to paste.');
+            }
           }
+          return;
+        }
+        if (mod && e.key.toLowerCase() === 'a') {
+          e.preventDefault();
+          setNodes((prev) => prev.map((n) => ({ ...n, selected: true })));
           return;
         }
         if (mod && e.key.toLowerCase() === 'd' && selectedNode) {
@@ -1721,6 +1970,21 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           );
           return;
         }
+        if (
+          selectedEdge &&
+          !(selectedEdge.data as { locked?: boolean } | undefined)?.locked &&
+          (e.key === 'Enter' || e.key === 'F2') &&
+          !mod &&
+          !e.altKey
+        ) {
+          e.preventDefault();
+          window.dispatchEvent(
+            new CustomEvent('voxmind:edit-diagram-edge', {
+              detail: { edgeId: selectedEdge.id },
+            }),
+          );
+          return;
+        }
 
         if (
           selectedNode &&
@@ -1756,7 +2020,16 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         window.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', onBlur);
       };
-    }, [duplicateSelectedNode, handleRedo, handleUndo, selectedNode, updateSelectedNodeRect]);
+    }, [
+      deleteSelectedNode,
+      duplicateSelectedNode,
+      handleRedo,
+      handleUndo,
+      selectedEdge,
+      selectedNode,
+      setNodes,
+      updateSelectedNodeRect,
+    ]);
 
     // -----------------------------------------------------------------------
     // Drag Undo Snapshot & Interactive Frame Grouping / Detachment
@@ -3407,6 +3680,79 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               onReconnectEnd={() => setIsConnecting(false)}
               onConnectStart={() => setIsConnecting(true)}
               onConnectEnd={() => setIsConnecting(false)}
+              onEdgeDoubleClick={(e, edge) => {
+                if ((edge.data as { locked?: boolean } | undefined)?.locked) return;
+                const flowPos = reactFlow.screenToFlowPosition({
+                  x: e.clientX,
+                  y: e.clientY,
+                });
+                window.dispatchEvent(
+                  new CustomEvent('voxmind:edit-diagram-edge', {
+                    detail: { edgeId: edge.id, flowPos },
+                  }),
+                );
+              }}
+              onNodeContextMenu={(e, node) => {
+                e.preventDefault();
+                setQuickInsertMenu(null);
+                setNodes((prev) =>
+                  prev.map((n) => ({ ...n, selected: n.id === node.id })),
+                );
+                setEdges((prev) =>
+                  prev.some((ed) => ed.selected)
+                    ? prev.map((ed) => ({ ...ed, selected: false }))
+                    : prev,
+                );
+                const flowPos = reactFlow.screenToFlowPosition({
+                  x: e.clientX,
+                  y: e.clientY,
+                });
+                setContextMenu({
+                  kind: isInteractiveLineShape(node.data.shapeId) ? 'line-node' : 'node',
+                  screenX: e.clientX,
+                  screenY: e.clientY,
+                  flowPos,
+                  targetId: node.id,
+                });
+              }}
+              onEdgeContextMenu={(e, edge) => {
+                e.preventDefault();
+                setQuickInsertMenu(null);
+                setNodes((prev) =>
+                  prev.some((n) => n.selected)
+                    ? prev.map((n) => ({ ...n, selected: false }))
+                    : prev,
+                );
+                setEdges((prev) =>
+                  prev.map((ed) => ({ ...ed, selected: ed.id === edge.id })),
+                );
+                const flowPos = reactFlow.screenToFlowPosition({
+                  x: e.clientX,
+                  y: e.clientY,
+                });
+                setContextMenu({
+                  kind: 'edge',
+                  screenX: e.clientX,
+                  screenY: e.clientY,
+                  flowPos,
+                  targetId: edge.id,
+                });
+              }}
+              onPaneContextMenu={(e) => {
+                e.preventDefault();
+                setQuickInsertMenu(null);
+                const flowPos = reactFlow.screenToFlowPosition({
+                  x: e.clientX,
+                  y: e.clientY,
+                });
+                setContextMenu({
+                  kind: 'pane',
+                  screenX: e.clientX,
+                  screenY: e.clientY,
+                  flowPos,
+                });
+              }}
+              onPaneClick={() => setContextMenu(null)}
               connectionMode={ConnectionMode.Loose}
               panOnDrag={effectiveTool === 'hand' ? true : [1, 2]}
               selectionOnDrag={effectiveTool === 'select'}
@@ -3763,6 +4109,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           selectedNode={selectedNode}
           selectedEdge={selectedEdge}
           selectedShapeDef={selectedShapeDef}
+          requestedTab={formatTabRequest}
           hasCopiedNodeStyle={Boolean(copiedNodeStyle)}
           hasCopiedNodeText={Boolean(copiedNodeTextStyle)}
           hasCopiedNodeSize={Boolean(copiedNodeSize)}
@@ -3918,6 +4265,176 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             });
           }}
         />
+
+        {/* Right-Click Draw.io Context Menu */}
+        {(() => {
+          const edgeData = (selectedEdge?.data ?? {}) as {
+            routing?: DiagramEdgeRouting;
+            styleProps?: DiagramEdgeStyleProps;
+            locked?: boolean;
+          };
+          const spEdge = edgeData.styleProps ?? {};
+          const spNode = selectedNode?.data.styleProps ?? {};
+          const activeBendMode: DiagramLineBendMode = selectedEdge
+            ? (spEdge.bendMode ??
+              (Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
+              Math.abs(spEdge.curveOffsetY ?? 0) > 1
+                ? 'curve'
+                : 'polyline'))
+            : (spNode.lineBendMode ??
+              (spNode.lineWaypoints === undefined && spNode.lineControl
+                ? 'curve'
+                : 'polyline'));
+          const activeHasWaypoints = selectedEdge
+            ? Boolean(spEdge.waypoints && spEdge.waypoints.length > 0) ||
+              Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
+              Math.abs(spEdge.curveOffsetY ?? 0) > 1
+            : Boolean(spNode.lineWaypoints && spNode.lineWaypoints.length > 0) ||
+              Boolean(spNode.lineControl);
+
+          return (
+            <DiagramContextMenu
+              menu={contextMenu}
+              locked={
+                selectedEdge
+                  ? Boolean(edgeData.locked)
+                  : Boolean(selectedNode?.data.locked)
+              }
+              hasCopiedNode={Boolean(copiedNodeRef.current)}
+              bendMode={activeBendMode}
+              edgeRouting={edgeData.routing ?? 'smoothstep'}
+              hasWaypoints={activeHasWaypoints}
+              onClose={() => setContextMenu(null)}
+              onDelete={() =>
+                selectedEdge ? deleteSelectedEdge() : deleteSelectedNode()
+              }
+              onCut={() => {
+                if (!selectedNode) return;
+                const [spec] = fromReactFlowNodes([selectedNode]);
+                if (spec) {
+                  const { id: _i, position: _p, ...rest } = spec;
+                  void _i;
+                  void _p;
+                  copiedNodeRef.current = { spec: { ...rest, locked: false } };
+                  deleteSelectedNode();
+                }
+              }}
+              onCopy={() => {
+                if (!selectedNode) return;
+                const [spec] = fromReactFlowNodes([selectedNode]);
+                if (spec) {
+                  const { id: _i, position: _p, ...rest } = spec;
+                  void _i;
+                  void _p;
+                  copiedNodeRef.current = { spec: { ...rest, locked: false } };
+                  toast.success('Copied shape.');
+                }
+              }}
+              onPasteAtCursor={() => {
+                const copied = copiedNodeRef.current;
+                if (!copied || !contextMenu) return;
+                const w = copied.spec.width ?? 150;
+                const h = copied.spec.height ?? 100;
+                insertNodeSpec({
+                  ...copied.spec,
+                  id: `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+                  position: {
+                    x: Math.round(contextMenu.flowPos.x - w / 2),
+                    y: Math.round(contextMenu.flowPos.y - h / 2),
+                  },
+                });
+              }}
+              onDuplicate={duplicateSelectedNode}
+              onCopyAsImage={() => void copySelectedNodeAsImage()}
+              onCopyAsSvg={() => void copySelectedNodeAsSvg()}
+              onToggleLock={() =>
+                selectedEdge ? toggleSelectedEdgeLock() : toggleSelectedNodeLock()
+              }
+              onSetDefaultStyle={() => {
+                if (selectedEdge) {
+                  defaultEdgeStyleRef.current = {
+                    routing: edgeData.routing ?? 'smoothstep',
+                    animated: Boolean(selectedEdge.animated),
+                    styleProps: { ...spEdge },
+                  };
+                  toast.success('Set as default for new connectors.');
+                } else if (selectedNode) {
+                  defaultNodeStyleRef.current = {
+                    color: selectedNode.data.color,
+                    styleProps: { ...spNode },
+                  };
+                  toast.success('Set as default style for new shapes.');
+                }
+              }}
+              onZOrder={(op) =>
+                selectedEdge ? zOrderSelectedEdge(op) : zOrderSelectedNode(op)
+              }
+              onReverse={() =>
+                selectedEdge ? reverseSelectedEdge() : reverseSelectedLineNode()
+              }
+              onAddWaypoint={() => {
+                if (contextMenu) addWaypointAtFlowPos(contextMenu.flowPos);
+              }}
+              onClearWaypoints={() => {
+                if (selectedEdge) {
+                  updateSelectedEdgeStyle({
+                    waypoints: [],
+                    curveOffsetX: 0,
+                    curveOffsetY: 0,
+                  });
+                } else if (selectedNode) {
+                  updateSelectedNodeStyle({
+                    lineWaypoints: [],
+                    lineControl: null,
+                  });
+                }
+              }}
+              onChangeBendMode={(mode) => {
+                if (selectedEdge) {
+                  updateSelectedEdgeStyle({ bendMode: mode });
+                } else if (selectedNode) {
+                  updateSelectedNodeStyle({ lineBendMode: mode });
+                }
+              }}
+              onChangeEdgeRouting={
+                selectedEdge
+                  ? (routing) => updateSelectedEdge({ routing })
+                  : undefined
+              }
+              onEditStyle={() =>
+                setFormatTabRequest((prev) => ({
+                  tab: 'style',
+                  nonce: (prev?.nonce ?? 0) + 1,
+                }))
+              }
+              onEditText={() => {
+                if (selectedEdge) {
+                  window.dispatchEvent(
+                    new CustomEvent('voxmind:edit-diagram-edge', {
+                      detail: {
+                        edgeId: selectedEdge.id,
+                        flowPos: contextMenu?.flowPos,
+                      },
+                    }),
+                  );
+                } else if (selectedNode) {
+                  window.dispatchEvent(
+                    new CustomEvent('voxmind:edit-diagram-node', {
+                      detail: { nodeId: selectedNode.id },
+                    }),
+                  );
+                }
+              }}
+              onAddToScratchpad={addSelectedNodeToScratchpad}
+              onSelectAll={() =>
+                setNodes((prev) => prev.map((n) => ({ ...n, selected: true })))
+              }
+              onFitView={() =>
+                void reactFlow.fitView({ padding: 0.2, duration: 250 })
+              }
+            />
+          );
+        })()}
 
         {/* Offline Shape Packs Picker Modal */}
         {packsModalOpen && (

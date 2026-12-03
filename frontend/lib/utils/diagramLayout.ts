@@ -12,6 +12,7 @@ import type {
 } from '../api/endpoints';
 import { CARDINAL_PORTS, legacyShapeToCoreId } from '../diagram/coreShapes';
 import { getShapeDefinition, resolveShapeId } from '../diagram/shapeRegistry';
+import { strokeDashArrayFor } from '../diagram/strokePatterns';
 
 export interface DiagramFlowNodeData extends Record<string, unknown> {
   label: string;
@@ -681,11 +682,7 @@ export function toReactFlowEdges(edges: DiagramEdgeSpec[]): DiagramRFEdge[] {
       ...(edge.style_props ?? {}),
     };
     const dashArray =
-      sp.strokePattern === 'dotted'
-        ? '2 4'
-        : sp.strokePattern === 'dashed' || dashed
-          ? '7 5'
-          : undefined;
+      strokeDashArrayFor(sp.strokePattern) ?? (dashed ? '6 4' : undefined);
     return {
       id: edge.id,
       source: edge.source,
@@ -703,7 +700,7 @@ export function toReactFlowEdges(edges: DiagramEdgeSpec[]): DiagramRFEdge[] {
         ...(sp.strokeColor ? { stroke: sp.strokeColor } : {}),
       },
       data: {
-        style: sp.strokePattern === 'dashed' || dashed ? 'dashed' : 'solid',
+        style: sp.strokePattern && sp.strokePattern !== 'solid' ? 'dashed' : dashed ? 'dashed' : 'solid',
         edge_type: routing,
         routing,
         styleProps: sp,
@@ -718,7 +715,7 @@ export function fromReactFlowEdges(edges: DiagramRFEdge[]): DiagramEdgeSpec[] {
     const edgeData = (edge.data ?? {}) as Record<string, unknown>;
     const sp = (edgeData.styleProps ?? {}) as DiagramEdgeStyleProps;
     const hasDash =
-      sp.strokePattern === 'dashed' ||
+      Boolean(strokeDashArrayFor(sp.strokePattern)) ||
       edgeData.style === 'dashed' ||
       Boolean(edge.style?.strokeDasharray);
     const rawRouting = (edgeData.routing ?? edgeData.edge_type ?? 'smoothstep') as string;

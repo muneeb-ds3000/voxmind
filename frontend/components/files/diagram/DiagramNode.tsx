@@ -37,6 +37,7 @@ import {
   getShapeDefinition,
   useShapeRegistryVersion,
 } from '@/lib/diagram/shapeRegistry';
+import { cssBorderStyleFor, strokeDashArrayFor } from '@/lib/diagram/strokePatterns';
 import type { NormalizedPort } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
 import type { DiagramRFNode } from '@/lib/utils/diagramLayout';
@@ -77,11 +78,11 @@ const COLOR_VARIANTS: Record<
     tagClass: 'text-mint-ink',
   },
   amber: {
-    strokeHex: 'var(--amber)',
+    strokeHex: '#f59e0b',
     fillVar: 'var(--card)',
-    headerVar: 'var(--sunny-wash)',
-    borderClass: 'border-sunny/80',
-    headerClass: 'bg-sunny-wash/85',
+    headerVar: 'rgba(245, 158, 11, 0.18)',
+    borderClass: 'border-amber-500/80',
+    headerClass: 'bg-amber-500/18',
     tagClass: 'text-amber-ink',
   },
   coral: {
@@ -121,12 +122,6 @@ function fontFamilyCss(family?: DiagramFontFamily): string {
     default:
       return 'inherit';
   }
-}
-
-function dashArrayFor(pattern?: DiagramNodeStyleProps['strokePattern']): string | undefined {
-  if (pattern === 'dashed') return '6 4';
-  if (pattern === 'dotted') return '2 3';
-  return undefined;
 }
 
 function stereotypeFor(shapeId: string): string | null {
@@ -388,9 +383,21 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
   const effectiveFill = sp.fillEnabled === false ? 'none' : sp.fillColor || palette.fillVar;
   const effectiveStroke = sp.strokeEnabled === false ? 'none' : sp.strokeColor || palette.strokeHex;
   const effectiveStrokeWidth = sp.strokeWidth ?? 2;
-  const effectiveDash = dashArrayFor(sp.strokePattern);
+  const effectiveDash = strokeDashArrayFor(sp.strokePattern);
   const nodeOpacity = typeof sp.opacity === 'number' ? sp.opacity / 100 : 1;
   const aspectLocked = Boolean(sp.aspectLocked);
+  const onUpdateGeometry = (data as Record<string, unknown>).onUpdateGeometry as
+    | ((
+        nodeId: string,
+        nextPos: { x: number; y: number },
+        nextSize: { width: number; height: number },
+        stylePatch: Partial<DiagramNodeStyleProps>,
+      ) => void)
+    | undefined;
+  const handleResizeRotated = onUpdateGeometry
+    ? (nextPos: { x: number; y: number }, nextSize: { width: number; height: number }) =>
+        onUpdateGeometry(id, nextPos, nextSize, {})
+    : undefined;
 
   // ---------------------------------------------------------------------------
   // 0. Interactive Standalone Directional Lines & Arrows (Start / Mid Curve / End)
@@ -443,7 +450,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
   const graphicStyle: CSSProperties = {
     opacity: nodeOpacity,
     ...(flipParts.length > 0 ? { transform: flipParts.join(' ') } : {}),
-    ...(sp.shadow ? { filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.32))' } : {}),
+    ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
   };
 
   const lockBadge = locked && selected && (
@@ -478,6 +485,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         }}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={1}
           minHeight={1}
@@ -485,6 +495,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate
           rotation={rotationDeg}
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <div className="h-full w-full" style={{ ...rotationStyle, ...graphicStyle, transform: [rotationDeg !== 0 ? `rotate(${rotationDeg}deg)` : '', ...flipParts].filter(Boolean).join(' ') || undefined }}>
@@ -523,6 +534,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={48}
           minHeight={28}
@@ -530,11 +544,18 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate
           rotation={rotationDeg}
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
-        <div className="flex h-full w-full items-center justify-center" style={rotationStyle}>
+        <div
+          className="flex h-full w-full items-center justify-center"
+          style={{
+            ...rotationStyle,
+            ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
+          }}
+        >
           {editing ? (
             <textarea
               value={draft}
@@ -598,6 +619,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={48}
           minHeight={48}
@@ -605,6 +629,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate
           rotation={rotationDeg}
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
@@ -697,7 +722,8 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           opacity: data.eraserMarked ? 0.35 : nodeOpacity,
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${sp.strokeWidth ?? 2}px`,
-          borderStyle: sp.strokePattern ?? 'solid',
+          borderStyle: cssBorderStyleFor(sp.strokePattern),
+          ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
           backgroundColor:
             sp.fillEnabled === false
               ? 'transparent'
@@ -710,6 +736,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={160}
           minHeight={100}
@@ -783,72 +812,86 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         onDoubleClick={() => {
           if (!hasLabel && !editing) startEditing();
         }}
-        style={{
-          opacity: nodeOpacity,
-          backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
-          borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
-          borderWidth: `${effectiveStrokeWidth}px`,
-          borderStyle: sp.strokePattern ?? 'solid',
-        }}
         className={cn(
-          'relative flex h-full w-full min-h-[110px] min-w-[200px] flex-col overflow-visible bg-card transition-shadow',
-          sp.rounded === false ? 'rounded-none' : 'rounded-lg',
-          !sp.strokeColor && palette.borderClass,
-          sp.shadow && 'shadow-xl',
-          !selected && 'shadow-sm',
+          'relative h-full w-full min-h-[110px] min-w-[200px]',
           eraserOverlay,
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={190}
           minHeight={96}
           keepAspectRatio={aspectLocked}
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div
+          style={{
+            opacity: nodeOpacity,
+            backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
+            borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
+            borderWidth: `${effectiveStrokeWidth}px`,
+            borderStyle: cssBorderStyleFor(sp.strokePattern),
+            ...rotationStyle,
+            ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
+          }}
           className={cn(
-            'shrink-0 border-b px-3 py-1.5 text-center',
-            sp.rounded === false ? 'rounded-none' : 'rounded-t-lg',
-            palette.borderClass,
-            palette.headerClass,
+            'flex h-full w-full flex-col overflow-hidden bg-card transition-shadow',
+            sp.rounded === false ? 'rounded-none' : 'rounded-lg',
+            !sp.strokeColor && palette.borderClass,
+            !selected && !sp.shadow && 'shadow-sm',
           )}
         >
-          <span className={cn('block text-[8.5px] font-bold uppercase tracking-widest', palette.tagClass)}>
-            «table»
-          </span>
-          {titleEl}
-        </div>
+          <div
+            className={cn(
+              'shrink-0 border-b px-3 py-1.5 text-center',
+              sp.rounded === false ? 'rounded-none' : 'rounded-t-lg',
+              palette.borderClass,
+              palette.headerClass,
+            )}
+          >
+            <span className={cn('block text-[8.5px] font-bold uppercase tracking-widest', palette.tagClass)}>
+              «table»
+            </span>
+            {titleEl}
+          </div>
 
-        <div className="min-h-0 flex-1 divide-y divide-line/50 overflow-hidden text-[10.5px]">
-          {parsedRows.length > 0 ? (
-            parsedRows.slice(0, 10).map((row, idx) => (
-              <div key={idx} className="grid grid-cols-[36px_1fr_auto] items-center gap-1.5 px-2.5 py-1">
-                <span>
-                  {row.key ? (
-                    <span
-                      className={cn(
-                        'inline-block rounded px-1 py-0.5 text-[8.5px] font-bold uppercase',
-                        row.key === 'PK'
-                          ? 'bg-amber-500/20 text-amber-400'
-                          : row.key === 'FK'
-                            ? 'bg-blue-500/20 text-blue-400'
-                            : 'bg-emerald-500/20 text-emerald-400',
-                      )}
-                    >
-                      {row.key}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="truncate font-medium text-ink">{row.name}</span>
-                <span className="truncate font-mono text-[9.5px] text-muted">{row.type}</span>
-              </div>
-            ))
-          ) : (
-            <div className="px-3 py-2 italic text-muted opacity-65">Add PK | column | TYPE rows…</div>
-          )}
+          <div className="min-h-0 flex-1 divide-y divide-line/50 overflow-hidden text-[10.5px]">
+            {parsedRows.length > 0 ? (
+              parsedRows.slice(0, 10).map((row, idx) => (
+                <div key={idx} className="grid grid-cols-[36px_1fr_auto] items-center gap-1.5 px-2.5 py-1">
+                  <span>
+                    {row.key ? (
+                      <span
+                        className={cn(
+                          'inline-block rounded px-1 py-0.5 text-[8.5px] font-bold uppercase',
+                          row.key === 'PK'
+                            ? 'bg-amber-500/20 text-amber-400'
+                            : row.key === 'FK'
+                              ? 'bg-blue-500/20 text-blue-400'
+                              : 'bg-emerald-500/20 text-emerald-400',
+                        )}
+                      >
+                        {row.key}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="truncate font-medium text-ink">{row.name}</span>
+                  <span className="truncate font-mono text-[9.5px] text-muted">{row.type}</span>
+                </div>
+              ))
+            ) : (
+              <div className="px-3 py-2 italic text-muted opacity-65">Add PK | column | TYPE rows…</div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -869,28 +912,15 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         onDoubleClick={() => {
           if (!hasLabel && !editing) startEditing();
         }}
-        style={{
-          opacity: nodeOpacity,
-          backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
-          borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
-          borderWidth: `${effectiveStrokeWidth}px`,
-          borderStyle: sp.strokePattern ?? 'solid',
-          ...(rotationDeg !== 0 ? { transform: `rotate(${rotationDeg}deg)` } : {}),
-        }}
         className={cn(
-          'relative flex h-full w-full min-h-[96px] min-w-[160px] flex-col overflow-visible bg-card transition-shadow',
-          shapeId === 'uml.state'
-            ? 'rounded-2xl'
-            : sp.rounded === false
-              ? 'rounded-none'
-              : 'rounded-lg',
-          !sp.strokeColor && palette.borderClass,
-          sp.shadow && 'shadow-xl',
-          !selected && 'shadow-sm hover:shadow-md',
+          'relative h-full w-full min-h-[96px] min-w-[160px]',
           eraserOverlay,
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={150}
           minHeight={90}
@@ -898,54 +928,77 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate
           rotation={rotationDeg}
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
-        {shapeId === 'uml.template_class' && (
-          <div className="pointer-events-none absolute -right-2 -top-2.5 z-20 rounded border border-dashed border-ink/60 bg-paper px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-ink shadow-xs">
-            T
-          </div>
-        )}
-
         <div
+          style={{
+            opacity: nodeOpacity,
+            backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
+            borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
+            borderWidth: `${effectiveStrokeWidth}px`,
+            borderStyle: cssBorderStyleFor(sp.strokePattern),
+            ...rotationStyle,
+            ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
+          }}
           className={cn(
-            'shrink-0 border-b px-3 py-1.5 text-center',
-            shapeId === 'uml.state' ? 'rounded-t-2xl' : 'rounded-t-lg',
-            palette.borderClass,
-            palette.headerClass,
+            'relative flex h-full w-full flex-col overflow-visible bg-card transition-shadow',
+            shapeId === 'uml.state'
+              ? 'rounded-2xl'
+              : sp.rounded === false
+                ? 'rounded-none'
+                : 'rounded-lg',
+            !sp.strokeColor && palette.borderClass,
+            !selected && !sp.shadow && 'shadow-sm hover:shadow-md',
           )}
-          style={
-            sp.gradientEnabled && sp.gradientColor
-              ? {
-                  backgroundImage: `linear-gradient(to bottom, ${sp.fillColor || palette.headerVar}, ${sp.gradientColor})`,
-                }
-              : undefined
-          }
         >
-          {stereotype && (
-            <span
-              className={cn(
-                'block text-[9px] font-bold uppercase tracking-widest',
-                palette.tagClass,
-              )}
-            >
-              {stereotype}
-            </span>
+          {shapeId === 'uml.template_class' && (
+            <div className="pointer-events-none absolute -right-2 -top-2.5 z-20 rounded border border-dashed border-ink/60 bg-paper px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-ink shadow-xs">
+              T
+            </div>
           )}
-          {titleEl}
-        </div>
 
-        <div className="min-h-0 flex-1 overflow-hidden px-3 py-2 text-left font-mono text-[10.5px] leading-relaxed text-muted">
-          {members.length > 0 ? (
-            members.slice(0, 8).map((member, idx) => (
-              <div key={idx} className="truncate">
-                {member}
-              </div>
-            ))
-          ) : (
-            <div className="italic opacity-60">Add fields/methods…</div>
-          )}
+          <div
+            className={cn(
+              'shrink-0 border-b px-3 py-1.5 text-center',
+              shapeId === 'uml.state' ? 'rounded-t-2xl' : 'rounded-t-lg',
+              palette.borderClass,
+              palette.headerClass,
+            )}
+            style={
+              sp.gradientEnabled && sp.gradientColor
+                ? {
+                    backgroundImage: `linear-gradient(to bottom, ${sp.fillColor || palette.headerVar}, ${sp.gradientColor})`,
+                  }
+                : undefined
+            }
+          >
+            {stereotype && (
+              <span
+                className={cn(
+                  'block text-[9px] font-bold uppercase tracking-widest',
+                  palette.tagClass,
+                )}
+              >
+                {stereotype}
+              </span>
+            )}
+            {titleEl}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-hidden px-3 py-2 text-left font-mono text-[10.5px] leading-relaxed text-muted">
+            {members.length > 0 ? (
+              members.slice(0, 8).map((member, idx) => (
+                <div key={idx} className="truncate">
+                  {member}
+                </div>
+              ))
+            ) : (
+              <div className="italic opacity-60">Add fields/methods…</div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -974,6 +1027,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={140}
           minHeight={95}
@@ -981,45 +1037,51 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate
           rotation={rotationDeg}
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
-        <div className="absolute inset-0">
-          {isPerson ? (
-            <ParametricShapeSvg
-              shapeId="c4.person"
-              fill={effectiveFill}
-              stroke={effectiveStroke}
-              headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
-              strokeWidth={effectiveStrokeWidth}
-              strokeDasharray={effectiveDash}
-            />
-          ) : isDb ? (
-            <ParametricShapeSvg
-              shapeId="c4.database"
-              fill={effectiveFill}
-              stroke={effectiveStroke}
-              headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
-              strokeWidth={effectiveStrokeWidth}
-              strokeDasharray={effectiveDash}
-            />
-          ) : (
-            <ParametricShapeSvg
-              shapeId={isExt ? 'c4.external_system' : 'c4.system'}
-              fill={effectiveFill}
-              stroke={effectiveStroke}
-              headerFill={palette.headerVar}
-              strokeWidth={effectiveStrokeWidth}
-              strokeDasharray={effectiveDash}
-            />
-          )}
-        </div>
+        <div
+          className="relative flex h-full w-full flex-col items-center justify-center"
+          style={rotationStyle}
+        >
+          <div className="absolute inset-0" style={graphicStyle}>
+            {isPerson ? (
+              <ParametricShapeSvg
+                shapeId="c4.person"
+                fill={effectiveFill}
+                stroke={effectiveStroke}
+                headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
+                strokeWidth={effectiveStrokeWidth}
+                strokeDasharray={effectiveDash}
+              />
+            ) : isDb ? (
+              <ParametricShapeSvg
+                shapeId="c4.database"
+                fill={effectiveFill}
+                stroke={effectiveStroke}
+                headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
+                strokeWidth={effectiveStrokeWidth}
+                strokeDasharray={effectiveDash}
+              />
+            ) : (
+              <ParametricShapeSvg
+                shapeId={isExt ? 'c4.external_system' : 'c4.system'}
+                fill={effectiveFill}
+                stroke={effectiveStroke}
+                headerFill={palette.headerVar}
+                strokeWidth={effectiveStrokeWidth}
+                strokeDasharray={effectiveDash}
+              />
+            )}
+          </div>
 
-        <div className={cn('relative z-10 flex flex-col items-center px-3 text-center', isPerson ? 'pt-9' : isDb ? 'pt-5' : '')}>
-          {titleEl}
-          <span className="mt-0.5 text-[9.5px] font-semibold text-muted">{c4Tag}</span>
-          {c4Desc && <p className="mt-1 line-clamp-2 text-[10px] leading-tight text-muted/90">{c4Desc}</p>}
+          <div className={cn('relative z-10 flex flex-col items-center px-3 text-center', isPerson ? 'pt-9' : isDb ? 'pt-5' : '')}>
+            {titleEl}
+            <span className="mt-0.5 text-[9.5px] font-semibold text-muted">{c4Tag}</span>
+            {c4Desc && <p className="mt-1 line-clamp-2 text-[10px] leading-tight text-muted/90">{c4Desc}</p>}
+          </div>
         </div>
       </div>
     );
@@ -1039,6 +1101,8 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           opacity: nodeOpacity,
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${effectiveStrokeWidth}px`,
+          borderStyle: sp.strokePattern ? cssBorderStyleFor(sp.strokePattern) : 'dashed',
+          ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
         }}
         className={cn(
           'relative flex h-full w-full flex-col rounded-xl border-dashed bg-paper-alt/20',
@@ -1080,6 +1144,8 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           opacity: nodeOpacity,
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${effectiveStrokeWidth}px`,
+          borderStyle: sp.strokePattern ? cssBorderStyleFor(sp.strokePattern) : 'dashed',
+          ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
         }}
         className={cn(
           'relative flex h-full w-full overflow-visible rounded-md border bg-paper-alt/25',
@@ -1123,6 +1189,8 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           opacity: nodeOpacity,
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${effectiveStrokeWidth}px`,
+          borderStyle: sp.strokePattern ? cssBorderStyleFor(sp.strokePattern) : 'dashed',
+          ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
         }}
         className={cn(
           'relative flex h-full w-full flex-col rounded-sm border bg-paper-alt/15',
@@ -1166,41 +1234,57 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         onDoubleClick={() => {
           if (!hasLabel && !editing) startEditing();
         }}
-        style={{
-          opacity: nodeOpacity,
-          borderColor: effectiveStroke,
-          backgroundColor: effectiveFill === 'none' ? 'transparent' : effectiveFill,
-        }}
         className={cn(
-          'relative flex h-full w-full overflow-visible border-2 transition-shadow',
-          isProc ? 'flex-col rounded-xl' : 'flex-row border-r-0',
+          'relative h-full w-full',
           eraserOverlay,
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={120}
           minHeight={52}
           keepAspectRatio={aspectLocked}
+          allowRotate
+          rotation={rotationDeg}
+          onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
-        {isProc ? (
-          <>
-            <div className={cn('border-b border-line/70 px-2 py-0.5 text-center font-mono text-[10px] font-bold text-ink', palette.headerClass)}>
-              {data.subtitle || '1.0'}
-            </div>
-            <div className="flex flex-1 items-center justify-center px-2.5 text-center">{titleEl}</div>
-          </>
-        ) : (
-          <>
-            <div className={cn('flex min-w-[44px] max-w-[84px] shrink-0 items-center justify-center border-r border-line/70 px-1.5 text-center font-mono text-[10.5px] font-bold leading-tight text-ink', palette.headerClass)}>
-              {data.subtitle || 'D1'}
-            </div>
-            <div className="flex flex-1 items-center justify-center px-3 text-center">{titleEl}</div>
-          </>
-        )}
+        <div
+          style={{
+            opacity: nodeOpacity,
+            borderColor: effectiveStroke,
+            backgroundColor: effectiveFill === 'none' ? 'transparent' : effectiveFill,
+            borderStyle: cssBorderStyleFor(sp.strokePattern),
+            ...rotationStyle,
+            ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
+          }}
+          className={cn(
+            'flex h-full w-full overflow-hidden border-2 transition-shadow',
+            isProc ? 'flex-col rounded-xl' : 'flex-row border-r-0',
+          )}
+        >
+          {isProc ? (
+            <>
+              <div className={cn('border-b border-line/70 px-2 py-0.5 text-center font-mono text-[10px] font-bold text-ink', palette.headerClass)}>
+                {data.subtitle || '1.0'}
+              </div>
+              <div className="flex flex-1 items-center justify-center px-2.5 text-center">{titleEl}</div>
+            </>
+          ) : (
+            <>
+              <div className={cn('flex min-w-[44px] max-w-[84px] shrink-0 items-center justify-center border-r border-line/70 px-1.5 text-center font-mono text-[10.5px] font-bold leading-tight text-ink', palette.headerClass)}>
+                {data.subtitle || 'D1'}
+              </div>
+              <div className="flex flex-1 items-center justify-center px-3 text-center">{titleEl}</div>
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -1341,6 +1425,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         style={cssVars}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={40}
           minHeight={36}
@@ -1348,6 +1435,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate
           rotation={rotationDeg}
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
@@ -1394,6 +1482,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         style={cssVars}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={36}
           minHeight={36}
@@ -1401,6 +1492,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           allowRotate
           rotation={rotationDeg}
           onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+          onResizeRotated={handleResizeRotated}
         />
         {lockBadge}
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
@@ -1456,6 +1548,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
       )}
     >
       <ShapeTransformControls
+        nodeId={id}
+        width={resolvedW}
+        height={resolvedH}
         isVisible={showTransformControls}
         minWidth={36}
         minHeight={24}
@@ -1463,6 +1558,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         allowRotate
         rotation={rotationDeg}
         onRotate={(deg) => updateLabelStyle({ rotation: deg })}
+        onResizeRotated={handleResizeRotated}
       />
       {lockBadge}
       <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />

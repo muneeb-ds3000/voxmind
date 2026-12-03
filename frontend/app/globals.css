@@ -1026,6 +1026,22 @@ mark[data-active-sentence='true'] {
 .react-flow__edge.selected {
   z-index: 1001 !important;
 }
+.react-flow__edgelabel-renderer {
+  z-index: 1005 !important;
+}
+
+:root {
+  --vm-shape-shadow: drop-shadow(0 6px 12px rgba(15, 23, 42, 0.24)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.14));
+}
+
+:root[data-theme='dark'],
+[data-theme='dark'],
+:root[data-theme='midnight'],
+[data-theme='midnight'],
+:root[data-theme='nord'],
+[data-theme='nord'] {
+  --vm-shape-shadow: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.88)) drop-shadow(0 0 10px rgba(96, 165, 250, 0.28));
+}
 
 .vm-resize-handle {
   transition: transform 90ms ease;

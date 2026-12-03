@@ -24,12 +24,15 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { MarkerPickerPopover } from '@/components/files/diagram/MarkerPickerPopover';
+import { StrokePatternPicker } from '@/components/files/diagram/StrokePatternPicker';
 import type {
   DiagramEdgeMarkerKind,
   DiagramEdgeRouting,
   DiagramEdgeStyleProps,
   DiagramFontFamily,
   DiagramLabelPosition,
+  DiagramLineBendMode,
   DiagramNodeColor,
   DiagramNodeStyleProps,
   DiagramStrokePattern,
@@ -44,6 +47,23 @@ import type { DiagramRFEdge, DiagramRFNode } from '@/lib/utils/diagramLayout';
 
 type FormatTab = 'style' | 'text' | 'arrange';
 
+function mixHexTo6(foregroundHex: string, backgroundHex: string, weight: number): string {
+  const cleanFg = foregroundHex.replace('#', '');
+  const cleanBg = backgroundHex.replace('#', '');
+  if (cleanFg.length !== 6 || cleanBg.length !== 6) return foregroundHex;
+  const fR = parseInt(cleanFg.slice(0, 2), 16);
+  const fG = parseInt(cleanFg.slice(2, 4), 16);
+  const fB = parseInt(cleanFg.slice(4, 6), 16);
+  const bR = parseInt(cleanBg.slice(0, 2), 16);
+  const bG = parseInt(cleanBg.slice(2, 4), 16);
+  const bB = parseInt(cleanBg.slice(4, 6), 16);
+  const toHex = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(fR * weight + bR * (1 - weight))}${toHex(fG * weight + bG * (1 - weight))}${toHex(fB * weight + bB * (1 - weight))}`;
+}
+
 const NODE_STYLE_PRESETS: Array<{
   label: string;
   color: DiagramNodeColor;
@@ -53,7 +73,7 @@ const NODE_STYLE_PRESETS: Array<{
   { label: 'Slate', color: 'slate', swatch: 'bg-slate-500', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Blue', color: 'blue', swatch: 'bg-blue', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Mint', color: 'mint', swatch: 'bg-mint', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
-  { label: 'Amber', color: 'amber', swatch: 'bg-amber', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
+  { label: 'Amber', color: 'amber', swatch: 'bg-amber-500', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Coral', color: 'coral', swatch: 'bg-coral', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Purple', color: 'purple', swatch: 'bg-indigo-500', patch: { fillColor: undefined, strokeColor: undefined, gradientEnabled: false } },
   { label: 'Solid Ink', color: 'slate', swatch: 'bg-slate-700', patch: { fillEnabled: true, fillColor: '#334155', strokeColor: '#94a3b8', fontColor: '#ffffff' } },
@@ -89,26 +109,11 @@ const NOTATION_EDGE_PRESETS: Array<{
   { label: 'ERD 0..N', pattern: 'solid', markerStart: 'crow_one', markerEnd: 'crow_zero_many' },
 ];
 
-const MARKER_OPTIONS: Array<{ value: DiagramEdgeMarkerKind; label: string }> = [
-  { value: 'none', label: 'None' },
-  { value: 'arrowclosed', label: 'Filled Arrow' },
-  { value: 'arrow', label: 'Open Arrow (Async)' },
-  { value: 'triangle', label: 'Hollow Triangle (UML)' },
-  { value: 'trianglefilled', label: 'Filled Triangle (UML)' },
-  { value: 'diamond', label: 'Open Diamond (Aggregation)' },
-  { value: 'diamondfilled', label: 'Filled Diamond (Composition)' },
-  { value: 'circle', label: 'Circle' },
-  { value: 'cross', label: 'Destruction (X)' },
-  { value: 'crow_one', label: 'ERD: One ( | )' },
-  { value: 'crow_zero_one', label: 'ERD: Zero or One ( O| )' },
-  { value: 'crow_one_many', label: 'ERD: One or Many ( |< )' },
-  { value: 'crow_zero_many', label: 'ERD: Zero or Many ( O< )' },
-];
-
 interface DiagramFormatPanelProps {
   selectedNode: DiagramRFNode | null;
   selectedEdge: DiagramRFEdge | null;
   selectedShapeDef?: DiagramShapeDefinition;
+  requestedTab?: { tab: FormatTab; nonce: number } | null;
   hasCopiedNodeStyle: boolean;
   hasCopiedNodeText: boolean;
   hasCopiedNodeSize: boolean;
@@ -156,6 +161,7 @@ export function DiagramFormatPanel({
   selectedNode,
   selectedEdge,
   selectedShapeDef,
+  requestedTab,
   hasCopiedNodeStyle,
   hasCopiedNodeText,
   hasCopiedNodeSize,
@@ -193,6 +199,12 @@ export function DiagramFormatPanel({
   onClearEdgeTextFormatting,
 }: DiagramFormatPanelProps) {
   const [tab, setTab] = useState<FormatTab>('style');
+  const [lastReqNonce, setLastReqNonce] = useState(0);
+
+  if (requestedTab && requestedTab.nonce !== lastReqNonce) {
+    setLastReqNonce(requestedTab.nonce);
+    setTab(requestedTab.tab);
+  }
 
   if (!selectedNode && !selectedEdge) return null;
 
@@ -280,7 +292,40 @@ export function DiagramFormatPanel({
           <>
             {/* Quick Style Swatches */}
             <div className="space-y-1.5">
-              <span className="block font-semibold text-ink">Style Presets</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">Style Presets</span>
+                <label
+                  title="Pick any custom accent color for this shape"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-card px-2 py-0.5 text-[10px] font-medium text-ink transition-colors hover:border-blue/50"
+                >
+                  <span
+                    className="size-3 rounded-full border border-white/50"
+                    style={{
+                      background:
+                        spNode.strokeColor && spNode.fillColor
+                          ? spNode.strokeColor
+                          : 'conic-gradient(from 0deg, #ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444)',
+                    }}
+                  />
+                  <span>Custom</span>
+                  <input
+                    type="color"
+                    aria-label="Custom shape color"
+                    value={spNode.strokeColor || '#3b82f6'}
+                    onChange={(e) => {
+                      const hex = e.target.value;
+                      onUpdateNodeStyle({
+                        fillEnabled: true,
+                        fillColor: mixHexTo6(hex, '#1e293b', 0.28),
+                        strokeEnabled: true,
+                        strokeColor: hex,
+                        gradientEnabled: false,
+                      });
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
               <div className="grid grid-cols-4 gap-1.5">
                 {NODE_STYLE_PRESETS.map((preset) => {
                   const active =
@@ -398,18 +443,11 @@ export function DiagramFormatPanel({
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="Line pattern"
+                <StrokePatternPicker
+                  ariaLabel="Line pattern"
                   value={spNode.strokePattern ?? 'solid'}
-                  onChange={(e) =>
-                    onUpdateNodeStyle({ strokePattern: e.target.value as DiagramStrokePattern })
-                  }
-                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
-                >
-                  <option value="solid">Solid</option>
-                  <option value="dashed">Dashed</option>
-                  <option value="dotted">Dotted</option>
-                </select>
+                  onChange={(nextPattern) => onUpdateNodeStyle({ strokePattern: nextPattern })}
+                />
                 <div className="flex items-center gap-1">
                   <input
                     type="number"
@@ -427,7 +465,7 @@ export function DiagramFormatPanel({
               </div>
             </div>
 
-            {/* Standalone Directional Line Start / End Markers & Straighten */}
+            {/* Standalone Directional Line Start / End Markers & Bending */}
             {isInteractiveLineShape(selectedNode.data.shapeId) && (() => {
               const lineDefaults = defaultLineGeometryForShape(
                 selectedNode.data.shapeId,
@@ -436,53 +474,72 @@ export function DiagramFormatPanel({
               );
               const curStart = spNode.lineMarkerStart ?? lineDefaults.markerStart;
               const curEnd = spNode.lineMarkerEnd ?? lineDefaults.markerEnd;
-              const isCurved = Boolean(spNode.lineControl);
+              const curBendMode: DiagramLineBendMode =
+                spNode.lineBendMode ??
+                (spNode.lineWaypoints === undefined && spNode.lineControl
+                  ? 'curve'
+                  : lineDefaults.bendMode);
+              const hasBends =
+                Boolean(spNode.lineWaypoints && spNode.lineWaypoints.length > 0) ||
+                Boolean(spNode.lineControl);
               return (
                 <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
-                  <span className="block font-semibold text-ink">Line Endpoints &amp; Curve</span>
-                  <div className="grid grid-cols-3 items-center gap-1.5">
-                    <span className="text-[10px] text-muted">Start</span>
-                    <select
-                      aria-label="Line start marker"
-                      value={curStart}
-                      onChange={(e) =>
-                        onUpdateNodeStyle({
-                          lineMarkerStart: e.target.value as DiagramEdgeMarkerKind,
-                        })
-                      }
-                      className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
-                    >
-                      {MARKER_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="text-[10px] text-muted">End</span>
-                    <select
-                      aria-label="Line end marker"
-                      value={curEnd}
-                      onChange={(e) =>
-                        onUpdateNodeStyle({
-                          lineMarkerEnd: e.target.value as DiagramEdgeMarkerKind,
-                        })
-                      }
-                      className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
-                    >
-                      {MARKER_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                  <span className="block font-semibold text-ink">Line Endpoints &amp; Bending</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <span className="block text-[10px] text-muted">Start</span>
+                      <MarkerPickerPopover
+                        ariaLabel="Line start marker"
+                        direction="start"
+                        value={curStart}
+                        onChange={(nextMarker) =>
+                          onUpdateNodeStyle({ lineMarkerStart: nextMarker })
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="block text-[10px] text-muted">End</span>
+                      <MarkerPickerPopover
+                        ariaLabel="Line end marker"
+                        direction="end"
+                        value={curEnd}
+                        onChange={(nextMarker) =>
+                          onUpdateNodeStyle({ lineMarkerEnd: nextMarker })
+                        }
+                      />
+                    </div>
                   </div>
-                  {isCurved && (
+                  <div className="grid grid-cols-2 gap-1 pt-0.5">
+                    {(
+                      [
+                        { id: 'polyline', label: 'Bend Points' },
+                        { id: 'curve', label: 'Smooth Curve' },
+                      ] as const
+                    ).map((bm) => (
+                      <button
+                        key={bm.id}
+                        type="button"
+                        onClick={() => onUpdateNodeStyle({ lineBendMode: bm.id })}
+                        className={cn(
+                          'rounded-md border px-2 py-1 text-[10px] font-medium transition-colors',
+                          curBendMode === bm.id
+                            ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                            : 'border-line bg-card text-muted hover:text-ink',
+                        )}
+                      >
+                        {bm.label}
+                      </button>
+                    ))}
+                  </div>
+                  {hasBends && (
                     <button
                       type="button"
-                      onClick={() => onUpdateNodeStyle({ lineControl: null })}
+                      onClick={() =>
+                        onUpdateNodeStyle({ lineWaypoints: [], lineControl: null })
+                      }
                       className="w-full rounded-md border border-line bg-card px-2 py-1 text-[10px] font-medium text-blue-ink hover:border-blue/50"
                     >
-                      Straighten Line
+                      Clear Waypoints (Straighten)
                     </button>
                   )}
                 </div>
@@ -1019,7 +1076,7 @@ export function DiagramFormatPanel({
                 className={cn(
                   'col-span-2 inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 font-semibold',
                   nodeLocked
-                    ? 'border-amber/60 bg-sunny-wash/60 text-amber-ink'
+                    ? 'border-amber-500/60 bg-sunny-wash/60 text-amber-ink'
                     : 'border-line bg-card text-ink hover:border-blue/50',
                 )}
               >
@@ -1111,16 +1168,47 @@ export function DiagramFormatPanel({
                   </button>
                 ))}
               </div>
-              {(Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
+              <div className="grid grid-cols-2 gap-1 pt-1">
+                {(
+                  [
+                    { id: 'polyline', label: 'Bend Points' },
+                    { id: 'curve', label: 'Smooth Curve' },
+                  ] as const
+                ).map((bm) => {
+                  const activeBendMode: DiagramLineBendMode =
+                    spEdge.bendMode ??
+                    (Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
+                    Math.abs(spEdge.curveOffsetY ?? 0) > 1
+                      ? 'curve'
+                      : 'polyline');
+                  return (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      onClick={() => onUpdateEdgeStyle({ bendMode: bm.id })}
+                      className={cn(
+                        'rounded-md border px-2 py-1 text-[10px] font-medium transition-colors',
+                        activeBendMode === bm.id
+                          ? 'border-blue bg-blue-wash/70 text-blue-ink'
+                          : 'border-line bg-card text-muted hover:text-ink',
+                      )}
+                    >
+                      {bm.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {(Boolean(spEdge.waypoints && spEdge.waypoints.length > 0) ||
+                Math.abs(spEdge.curveOffsetX ?? 0) > 1 ||
                 Math.abs(spEdge.curveOffsetY ?? 0) > 1) && (
                 <button
                   type="button"
                   onClick={() =>
-                    onUpdateEdgeStyle({ curveOffsetX: 0, curveOffsetY: 0 })
+                    onUpdateEdgeStyle({ waypoints: [], curveOffsetX: 0, curveOffsetY: 0 })
                   }
                   className="w-full rounded-md border border-line bg-card px-2 py-1 text-[10px] font-medium text-blue-ink hover:border-blue/50"
                 >
-                  Reset Manual Curve Offset
+                  Clear Waypoints
                 </button>
               )}
             </div>
@@ -1138,18 +1226,11 @@ export function DiagramFormatPanel({
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="Connector line pattern"
+                <StrokePatternPicker
+                  ariaLabel="Connector line pattern"
                   value={spEdge.strokePattern ?? 'solid'}
-                  onChange={(e) =>
-                    onUpdateEdgeStyle({ strokePattern: e.target.value as DiagramStrokePattern })
-                  }
-                  className="rounded-md border border-line bg-card px-2 py-1 text-ink"
-                >
-                  <option value="solid">Solid</option>
-                  <option value="dashed">Dashed</option>
-                  <option value="dotted">Dotted</option>
-                </select>
+                  onChange={(nextPattern) => onUpdateEdgeStyle({ strokePattern: nextPattern })}
+                />
                 <div className="flex items-center gap-1">
                   <input
                     type="number"
@@ -1170,39 +1251,27 @@ export function DiagramFormatPanel({
             {/* Line Start & Line End Markers + Sizes */}
             <div className="space-y-2 rounded-lg border border-line/70 bg-card/60 p-2.5">
               <span className="block font-semibold text-ink">Start &amp; End Arrows</span>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <span className="block text-[10px] text-muted">Start</span>
+                  <MarkerPickerPopover
+                    ariaLabel="Start marker"
+                    direction="start"
+                    value={spEdge.markerStart ?? 'none'}
+                    onChange={(nextMarker) => onUpdateEdgeStyle({ markerStart: nextMarker })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="block text-[10px] text-muted">End</span>
+                  <MarkerPickerPopover
+                    ariaLabel="End marker"
+                    direction="end"
+                    value={spEdge.markerEnd ?? 'arrowclosed'}
+                    onChange={(nextMarker) => onUpdateEdgeStyle({ markerEnd: nextMarker })}
+                  />
+                </div>
+              </div>
               <div className="grid grid-cols-3 items-center gap-1.5">
-                <span className="text-[10px] text-muted">Start</span>
-                <select
-                  aria-label="Start marker"
-                  value={spEdge.markerStart ?? 'none'}
-                  onChange={(e) =>
-                    onUpdateEdgeStyle({ markerStart: e.target.value as DiagramEdgeMarkerKind })
-                  }
-                  className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
-                >
-                  {MARKER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                <span className="text-[10px] text-muted">End</span>
-                <select
-                  aria-label="End marker"
-                  value={spEdge.markerEnd ?? 'arrowclosed'}
-                  onChange={(e) =>
-                    onUpdateEdgeStyle({ markerEnd: e.target.value as DiagramEdgeMarkerKind })
-                  }
-                  className="col-span-2 rounded-md border border-line bg-card px-2 py-1 text-ink"
-                >
-                  {MARKER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
                 <span className="text-[10px] text-muted">Size</span>
                 <input
                   type="number"
@@ -1517,7 +1586,7 @@ export function DiagramFormatPanel({
                 className={cn(
                   'inline-flex w-full items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 font-semibold',
                   edgeLocked
-                    ? 'border-amber/60 bg-sunny-wash/60 text-amber-ink'
+                    ? 'border-amber-500/60 bg-sunny-wash/60 text-amber-ink'
                     : 'border-line bg-card text-ink hover:border-blue/50',
                 )}
               >

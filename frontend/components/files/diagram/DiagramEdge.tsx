@@ -9,11 +9,14 @@ import {
   getStraightPath,
   useReactFlow,
 } from '@xyflow/react';
+import { X } from 'lucide-react';
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   memo,
+  useEffect,
+  useRef,
   useState,
 } from 'react';
 
@@ -23,7 +26,15 @@ import type {
   DiagramEdgeRouting,
   DiagramEdgeStyleProps,
   DiagramFontFamily,
+  DiagramLineBendMode,
 } from '@/lib/api/endpoints';
+import {
+  buildLinePath,
+  computePolylineLabelAnchor,
+  computeSegmentMidpoints,
+  type LinePoint,
+} from '@/lib/diagram/lineGeometry';
+import { strokeDashArrayFor } from '@/lib/diagram/strokePatterns';
 import { cn } from '@/lib/utils/cn';
 import type { DiagramRFEdge } from '@/lib/utils/diagramLayout';
 
@@ -55,7 +66,7 @@ function DiagramEdgeInner({
   data,
   style,
 }: EdgeProps<DiagramRFEdge>) {
-  const { getZoom } = useReactFlow();
+  const { getZoom, screenToFlowPosition } = useReactFlow();
   const edgeData = (data ?? {}) as {
     routing?: DiagramEdgeRouting;
     style?: 'solid' | 'dashed';
@@ -68,30 +79,49 @@ function DiagramEdgeInner({
   const routing: DiagramEdgeRouting = edgeData.routing ?? 'smoothstep';
   const locked = Boolean(edgeData.locked);
 
-  let edgePath = '';
-  let labelX = 0;
-  let labelY = 0;
-
-  const hasCurveOffset =
+  const hasLegacyCurve =
     Math.abs(sp.curveOffsetX ?? 0) > 1 || Math.abs(sp.curveOffsetY ?? 0) > 1;
+  const bendMode: DiagramLineBendMode =
+    sp.bendMode ?? (hasLegacyCurve ? 'curve' : 'polyline');
 
-  if (hasCurveOffset) {
-    const midX = (sourceX + targetX) / 2 + (sp.curveOffsetX ?? 0);
-    const midY = (sourceY + targetY) / 2 + (sp.curveOffsetY ?? 0);
-    const cx = 2 * midX - 0.5 * (sourceX + targetX);
-    const cy = 2 * midY - 0.5 * (sourceY + targetY);
-    edgePath = `M ${sourceX} ${sourceY} Q ${cx} ${cy} ${targetX} ${targetY}`;
-    labelX = midX;
-    labelY = midY;
+  const activeWaypoints: LinePoint[] =
+    Array.isArray(sp.waypoints) && sp.waypoints.length > 0
+      ? sp.waypoints
+      : hasLegacyCurve
+        ? [
+            {
+              x: (sourceX + targetX) / 2 + (sp.curveOffsetX ?? 0),
+              y: (sourceY + targetY) / 2 + (sp.curveOffsetY ?? 0),
+            },
+          ]
+        : [];
+
+  let edgePath = '';
+  let baseAnchorX = 0;
+  let baseAnchorY = 0;
+  let segMidpoints: LinePoint[] = [];
+
+  if (activeWaypoints.length > 0) {
+    const fullPoints: LinePoint[] = [
+      { x: sourceX, y: sourceY },
+      ...activeWaypoints,
+      { x: targetX, y: targetY },
+    ];
+    edgePath = buildLinePath(fullPoints, bendMode);
+    const anchor = computePolylineLabelAnchor(fullPoints);
+    baseAnchorX = anchor.x;
+    baseAnchorY = anchor.y;
+    segMidpoints = computeSegmentMidpoints(fullPoints);
   } else if (routing === 'straight') {
-    [edgePath, labelX, labelY] = getStraightPath({
+    [edgePath, baseAnchorX, baseAnchorY] = getStraightPath({
       sourceX,
       sourceY,
       targetX,
       targetY,
     });
+    segMidpoints = [{ x: baseAnchorX, y: baseAnchorY }];
   } else if (routing === 'default') {
-    [edgePath, labelX, labelY] = getBezierPath({
+    [edgePath, baseAnchorX, baseAnchorY] = getBezierPath({
       sourceX,
       sourceY,
       sourcePosition,
@@ -99,8 +129,9 @@ function DiagramEdgeInner({
       targetY,
       targetPosition,
     });
+    segMidpoints = [{ x: baseAnchorX, y: baseAnchorY }];
   } else {
-    [edgePath, labelX, labelY] = getSmoothStepPath({
+    [edgePath, baseAnchorX, baseAnchorY] = getSmoothStepPath({
       sourceX,
       sourceY,
       sourcePosition,
@@ -109,26 +140,119 @@ function DiagramEdgeInner({
       targetPosition,
       borderRadius: routing === 'step' ? 0 : 10,
     });
+    segMidpoints = [{ x: baseAnchorX, y: baseAnchorY }];
   }
 
-  const startCurveDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
+  const currentLabel = typeof label === 'string' ? label : '';
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(currentLabel);
+  const labelDragMovedRef = useRef(false);
+
+  // Allow Canvas double-click, context menu, or Enter/F2 to open inline label editing on ANY edge
+  useEffect(() => {
+    const onTriggerEdit = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ edgeId?: string; flowPos?: { x: number; y: number } }>
+      ).detail;
+      if (detail?.edgeId !== id || locked) return;
+      const hasOffset =
+        Math.abs(sp.labelOffsetX ?? 0) > 0 || Math.abs(sp.labelOffsetY ?? 0) > 0;
+      if (!currentLabel.trim() && !hasOffset && detail.flowPos) {
+        edgeData.onUpdateEdgeStyle?.(id, {
+          labelOffsetX: Math.round(detail.flowPos.x - baseAnchorX),
+          labelOffsetY: Math.round(detail.flowPos.y - baseAnchorY),
+        });
+      }
+      setDraft(currentLabel);
+      setEditing(true);
+    };
+    window.addEventListener('voxmind:edit-diagram-edge', onTriggerEdit);
+    return () => window.removeEventListener('voxmind:edit-diagram-edge', onTriggerEdit);
+  }, [baseAnchorX, baseAnchorY, currentLabel, edgeData, id, locked, sp.labelOffsetX, sp.labelOffsetY]);
+
+  const commitRename = () => {
+    setEditing(false);
+    const nextVal = draft.trim();
+    if (nextVal !== currentLabel && edgeData.onRenameEdge) {
+      edgeData.onRenameEdge(id, nextVal);
+    }
+  };
+
+  const startWaypointDrag = (
+    mode: { kind: 'waypoint'; idx: number } | { kind: 'mid'; segIdx: number },
+    e: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
     if (locked || e.button !== 0 || !edgeData.onUpdateEdgeStyle) return;
     e.stopPropagation();
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const startClientX = e.clientX;
-    const startClientY = e.clientY;
-    const baseOX = sp.curveOffsetX ?? 0;
-    const baseOY = sp.curveOffsetY ?? 0;
+
+    const baseWaypoints = [...activeWaypoints];
 
     const onMove = (ev: PointerEvent) => {
-      const zoom = Math.max(0.1, getZoom());
+      const flowPt = screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+      const roundedPt = {
+        x: Math.round(flowPt.x * 10) / 10,
+        y: Math.round(flowPt.y * 10) / 10,
+      };
+      const nextWaypoints =
+        mode.kind === 'waypoint'
+          ? baseWaypoints.map((wp, i) => (i === mode.idx ? roundedPt : wp))
+          : (() => {
+              const inserted = [...baseWaypoints];
+              inserted.splice(mode.segIdx, 0, roundedPt);
+              return inserted;
+            })();
+
+      edgeData.onUpdateEdgeStyle?.(id, {
+        waypoints: nextWaypoints,
+        bendMode,
+        curveOffsetX: 0,
+        curveOffsetY: 0,
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const removeWaypoint = (idx: number) => {
+    if (locked || !edgeData.onUpdateEdgeStyle) return;
+    const nextWaypoints = activeWaypoints.filter((_, i) => i !== idx);
+    edgeData.onUpdateEdgeStyle(id, {
+      waypoints: nextWaypoints,
+      curveOffsetX: 0,
+      curveOffsetY: 0,
+    });
+  };
+
+  const startLabelDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selected || locked || editing || e.button !== 0 || !edgeData.onUpdateEdgeStyle) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
+    e.stopPropagation();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const baseOX = sp.labelOffsetX ?? 0;
+    const baseOY = sp.labelOffsetY ?? 0;
+    labelDragMovedRef.current = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const zoom = Math.max(0.05, getZoom());
       const dx = (ev.clientX - startClientX) / zoom;
       const dy = (ev.clientY - startClientY) / zoom;
-      edgeData.onUpdateEdgeStyle?.(id, {
-        curveOffsetX: Math.round(baseOX + dx),
-        curveOffsetY: Math.round(baseOY + dy),
-      });
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        labelDragMovedRef.current = true;
+        edgeData.onUpdateEdgeStyle?.(id, {
+          labelOffsetX: Math.round(baseOX + dx),
+          labelOffsetY: Math.round(baseOY + dy),
+        });
+      }
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -140,25 +264,12 @@ function DiagramEdgeInner({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const currentLabel = typeof label === 'string' ? label : '';
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(currentLabel);
-
-  const commitRename = () => {
-    setEditing(false);
-    const nextVal = draft.trim();
-    if (nextVal !== currentLabel && edgeData.onRenameEdge) {
-      edgeData.onRenameEdge(id, nextVal);
-    }
-  };
-
   const strokeColor =
     sp.strokeColor ||
     (selected ? '#3b82f6' : (style?.stroke as string) || 'var(--muted)');
   const strokeWidth = sp.strokeWidth ?? (typeof style?.strokeWidth === 'number' ? style.strokeWidth : 2);
   const pattern = sp.strokePattern ?? (edgeData.style === 'dashed' ? 'dashed' : 'solid');
-  const strokeDasharray =
-    pattern === 'dotted' ? '2 4' : pattern === 'dashed' ? '7 5' : undefined;
+  const strokeDasharray = strokeDashArrayFor(pattern);
   const opacity = typeof sp.opacity === 'number' ? sp.opacity / 100 : 1;
 
   const markerStartKind: DiagramEdgeMarkerKind = sp.markerStart ?? 'none';
@@ -175,11 +286,19 @@ function DiagramEdgeInner({
     strokeWidth: selected ? Math.max(strokeWidth, 2.5) : strokeWidth,
     strokeDasharray: animated ? '6 4' : strokeDasharray,
     opacity,
-    ...(sp.shadow ? { filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.35))' } : {}),
+    ...(sp.shadow ? { filter: 'var(--vm-shape-shadow)' } : {}),
   };
 
+  const userOffX = sp.labelOffsetX ?? 0;
+  const userOffY = sp.labelOffsetY ?? 0;
+  const isMostlyVertical = Math.abs(targetY - sourceY) > Math.abs(targetX - sourceX) * 1.4;
+  const autoShiftX =
+    selected && !editing && userOffX === 0 && userOffY === 0 && isMostlyVertical ? 34 : 0;
+  const autoShiftY =
+    selected && !editing && userOffX === 0 && userOffY === 0 && !isMostlyVertical ? -22 : 0;
+
   const labelStyle: CSSProperties = {
-    transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+    transform: `translate(-50%, -50%) translate(${baseAnchorX + userOffX + autoShiftX}px, ${baseAnchorY + userOffY + autoShiftY}px)`,
     fontFamily: fontFamilyCss(sp.fontFamily),
     fontSize: sp.fontSize ? `${sp.fontSize}px` : '11px',
     fontWeight: sp.fontBold ? 700 : 500,
@@ -253,6 +372,39 @@ function DiagramEdgeInner({
           >
             <span className="size-3 rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform group-hover/ep:scale-125 group-hover/ep:bg-emerald-400" />
           </button>
+
+          {segMidpoints.map((mp, segIdx) => (
+            <button
+              key={`seg-mid-${segIdx}`}
+              type="button"
+              onPointerDown={(e) => startWaypointDrag({ kind: 'mid', segIdx }, e)}
+              style={{ transform: `translate(-50%, -50%) translate(${mp.x}px, ${mp.y}px)` }}
+              title={
+                bendMode === 'polyline'
+                  ? 'Drag to bend & split segment'
+                  : 'Drag to curve segment'
+              }
+              aria-label={`Bend connector segment ${segIdx + 1}`}
+              className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"
+            />
+          ))}
+
+          {activeWaypoints.map((wp, wpIdx) => (
+            <button
+              key={`wp-${wpIdx}`}
+              type="button"
+              onPointerDown={(e) => startWaypointDrag({ kind: 'waypoint', idx: wpIdx }, e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                removeWaypoint(wpIdx);
+              }}
+              style={{ transform: `translate(-50%, -50%) translate(${wp.x}px, ${wp.y}px)` }}
+              title="Drag bend point (double-click to remove)"
+              aria-label={`Move bend point ${wpIdx + 1}`}
+              className="nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-move rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform hover:scale-125"
+            />
+          ))}
+
           <button
             type="button"
             onMouseDown={(e) => startEndpointReconnect('target', e)}
@@ -263,18 +415,6 @@ function DiagramEdgeInner({
           >
             <span className="size-3 rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform group-hover/ep:scale-125 group-hover/ep:bg-emerald-400" />
           </button>
-          <button
-            type="button"
-            onPointerDown={startCurveDrag}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              edgeData.onUpdateEdgeStyle?.(id, { curveOffsetX: 0, curveOffsetY: 0 });
-            }}
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-            title="Drag to curve connector (double-click to reset)"
-            aria-label="Drag to curve connector"
-            className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"
-          />
         </EdgeLabelRenderer>
       )}
 
@@ -282,19 +422,21 @@ function DiagramEdgeInner({
         <EdgeLabelRenderer>
           <div
             style={labelStyle}
+            onPointerDown={startLabelDrag}
             onDoubleClick={(e) => {
               e.stopPropagation();
-              if (!locked) {
+              if (!locked && !labelDragMovedRef.current) {
                 setDraft(currentLabel);
                 setEditing(true);
               }
+              labelDragMovedRef.current = false;
             }}
             className={cn(
-              'nodrag nopan pointer-events-auto absolute z-10 rounded-md px-2 py-0.5 text-center transition-colors',
+              'group/elbl nodrag nopan pointer-events-auto absolute z-50 flex items-center gap-1 rounded-md px-2 py-0.5 text-center transition-colors',
               sp.labelBgEnabled !== false &&
                 'border border-line/80 bg-card/95 shadow-xs backdrop-blur-xs',
               !sp.fontColor && 'text-ink',
-              selected && 'ring-1 ring-blue',
+              selected && !editing && !locked && 'cursor-move ring-1 ring-blue',
             )}
           >
             {editing ? (
@@ -302,6 +444,7 @@ function DiagramEdgeInner({
                 type="text"
                 value={draft}
                 autoFocus
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setDraft(e.target.value)}
                 onBlur={commitRename}
                 onKeyDown={(e) => {
@@ -314,10 +457,27 @@ function DiagramEdgeInner({
                   }
                 }}
                 placeholder="Label…"
-                className="w-24 rounded border border-blue bg-paper px-1 py-0.5 text-center text-[11px] font-medium text-ink focus:outline-none"
+                className="nodrag nopan w-24 rounded border border-blue bg-paper px-1 py-0.5 text-center text-[11px] font-medium text-ink focus:outline-none"
               />
             ) : (
-              <span>{currentLabel}</span>
+              <>
+                <span>{currentLabel}</span>
+                {selected && !locked && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      edgeData.onRenameEdge?.(id, '');
+                      edgeData.onUpdateEdgeStyle?.(id, { labelOffsetX: 0, labelOffsetY: 0 });
+                    }}
+                    title="Remove label"
+                    aria-label="Remove label"
+                    className="hidden shrink-0 rounded p-0.5 text-muted hover:bg-coral-wash/60 hover:text-coral group-hover/elbl:inline-flex"
+                  >
+                    <X className="size-2.5" aria-hidden="true" />
+                  </button>
+                )}
+              </>
             )}
           </div>
         </EdgeLabelRenderer>
