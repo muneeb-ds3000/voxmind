@@ -76,32 +76,35 @@ _OCR_ENGINE: dict[Tier, Engine] = {
     Tier.A: Engine.RAPIDOCR,
     Tier.B: Engine.RAPIDOCR,
     Tier.C: Engine.RAPIDOCR,
+    Tier.D: Engine.RAPIDOCR,
     Tier.BELOW_MIN: Engine.RAPIDOCR,
 }
 
-# Image-description engine per tier (Tier C / BELOW_MIN have no image model).
+# Image-description engine per tier (Tier D / BELOW_MIN have no image model).
 _IMAGE_ENGINE: dict[Tier, Engine] = {
     Tier.A: Engine.OLLAMA,
     Tier.B: Engine.OLLAMA,
-    Tier.C: Engine.NONE,
+    Tier.C: Engine.OLLAMA,
+    Tier.D: Engine.NONE,
     Tier.BELOW_MIN: Engine.NONE,
 }
 
-# Summarize engine per tier (§8.3): A/B = Gemma (same tag as vision, only the
-# prompt differs), C/BELOW_MIN = `sumy` extractive — no model weights.
+# Summarize engine per tier: A/B/C = Ollama VLM/LLM, D/BELOW_MIN = `sumy` extractive.
 _SUMMARIZE_ENGINE: dict[Tier, Engine] = {
     Tier.A: Engine.OLLAMA,
     Tier.B: Engine.OLLAMA,
-    Tier.C: Engine.SUMY,
+    Tier.C: Engine.OLLAMA,
+    Tier.D: Engine.SUMY,
     Tier.BELOW_MIN: Engine.SUMY,
 }
 
-# Explain engine per tier (§8.4): A/B = Gemma; C/BELOW_MIN have NO instruction-
-# following model, so Explain is not available there (NONE → the caller rejects).
+# Explain engine per tier: A/B/C = Ollama LLM; D/BELOW_MIN have NO instruction-
+# following model, so Explain is not available there (NONE -> the caller rejects).
 _EXPLAIN_ENGINE: dict[Tier, Engine] = {
     Tier.A: Engine.OLLAMA,
     Tier.B: Engine.OLLAMA,
-    Tier.C: Engine.NONE,
+    Tier.C: Engine.OLLAMA,
+    Tier.D: Engine.NONE,
     Tier.BELOW_MIN: Engine.NONE,
 }
 
@@ -130,6 +133,7 @@ _TTS_PRIMARY: dict[Tier, Engine] = {
     Tier.A: Engine.KOKORO,
     Tier.B: Engine.KOKORO,
     Tier.C: Engine.KOKORO,
+    Tier.D: Engine.KOKORO,
     Tier.BELOW_MIN: Engine.KOKORO,
 }
 # No GPU-gated fallback any more: Kokoro is the primary everywhere and runs on
@@ -142,6 +146,8 @@ def _gemma_model_for_tier(tier: Tier) -> str | None:
         return settings.OLLAMA_MODEL_TIER_A
     if tier is Tier.B:
         return settings.OLLAMA_MODEL_TIER_B
+    if tier is Tier.C:
+        return settings.OLLAMA_MODEL_TIER_C
     return None
 
 

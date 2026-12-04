@@ -117,6 +117,18 @@ def _get_whisper_model(model_id: str) -> Any:
         return model
 
 
+def evict_whisper_cache() -> int:
+    """Free cached Whisper models to reclaim system RAM on constrained tiers."""
+    import gc
+
+    with _WHISPER_LOCK:
+        count = len(_WHISPER_CACHE)
+        _WHISPER_CACHE.clear()
+    if count:
+        gc.collect()
+    return count
+
+
 def _transcribe_with_faster_whisper(wav_bytes: bytes) -> str | None:
     """Use staged offline faster-whisper weights if available, never downloading."""
     if importlib.util.find_spec("faster_whisper") is None:
@@ -125,6 +137,22 @@ def _transcribe_with_faster_whisper(wav_bytes: bytes) -> str | None:
     model_id = _resolve_local_whisper_target()
     if model_id is None:
         return None
+
+    should_evict_after = False
+    try:
+        from app.core.tiers import get_active_profile, get_active_tier
+        from app.core.tiers.mapping import RAM_12G_MIN
+
+        decision = get_active_tier()
+        prof = get_active_profile()
+        if prof.strict_sequential and decision.signals.ram_bytes < RAM_12G_MIN:
+            should_evict_after = True
+            if prof.model:
+                from app.services.models import ollama_client
+
+                ollama_client.unload_model(prof.model)
+    except Exception:
+        pass
 
     try:
         audio = _wav_bytes_to_float32_16k(wav_bytes)
@@ -140,6 +168,9 @@ def _transcribe_with_faster_whisper(wav_bytes: bytes) -> str | None:
     except Exception as exc:
         logger.warning("Offline faster-whisper transcription failed cleanly; falling back: %s", exc)
         return None
+    finally:
+        if should_evict_after:
+            evict_whisper_cache()
 
 
 _WIN_SPEECH_PS = r"""

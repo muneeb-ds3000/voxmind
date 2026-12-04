@@ -466,7 +466,7 @@ export function InkToShapeModal({
 
   const handleAiIdentify = async () => {
     if (!canGenerate) {
-      toast.error('Local AI identification requires Tier A or Tier B hardware.');
+      toast.error('Local AI identification requires Tier A, B, or C hardware.');
       return;
     }
     if (strokes.length === 0) {
@@ -849,7 +849,7 @@ export function InkToShapeModal({
               title={
                 canGenerate
                   ? 'Use local vision AI to identify complex or custom symbols'
-                  : 'AI sketch identification requires Tier A or Tier B hardware'
+                  : 'AI sketch identification requires Tier A, B, or C hardware'
               }
               className="inline-flex items-center gap-1.5 rounded-lg border border-blue/40 bg-blue-wash/60 px-3 py-1.5 text-[11px] font-semibold text-blue-ink transition-colors hover:bg-blue-wash disabled:opacity-40"
             >

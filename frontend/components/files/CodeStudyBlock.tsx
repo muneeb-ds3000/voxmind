@@ -78,7 +78,7 @@ export function CodeStudyBlock({
   const runStudy = async (action: 'explain' | 'flowchart') => {
     if (!fileId || !rawCode) return;
     if (!canUseAi) {
-      toast.info('Code Explanation and Flowchart generation require Tier A or Tier B.');
+      toast.info('Code Explanation and Flowchart generation require Tier A, B, or C.');
       return;
     }
     setLoadingAction(action);
@@ -255,7 +255,7 @@ export function CodeStudyBlock({
                 type="button"
                 disabled={loadingAction !== null}
                 onClick={() => void runStudy('explain')}
-                title={canUseAi ? 'Explain this code step-by-step' : 'Requires Tier A or Tier B'}
+                title={canUseAi ? 'Explain this code step-by-step' : 'Requires Tier A, B, or C'}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
                   !canUseAi
@@ -275,7 +275,7 @@ export function CodeStudyBlock({
                 type="button"
                 disabled={loadingAction !== null}
                 onClick={() => void runStudy('flowchart')}
-                title={canUseAi ? 'Generate execution flowchart' : 'Requires Tier A or Tier B'}
+                title={canUseAi ? 'Generate execution flowchart' : 'Requires Tier A, B, or C'}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
                   !canUseAi

@@ -148,18 +148,19 @@ def test_prompt_does_not_grow_with_the_number_of_turns():
 # --------------------------------------------------------------------------- #
 # Tier gating — Tier C cannot follow instructions at all
 # --------------------------------------------------------------------------- #
-def test_refine_unavailable_on_tier_c():
+def test_refine_unavailable_on_tier_d():
     from app.core.tiers.tier import Tier
 
     assert refine_service.refine_available(Tier.A) is True
     assert refine_service.refine_available(Tier.B) is True
-    assert refine_service.refine_available(Tier.C) is False
+    assert refine_service.refine_available(Tier.C) is True
+    assert refine_service.refine_available(Tier.D) is False
     assert refine_service.refine_available(Tier.BELOW_MIN) is False
 
 
-def test_refine_endpoint_rejects_tier_c(client: TestClient, monkeypatch):
-    _force_tier(monkeypatch, "C")
-    headers = _register(client, "tierc@x.com")
+def test_refine_endpoint_rejects_tier_d(client: TestClient, monkeypatch):
+    _force_tier(monkeypatch, "D")
+    headers = _register(client, "tierd@x.com")
     fid = _uploaded_txt(client, headers, "Coastal wind is steady and reliable.")
     _seed_summary(client, headers, monkeypatch, fid, "- Wind is steady.")
 
@@ -172,12 +173,12 @@ def test_refine_endpoint_rejects_tier_c(client: TestClient, monkeypatch):
     assert "tier" in r.json()["detail"].lower()
 
 
-def test_thread_reports_unavailable_with_a_reason_on_tier_c(
+def test_thread_reports_unavailable_with_a_reason_on_tier_d(
     client: TestClient, monkeypatch
 ):
     """The UI needs to disable the box and explain why, not discover it on submit."""
-    _force_tier(monkeypatch, "C")
-    headers = _register(client, "tierc2@x.com")
+    _force_tier(monkeypatch, "D")
+    headers = _register(client, "tierd2@x.com")
     fid = _uploaded_txt(client, headers, "Coastal wind is steady and reliable.")
 
     body = client.get(f"/api/files/{fid}/refine/summarize", headers=headers).json()
@@ -334,7 +335,7 @@ def test_overlong_instruction_is_rejected(client: TestClient, monkeypatch):
 # --------------------------------------------------------------------------- #
 # Service-level guards
 # --------------------------------------------------------------------------- #
-def test_refine_text_refuses_tier_c_directly():
+def test_refine_text_refuses_tier_d_directly():
     from app.core.tiers.tier import Tier
 
     with pytest.raises(refine_service.RefineNotAvailableError):
@@ -343,7 +344,7 @@ def test_refine_text_refuses_tier_c_directly():
             current="c",
             instruction="i",
             prior_instructions=[],
-            tier=Tier.C,
+            tier=Tier.D,
             mode=OutputMode.SUMMARIZE,
         )
 
@@ -471,16 +472,16 @@ def test_restore_another_users_file_is_404(client: TestClient, monkeypatch):
     )
 
 
-def test_restore_works_on_tier_c_even_though_refining_does_not(
+def test_restore_works_on_tier_d_even_though_refining_does_not(
     client: TestClient, monkeypatch
 ):
-    """Tier C cannot create refinements, but navigating an existing thread needs
+    """Tier D cannot create refinements, but navigating an existing thread needs
     no model — so history stays usable rather than becoming read-only dead weight."""
     _force_tier(monkeypatch, "A")
-    headers = _register(client, "restoretierc@x.com")
+    headers = _register(client, "restoretierd@x.com")
     fid = _thread_with_two_refinements(client, headers, monkeypatch)
 
-    _force_tier(monkeypatch, "C")
+    _force_tier(monkeypatch, "D")
     r = client.post(f"/api/files/{fid}/refine/summarize/restore/1", headers=headers)
     assert r.status_code == 200
     body = r.json()

@@ -174,17 +174,17 @@ def test_single_chunk_explain_is_indeterminate_with_timing(monkeypatch):
     assert prog.elapsed_seconds >= 0
 
 
-def test_tier_c_extractive_summarize_tracks_duration(monkeypatch):
-    """Tier C extractive summarization records indeterminate job progress for completion badges."""
+def test_tier_d_extractive_summarize_tracks_duration(monkeypatch):
+    """Tier D extractive summarization records indeterminate job progress for completion badges."""
     from app.core.tiers.tier import Tier
     from app.services.text_understanding import summarize
 
-    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
     reset_tier_cache()
 
     res = summarize.summarize_text(
         "Sentence one about architecture. Sentence two explains decorators. Sentence three wraps objects cleanly.",
-        Tier.C,
+        Tier.D,
         progress_id=103,
     )
     assert res

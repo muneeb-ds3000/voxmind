@@ -1555,7 +1555,7 @@ export default function FileDetailPage({
                       type="button"
                       onClick={() => !disabled && switchMode(m)}
                       disabled={disabled}
-                      title={disabled ? 'Explain needs Tier A or B' : undefined}
+                      title={disabled ? 'Explain needs Tier A, B, or C' : undefined}
                       aria-pressed={active}
                       className={cn(
                         'relative rounded-full px-4 py-1.5 text-label font-semibold transition-colors duration-[140ms]',

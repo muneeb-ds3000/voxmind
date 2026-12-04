@@ -48,7 +48,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--tier",
-        choices=["A", "B", "C"],
+        choices=["A", "B", "C", "D"],
         default=None,
         help="Optional hardware tier override",
     )

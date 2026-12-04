@@ -175,7 +175,7 @@ describe('ProcessManager', () => {
     }
   });
 
-  it('buildBackendEnv isolates packaged Python and exposes bundled Ollama', () => {
+  it('buildBackendEnv isolates packaged Python, exposes bundled Ollama, and sets KV flag', () => {
     const baseEnv = {
       Path: 'C:\\Windows\\System32',
       PYTHONHOME: 'C:\\BadPython',
@@ -186,6 +186,7 @@ describe('ProcessManager', () => {
     const env = buildBackendEnv(baseEnv, {
       mode: 'packaged',
       ollamaBin,
+      ollamaKvQuantized: true,
     });
 
     assert.equal(env.PYTHONUNBUFFERED, '1');
@@ -195,11 +196,19 @@ describe('ProcessManager', () => {
     assert.equal(env.PYTHONPATH, undefined);
     assert.equal(env.VIRTUAL_ENV, undefined);
     assert.equal(env.VOXMIND_OLLAMA_BIN, ollamaBin);
+    assert.equal(env.VOXMIND_OLLAMA_KV_QUANTIZED, '1');
     assert.ok(env.Path.startsWith(path.dirname(ollamaBin) + path.delimiter));
     assert.equal(env.PATH, undefined);
+
+    const externalEnv = buildBackendEnv(baseEnv, {
+      mode: 'packaged',
+      ollamaBin,
+      ollamaKvQuantized: false,
+    });
+    assert.equal(externalEnv.VOXMIND_OLLAMA_KV_QUANTIZED, '0');
   });
 
-  it('buildOllamaEnv configures OLLAMA_MODELS and enables Vulkan when CUDA folders are absent', () => {
+  it('buildOllamaEnv configures OLLAMA_MODELS, Flash Attention, Q8 KV cache, and Vulkan fallback', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-ol-env-'));
     try {
       const dataDir = path.join(tmpRoot, 'data');
@@ -216,8 +225,22 @@ describe('ProcessManager', () => {
       });
       assert.equal(vulkanEnv.OLLAMA_HOST, '127.0.0.1:11500');
       assert.equal(vulkanEnv.OLLAMA_MODELS, path.join(dataDir, 'ollama-models'));
+      assert.equal(vulkanEnv.OLLAMA_FLASH_ATTENTION, '1');
+      assert.equal(vulkanEnv.OLLAMA_KV_CACHE_TYPE, 'q8_0');
       assert.equal(vulkanEnv.OLLAMA_VULKAN, '1');
       assert.ok(fs.existsSync(vulkanEnv.OLLAMA_MODELS));
+
+      const customEnv = buildOllamaEnv(
+        { OLLAMA_KV_CACHE_TYPE: 'f16', OLLAMA_FLASH_ATTENTION: '0' },
+        {
+          ollamaHost: '127.0.0.1:11502',
+          ollamaBundled: true,
+          ollamaBin,
+          dataDir,
+        },
+      );
+      assert.equal(customEnv.OLLAMA_KV_CACHE_TYPE, 'f16');
+      assert.equal(customEnv.OLLAMA_FLASH_ATTENTION, '0');
 
       fs.mkdirSync(path.join(ollamaDir, 'lib', 'ollama', 'cuda_v12'), { recursive: true });
       const cudaEnv = buildOllamaEnv({}, {

@@ -35,7 +35,7 @@ export function ConceptMapModal({
   const handleGenerate = useCallback(
     async (force = false) => {
       if (!canGenerate) {
-        setErrorMsg('Concept Map generation requires Tier A or Tier B.');
+        setErrorMsg('Concept Map generation requires Tier A, B, or C.');
         return;
       }
       setIsGenerating(true);
@@ -105,7 +105,7 @@ export function ConceptMapModal({
           if (canGenerate) {
             void handleGenerate(false);
           } else {
-            setErrorMsg('No cached Concept Map yet. Interactive generation requires Tier A or Tier B.');
+            setErrorMsg('No cached Concept Map yet. Interactive generation requires Tier A, B, or C.');
           }
         } else {
           setErrorMsg(err instanceof ApiError ? err.message : 'Could not load Concept Map.');

@@ -19,16 +19,12 @@ import re
 from typing import Iterator
 
 from app.core.config import settings
-from app.core.tiers.tier import Tier, get_active_tier
+from app.core.tiers import Tier, get_active_profile, get_active_tier
 
 # Sentence-ending punctuation followed by whitespace — a good place to cut.
 _SENTENCE_END = re.compile(r"[.!?][\"')\]]?\s")
 
 _DEFAULT_MAX_CHUNK_CHARS = 12000
-_TIER_MAX_CHUNK_CHARS: dict[Tier, int] = {
-    Tier.A: 48000,  # Fits comfortably in 32K num_ctx (~12K tokens + headroom)
-    Tier.B: 30000,  # Fits comfortably in 16K num_ctx (~7.5K tokens + headroom)
-}
 _TIER_SCOPE: ContextVar[Tier | None] = ContextVar("chunker_tier_scope", default=None)
 
 
@@ -43,14 +39,15 @@ def tier_chunk_scope(tier: Tier | None) -> Iterator[None]:
 
 
 def effective_max_chunk_chars(tier: Tier | None = None) -> int:
-    """Return max chunk chars scaled for tier unless TEXT_MAX_CHUNK_CHARS was customized."""
+    """Return max chunk chars scaled by the adaptive device ``RuntimeProfile``."""
     configured = settings.TEXT_MAX_CHUNK_CHARS
     if configured != _DEFAULT_MAX_CHUNK_CHARS:
         return configured
     resolved_tier = tier or _TIER_SCOPE.get()
     if resolved_tier is None:
         resolved_tier = get_active_tier().tier
-    return _TIER_MAX_CHUNK_CHARS.get(resolved_tier, configured)
+    prof = get_active_profile(resolved_tier)
+    return prof.chunk_chars if prof.chunk_chars > 0 else configured
 
 
 def chunk_text(text: str) -> list[str]:

@@ -195,14 +195,14 @@ def test_a_model_that_raises_mid_call_falls_back_to_counting(monkeypatch):
     assert JUDGE(NOTES, Tier.A) == {"definition"}
 
 
-def test_tier_c_never_asks_a_model_at_all(monkeypatch):
-    """Tier C runs no instruction-following model; it must not try."""
+def test_tier_d_never_asks_a_model_at_all(monkeypatch):
+    """Tier D runs no instruction-following model; it must not try."""
 
     def _never(model, host=None):  # pragma: no cover - the point is it is not called
-        raise AssertionError("Tier C must not reach the model")
+        raise AssertionError("Tier D must not reach the model")
 
     monkeypatch.setattr(ollama_client, "require_ready", _never)
-    assert JUDGE(NOTES, Tier.C) == {"definition"}
+    assert JUDGE(NOTES, Tier.D) == {"definition"}
 
 
 def test_a_document_with_no_candidates_never_asks(monkeypatch):

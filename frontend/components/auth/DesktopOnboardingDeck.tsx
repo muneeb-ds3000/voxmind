@@ -52,7 +52,7 @@ interface DesktopOnboardingDeckProps {
 const SLIDE_COUNT = [0, 1, 2] as const;
 type SlideIndex = (typeof SLIDE_COUNT)[number];
 
-type TierKey = 'A' | 'B' | 'C';
+type TierKey = 'A' | 'B' | 'C' | 'D';
 
 interface TierSpec {
   badge: string;
@@ -71,41 +71,55 @@ interface TierSpec {
 
 const HARDWARE_TIERS: Record<TierKey, TierSpec> = {
   A: {
-    badge: 'Tier A · Full Profile (16 GB+ RAM)',
+    badge: 'Tier A · High-End (12–16 GB+ VRAM)',
     shortLabel: 'Tier A',
     title: 'Full Multimodal Intelligence',
-    subtitle: '16 GB+ system RAM (GPU accelerated or CPU Mode)',
+    subtitle: '12–16 GB+ dedicated GPU (or Apple Silicon 24 GB+)',
     workloadNote: 'Best for dense research papers, diagrams & heavy PDFs',
     tone: 'mint',
-    hardwareTarget: '16 GB+ RAM laptop or NVIDIA RTX GPU (12–16 GB+ VRAM)',
-    llm: 'Gemma 4 12B · Full 32K chapter summaries & deep explanations',
+    hardwareTarget: '16 GB+ RAM & NVIDIA / AMD / Intel Arc GPU (12–16 GB+ VRAM)',
+    llm: 'Gemma 4 12B · Adaptive 12K–32K context summaries & deep explanations',
     vision: 'Gemma 4 Multimodal Vision · Rich chart, diagram & figure narration',
     codeNarration: 'Local Gemma study summaries (cached by SHA-256 hash)',
-    tts: 'Kokoro-82M neural voices (ONNX Runtime) + Whisper Base.en captions',
+    tts: 'Kokoro-82M neural voices + Whisper Base.en captions',
     ocr: 'RapidOCR layout recovery + multimodal figure fallback on scans',
   },
   B: {
-    badge: 'Tier B · Balanced (8–15 GB RAM)',
+    badge: 'Tier B · Balanced (6–8 GB VRAM or 12–16 GB CPU)',
     shortLabel: 'Tier B',
     title: 'Balanced Local Intelligence',
-    subtitle: '8–15 GB RAM or lighter fast CPU profile',
+    subtitle: '6–8 GB+ GPU or 12–16 GB+ quad-core AVX2 CPU',
     workloadNote: 'Ideal for everyday lectures, slides & fast laptop study sessions',
     tone: 'blue',
-    hardwareTarget: '8–15 GB RAM laptop or 4–8 GB VRAM mid-tier GPU',
-    llm: 'Qwen 3.5 4B · Fast crisp 16K context study summaries',
+    hardwareTarget: '12–16 GB RAM CPU-paced laptop or 6–8 GB+ VRAM GPU',
+    llm: 'Qwen 3.5 4B · Adaptive 8K–16K context study summaries & explanations',
     vision: 'Qwen 3.5 local vision · Concise inline diagram descriptions',
     codeNarration: 'Lightweight local LLM 1–2 sentence code walkthroughs',
     tts: 'Kokoro-82M natural neural voices + Whisper Base.en captions',
     ocr: 'RapidOCR fast local multi-column text & table reconstruction',
   },
   C: {
-    badge: 'Tier C · Lightweight CPU (4–7 GB RAM)',
+    badge: 'Tier C · Compact AI (8 GB RAM or 4 GB VRAM)',
     shortLabel: 'Tier C',
+    title: 'Compact Local Intelligence',
+    subtitle: '8 GB quad-core laptops or 4 GB VRAM GPUs',
+    workloadNote: 'Fast, low-memory local AI + Study tools without disk swapping',
+    tone: 'blue',
+    hardwareTarget: '8 GB RAM quad-core AVX2 laptop or 4 GB+ VRAM GPU',
+    llm: 'Qwen 3.5 2B (Q4) · Tuned 4K–8K context summaries, Q&A & Study tools',
+    vision: 'Qwen 3.5 2B vision · Fast image & diagram descriptions',
+    codeNarration: 'Compact local LLM 1–2 sentence code walkthroughs',
+    tts: 'Kokoro-82M neural voices + Whisper Base.en captions',
+    ocr: 'RapidOCR PDF & image extraction built in on every machine',
+  },
+  D: {
+    badge: 'Tier D · Lightweight CPU (4 GB+ RAM)',
+    shortLabel: 'Tier D',
     title: 'Fast Essentials on Any PC',
-    subtitle: '4–7 GB system RAM · Zero LLM weight downloads',
+    subtitle: '4 GB+ system RAM · Zero LLM weight downloads',
     workloadNote: 'Instant predictable CPU performance on compact devices',
     tone: 'amber',
-    hardwareTarget: 'Lightweight laptops & desktops (4–7 GB+ system RAM)',
+    hardwareTarget: 'Lightweight laptops & desktops (4 GB+ RAM or dual-core CPU)',
     llm: 'sumy + NLTK extractive key-sentence condensation (zero stall)',
     vision: 'Clean alt-text & caption recovery without heavy VLM weights',
     codeNarration: 'Deterministic spoken skip cue & auto-muted raw code blocks',
@@ -174,7 +188,7 @@ export function DesktopOnboardingDeck({
         .get<TierInfo>('/api/system/tier', { skipUnauthorizedHandler: true })
         .then((info) => {
           if (!active) return;
-          if (info.tier !== 'A' && info.tier !== 'B' && info.tier !== 'C') return;
+          if (info.tier !== 'A' && info.tier !== 'B' && info.tier !== 'C' && info.tier !== 'D') return;
           const parts: string[] = [];
           if (info.signals.gpu_name) {
             parts.push(
@@ -285,20 +299,20 @@ export function DesktopOnboardingDeck({
                 <KineticHeadline
                   lines={[
                     'Adapts to your hardware.',
-                    'Three tiers of local intelligence.',
+                    'Four tiers of local intelligence.',
                   ]}
                   className="font-display text-[1.95rem] font-extrabold leading-[1.06] tracking-[-0.02em] text-ink sm:text-[2.45rem] lg:text-[3rem] xl:text-[3.3rem] [@media(max-height:760px)]:text-[2rem]"
                 />
                 <p className="mx-auto mt-2 max-w-[74ch] text-body text-muted lg:text-[1.05rem]">
-                  VoxMind inspects your GPU, VRAM, and system RAM on launch to
-                  configure the fastest offline AI pipeline. Select Tier A, B,
-                  or C below to explore every stage.
+                  VoxMind inspects your GPU, VRAM, CPU cores, and system RAM on launch to
+                  configure the fastest offline AI pipeline. Select Tier A, B, C,
+                  or D below to explore every stage.
                 </p>
               </div>
 
-              {/* Interactive 3-Column Tier Selector Cards */}
-              <div className="grid gap-4 md:grid-cols-3 lg:gap-5">
-                {(['A', 'B', 'C'] as TierKey[]).map((key) => {
+              {/* Interactive 4-Column Tier Selector Cards */}
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4 lg:gap-4">
+                {(['A', 'B', 'C', 'D'] as TierKey[]).map((key) => {
                   const spec = HARDWARE_TIERS[key];
                   const active = activeTier === key;
                   const isDetected = detectedHardware?.tier === key;

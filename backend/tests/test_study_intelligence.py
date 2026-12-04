@@ -78,13 +78,35 @@ def test_generate_mermaid_concept_map():
         assert "Process 1" in res
 
 
-def test_selective_thinking_enabled_only_for_study_pack():
-    """think=True is passed ONLY by generate_study_pack; all other paths leave think=False."""
+def test_selective_thinking_enabled_only_for_study_pack_on_full_gpu_tier_a(monkeypatch):
+    """think=True is passed ONLY by generate_study_pack on 16GB+ GPU Tier A."""
     from app.services import study_intelligence
+
+    monkeypatch.setattr(
+        "app.core.tiers.profile.get_active_profile",
+        lambda tier=None: __import__(
+            "app.core.tiers.profile", fromlist=["compute_runtime_profile"]
+        ).compute_runtime_profile(
+            __import__(
+                "app.core.tiers.detection", fromlist=["HardwareSignals"]
+            ).HardwareSignals(
+                ram_bytes=16 * 1024**3,
+                cpu_cores_physical=6,
+                has_avx2=True,
+                usable_gpu=True,
+                vram_bytes=16 * 1024**3,
+            ),
+            tier or Tier.A,
+        ),
+    )
 
     with patch("app.services.study_intelligence._call_llm", return_value="{}") as mock_llm:
         generate_study_pack("OS synchronization text", tier=Tier.A)
         assert mock_llm.call_args.kwargs.get("think") is True
+
+    with patch("app.services.study_intelligence._call_llm", return_value="{}") as mock_llm:
+        generate_study_pack("OS synchronization text", tier=Tier.B)
+        assert mock_llm.call_args.kwargs.get("think") is False
 
     with patch("app.services.study_intelligence._call_llm", return_value="Answer") as mock_llm:
         study_intelligence.answer_document_question("Doc text", "What is X?", tier=Tier.A)

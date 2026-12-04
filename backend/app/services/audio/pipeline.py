@@ -32,7 +32,7 @@ import logging
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from app.core.tiers import Tier, get_active_tier
+from app.core.tiers import Tier, get_active_profile, get_active_tier, has_llm
 from app.crud import audio as audio_crud
 from app.crud import file as file_crud
 from app.crud import user as user_crud
@@ -46,7 +46,7 @@ from app.services.audio.output_mode import (
     OutputModeController,
 )
 from app.services.audio.tts import factory
-from app.services.models import registry, runtime
+from app.services.models import ollama_client, registry, runtime
 from app.services.models.errors import ModelUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -72,9 +72,9 @@ def run_audio_generation(
             decision = get_active_tier()
             tier = decision.tier
 
-            # Defense-in-depth: Explain on Tier C is rejected at the endpoint (400)
-            # and never scheduled; guard again in case of a tier flip mid-flight.
-            if mode is OutputMode.EXPLAIN and tier in (Tier.C, Tier.BELOW_MIN):
+            # Defense-in-depth: Explain on Tier D / BELOW_MIN is rejected at the
+            # endpoint (400) and never scheduled; guard again if tier flips.
+            if mode is OutputMode.EXPLAIN and not has_llm(tier):
                 file_crud.mark_failed(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
                 return
 
@@ -92,6 +92,12 @@ def run_audio_generation(
                 skip_redundant_headings=uf.user.tts_skip_redundant_headings,
                 custom_lexicon=user_crud.get_custom_lexicon(uf.user),
             )
+
+            # Release resident Ollama LLM on strict-sequential profiles before
+            # loading Kokoro into RAM/VRAM.
+            prof = get_active_profile(tier)
+            if prof.strict_sequential and has_llm(tier) and prof.model:
+                ollama_client.unload_model(prof.model)
 
             new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)
             out_path = audio_file.absolute_audio_path(new_relpath)

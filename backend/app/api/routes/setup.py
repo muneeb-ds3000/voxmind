@@ -16,6 +16,8 @@ from __future__ import annotations
 from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 
 from app.api.deps import CurrentUser
+from app.core.tiers.detection import detect_hardware
+from app.core.tiers.mapping import max_installable_tier, recommend_tier
 from app.schemas.setup import (
     DownloadProgress,
     SelectTierRequest,
@@ -31,14 +33,23 @@ router = APIRouter(prefix="/system", tags=["setup"])
 
 @router.get("/setup", response_model=SetupOverview, summary="First-run setup overview")
 def get_setup_overview(current_user: CurrentUser) -> SetupOverview:
-    """Detected tier, installable/blocked tiers, current selection, and readiness."""
-    detected = selection.detected_tier()
+    """Recommended tier, allowed/warned/blocked tiers, selection, and readiness."""
+    signals = detect_hardware()
+    detected, rec_reason = recommend_tier(signals)
+    ceiling = max_installable_tier(signals)
     selected = selection.get_selected_tier()
     effective = selected or detected
     return SetupOverview(
         detected_tier=detected,
+        max_allowed_tier=ceiling,
+        recommendation_reason=rec_reason,
         selected_tier=selected,
-        options=[TierOptionOut.from_dc(o) for o in selection.tier_options(detected)],
+        options=[
+            TierOptionOut.from_dc(o)
+            for o in selection.tier_options(
+                ceiling=ceiling, recommended=detected, signals=signals
+            )
+        ],
         readiness=TierReadinessOut.from_dc(provisioner.tier_readiness(effective)),
     )
 
@@ -46,13 +57,15 @@ def get_setup_overview(current_user: CurrentUser) -> SetupOverview:
 @router.post(
     "/setup/select",
     response_model=SelectTierResponse,
-    summary="Choose the install tier (detected or lighter)",
+    summary="Choose an install tier (within hardware memory floor)",
 )
 def select_tier(body: SelectTierRequest, current_user: CurrentUser) -> SelectTierResponse:
-    """Persist the chosen tier. ``400`` if it is heavier than the hardware supports."""
-    detected = selection.detected_tier()
+    """Persist the chosen tier. ``400`` if it exceeds the hardware memory floor."""
+    signals = detect_hardware()
+    detected = recommend_tier(signals)[0]
+    ceiling = max_installable_tier(signals)
     try:
-        selection.set_selected_tier(body.tier, ceiling=detected)
+        selection.set_selected_tier(body.tier, ceiling=ceiling, signals=signals)
     except selection.SelectionNotAllowedError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)

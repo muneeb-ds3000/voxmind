@@ -21,7 +21,7 @@ import json
 import logging
 import re
 
-from app.core.tiers.tier import Tier
+from app.core.tiers import Tier, has_llm
 from app.models.processed_content import ProcessedContent
 from app.services.audio import heading_labels, narration_prefs
 from app.services.extraction.typography import normalise
@@ -129,7 +129,7 @@ def summarize_code_block(
     if code_hash in cached:
         return cached[code_hash]
 
-    if tier in (Tier.C, Tier.BELOW_MIN):
+    if not has_llm(tier):
         summary = _deterministic_summary(code, lang, tier_c=True)
         cached[code_hash] = summary
         return summary
@@ -147,11 +147,17 @@ def summarize_code_block(
         if len(code_snippet) > 1500:
             code_snippet = code_snippet[:1500] + "\n# ... (remaining lines truncated)"
         prompt = PROMPT_TEMPLATE.format(lang=lang or "programming", code=code_snippet)
+        prof_kwargs = ollama_client.profile_kwargs_for(tier)
         raw_reply = ollama_client.generate_text(
             model,
             prompt,
             temperature=0.2,
-            num_ctx=ollama_client.recommended_num_ctx(model, len(prompt)),
+            num_ctx=prof_kwargs.get(
+                "num_ctx",
+                ollama_client.recommended_num_ctx(model, len(prompt), tier=tier),
+            ),
+            keep_alive=prof_kwargs.get("keep_alive"),
+            num_thread=prof_kwargs.get("num_thread"),
         )
         summary = _clean_spoken_summary(raw_reply)
         if not summary:
@@ -180,7 +186,7 @@ def _batch_summarize_uncached(
     cached: dict[str, str],
 ) -> None:
     """Populate ``cached`` for >=2 uncached code blocks in one batched LLM call per 8 blocks."""
-    if tier in (Tier.C, Tier.BELOW_MIN):
+    if not has_llm(tier):
         return
     model = heading_labels.model_for(tier)
     if not model:
@@ -216,12 +222,18 @@ def _batch_summarize_uncached(
         )
         prompt = BATCH_PROMPT_TEMPLATE.format(count=len(chunk), blocks=rendered_blocks)
         try:
+            prof_kwargs = ollama_client.profile_kwargs_for(tier)
             raw_reply = ollama_client.generate_text(
-            model,
-            prompt,
-            temperature=0.2,
-            num_ctx=ollama_client.recommended_num_ctx(model, len(prompt)),
-        )
+                model,
+                prompt,
+                temperature=0.2,
+                num_ctx=prof_kwargs.get(
+                    "num_ctx",
+                    ollama_client.recommended_num_ctx(model, len(prompt), tier=tier),
+                ),
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
+            )
             cleaned = re.sub(r"^```(?:json)?\s*", "", raw_reply.strip())
             cleaned = re.sub(r"\s*```$", "", cleaned).strip()
             lbracket = cleaned.find("[")
@@ -271,7 +283,7 @@ def prepare_code_for_speech(
         summary = summarize_code_block(code, lang, tier, cached)
         cache_dirty = True
 
-        if tier in (Tier.C, Tier.BELOW_MIN):
+        if not has_llm(tier):
             for line in code.splitlines():
                 l = line.strip()
                 if l:

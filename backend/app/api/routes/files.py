@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from app.api.deps import CurrentUser, DbSession, FlexibleUser
 from app.core.config import settings
-from app.core.tiers import Tier, get_active_tier
+from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import audio as audio_crud
 from app.crud import collection as collection_crud
 from app.crud import file as file_crud
@@ -883,12 +883,12 @@ def process_file_endpoint(
     # OCR (PENDING_OCR) is unaffected — it runs on every tier.
     if (
         pc.status is not ProcessingStatus.PENDING_OCR
-        and get_active_tier().tier not in (Tier.A, Tier.B)
+        and not has_llm(get_active_tier().tier)
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                "Image description is not available on this device tier (Tier C). "
+                "Image description is not available on this device tier (Tier D). "
                 "The document's text is fully available."
             ),
         )
@@ -1005,12 +1005,12 @@ def explain_file_endpoint(
     if uf is None:
         raise _not_found()
 
-    # Explain needs an instruction-following LLM, which Tier C cannot run (§8.4).
-    if get_active_tier().tier not in (Tier.A, Tier.B):
+    # Explain needs an instruction-following LLM, which Tier D cannot run (§8.4).
+    if not has_llm(get_active_tier().tier):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                "Explain is not available on this device tier (Tier C). "
+                "Explain is not available on this device tier (Tier D). "
                 "Use Summarize instead."
             ),
         )

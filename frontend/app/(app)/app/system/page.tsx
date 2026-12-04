@@ -29,9 +29,10 @@ const SUPPORTED_IMAGE_FORMATS = ['JPG / JPEG', 'PNG', 'TIFF', 'HEIC / HEIF', 'We
 
 /** Plain-language tier names and the companion's honest, never-apologetic voice. */
 const TIER_COPY: Record<Tier, { name: string; line: string; mood: 'happy' | 'idle' | 'resting' }> = {
-  A: { name: 'High-end', line: 'Your computer can do a lot!', mood: 'happy' },
-  B: { name: 'Mid-range', line: 'Your computer handles everything the demo needs.', mood: 'happy' },
-  C: { name: 'Lightweight', line: 'Your computer handles the essentials.', mood: 'idle' },
+  A: { name: 'High-end', line: 'Your computer runs full 12B multimodal AI smoothly.', mood: 'happy' },
+  B: { name: 'Mid-range', line: 'Your computer handles balanced local AI and Study tools smoothly.', mood: 'happy' },
+  C: { name: 'Compact AI', line: 'Your computer runs compact local AI, vision, and Study tools cleanly.', mood: 'happy' },
+  D: { name: 'Lightweight', line: 'Your computer handles OCR, extractive summaries, and neural speech.', mood: 'idle' },
   BELOW_MIN: {
     name: 'Below minimum',
     line: 'This computer is under the minimum for local AI models.',
@@ -39,17 +40,15 @@ const TIER_COPY: Record<Tier, { name: string; line: string; mood: 'happy' | 'idl
   },
 };
 
-/**
- * Feature availability per tier (Impl. Ref. §8). This is the canonical place
- * the Tier C limits are explained — every "Why?" link in the app lands here.
- * OCR runs on ALL tiers; only Explain and image DESCRIPTION are A/B-only.
- */
-const FEATURES: { label: string; a: boolean; b: boolean; c: boolean }[] = [
-  { label: 'Read text aloud', a: true, b: true, c: true },
-  { label: 'Summarize', a: true, b: true, c: true },
-  { label: 'Explain in plain language', a: true, b: true, c: false },
-  { label: 'Describe images', a: true, b: true, c: false },
-  { label: 'Read text in images (OCR)', a: true, b: true, c: true },
+const FEATURES: { label: string; a: boolean; b: boolean; c: boolean; d: boolean }[] = [
+  { label: 'Read text aloud', a: true, b: true, c: true, d: true },
+  { label: 'Read text in images (OCR)', a: true, b: true, c: true, d: true },
+  { label: 'Offline voice microphone', a: true, b: true, c: true, d: true },
+  { label: 'Summarize', a: true, b: true, c: true, d: true },
+  { label: 'Explain in plain language', a: true, b: true, c: true, d: false },
+  { label: 'Describe images', a: true, b: true, c: true, d: false },
+  { label: 'Refine & inline rewrite', a: true, b: true, c: true, d: false },
+  { label: 'Study AI & AI Diagrams', a: true, b: true, c: true, d: false },
 ];
 
 export default function SystemPage() {
@@ -111,12 +110,20 @@ export default function SystemPage() {
                 <Chip tone="neutral">{copy.name}</Chip>
                 {tier.overridden && <Chip tone="amber">Manually set</Chip>}
               </div>
-              <p className="mt-1 text-body text-muted">{copy.line}</p>
+              <p className="mt-1 text-body text-muted">
+                {tier.recommendation_reason || copy.line}
+              </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <TierFlag on={tier.usable_gpu} onLabel="GPU accelerated" offLabel="CPU only" />
+                {tier.profile?.mode_label && <Chip tone="blue">{tier.profile.mode_label}</Chip>}
                 {tier.cpu_limited && <Chip tone="amber">CPU-limited</Chip>}
                 {tier.is_apple_silicon && <Chip tone="blue">Apple Silicon</Chip>}
               </div>
+              {tier.warning && (
+                <p className="mt-3 rounded-lg border border-amber/40 bg-amber-wash/70 px-3 py-2 text-caption text-ink">
+                  <strong>Performance note:</strong> {tier.warning}
+                </p>
+              )}
             </div>
             <Companion mood={copy.mood} size="lg" className="hidden sm:block" />
           </div>
@@ -168,6 +175,52 @@ export default function SystemPage() {
         </StaggerItem>
       </StaggerGroup>
 
+      {tier.profile && (
+        <>
+          <h3 className="mt-8 font-display text-h2 font-bold text-ink">
+            Active performance profile
+          </h3>
+          <Card className="mt-3 grid grid-cols-2 gap-4 p-4 sm:grid-cols-3 lg:grid-cols-6">
+            <div>
+              <p className="text-caption text-muted">Active LLM</p>
+              <p className="mt-0.5 font-display text-label font-bold text-ink">
+                {tier.profile.model ?? 'Extractive (sumy)'}
+              </p>
+            </div>
+            <div>
+              <p className="text-caption text-muted">Context window</p>
+              <p className="mt-0.5 font-display text-label font-bold text-ink">
+                {tier.profile.num_ctx > 0 ? `${tier.profile.num_ctx.toLocaleString()} tok` : 'N/A'}
+              </p>
+            </div>
+            <div>
+              <p className="text-caption text-muted">Chunk budget</p>
+              <p className="mt-0.5 font-display text-label font-bold text-ink">
+                {tier.profile.chunk_chars > 0 ? `${Math.round(tier.profile.chunk_chars / 1000)}K chars` : 'Full doc'}
+              </p>
+            </div>
+            <div>
+              <p className="text-caption text-muted">KV cache</p>
+              <p className="mt-0.5 font-display text-label font-bold text-ink">
+                {tier.profile.kv_cache_quantized ? 'Q8_0 + FlashAttn' : 'Default'}
+              </p>
+            </div>
+            <div>
+              <p className="text-caption text-muted">Threads / GPU</p>
+              <p className="mt-0.5 font-display text-label font-bold text-ink">
+                {tier.profile.num_thread ? `${tier.profile.num_thread} phys cores` : `Auto (${tier.profile.gpu_offload})`}
+              </p>
+            </div>
+            <div>
+              <p className="text-caption text-muted">Memory mode</p>
+              <p className="mt-0.5 font-display text-label font-bold text-ink">
+                {tier.profile.strict_sequential ? `Sequential (${tier.profile.keep_alive})` : `Resident (${tier.profile.keep_alive})`}
+              </p>
+            </div>
+          </Card>
+        </>
+      )}
+
       {/* Feature availability */}
       <h3 className="mt-8 font-display text-h2 font-bold text-ink">
         What this means for you
@@ -178,7 +231,7 @@ export default function SystemPage() {
             <thead>
               <tr className="border-b-[1.5px] border-line">
                 <th className="px-4 py-3 text-label font-semibold text-muted">Feature</th>
-                {(['A', 'B', 'C'] as const).map((t) => (
+                {(['A', 'B', 'C', 'D'] as const).map((t) => (
                   <th
                     key={t}
                     className={cn(
@@ -199,6 +252,7 @@ export default function SystemPage() {
                   <FeatureCell on={row.a} highlight={activeTier === 'A'} />
                   <FeatureCell on={row.b} highlight={activeTier === 'B'} />
                   <FeatureCell on={row.c} highlight={activeTier === 'C'} />
+                  <FeatureCell on={row.d} highlight={activeTier === 'D'} />
                 </tr>
               ))}
             </tbody>
@@ -279,7 +333,8 @@ function TierMedallion({ tier }: { tier: Tier }) {
   const tone: Record<Tier, string> = {
     A: 'bg-mint text-white',
     B: 'bg-blue text-white',
-    C: 'bg-sunny text-ink',
+    C: 'bg-blue/80 text-white',
+    D: 'bg-sunny text-ink',
     BELOW_MIN: 'bg-coral text-white',
   };
   return (

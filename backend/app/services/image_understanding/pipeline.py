@@ -36,7 +36,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.tiers import Tier, get_active_tier
+from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import file as file_crud
 from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
@@ -150,12 +150,12 @@ def _process_image(
         return
 
     logger.info("Image OCR not useful (%s); falling back by tier %s.", reason, tier)
-    if tier in (Tier.A, Tier.B):
+    if has_llm(tier):
         desc = description.describe_image(image_path, tier)
         file_crud.set_description(db, pc, desc)
     else:
-        # Tier C has no image model → the honest sentinel (§8.5).
-        file_crud.set_no_text(db, pc, description.TIER_C_IMAGE_SENTINEL)
+        # Tier D has no image model → the honest sentinel (§8.5).
+        file_crud.set_no_text(db, pc, description.TIER_D_IMAGE_SENTINEL)
 
 
 def _process_scanned_pdf(

@@ -92,6 +92,12 @@ function buildBackendEnv(baseEnv = process.env, paths = {}) {
     }
   }
 
+  if (paths.ollamaKvQuantized === true) {
+    env.VOXMIND_OLLAMA_KV_QUANTIZED = '1';
+  } else if (paths.ollamaKvQuantized === false) {
+    env.VOXMIND_OLLAMA_KV_QUANTIZED = '0';
+  }
+
   return env;
 }
 
@@ -102,6 +108,8 @@ function buildOllamaEnv(
   const env = {
     ...baseEnv,
     OLLAMA_HOST: ollamaHost,
+    OLLAMA_FLASH_ATTENTION: baseEnv.OLLAMA_FLASH_ATTENTION || '1',
+    OLLAMA_KV_CACHE_TYPE: baseEnv.OLLAMA_KV_CACHE_TYPE || 'q8_0',
   };
 
   if (ollamaBundled && dataDir) {
@@ -135,6 +143,8 @@ class ProcessManager {
     this.apiOrigin = null;
     this.uiOrigin = null;
     this.ollamaOrigin = null;
+    this.ollamaManaged = false;
+    this.ollamaKvQuantized = false;
   }
 
   _spawnLogged({ name, command, args = [], cwd, env }) {
@@ -229,16 +239,25 @@ class ProcessManager {
         },
       });
       this.ollamaBundled = Boolean(paths.ollamaBundled);
+      this.ollamaManaged = true;
+      this.ollamaKvQuantized = String(env.OLLAMA_KV_CACHE_TYPE || '')
+        .trim()
+        .toLowerCase()
+        .startsWith('q');
       return origin;
     }
 
     const defaultOrigin = 'http://127.0.0.1:11434';
     if (await isHttpReachable(`${defaultOrigin}/api/tags`, 1200)) {
+      this.ollamaManaged = false;
+      this.ollamaKvQuantized = false;
       return defaultOrigin;
     }
 
     if (!paths.ollamaBin || !fs.existsSync(paths.ollamaBin)) {
-      // App still boots (Document reading, OCR, Tier C summarize, TTS all work).
+      // App still boots (Document reading, OCR, Tier D summarize, TTS all work).
+      this.ollamaManaged = false;
+      this.ollamaKvQuantized = false;
       return defaultOrigin;
     }
 
@@ -269,6 +288,11 @@ class ProcessManager {
       /* Ollama continues initializing asynchronously; backend handles unreachable gracefully */
     }
     this.ollamaBundled = Boolean(paths.ollamaBundled);
+    this.ollamaManaged = true;
+    this.ollamaKvQuantized = String(env.OLLAMA_KV_CACHE_TYPE || '')
+      .trim()
+      .toLowerCase()
+      .startsWith('q');
     return origin;
   }
 
@@ -335,7 +359,10 @@ class ProcessManager {
       command: paths.backendPython,
       args: backendArgs,
       cwd: paths.backendDir,
-      env: buildBackendEnv(process.env, paths),
+      env: buildBackendEnv(process.env, {
+        ...paths,
+        ollamaKvQuantized: this.ollamaManaged ? this.ollamaKvQuantized : false,
+      }),
     });
 
     await waitForHttp(`${this.apiOrigin}/health`, {

@@ -18,7 +18,8 @@ import type { Tier } from '@/types/api';
 const TIER_TONE: Record<Tier, string> = {
   A: 'bg-mint-wash text-mint-ink border-mint/30',
   B: 'bg-blue-wash text-blue-ink border-blue/25',
-  C: 'bg-sunny-wash text-amber-ink border-sunny/45',
+  C: 'bg-blue-wash/70 text-blue-ink border-line',
+  D: 'bg-sunny-wash text-amber-ink border-sunny/45',
   BELOW_MIN: 'bg-coral-wash text-coral-ink border-coral/30',
 };
 
@@ -26,6 +27,7 @@ const TIER_LABEL: Record<Tier, string> = {
   A: 'Tier A',
   B: 'Tier B',
   C: 'Tier C',
+  D: 'Tier D',
   BELOW_MIN: 'Below minimum',
 };
 

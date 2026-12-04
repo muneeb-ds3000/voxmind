@@ -29,7 +29,7 @@ from __future__ import annotations
 import logging
 
 from app.core.config import settings
-from app.core.tiers.tier import Tier
+from app.core.tiers import Tier, get_active_profile, has_llm
 from app.models.enums import OutputMode
 from app.services.models import ollama_client, registry
 from app.services.models.errors import ModelUnavailableError
@@ -51,12 +51,12 @@ _TRUNCATION_NOTE = "\n[... source truncated for length ...]"
 
 class RefineNotAvailableError(RuntimeError):
     """Raised when refinement is requested on a tier with no instruction-following
-    model (Tier C / BELOW_MIN) — mirrors ``ExplainNotAvailableError``."""
+    model (Tier D / BELOW_MIN) — mirrors ``ExplainNotAvailableError``."""
 
 
 def refine_available(tier: Tier) -> bool:
-    """True on tiers with an instruction-following model (A/B)."""
-    return tier not in (Tier.C, Tier.BELOW_MIN)
+    """True on tiers with an instruction-following model (A/B/C)."""
+    return has_llm(tier)
 
 
 def refine_text(
@@ -106,10 +106,16 @@ def refine_text(
     # verify the model is there, then generate. No sequential loader — that is for
     # in-process engines (OCR, TTS), not the local Ollama server.
     ollama_client.require_ready(spec.model)
+    prof_kwargs = ollama_client.profile_kwargs_for(tier)
     result = ollama_client.generate_text(
         spec.model,
         prompt,
-        num_ctx=ollama_client.recommended_num_ctx(spec.model, len(prompt)),
+        num_ctx=prof_kwargs.get(
+            "num_ctx",
+            ollama_client.recommended_num_ctx(spec.model, len(prompt), tier=tier),
+        ),
+        keep_alive=prof_kwargs.get("keep_alive"),
+        num_thread=prof_kwargs.get("num_thread"),
     ).strip()
 
     if not result:
@@ -137,16 +143,15 @@ def build_prompt(
 
 
 def _anchor(source: str, tier: Tier | None = None) -> str:
-    """The original text, capped cleanly within the tier's context budget."""
+    """The original text, capped cleanly within the adaptive device budget."""
     text = (source or "").strip()
     if not text:
         return "(the original text is unavailable)"
     limit = settings.REFINE_SOURCE_ANCHOR_CHARS
-    if limit == 12000:
-        if tier == Tier.A:
-            limit = 36000
-        elif tier == Tier.B:
-            limit = 20000
+    if limit == 12000 and tier is not None:
+        prof_limit = get_active_profile(tier).anchor_chars
+        if prof_limit > 0:
+            limit = prof_limit
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + _TRUNCATION_NOTE

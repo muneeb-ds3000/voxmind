@@ -48,7 +48,7 @@ def _register(client: TestClient, email: str) -> dict[str, str]:
 # Manifest
 # --------------------------------------------------------------------------- #
 def test_weights_are_downloadable_kinds():
-    for tier in (Tier.A, Tier.B, Tier.C):
+    for tier in (Tier.A, Tier.B, Tier.C, Tier.D):
         for art in manifest.weights_for(tier):
             assert art.kind in (
                 ArtifactKind.OLLAMA,
@@ -60,7 +60,7 @@ def test_weights_are_downloadable_kinds():
 
 def test_rapidocr_is_configured_on_all_tiers_and_weights_sum():
     """All tiers use bundled RapidOCR (PIP) alongside tier-specific weights."""
-    for tier in (Tier.A, Tier.B, Tier.C):
+    for tier in (Tier.A, Tier.B, Tier.C, Tier.D):
         names = {a.name for a in manifest.artifacts_for(tier)}
         assert "rapidocr" in names, f"Tier {tier.value} must declare RapidOCR"
         assert "paddleocr-models" not in names
@@ -68,17 +68,18 @@ def test_rapidocr_is_configured_on_all_tiers_and_weights_sum():
         assert "tesseract-system" not in names
     assert manifest.total_download_mb(Tier.A) >= 8000 + 350
     assert manifest.total_download_mb(Tier.B) >= 3300 + 350
+    assert manifest.total_download_mb(Tier.C) >= 1950 + 350
 
 
 def test_prerequisites_carry_install_hints():
-    for tier in (Tier.A, Tier.B, Tier.C):
+    for tier in (Tier.A, Tier.B, Tier.C, Tier.D):
         for art in manifest.artifacts_for(tier):
             if art.kind in (ArtifactKind.PIP, ArtifactKind.SYSTEM):
                 assert art.install_hint, f"{art.name} needs an install hint"
 
 
 def test_total_download_mb_sums_weights_only():
-    for tier in (Tier.A, Tier.B, Tier.C):
+    for tier in (Tier.A, Tier.B, Tier.C, Tier.D):
         expected = sum(a.approx_size_mb for a in manifest.weights_for(tier))
         assert manifest.total_download_mb(tier) == expected
 
@@ -97,32 +98,43 @@ def test_manifest_uses_configured_ollama_tags():
         a.identifier for a in manifest.weights_for(Tier.B)
         if a.kind is ArtifactKind.OLLAMA
     ]
+    c_tags = [
+        a.identifier for a in manifest.weights_for(Tier.C)
+        if a.kind is ArtifactKind.OLLAMA
+    ]
     assert settings.OLLAMA_MODEL_TIER_A in a_tags
     assert settings.OLLAMA_MODEL_TIER_B in b_tags
+    assert settings.OLLAMA_MODEL_TIER_C in c_tags
 
 
 # --------------------------------------------------------------------------- #
 # Selection — gating (detected = ceiling; lighter allowed, heavier blocked)
 # --------------------------------------------------------------------------- #
 def test_installable_gating_by_ceiling():
+    assert selection.is_installable(Tier.D, Tier.A) is True   # lighter OK
     assert selection.is_installable(Tier.C, Tier.A) is True   # lighter OK
     assert selection.is_installable(Tier.B, Tier.B) is True   # same OK
-    assert selection.is_installable(Tier.A, Tier.C) is False  # heavier blocked
-    assert selection.is_installable(Tier.C, Tier.BELOW_MIN) is False
+    assert selection.is_installable(Tier.A, Tier.D) is False  # heavier blocked
+    assert selection.is_installable(Tier.D, Tier.BELOW_MIN) is False
 
 
 def test_tier_options_for_tier_a_ceiling_allows_all():
     opts = {o.tier: o for o in selection.tier_options(ceiling=Tier.A)}
-    assert opts[Tier.A].allowed and opts[Tier.B].allowed and opts[Tier.C].allowed
+    assert (
+        opts[Tier.A].allowed
+        and opts[Tier.B].allowed
+        and opts[Tier.C].allowed
+        and opts[Tier.D].allowed
+    )
     assert opts[Tier.A].recommended is True
     assert all(o.reason is None for o in opts.values())
 
 
-def test_tier_options_for_tier_c_ceiling_blocks_heavier():
-    opts = {o.tier: o for o in selection.tier_options(ceiling=Tier.C)}
-    assert opts[Tier.C].allowed is True and opts[Tier.C].recommended is True
-    assert opts[Tier.A].allowed is False and opts[Tier.B].allowed is False
-    assert opts[Tier.A].reason and opts[Tier.B].reason  # explain why blocked
+def test_tier_options_for_tier_d_ceiling_blocks_heavier():
+    opts = {o.tier: o for o in selection.tier_options(ceiling=Tier.D)}
+    assert opts[Tier.D].allowed is True and opts[Tier.D].recommended is True
+    assert opts[Tier.A].allowed is False and opts[Tier.B].allowed is False and opts[Tier.C].allowed is False
+    assert opts[Tier.A].reason and opts[Tier.B].reason and opts[Tier.C].reason
 
 
 def test_tier_options_below_min_blocks_all():
@@ -361,13 +373,11 @@ def test_failed_fetch_is_captured(monkeypatch):
         raise RuntimeError("network down")
 
     monkeypatch.setattr(provisioner, "_fetch", boom)
-    state = provisioner.begin_download(Tier.C)  # single weight: the voice
+    state = provisioner.begin_download(Tier.D)  # voice + whisper weights
     provisioner.run_download()
 
     assert state.failed is True
-    # Named off the manifest rather than hardcoded, so it survives the voice
-    # changing again.
-    voice_name = manifest.weights_for(Tier.C)[0].name
+    voice_name = manifest.weights_for(Tier.D)[0].name
     voice = next(a for a in state.artifacts if a.name == voice_name)
     assert voice.status == "failed"
     assert voice.error and "network down" in voice.error
@@ -381,14 +391,7 @@ def test_concurrent_download_is_rejected(monkeypatch):
 
 
 def test_cleanup_removes_other_tier_weights(monkeypatch):
-    """Other tiers' weights go; weights the kept tier also needs stay.
-
-    The second half is not incidental. Every tier now uses Kokoro, so the voice
-    is shared by all of them — a cleanup that deleted "Tier B's weights"
-    wholesale would take the kept tier's voice with it and leave the install
-    unable to speak.
-    """
-    # Synthetic non-Ollama weight on Tier B only, while Kokoro stays shared.
+    """Other tiers' weights go; weights the kept tier also needs stay."""
     extra_weight = manifest.Artifact(
         name="tier-b-extra-weight",
         label="Tier B exclusive test weight",
@@ -407,16 +410,15 @@ def test_cleanup_removes_other_tier_weights(monkeypatch):
     b_dir.mkdir(parents=True)
     (b_dir / "model.bin").write_bytes(b"x")
 
-    # A weight both tiers need.
     shared = next(
         a for a in manifest.weights_for(Tier.B)
-        if a.name in {x.name for x in manifest.artifacts_for(Tier.C)}
+        if a.name in {x.name for x in manifest.artifacts_for(Tier.D)}
     )
     shared_dir = provisioner._weights_dir(shared)
     shared_dir.mkdir(parents=True)
     (shared_dir / "model.bin").write_bytes(b"x")
 
-    removed = provisioner.cleanup_other_tiers(Tier.C)
+    removed = provisioner.cleanup_other_tiers(Tier.D)
 
     assert b_only.name in removed
     assert not b_dir.is_dir()
@@ -425,14 +427,7 @@ def test_cleanup_removes_other_tier_weights(monkeypatch):
 
 
 def test_cleanup_removes_other_tiers_ollama_models(monkeypatch):
-    """The Ollama half of cleanup, against a FAKE client.
-
-    `cleanup_other_tiers` talks to the real local Ollama server, so this asserts
-    on a recording fake rather than actually deleting models — an earlier version
-    of this test wiped ~11 GB of Gemma weights from the developer's machine. The
-    autouse guard in conftest neutralises the real call; this overrides it with a
-    recorder so the behaviour is still verified.
-    """
+    """Keeping Tier D drops all Ollama models (A, B, and C)."""
     deleted: list[str] = []
 
     def fake_remove(tag: str) -> bool:
@@ -441,12 +436,12 @@ def test_cleanup_removes_other_tiers_ollama_models(monkeypatch):
 
     monkeypatch.setattr(provisioner, "_remove_ollama", fake_remove)
 
-    provisioner.cleanup_other_tiers(Tier.C)
+    provisioner.cleanup_other_tiers(Tier.D)
 
-    # Keeping Tier C must drop both Gemma tags, and only those.
     assert set(deleted) == {
         settings.OLLAMA_MODEL_TIER_A,
         settings.OLLAMA_MODEL_TIER_B,
+        settings.OLLAMA_MODEL_TIER_C,
     }
 
 
@@ -461,49 +456,136 @@ def test_cleanup_keeps_the_selected_tiers_own_models(monkeypatch):
 
     assert settings.OLLAMA_MODEL_TIER_A not in deleted
     assert settings.OLLAMA_MODEL_TIER_B in deleted
+    assert settings.OLLAMA_MODEL_TIER_C in deleted
 
 
 # --------------------------------------------------------------------------- #
-# Endpoints
+# Endpoints + v1->v2 migration
 # --------------------------------------------------------------------------- #
+def _signals(
+    *,
+    ram_gb: float = 16.0,
+    cores: int = 8,
+    avx2: bool = True,
+    usable_gpu: bool = False,
+    vram_gb: float | None = None,
+):
+    from app.core.tiers.detection import HardwareSignals
+
+    return HardwareSignals(
+        ram_bytes=int(ram_gb * 1024**3),
+        cpu_cores_physical=cores,
+        cpu_cores_logical=cores * 2,
+        has_avx2=avx2,
+        usable_gpu=usable_gpu,
+        vram_bytes=int(vram_gb * 1024**3) if vram_gb is not None else None,
+    )
+
+
 def test_setup_requires_auth(client: TestClient):
     assert client.get("/api/system/setup").status_code == 401
 
 
 def test_setup_overview(client: TestClient, monkeypatch):
-    monkeypatch.setattr(selection, "detected_tier", lambda: Tier.A)
+    from app.api.routes import setup as setup_route
+
+    monkeypatch.setattr(
+        setup_route,
+        "detect_hardware",
+        lambda: _signals(ram_gb=16, usable_gpu=True, vram_gb=16),
+    )
     auth = _register(client, "setup_a@x.com")
     body = client.get("/api/system/setup", headers=auth).json()
     assert body["detected_tier"] == "A"
+    assert body["max_allowed_tier"] == "A"
     assert body["selected_tier"] is None
     tiers = {o["tier"]: o for o in body["options"]}
-    assert tiers["A"]["allowed"] and tiers["B"]["allowed"] and tiers["C"]["allowed"]
+    assert tiers["A"]["allowed"] and tiers["B"]["allowed"] and tiers["C"]["allowed"] and tiers["D"]["allowed"]
+    assert tiers["A"]["warning"] is None
     assert "readiness" in body
 
 
+def test_setup_overview_16gb_cpu_laptop_recommends_b_and_warns_on_a(client: TestClient, monkeypatch):
+    from app.api.routes import setup as setup_route
+
+    sig = _signals(ram_gb=16, cores=4, avx2=True, usable_gpu=False)
+    monkeypatch.setattr(setup_route, "detect_hardware", lambda: sig)
+    monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig)
+    auth = _register(client, "setup_laptop@x.com")
+    body = client.get("/api/system/setup", headers=auth).json()
+    assert body["detected_tier"] == "B"
+    assert body["max_allowed_tier"] == "A"
+    tiers = {o["tier"]: o for o in body["options"]}
+    assert tiers["B"]["recommended"] is True
+    assert tiers["B"]["warning"] is None
+    assert tiers["A"]["allowed"] is True
+    assert tiers["A"]["warning"] is not None
+    assert tiers["A"]["effective_num_ctx"] == 4096
+
+
 def test_select_lighter_tier_allowed(client: TestClient, monkeypatch):
-    monkeypatch.setattr(selection, "detected_tier", lambda: Tier.A)
+    from app.api.routes import setup as setup_route
+
+    sig = _signals(ram_gb=16, usable_gpu=True, vram_gb=16)
+    monkeypatch.setattr(setup_route, "detect_hardware", lambda: sig)
+    monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig)
     auth = _register(client, "sel@x.com")
-    r = client.post("/api/system/setup/select", headers=auth, json={"tier": "C"})
-    assert r.status_code == 200 and r.json()["selected_tier"] == "C"
-    assert client.get("/api/system/setup", headers=auth).json()["selected_tier"] == "C"
+    r = client.post("/api/system/setup/select", headers=auth, json={"tier": "D"})
+    assert r.status_code == 200 and r.json()["selected_tier"] == "D"
+    assert client.get("/api/system/setup", headers=auth).json()["selected_tier"] == "D"
 
 
 def test_select_heavier_tier_blocked_400(client: TestClient, monkeypatch):
-    monkeypatch.setattr(selection, "detected_tier", lambda: Tier.C)
+    from app.api.routes import setup as setup_route
+
+    sig = _signals(ram_gb=8, cores=4, avx2=True, usable_gpu=False)
+    monkeypatch.setattr(setup_route, "detect_hardware", lambda: sig)
+    monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig)
     auth = _register(client, "sel2@x.com")
-    r = client.post("/api/system/setup/select", headers=auth, json={"tier": "A"})
-    assert r.status_code == 400
+    # 8 GB CPU laptop recommends C, allows B (with warning), and blocks A (400).
+    r_b = client.post("/api/system/setup/select", headers=auth, json={"tier": "B"})
+    assert r_b.status_code == 200
+    r_a = client.post("/api/system/setup/select", headers=auth, json={"tier": "A"})
+    assert r_a.status_code == 400
+
+
+def test_legacy_v1_tier_c_migrates_to_tier_d():
+    import json
+    from pathlib import Path
+
+    state_path = Path(settings.MODELS_DIR) / "provisioning_state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({"selected_tier": "C", "detected_tier": "C"}), encoding="utf-8")
+    assert selection.get_selected_tier() is Tier.D
+
+    state_path.write_text(json.dumps({"selected_tier": "B", "detected_tier": "B"}), encoding="utf-8")
+    assert selection.get_selected_tier() is Tier.B
+
+    state_path.write_text(
+        json.dumps({"schema_version": 2, "selected_tier": "C", "detected_tier": "C"}),
+        encoding="utf-8",
+    )
+    assert selection.get_selected_tier() is Tier.C
 
 
 def test_download_requires_selection_400(client: TestClient, monkeypatch):
-    monkeypatch.setattr(selection, "detected_tier", lambda: Tier.A)
+    from app.api.routes import setup as setup_route
+
+    monkeypatch.setattr(
+        setup_route,
+        "detect_hardware",
+        lambda: _signals(ram_gb=16, usable_gpu=True, vram_gb=16),
+    )
     auth = _register(client, "dl@x.com")
     assert client.post("/api/system/setup/download", headers=auth).status_code == 400
 
 
 def test_download_flow_end_to_end(client: TestClient, monkeypatch):
-    monkeypatch.setattr(selection, "detected_tier", lambda: Tier.A)
+    from app.api.routes import setup as setup_route
+
+    sig = _signals(ram_gb=16, usable_gpu=True, vram_gb=16)
+    monkeypatch.setattr(setup_route, "detect_hardware", lambda: sig)
+    monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig)
     monkeypatch.setattr(provisioner, "_artifact_present", lambda art: False)
     monkeypatch.setattr(provisioner, "_fetch", lambda art: None)
     auth = _register(client, "dlf@x.com")
@@ -517,7 +599,13 @@ def test_download_flow_end_to_end(client: TestClient, monkeypatch):
 
 
 def test_progress_404_when_no_download(client: TestClient, monkeypatch):
-    monkeypatch.setattr(selection, "detected_tier", lambda: Tier.A)
+    from app.api.routes import setup as setup_route
+
+    monkeypatch.setattr(
+        setup_route,
+        "detect_hardware",
+        lambda: _signals(ram_gb=16, usable_gpu=True, vram_gb=16),
+    )
     auth = _register(client, "np@x.com")
     assert client.get("/api/system/setup/progress", headers=auth).status_code == 404
 

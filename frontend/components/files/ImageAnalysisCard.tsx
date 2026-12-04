@@ -34,6 +34,7 @@ import { formatBytes } from '@/lib/utils/format';
 import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
   canEnrichWithImages,
+  hasLlm,
   imagesUnavailableOnTier,
   includesImageContent,
   needsImageAnalysis,
@@ -65,7 +66,7 @@ function resolveState(
     reanalyzeOpen &&
     file.category === 'DOCUMENT' &&
     includesImageContent(file) &&
-    (tier === 'A' || tier === 'B')
+    hasLlm(tier)
   ) {
     return 'optional-available';
   }

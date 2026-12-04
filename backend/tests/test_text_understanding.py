@@ -38,9 +38,12 @@ def test_resolve_summarize_engine_and_model_per_tier():
     b = registry.resolve(Tier.B, Task.SUMMARIZE)
     assert b.engine is Engine.OLLAMA and b.model == settings.OLLAMA_MODEL_TIER_B
 
-    # Tier C summarizes with `sumy` — extractive, no model weights.
     c = registry.resolve(Tier.C, Task.SUMMARIZE)
-    assert c.engine is Engine.SUMY and c.model is None
+    assert c.engine is Engine.OLLAMA and c.model == settings.OLLAMA_MODEL_TIER_C
+
+    # Tier D summarizes with `sumy` — extractive, no model weights.
+    d = registry.resolve(Tier.D, Task.SUMMARIZE)
+    assert d.engine is Engine.SUMY and d.model is None
     assert registry.resolve(Tier.BELOW_MIN, Task.SUMMARIZE).engine is Engine.SUMY
 
 
@@ -51,15 +54,18 @@ def test_resolve_explain_engine_and_model_per_tier():
     b = registry.resolve(Tier.B, Task.EXPLAIN)
     assert b.engine is Engine.OLLAMA and b.model == settings.OLLAMA_MODEL_TIER_B
 
-    # Explain is NOT available on Tier C (no instruction-following LLM fits).
     c = registry.resolve(Tier.C, Task.EXPLAIN)
-    assert c.engine is Engine.NONE and c.model is None
+    assert c.engine is Engine.OLLAMA and c.model == settings.OLLAMA_MODEL_TIER_C
+
+    # Explain is NOT available on Tier D (no instruction-following LLM fits).
+    d = registry.resolve(Tier.D, Task.EXPLAIN)
+    assert d.engine is Engine.NONE and d.model is None
     assert registry.resolve(Tier.BELOW_MIN, Task.EXPLAIN).engine is Engine.NONE
 
 
-def test_summarize_and_explain_share_gemma_on_a_and_b():
-    """On A/B the two features run on the SAME model — only the prompt differs."""
-    for tier in (Tier.A, Tier.B):
+def test_summarize_and_explain_share_gemma_on_a_b_and_c():
+    """On A/B/C the text and image features run on the tier's single multimodal LLM."""
+    for tier in (Tier.A, Tier.B, Tier.C):
         assert (
             registry.resolve(tier, Task.SUMMARIZE).model
             == registry.resolve(tier, Task.EXPLAIN).model
@@ -70,10 +76,11 @@ def test_summarize_and_explain_share_gemma_on_a_and_b():
 # --------------------------------------------------------------------------- #
 # Registry — setup/presence checks for the text role (mocked engines)
 # --------------------------------------------------------------------------- #
-def test_check_text_available_ab_verifies_gemma(monkeypatch):
+def test_check_text_available_abc_verifies_ollama(monkeypatch):
     monkeypatch.setattr(ollama_client, "is_server_reachable", lambda *a, **k: True)
     registry.check_text_available(Tier.A)  # must not raise
     registry.check_text_available(Tier.B)
+    registry.check_text_available(Tier.C)
 
 
 def test_check_text_available_ab_raises_when_ollama_unreachable(monkeypatch):
@@ -83,25 +90,25 @@ def test_check_text_available_ab_raises_when_ollama_unreachable(monkeypatch):
     assert "ollama serve" in str(exc.value)
 
 
-def test_check_text_available_tier_c_needs_sumy(monkeypatch):
+def test_check_text_available_tier_d_needs_sumy(monkeypatch):
     monkeypatch.setattr(registry, "_sumy_present", lambda: False)
     with pytest.raises(ModelUnavailableError) as exc:
-        registry.check_text_available(Tier.C)
+        registry.check_text_available(Tier.D)
     assert "sumy" in str(exc.value)  # actionable install hint
 
 
-def test_check_text_available_tier_c_needs_punkt(monkeypatch):
+def test_check_text_available_tier_d_needs_punkt(monkeypatch):
     monkeypatch.setattr(registry, "_sumy_present", lambda: True)
     monkeypatch.setattr(registry, "_punkt_present", lambda: False)
     with pytest.raises(ModelUnavailableError) as exc:
-        registry.check_text_available(Tier.C)
+        registry.check_text_available(Tier.D)
     assert "punkt" in str(exc.value)
 
 
-def test_check_text_available_tier_c_ok_when_present(monkeypatch):
+def test_check_text_available_tier_d_ok_when_present(monkeypatch):
     monkeypatch.setattr(registry, "_sumy_present", lambda: True)
     monkeypatch.setattr(registry, "_punkt_present", lambda: True)
-    registry.check_text_available(Tier.C)  # must not raise
+    registry.check_text_available(Tier.D)  # must not raise
 
 
 # --------------------------------------------------------------------------- #
@@ -275,16 +282,16 @@ def test_summarize_llm_maps_and_reduces_for_long_text(monkeypatch):
     assert len(calls) - len(combine_calls) >= 2       # ≥2 per-chunk map calls
 
 
-def test_summarize_tier_c_uses_sumy_not_ollama(monkeypatch):
+def test_summarize_tier_d_uses_sumy_not_ollama(monkeypatch):
     monkeypatch.setattr(
         ollama_client, "generate_text",
-        lambda *a, **k: pytest.fail("Tier C summarize must not call the LLM"),
+        lambda *a, **k: pytest.fail("Tier D summarize must not call the LLM"),
     )
     monkeypatch.setattr(
         summarize, "run_sumy", lambda text: "Key sentence one. Key sentence two."
     )
     out = summarize.summarize_text(
-        "Long text. With several sentences. And more content here.", Tier.C
+        "Long text. With several sentences. And more content here.", Tier.D
     )
     assert out == "Key sentence one. Key sentence two."
 
@@ -307,7 +314,7 @@ def _sumy_ready() -> bool:
 
 
 @pytest.mark.skipif(not _sumy_ready(), reason="sumy/punkt not installed")
-def test_summarize_tier_c_real_sumy_is_a_shorter_subset():
+def test_summarize_tier_d_real_sumy_is_a_shorter_subset():
     paragraph = (
         "The sun is the star at the center of the solar system. "
         "It is a nearly perfect sphere of hot plasma. "
@@ -320,7 +327,7 @@ def test_summarize_tier_c_real_sumy_is_a_shorter_subset():
         "The sun also drives the weather and ocean currents. "
         "One day the sun will exhaust its hydrogen fuel."
     )
-    out = summarize.summarize_text(paragraph, Tier.C)
+    out = summarize.summarize_text(paragraph, Tier.D)
     assert out                                        # non-empty
     assert len(out) < len(paragraph)                  # actually condensed
     # Extractive → every returned sentence is verbatim from the original.
@@ -353,12 +360,12 @@ def test_explain_tier_b_uses_gemma_with_explain_prompt(monkeypatch):
     assert "plain language" in seen["prompt"].lower()  # Explain prompt, not Summarize
 
 
-def test_explain_tier_c_raises_not_available(monkeypatch):
+def test_explain_tier_d_raises_not_available(monkeypatch):
     monkeypatch.setattr(
         ollama_client, "generate_text",
-        lambda *a, **k: pytest.fail("Tier C has no Explain model"),
+        lambda *a, **k: pytest.fail("Tier D has no Explain model"),
     )
-    for tier in (Tier.C, Tier.BELOW_MIN):
+    for tier in (Tier.D, Tier.BELOW_MIN):
         with pytest.raises(explain.ExplainNotAvailableError):
             explain.explain_text("Some technical text.", tier)
 

@@ -179,8 +179,12 @@ def ensure_ready(
 
 def num_ctx_for_model(model: str) -> int:
     """Return the configured Ollama context window for ``model``."""
+    if settings.OLLAMA_NUM_CTX_OVERRIDE and settings.OLLAMA_NUM_CTX_OVERRIDE > 0:
+        return max(2048, int(settings.OLLAMA_NUM_CTX_OVERRIDE))
     if model == settings.OLLAMA_MODEL_TIER_A:
         return settings.OLLAMA_NUM_CTX_TIER_A
+    if model == settings.OLLAMA_MODEL_TIER_C:
+        return settings.OLLAMA_NUM_CTX_TIER_C
     return settings.OLLAMA_NUM_CTX
 
 
@@ -190,61 +194,150 @@ def recommended_num_ctx(
     *,
     min_ctx: int = 4096,
     headroom_tokens: int = 2048,
+    tier: Any = None,
 ) -> int:
-    """Right-size ``num_ctx`` dynamically to avoid unneeded KV-cache VRAM bloat.
+    """Return the fixed per-device ``num_ctx`` (or bucketed when dynamic is enabled).
 
-    Direct callers passing ``num_ctx=None`` still get ``num_ctx_for_model(model)``;
-    document services can pass ``recommended_num_ctx(...)`` to shrink KV cache
-    for short prompts and grow smoothly up to the tier ceiling on dense pages.
+    By default ``OLLAMA_DYNAMIC_NUM_CTX`` is False so every call to ``model``
+    uses the same hardware-calibrated ``RuntimeProfile.num_ctx``, preventing
+    Ollama model reload thrashing while sizing KV cache safely for the host.
     """
-    max_ctx = num_ctx_for_model(model)
     if not settings.OLLAMA_DYNAMIC_NUM_CTX:
-        return max_ctx
+        try:
+            from app.core.tiers import get_active_profile
+
+            prof = get_active_profile(tier)
+            if prof.num_ctx > 0 and (tier is not None or prof.model == model):
+                return prof.num_ctx
+        except Exception:
+            pass
+        return num_ctx_for_model(model)
+
+    max_ctx = num_ctx_for_model(model)
     est_tokens = max(0, prompt_chars) // 3 + max(512, headroom_tokens)
     target = max(min_ctx, est_tokens)
-    for bucket in (4096, 8192, 16384, 32768):
+    for bucket in (4096, 8192, 12288, 16384, 32768):
         if bucket >= target and bucket <= max_ctx:
             return bucket
     return max_ctx
 
 
-def _evict_kokoro_cuda_if_needed(model: str) -> None:
-    """Release resident Kokoro CUDA pipelines before Tier-A 12B VRAM-heavy inference."""
-    if model != settings.OLLAMA_MODEL_TIER_A:
-        return
+def profile_kwargs_for(tier: Any = None) -> dict[str, Any]:
+    """Return ``num_ctx``, ``keep_alive``, and ``num_thread`` for ``tier``."""
     try:
-        from app.services.audio.tts.kokoro import evict_cuda_pipelines
+        from app.core.tiers import get_active_profile
 
-        evict_cuda_pipelines()
+        prof = get_active_profile(tier)
+        if prof.num_ctx > 0:
+            return {
+                "num_ctx": prof.num_ctx,
+                "keep_alive": prof.keep_alive,
+                "num_thread": prof.num_thread,
+            }
     except Exception:
         pass
+    return {}
+
+
+def unload_model(model: str | None = None, host: str | None = None) -> bool:
+    """Tell local Ollama to immediately evict ``model`` (``keep_alive=0``)."""
+    target = model
+    if not target:
+        try:
+            from app.core.tiers import get_active_profile
+
+            target = get_active_profile().model
+        except Exception:
+            target = None
+    if not target:
+        return False
+    try:
+        _get_client(host).generate(model=target, prompt="", keep_alive=0)
+        return True
+    except Exception:
+        return False
+
+
+def _prepare_memory_for_llm(model: str) -> None:
+    """Evict resident TTS/STT pipelines before loading or running an LLM."""
+    try:
+        from app.core.tiers import get_active_profile
+
+        if get_active_profile().strict_sequential:
+            from app.services.audio.tts.kokoro import evict_all_pipelines
+            from app.services.speech_to_text import evict_whisper_cache
+
+            evict_all_pipelines()
+            evict_whisper_cache()
+            return
+    except Exception:
+        pass
+
+    if model == settings.OLLAMA_MODEL_TIER_A:
+        try:
+            from app.services.audio.tts.kokoro import evict_cuda_pipelines
+
+            evict_cuda_pipelines()
+        except Exception:
+            pass
+
+
+def _resolve_runtime_defaults(
+    model: str | None,
+    *,
+    num_ctx: int | None,
+    keep_alive: str | None,
+    num_thread: int | None,
+) -> tuple[int, str, int | None]:
+    """Resolve ``(num_ctx, keep_alive, num_thread)`` from active hardware profile."""
+    prof_ctx: int | None = None
+    prof_keep: str | None = None
+    prof_threads: int | None = None
+    if model:
+        try:
+            from app.core.tiers import get_active_profile
+
+            prof = get_active_profile()
+            if prof.model == model and prof.num_ctx > 0:
+                prof_ctx = prof.num_ctx
+                prof_keep = prof.keep_alive
+                prof_threads = prof.num_thread
+        except Exception:
+            pass
+
+    ctx = (
+        num_ctx
+        if num_ctx is not None
+        else (
+            prof_ctx
+            if prof_ctx is not None
+            else (num_ctx_for_model(model) if model else settings.OLLAMA_NUM_CTX)
+        )
+    )
+    resolved_keep = (
+        keep_alive
+        if keep_alive is not None
+        else (prof_keep if prof_keep is not None else settings.OLLAMA_KEEP_ALIVE)
+    )
+    resolved_threads = num_thread if num_thread is not None else prof_threads
+    return ctx, resolved_keep, resolved_threads
 
 
 def _runtime_options(
     temperature: float | None = None,
     model: str | None = None,
     num_ctx: int | None = None,
+    num_thread: int | None = None,
 ) -> dict[str, Any]:
-    """Per-request Ollama options.
-
-    ``num_ctx`` matters enormously — see ``OLLAMA_NUM_CTX``. Ollama reloads the
-    model whenever this value changes, so it is one fixed number for every call
-    rather than something sized per prompt: a resident model is worth far more
-    than a marginally smaller KV cache. (Changing ``temperature`` does not force
-    a reload, so it is safe to vary per call.)
-
-    ``temperature`` is left to Ollama's default unless a caller asks. Prose
-    wants some variation; a classification does not, and a caller that will
-    persist the answer needs the same input to give the same result.
-    """
-    ctx = (
-        num_ctx
-        if num_ctx is not None
-        else (num_ctx_for_model(model) if model else settings.OLLAMA_NUM_CTX)
+    """Per-request Ollama options."""
+    ctx, _, resolved_threads = _resolve_runtime_defaults(
+        model, num_ctx=num_ctx, keep_alive=None, num_thread=num_thread
     )
     options: dict[str, Any] = {"num_ctx": ctx}
     if temperature is not None:
         options["temperature"] = temperature
+    if resolved_threads is not None and resolved_threads > 0:
+        options["num_thread"] = int(resolved_threads)
     return options
 
 
@@ -255,14 +348,21 @@ def generate_text(
     temperature: float | None = None,
     think: bool = False,
     num_ctx: int | None = None,
+    keep_alive: str | None = None,
+    num_thread: int | None = None,
 ) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
-    _evict_kokoro_cuda_if_needed(model)
+    _prepare_memory_for_llm(model)
+    ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
+        model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+    )
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
-        options=_runtime_options(temperature, model=model, num_ctx=num_ctx),
-        keep_alive=settings.OLLAMA_KEEP_ALIVE,
+        options=_runtime_options(
+            temperature, model=model, num_ctx=ctx, num_thread=resolved_threads
+        ),
+        keep_alive=resolved_keep,
         think=think,
     )
     return _extract_text(resp)
@@ -275,20 +375,21 @@ def generate_text_streamed(
     host: str | None = None,
     think: bool = False,
     num_ctx: int | None = None,
+    keep_alive: str | None = None,
+    num_thread: int | None = None,
 ) -> str:
-    """Generate text, reporting each piece as it arrives, and return the whole.
-
-    The return value is what matters — callers persist that, exactly as with
-    ``generate_text``. ``on_delta`` is a side channel for showing progress, and
-    is deliberately allowed to fail without affecting generation: a browser that
-    disconnected mid-summary must not take the job down with it.
-    """
-    _evict_kokoro_cuda_if_needed(model)
+    """Generate text, reporting each piece as it arrives, and return the whole."""
+    _prepare_memory_for_llm(model)
+    ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
+        model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+    )
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
-        options=_runtime_options(model=model, num_ctx=num_ctx),
-        keep_alive=settings.OLLAMA_KEEP_ALIVE,
+        options=_runtime_options(
+            model=model, num_ctx=ctx, num_thread=resolved_threads
+        ),
+        keep_alive=resolved_keep,
         stream=True,
         think=think,
     )
@@ -338,20 +439,27 @@ def generate_with_image(
     host: str | None = None,
     think: bool = False,
     num_ctx: int | None = None,
+    keep_alive: str | None = None,
+    num_thread: int | None = None,
 ) -> str:
     """Generate text about an image (description / OCR-fallback).
 
     The image bytes are base64-encoded — Gemma's multimodal input format.
     """
-    _evict_kokoro_cuda_if_needed(model)
+    _prepare_memory_for_llm(model)
+    ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
+        model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+    )
     data = _read_vision_bytes(image_path)
     encoded = base64.b64encode(data).decode("ascii")
     resp = _get_client(host).generate(
         model=model,
         prompt=prompt,
         images=[encoded],
-        options=_runtime_options(model=model, num_ctx=num_ctx),
-        keep_alive=settings.OLLAMA_KEEP_ALIVE,
+        options=_runtime_options(
+            model=model, num_ctx=ctx, num_thread=resolved_threads
+        ),
+        keep_alive=resolved_keep,
         think=think,
     )
     return _extract_text(resp)

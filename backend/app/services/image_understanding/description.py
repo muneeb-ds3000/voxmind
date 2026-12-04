@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
-from app.core.tiers.tier import Tier
+from app.core.tiers import Tier, has_llm
 from app.models.enums import FileCategory
 from app.services import job_progress
 from app.services.models import ollama_client, registry
@@ -36,8 +36,9 @@ from app.services.models.registry import Engine, Task
 
 logger = logging.getLogger(__name__)
 
-# Tier C (and below) return this for a text-less image — no model, by design.
-TIER_C_IMAGE_SENTINEL = "No readable text was found in this image."
+# Tier D (and below) return this for a text-less image — no model, by design.
+TIER_D_IMAGE_SENTINEL = "No readable text was found in this image."
+TIER_C_IMAGE_SENTINEL = TIER_D_IMAGE_SENTINEL  # legacy alias for tests/importers
 
 # Description prompt (tune freely — brief §3.3b). Factual, concise, for a listener.
 _IMAGE_PROMPT = (
@@ -158,7 +159,7 @@ def describe_embedded_images(
     are sent to the Vision LLM; skipped slots stay ``""`` so ``build_embedded_appendix``
     preserves exact 1-based ``img_N`` numbering without running wasted inference.
     """
-    if tier not in (Tier.A, Tier.B):
+    if not has_llm(tier):
         return []
 
     paths = _ordered_embedded_images(embedded_dir)
@@ -232,7 +233,7 @@ def should_describe_embedded(
         category is FileCategory.DOCUMENT
         and embedded_image_count > 0
         and (not already_described or force)
-        and tier in (Tier.A, Tier.B)
+        and has_llm(tier)
     )
 
 

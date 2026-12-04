@@ -56,8 +56,8 @@ def summarize_text(
 
     if spec.engine is Engine.OLLAMA and spec.model:
         with chunker.tier_chunk_scope(tier):
-            return _summarize_llm(cleaned, spec.model, progress_id, profile, detail_level, format_style)
-    # Engine.SUMY (Tier C / BELOW_MIN) — extractive, no model weights.
+            return _summarize_llm(cleaned, spec.model, progress_id, profile, detail_level, format_style, tier=tier)
+    # Engine.SUMY (Tier D / BELOW_MIN) — extractive, no model weights.
     if progress_id is not None:
         job_progress.configure(progress_id, "Summarizing", total=1)
     summary = _summarize_extractive(cleaned)
@@ -76,6 +76,8 @@ def _summarize_llm(
     profile: str = "structured_clean",
     detail_level: str = "balanced",
     format_style: str = "hybrid",
+    *,
+    tier: Tier | None = None,
 ) -> str:
     chunks = chunker.chunk_text(text)
     ollama_client.require_ready(model)
@@ -89,7 +91,7 @@ def _summarize_llm(
         if progress_id is not None:
             job_progress.configure(progress_id, "Summarizing", total=1)
         single = chunks[0] if chunks else text
-        result = _generate(model, prompt_for(single), progress_id)
+        result = _generate(model, prompt_for(single), progress_id, tier=tier)
         if progress_id is not None:
             job_progress.advance(progress_id)
         return result
@@ -97,6 +99,7 @@ def _summarize_llm(
     if progress_id is not None:
         job_progress.configure(progress_id, "Summarizing", total=len(chunks) + 1)
 
+    prof_kwargs = ollama_client.profile_kwargs_for(tier)
     partials = []
     for chunk in chunks:
         chunk_prompt = prompt_for(chunk)
@@ -104,7 +107,12 @@ def _summarize_llm(
             ollama_client.generate_text(
                 model,
                 chunk_prompt,
-                num_ctx=ollama_client.recommended_num_ctx(model, len(chunk_prompt)),
+                num_ctx=prof_kwargs.get(
+                    "num_ctx",
+                    ollama_client.recommended_num_ctx(model, len(chunk_prompt), tier=tier),
+                ),
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
             ).strip()
         )
         if progress_id is not None:
@@ -119,24 +127,37 @@ def _summarize_llm(
         model,
         COMBINE_SUMMARY_PROMPT.format(parts="\n\n".join(partials)),
         progress_id,
+        tier=tier,
     )
     if progress_id is not None:
         job_progress.advance(progress_id)
     return result
 
 
-def _generate(model: str, prompt: str, stream_id: int | None) -> str:
+def _generate(model: str, prompt: str, stream_id: int | None, *, tier: Tier | None = None) -> str:
     """Generate, streaming to any watching client when there is one to watch.
 
     The returned text is what gets persisted either way; the stream is purely a
     view of it arriving. Falls back to the plain call when nobody is following,
     so a background job with no browser attached does no extra work.
     """
-    ctx = ollama_client.recommended_num_ctx(model, len(prompt))
+    prof_kwargs = ollama_client.profile_kwargs_for(tier)
+    ctx = prof_kwargs.get("num_ctx", ollama_client.recommended_num_ctx(model, len(prompt), tier=tier))
     if stream_id is None or not token_stream.is_active(stream_id):
-        return ollama_client.generate_text(model, prompt, num_ctx=ctx).strip()
+        return ollama_client.generate_text(
+            model,
+            prompt,
+            num_ctx=ctx,
+            keep_alive=prof_kwargs.get("keep_alive"),
+            num_thread=prof_kwargs.get("num_thread"),
+        ).strip()
     return ollama_client.generate_text_streamed(
-        model, prompt, lambda delta: token_stream.publish(stream_id, delta), num_ctx=ctx
+        model,
+        prompt,
+        lambda delta: token_stream.publish(stream_id, delta),
+        num_ctx=ctx,
+        keep_alive=prof_kwargs.get("keep_alive"),
+        num_thread=prof_kwargs.get("num_thread"),
     )
 
 

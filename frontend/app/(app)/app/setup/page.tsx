@@ -45,7 +45,8 @@ const STEP_TITLES = ['Welcome', 'Your computer', 'Choose setup', 'Download'];
 const TIER_NAME: Record<Tier, string> = {
   A: 'High-end',
   B: 'Mid-range',
-  C: 'Lightweight',
+  C: 'Compact AI',
+  D: 'Lightweight',
   BELOW_MIN: 'Below minimum',
 };
 
@@ -169,7 +170,8 @@ function SetupWizardInner() {
           {step === 1 && (
             <DetectStep
               loading={tier.isPending}
-              tierLetter={tier.data?.tier ?? null}
+              tierLetter={setup.data?.detected_tier ?? tier.data?.recommended_tier ?? tier.data?.tier ?? null}
+              reason={setup.data?.recommendation_reason ?? tier.data?.recommendation_reason ?? null}
               signals={tier.data?.signals}
               onBack={() => go(0)}
               onNext={() => go(2)}
@@ -239,12 +241,14 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
 function DetectStep({
   loading,
   tierLetter,
+  reason,
   signals,
   onBack,
   onNext,
 }: {
   loading: boolean;
   tierLetter: Tier | null;
+  reason?: string | null;
   signals?: {
     ram_gb: number;
     gpu_name: string | null;
@@ -259,6 +263,16 @@ function DetectStep({
 }) {
   const [revealed, setRevealed] = useState(0);
 
+  const gpuDisplay = signals
+    ? signals.gpu_name
+      ? signals.vram_gb
+        ? `${signals.gpu_name} (${signals.vram_gb.toFixed(0)} GB VRAM)`
+        : signals.gpu_name
+      : signals.usable_gpu
+        ? 'Accelerator'
+        : 'Integrated / none'
+    : '';
+
   const rows = signals
     ? [
         {
@@ -269,9 +283,7 @@ function DetectStep({
         {
           icon: <Monitor className="size-4" aria-hidden="true" />,
           label: 'Graphics',
-          value:
-            signals.gpu_name ??
-            (signals.usable_gpu ? 'Accelerator' : 'Integrated / none'),
+          value: gpuDisplay,
         },
         {
           icon: <Cpu className="size-4" aria-hidden="true" />,
@@ -341,7 +353,7 @@ function DetectStep({
               {TIER_NAME[tierLetter]}
             </p>
             <p className="text-caption text-muted">
-              This is what your computer can run best.
+              {reason || 'This is what your computer can run efficiently.'}
             </p>
           </div>
         </motion.div>
@@ -381,40 +393,64 @@ function ChooseStep({
   onBack: () => void;
   onConfirm: (tier: Tier) => void;
 }) {
+  const [acknowledgedWarning, setAcknowledgedWarning] = useState(false);
+  const selectedOption = options.find((o) => o.tier === selected) ?? null;
+  const needsAck = Boolean(selectedOption?.allowed && selectedOption?.warning);
+
   return (
     <div>
       <h1 className="text-center font-display text-h1 font-bold text-ink">
         Choose your setup
       </h1>
       <p className="mt-2 text-center text-body text-muted">
-        We recommend the setup that matches your computer. A lighter one is a
-        smaller download.
+        We recommend the setup that runs fastest on your computer. Lighter options
+        are smaller downloads; heavier options show a warning if your PC will be slow.
       </p>
 
       <div className="mt-6 space-y-3">
         {loading
-          ? [0, 1, 2].map((i) => <Skeleton key={i} className="h-24 w-full rounded-lg" />)
+          ? [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 w-full rounded-lg" />)
           : options.map((option) => (
               <TierChoice
                 key={option.tier}
                 option={option}
                 recommended={option.tier === detected}
                 selected={option.tier === selected}
-                onSelect={() => option.allowed && onSelect(option.tier)}
+                onSelect={() => {
+                  if (!option.allowed) return;
+                  setAcknowledgedWarning(false);
+                  onSelect(option.tier);
+                }}
               />
             ))}
       </div>
+
+      {needsAck && selectedOption?.warning && (
+        <div className="mt-4 rounded-xl border border-amber/40 bg-amber-wash/60 p-3.5 text-caption text-ink">
+          <p className="font-semibold text-amber-ink">Performance warning for Tier {selectedOption.tier}</p>
+          <p className="mt-1">{selectedOption.warning}</p>
+          <label className="mt-2.5 flex cursor-pointer items-center gap-2 font-medium text-ink">
+            <input
+              type="checkbox"
+              checked={acknowledgedWarning}
+              onChange={(e) => setAcknowledgedWarning(e.target.checked)}
+              className="size-4 accent-amber"
+            />
+            <span>I understand this setup may run slowly on this computer</span>
+          </label>
+        </div>
+      )}
 
       <div className="mt-7 flex justify-between">
         <Button variant="ghost" onClick={onBack}>
           Back
         </Button>
         <Button
-          disabled={!selected}
+          disabled={!selected || (needsAck && !acknowledgedWarning)}
           trailingIcon={<ChevronRight className="size-4" aria-hidden="true" />}
           onClick={() => selected && onConfirm(selected)}
         >
-          Use this setup
+          {needsAck ? 'Use anyway' : 'Use this setup'}
         </Button>
       </div>
     </div>
@@ -433,6 +469,7 @@ function TierChoice({
   onSelect: () => void;
 }) {
   const blocked = !option.allowed;
+  const warned = option.allowed && Boolean(option.warning);
   return (
     <button
       type="button"
@@ -460,20 +497,24 @@ function TierChoice({
             Tier {option.tier} · {TIER_NAME[option.tier]}
           </span>
           {recommended && !blocked && <Chip tone="mint">Recommended</Chip>}
+          {warned && <Chip tone="amber">Slower on this PC</Chip>}
           {blocked && (
             <Chip tone="neutral">
               <Lock className="size-3" aria-hidden="true" /> Not supported
             </Chip>
           )}
         </div>
-        {/* The backend's honest reason, verbatim — don't invent copy. */}
         {blocked && option.reason ? (
           <p className="mt-1 text-caption text-muted">{option.reason}</p>
         ) : (
           <p className="mt-1 text-caption text-muted">
+            {option.model_label ? `${option.model_label} · ` : ''}
             {option.total_download_mb > 0
-              ? `About ${(option.total_download_mb / 1024).toFixed(1)} GB to download`
+              ? `~${(option.total_download_mb / 1024).toFixed(1)} GB download`
               : 'No large download needed'}
+            {option.effective_num_ctx
+              ? ` · ${Math.round(option.effective_num_ctx / 1024)}K ctx (${option.profile_mode || 'auto'})`
+              : ''}
           </p>
         )}
       </div>

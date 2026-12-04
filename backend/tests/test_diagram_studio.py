@@ -161,8 +161,8 @@ def test_diagram_studio_endpoints_roundtrip_and_preserve_whiteboard(client: Test
     assert len(after["whiteboard"]["elements"]) == 1  # preserved!
 
 
-def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: TestClient, monkeypatch):
-    headers = _auth(client, email="tierc_diagram@example.com")
+def test_diagram_generate_blocked_on_tier_d_while_manual_save_works(client: TestClient, monkeypatch):
+    headers = _auth(client, email="tierd_diagram@example.com")
     up = client.post(
         "/api/files/upload",
         files={"file": ("notes.txt", io.BytesIO(b"Simple notes"), "text/plain")},
@@ -170,10 +170,10 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
     )
     fid = up.json()["id"]
 
-    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
     reset_tier_cache()
     try:
-        # AI generation blocked on Tier C
+        # AI generation blocked on Tier D
         gen_res = client.post(
             f"/api/files/{fid}/diagram/generate",
             json={"diagram_type": "architecture"},
@@ -181,13 +181,13 @@ def test_diagram_generate_blocked_on_tier_c_while_manual_save_works(client: Test
         )
         assert gen_res.status_code == 400
 
-        # Manual PUT/GET still works offline on Tier C (including empty labels & Draw.io format styles)
+        # Manual PUT/GET still works offline on Tier D (including empty labels & Draw.io format styles)
         save_res = client.put(
             f"/api/files/{fid}/diagram",
             json={
                 "active_engine": "flow",
                 "diagram_type": "architecture",
-                "title": "Manual Tier C Diagram",
+                "title": "Manual Tier D Diagram",
                 "flow": {
                     "nodes": [
                         {
@@ -366,16 +366,16 @@ def test_diagram_tool_nodes_roundtrip_and_recognize_sketch(client: TestClient, m
     finally:
         reset_tier_cache()
 
-    # Tier C blocked cleanly -> 400
-    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    # Tier D blocked cleanly -> 400
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
     reset_tier_cache()
     try:
-        tier_c_res = client.post(
+        tier_d_res = client.post(
             f"/api/files/{fid}/diagram/recognize-sketch",
             json={"image_base64": valid_png},
             headers=headers,
         )
-        assert tier_c_res.status_code == 400
+        assert tier_d_res.status_code == 400
     finally:
         reset_tier_cache()
 
@@ -626,6 +626,16 @@ def test_auto_and_standalone_prompt_diagram_generation(client: TestClient, monke
         assert len(ok.json()["flow"]["nodes"]) == 3
 
         monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+        reset_tier_cache()
+        with patch("app.services.study_intelligence._call_llm", side_effect=fake_llm):
+            ok_c = client.post(
+                "/api/diagrams/generate",
+                json={"diagram_type": "auto", "prompt": "Draw a checkout flowchart"},
+                headers=headers,
+            )
+        assert ok_c.status_code == 200
+
+        monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
         reset_tier_cache()
         blocked = client.post(
             "/api/diagrams/generate",

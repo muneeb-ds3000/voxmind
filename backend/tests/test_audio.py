@@ -536,9 +536,9 @@ def test_explain_uses_existing_explanation(db_session, monkeypatch):
     assert out == "Already explained."
 
 
-def test_explain_raises_on_tier_c(db_session):
+def test_explain_raises_on_tier_d(db_session):
     pc = _make_pc(db_session, extracted_text="body")
-    for tier in (Tier.C, Tier.BELOW_MIN):
+    for tier in (Tier.D, Tier.BELOW_MIN):
         with pytest.raises(ExplainNotAvailableError):
             OutputModeController.resolve_source_text(
                 db_session, pc, OutputMode.EXPLAIN, tier
@@ -771,13 +771,13 @@ def test_generate_conflict_when_already_running(client: TestClient, monkeypatch)
     assert "already running" in second.json()["detail"].lower()
 
 
-def test_explain_audio_rejected_400_on_tier_c(client: TestClient, monkeypatch):
+def test_explain_audio_rejected_400_on_tier_d(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    _force_tier(monkeypatch, "C")
+    _force_tier(monkeypatch, "D")
     fid = _extracted_txt(client, auth, "Some content that would need explaining.")
     monkeypatch.setattr(
         tts_factory, "get_tts_engine",
-        lambda *a, **k: pytest.fail("Tier C explain must be rejected before TTS"),
+        lambda *a, **k: pytest.fail("Tier D explain must be rejected before TTS"),
     )
     r = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "explain"})
     assert r.status_code == 400

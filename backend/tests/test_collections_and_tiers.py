@@ -106,15 +106,28 @@ def _upload_sample_txt(tc: TestClient, headers: dict[str, str], name: str = "not
     return int(res.json()["id"])
 
 
-def test_dynamic_num_ctx_and_kokoro_cuda_eviction(monkeypatch):
+def test_dynamic_num_ctx_and_kokoro_eviction(monkeypatch):
     monkeypatch.setattr(settings, "OLLAMA_DYNAMIC_NUM_CTX", True)
     assert ollama_client.num_ctx_for_model(settings.OLLAMA_MODEL_TIER_A) == settings.OLLAMA_NUM_CTX_TIER_A
     assert ollama_client.recommended_num_ctx(settings.OLLAMA_MODEL_TIER_A, 1200) == 4096
-    assert ollama_client.recommended_num_ctx(settings.OLLAMA_MODEL_TIER_A, 25000) == 16384
+    assert ollama_client.recommended_num_ctx(settings.OLLAMA_MODEL_TIER_A, 25000) == 12288
+    assert ollama_client.recommended_num_ctx(settings.OLLAMA_MODEL_TIER_A, 35000) == 16384
     assert ollama_client.recommended_num_ctx(settings.OLLAMA_MODEL_TIER_A, 120000) == settings.OLLAMA_NUM_CTX_TIER_A
 
+    # Fixed per-device num_ctx (default OLLAMA_DYNAMIC_NUM_CTX=False) avoids reloads.
     monkeypatch.setattr(settings, "OLLAMA_DYNAMIC_NUM_CTX", False)
-    assert ollama_client.recommended_num_ctx(settings.OLLAMA_MODEL_TIER_A, 1200) == settings.OLLAMA_NUM_CTX_TIER_A
+    monkeypatch.setattr(
+        "app.core.tiers.detection.detect_hardware",
+        lambda: HardwareSignals(
+            ram_bytes=16 * 1024**3,
+            cpu_cores_physical=6,
+            has_avx2=True,
+            usable_gpu=True,
+            vram_bytes=16 * 1024**3,
+        ),
+    )
+    reset_tier_cache()
+    assert ollama_client.recommended_num_ctx(settings.OLLAMA_MODEL_TIER_A, 1200, tier=Tier.A) == 32768
 
     # Evict only CUDA Kokoro pipelines, keep CPU ones untouched.
     kokoro_module._PIPELINE_CACHE.clear()
@@ -124,7 +137,16 @@ def test_dynamic_num_ctx_and_kokoro_cuda_eviction(monkeypatch):
     assert evicted == 1
     assert "a:cuda" not in kokoro_module._PIPELINE_CACHE
     assert "a:cpu" in kokoro_module._PIPELINE_CACHE
-    kokoro_module._PIPELINE_CACHE.clear()
+
+    # Evict ALL Kokoro pipelines on strict-sequential profiles.
+    evicted_all = kokoro_module.evict_all_pipelines()
+    assert evicted_all == 1
+    assert kokoro_module._PIPELINE_CACHE == {}
+
+    # Evict Whisper cache cleanly.
+    speech_to_text._WHISPER_CACHE["base.en"] = object()
+    assert speech_to_text.evict_whisper_cache() == 1
+    assert speech_to_text._WHISPER_CACHE == {}
 
 
 def test_tts_factory_respects_kokoro_device_override(monkeypatch):
@@ -185,18 +207,18 @@ def test_podcast_synthesis_uses_factory_and_runtime(monkeypatch):
     runtime.reset_runtime()
 
 
-def test_tier_c_gates_all_study_ai_endpoints(client, monkeypatch):
+def test_tier_d_gates_all_study_ai_endpoints(client, monkeypatch):
     tc, SessionLocal = client
     headers, _ = _auth_headers(tc, SessionLocal)
     fid = _upload_sample_txt(tc, headers)
 
-    # Ensure Ollama is never touched when Tier C is active.
-    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    # Ensure Ollama is never touched when Tier D is active.
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
     reset_tier_cache()
     monkeypatch.setattr(
         ollama_client,
         "list_models",
-        lambda *a, **k: pytest.fail("Tier C must not scan Ollama models"),
+        lambda *a, **k: pytest.fail("Tier D must not scan Ollama models"),
     )
 
     col_res = tc.post("/api/collections", json={"name": "Algorithms"}, headers=headers)
@@ -225,7 +247,7 @@ def test_tier_c_gates_all_study_ai_endpoints(client, monkeypatch):
         == 400
     )
 
-    # Reading an already-cached study pack MUST still work on Tier C.
+    # Reading an already-cached study pack MUST still work on Tier D.
     with SessionLocal() as db:
         uf = db.get(UploadedFile, fid)
         assert uf and uf.processed_content
@@ -462,3 +484,167 @@ def test_study_progress_export_concept_map_code_study_audio_timings_and_stt(
     )
     assert good_stt.status_code == 200
     assert good_stt.json() == {"text": "What is BFS", "engine": "windows-speech-offline"}
+
+
+def test_audio_generation_unloads_llm_on_strict_sequential_profile(client, monkeypatch, tmp_path):
+    """On strict_sequential profiles (e.g. 16 GB CPU-only Tier B laptop), audio
+    generation must unload the Ollama LLM before loading Kokoro."""
+    from app.services.audio import pipeline as audio_pipeline
+
+    tc, SessionLocal = client
+    headers, _ = _auth_headers(tc, SessionLocal, "seq@example.com")
+    fid = _upload_sample_txt(tc, headers, "seq_notes.txt")
+
+    # Isolate MODELS_DIR and TIER_OVERRIDE so host selection.json doesn't override detection
+    monkeypatch.setattr(settings, "MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", None)
+    # Simulate Intel i5-1145G7 16 GB CPU-only laptop -> Tier B with strict_sequential=True
+    monkeypatch.setattr(
+        "app.core.tiers.detection.detect_hardware",
+        lambda: HardwareSignals(
+            ram_bytes=16 * 1024**3,
+            cpu_cores_physical=4,
+            has_avx2=True,
+            usable_gpu=False,
+            vram_bytes=0,
+        ),
+    )
+    reset_tier_cache()
+
+    call_order: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        ollama_client,
+        "unload_model",
+        lambda model: call_order.append(("unload", model)),
+    )
+
+    class _FakeSequentialTTS:
+        name = "kokoro"
+        sample_rate = 16000
+
+        def synthesize(self, text: str) -> AudioData:
+            return AudioData(pcm=b"\x01\x00" * 1600, sample_rate=16000, timings=())
+
+        def close(self) -> None:
+            pass
+
+    def _fake_get_tts(tier, usable_gpu, voice=None):
+        call_order.append(("load_tts", f"{tier.value}:{usable_gpu}"))
+        return _FakeSequentialTTS()
+
+    monkeypatch.setattr(tts_factory, "get_tts_engine", _fake_get_tts)
+
+    with SessionLocal() as db:
+        pc_id = db.get(UploadedFile, fid).processed_content.id
+
+    audio_pipeline.run_audio_generation(SessionLocal.kw["bind"], pc_id, OutputMode.FULL_TEXT)
+
+    assert call_order[0] == ("unload", settings.OLLAMA_MODEL_TIER_B)
+    assert call_order[1][0] == "load_tts"
+
+
+def test_rewrite_anchor_uses_tier_a_budget(monkeypatch):
+    """Tier A should anchor rewrite prompts with 36,000 chars instead of truncating at 12,000."""
+    from app.services.text_understanding.rewrite import build_rewrite_prompt
+
+    monkeypatch.setattr(
+        "app.core.tiers.detection.detect_hardware",
+        lambda: HardwareSignals(
+            ram_bytes=16 * 1024**3,
+            cpu_cores_physical=6,
+            has_avx2=True,
+            usable_gpu=True,
+            vram_bytes=16 * 1024**3,
+        ),
+    )
+    reset_tier_cache()
+
+    long_source = "A" * 25_000
+    prompt_a = build_rewrite_prompt(
+        source=long_source,
+        selection="AAAA",
+        instruction="Clarify",
+        mode=OutputMode.FULL_TEXT,
+        tier=Tier.A,
+    )
+    prompt_c = build_rewrite_prompt(
+        source=long_source,
+        selection="AAAA",
+        instruction="Clarify",
+        mode=OutputMode.FULL_TEXT,
+        tier=Tier.C,
+    )
+    assert "A" * 24_000 in prompt_a
+    # Tier C uses a smaller budget (12,000 chars) so the 25,000-char source gets anchored/truncated.
+    assert len(prompt_c) < len(prompt_a)
+
+
+def test_tier_c_allows_study_pack_explain_and_diagram_generate(client, monkeypatch):
+    """Tier C (qwen3.5:2b-q4_K_M) supports Study Pack, Explain, and Diagram Generate."""
+    tc, SessionLocal = client
+    headers, _ = _auth_headers(tc, SessionLocal, "tierc@example.com")
+    fid = _upload_sample_txt(tc, headers, "compact.txt")
+
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    reset_tier_cache()
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
+
+    seen_models: list[str] = []
+
+    def _mock_generate(model, prompt, **kwargs):
+        seen_models.append(model)
+        if "VALID JSON format" in prompt and "flashcards" in prompt:
+            return json.dumps(
+                {
+                    "flashcards": [
+                        {"front": "What does BFS use?", "back": "FIFO queue", "tag": "Algo"}
+                    ],
+                    "quiz": [
+                        {
+                            "question": "BFS data structure?",
+                            "options": ["Queue", "Stack", "Heap", "Set"],
+                            "correct_index": 0,
+                            "explanation": "Uses a FIFO queue.",
+                        }
+                    ],
+                }
+            )
+        if '"nodes"' in prompt and '"edges"' in prompt:
+            return json.dumps(
+                {
+                    "title": "BFS Flow",
+                    "direction": "LR",
+                    "nodes": [
+                        {"id": "n1", "label": "Start", "kind": "start", "group": "BFS"},
+                        {"id": "n2", "label": "Queue", "kind": "process", "group": "BFS"},
+                    ],
+                    "edges": [{"source": "n1", "target": "n2", "label": "push", "style": "solid"}],
+                }
+            )
+        return "Plain language explanation."
+
+    monkeypatch.setattr(ollama_client, "generate_text", _mock_generate)
+    monkeypatch.setattr("app.api.routes.files.run_explain", lambda *a, **k: None)
+
+    explain_res = tc.post(f"/api/files/{fid}/explain", headers=headers)
+    assert explain_res.status_code == 200
+
+    # Reset status back to COMPLETED so study-pack/diagram don't hit 409 from mocked run_explain
+    with SessionLocal() as db:
+        uf = db.get(UploadedFile, fid)
+        uf.processed_content.status = ProcessingStatus.COMPLETED
+        db.commit()
+
+    sp_res = tc.post(f"/api/files/{fid}/study-pack", headers=headers)
+    assert sp_res.status_code == 200
+    assert sp_res.json()["is_fallback"] is False
+
+    diag_res = tc.post(
+        f"/api/files/{fid}/diagram/generate",
+        json={"diagram_type": "flowchart", "prompt": "BFS", "direction": "LR"},
+        headers=headers,
+    )
+    assert diag_res.status_code == 200
+    assert diag_res.json()["title"] == "BFS Flow"
+    assert all(m == settings.OLLAMA_MODEL_TIER_C for m in seen_models)
+

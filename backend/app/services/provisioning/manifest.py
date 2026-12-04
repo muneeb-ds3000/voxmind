@@ -192,6 +192,23 @@ TIER_MANIFEST: dict[Tier, list[Artifact]] = {
         _KOKORO_SPACY,
     ],
     Tier.C: [
+        Artifact(
+            name="qwen3.5-2b",
+            label="Qwen 3.5 2B (Q4) — compact multimodal LLM (image, summarize, explain)",
+            task="IMAGE/TEXT",
+            kind=ArtifactKind.OLLAMA,
+            identifier=settings.OLLAMA_MODEL_TIER_C,
+            approx_size_mb=1950,
+        ),
+        _KOKORO_MODEL,
+        _WHISPER_MODEL,
+        _RAPIDOCR_PIP,
+        _OLLAMA_PIP,
+        _OLLAMA_SYSTEM,
+        _KOKORO_PIP,
+        _KOKORO_SPACY,
+    ],
+    Tier.D: [
         # Kokoro rather than Piper: one voice on every tier means the product
         # sounds the same everywhere, and the tier decides how fast it is, not
         # who reads to you. Kokoro stays faster than real-time on CPU (~0.59

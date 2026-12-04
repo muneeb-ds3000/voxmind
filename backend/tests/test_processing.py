@@ -151,9 +151,9 @@ def test_textless_image_is_described_on_tier_a(client: TestClient, monkeypatch):
     assert "red square" in detail["extracted_text"]
 
 
-def test_textless_image_returns_sentinel_on_tier_c(client: TestClient, monkeypatch):
+def test_textless_image_returns_sentinel_on_tier_d(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
     reset_tier_cache()
     monkeypatch.setattr(
         ocr_service, "run_ocr",
@@ -161,14 +161,14 @@ def test_textless_image_returns_sentinel_on_tier_c(client: TestClient, monkeypat
     )
     monkeypatch.setattr(
         description, "describe_image",
-        lambda *a, **k: pytest.fail("Tier C must not call the image model"),
+        lambda *a, **k: pytest.fail("Tier D must not call the image model"),
     )
 
     fid = _upload(client, auth, "pic.png", _png_bytes()).json()["id"]
 
     detail = _detail(client, auth, fid)
     assert detail["extraction_method"] == "NONE"
-    assert detail["extracted_text"] == description.TIER_C_IMAGE_SENTINEL
+    assert detail["extracted_text"] == description.TIER_D_IMAGE_SENTINEL
 
 
 # --------------------------------------------------------------------------- #
@@ -235,28 +235,23 @@ def test_embedded_images_described_once_and_idempotent(client: TestClient, monke
     assert _detail(client, auth, fid)["extracted_text"] == text_after_first
 
 
-def test_embedded_images_rejected_on_tier_c(client: TestClient, monkeypatch):
-    """Tier C declines the embedded pass instead of silently settling the guard.
-
-    Running it as a no-op there would leave ``embedded_images_described`` True
-    with nothing described (the record would misreport itself), and would block
-    the pass for good if the machine later moved up to Tier A/B.
-    """
+def test_embedded_images_rejected_on_tier_d(client: TestClient, monkeypatch):
+    """Tier D declines the embedded pass instead of silently settling the guard."""
     auth = _register(client, EMAIL_A)
     fid = _upload(client, auth, "withimg.pdf", _pdf_with_image_bytes()).json()["id"]
     assert _detail(client, auth, fid)["embedded_image_count"] >= 1
 
-    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
     reset_tier_cache()
     monkeypatch.setattr(
         description,
         "describe_embedded_images",
-        lambda *a, **k: pytest.fail("Tier C must not call the image model"),
+        lambda *a, **k: pytest.fail("Tier D must not call the image model"),
     )
 
     resp = client.post(f"/api/files/{fid}/process", headers=auth)
     assert resp.status_code == 400
-    assert "Tier C" in resp.json()["detail"]
+    assert "Tier D" in resp.json()["detail"]
 
     # The guard is untouched, so the pass stays available after a tier upgrade.
     detail = _detail(client, auth, fid)
@@ -436,9 +431,12 @@ def test_system_tier_requires_auth(client: TestClient):
 def test_system_tier_returns_tier_and_signals(client: TestClient):
     auth = _register(client, EMAIL_A)
     body = client.get("/api/system/tier", headers=auth).json()
-    assert body["tier"] in ("A", "B", "C", "BELOW_MIN")
+    assert body["tier"] in ("A", "B", "C", "D", "BELOW_MIN")
+    assert body["recommended_tier"] in ("A", "B", "C", "D", "BELOW_MIN")
+    assert body["max_allowed_tier"] in ("A", "B", "C", "D", "BELOW_MIN")
     assert isinstance(body["usable_gpu"], bool)
     assert "signals" in body and "ram_gb" in body["signals"]
+    assert "profile" in body and "num_ctx" in body["profile"]
 
 
 def test_system_tier_respects_override(client: TestClient, monkeypatch):
@@ -585,15 +583,15 @@ def test_embedded_images_reanalyze_replaces_selection_cleanly(
         == 409
     )
 
-    # Re-analysis on Tier C is rejected with 400 and leaves existing text intact.
-    monkeypatch.setattr(settings, "TIER_OVERRIDE", "C")
+    # Re-analysis on Tier D is rejected with 400 and leaves existing text intact.
+    monkeypatch.setattr(settings, "TIER_OVERRIDE", "D")
     reset_tier_cache()
-    tier_c = client.post(
+    tier_d = client.post(
         f"/api/files/{fid}/process",
         json={"selected_images": [2, 3], "reanalyze": True},
         headers=auth,
     )
-    assert tier_c.status_code == 400
+    assert tier_d.status_code == 400
     assert _detail(client, auth, fid)["extracted_text"] == after_first["extracted_text"]
 
     # Explicit re-analysis on Tier A strips the old appendix and writes [2, 3].

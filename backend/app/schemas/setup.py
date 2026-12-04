@@ -64,6 +64,13 @@ class TierOptionOut(BaseModel):
     reason: str | None = Field(
         default=None, description="Why this tier is blocked (null when allowed)."
     )
+    warning: str | None = Field(
+        default=None,
+        description="Slowness warning when allowed above recommended tier.",
+    )
+    model_label: str = ""
+    effective_num_ctx: int | None = None
+    profile_mode: str = ""
 
     @classmethod
     def from_dc(cls, o: TierOption) -> "TierOptionOut":
@@ -73,6 +80,10 @@ class TierOptionOut(BaseModel):
             recommended=o.recommended,
             total_download_mb=o.total_download_mb,
             reason=o.reason,
+            warning=o.warning,
+            model_label=o.model_label,
+            effective_num_ctx=o.effective_num_ctx,
+            profile_mode=o.profile_mode,
         )
 
 
@@ -81,6 +92,8 @@ class SetupOverview(BaseModel):
     what is already selected, and the readiness of the effective tier."""
 
     detected_tier: Tier
+    max_allowed_tier: Tier | None = None
+    recommendation_reason: str | None = None
     selected_tier: Tier | None
     options: list[TierOptionOut]
     readiness: TierReadinessOut

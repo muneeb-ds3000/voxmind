@@ -39,7 +39,10 @@ def test_resolve_image_engine_and_model_per_tier():
     assert b.engine is Engine.OLLAMA and b.model == settings.OLLAMA_MODEL_TIER_B
 
     c = registry.resolve(Tier.C, Task.IMAGE_DESCRIPTION)
-    assert c.engine is Engine.NONE and c.model is None
+    assert c.engine is Engine.OLLAMA and c.model == settings.OLLAMA_MODEL_TIER_C
+
+    d = registry.resolve(Tier.D, Task.IMAGE_DESCRIPTION)
+    assert d.engine is Engine.NONE and d.model is None
 
 
 def test_ocr_fallback_only_on_tier_a():
@@ -49,23 +52,24 @@ def test_ocr_fallback_only_on_tier_a():
     assert fallback.model == settings.OLLAMA_MODEL_TIER_A
     assert registry.ocr_fallback_spec(Tier.B) is None
     assert registry.ocr_fallback_spec(Tier.C) is None
+    assert registry.ocr_fallback_spec(Tier.D) is None
 
 
 # --------------------------------------------------------------------------- #
 # Registry: presence checks give actionable errors (mocked engines)
 # --------------------------------------------------------------------------- #
-def test_check_available_tier_c_missing_rapidocr(monkeypatch):
+def test_check_available_tier_d_missing_rapidocr(monkeypatch):
     monkeypatch.setattr(registry, "_rapidocr_present", lambda: False)
     with pytest.raises(ModelUnavailableError) as exc:
-        registry.check_available(Tier.C)
+        registry.check_available(Tier.D)
     assert "RapidOCR" in str(exc.value)
     assert "rapidocr-onnxruntime" in str(exc.value)  # actionable install hint
 
 
-def test_check_available_tier_c_ok_when_rapidocr_present(monkeypatch):
+def test_check_available_tier_d_ok_when_rapidocr_present(monkeypatch):
     monkeypatch.setattr(registry, "_rapidocr_present", lambda: True)
-    # Tier C has no image model, so no Ollama needed — must not raise.
-    registry.check_available(Tier.C)
+    # Tier D has no image model, so no Ollama needed — must not raise.
+    registry.check_available(Tier.D)
 
 
 def test_check_available_tier_b_missing_rapidocr(monkeypatch):
@@ -192,8 +196,21 @@ def test_generate_with_image_base64_encodes(fake_client, tmp_path):
 
 
 @pytest.mark.parametrize("with_image", [False, True])
-def test_every_call_pins_the_context_window(fake_client, tmp_path, with_image):
-    """Regression guard for Tier A 32K vs Tier B 16K context and default think=False."""
+def test_every_call_pins_the_context_window(fake_client, monkeypatch, tmp_path, with_image):
+    """Regression guard for Tier B 16K context on 8GB GPU and default think=False."""
+    from app.core.tiers import tier as tier_mod
+
+    tier_mod.reset_tier_cache()
+    monkeypatch.setattr(
+        "app.core.tiers.detection.detect_hardware",
+        lambda: HardwareSignals(
+            ram_bytes=16 * 1024**3,
+            cpu_cores_physical=8,
+            has_avx2=True,
+            usable_gpu=True,
+            vram_bytes=8 * 1024**3,
+        ),
+    )
     if with_image:
         img = tmp_path / "pic.png"
         img.write_bytes(b"\x89PNG\r\n fake bytes")
@@ -205,10 +222,24 @@ def test_every_call_pins_the_context_window(fake_client, tmp_path, with_image):
     assert call["options"]["num_ctx"] == settings.OLLAMA_NUM_CTX
     assert call["keep_alive"] == settings.OLLAMA_KEEP_ALIVE
     assert call["think"] is False
+    tier_mod.reset_tier_cache()
 
 
-def test_tier_a_uses_32k_ctx_and_selective_think_toggle(fake_client, tmp_path):
-    """Tier A uses 32768 num_ctx; think defaults False everywhere and enables on demand."""
+def test_tier_a_uses_32k_ctx_and_selective_think_toggle(fake_client, monkeypatch, tmp_path):
+    """Tier A uses 32768 num_ctx on 16GB GPU; think defaults False and enables on demand."""
+    from app.core.tiers import tier as tier_mod
+
+    tier_mod.reset_tier_cache()
+    monkeypatch.setattr(
+        "app.core.tiers.detection.detect_hardware",
+        lambda: HardwareSignals(
+            ram_bytes=16 * 1024**3,
+            cpu_cores_physical=6,
+            has_avx2=True,
+            usable_gpu=True,
+            vram_bytes=16 * 1024**3,
+        ),
+    )
     img = tmp_path / "pic.png"
     img.write_bytes(b"\x89PNG\r\n fake bytes")
 
@@ -223,6 +254,7 @@ def test_tier_a_uses_32k_ctx_and_selective_think_toggle(fake_client, tmp_path):
     assert think_call["think"] is True
     assert img_call["options"]["num_ctx"] == settings.OLLAMA_NUM_CTX_TIER_A == 32768
     assert img_call["think"] is False
+    tier_mod.reset_tier_cache()
 
 
 @pytest.mark.skipif(

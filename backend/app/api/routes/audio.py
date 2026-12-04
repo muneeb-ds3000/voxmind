@@ -34,7 +34,7 @@ from fastapi import (
 )
 
 from app.api.deps import CurrentUser, DbSession
-from app.core.tiers import Tier, get_active_tier
+from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import audio as audio_crud
 from app.crud import file as file_crud
 from app.models.enums import OutputMode, ProcessingStatus
@@ -81,12 +81,12 @@ def generate_audio(
         raise _file_not_found()
 
     mode = body.mode
-    # Explain needs an instruction-following LLM, which Tier C cannot run (§8.4).
-    if mode is OutputMode.EXPLAIN and get_active_tier().tier not in (Tier.A, Tier.B):
+    # Explain needs an instruction-following LLM, which Tier D cannot run (§8.4).
+    if mode is OutputMode.EXPLAIN and not has_llm(get_active_tier().tier):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                "Explain is not available on this device tier (Tier C). "
+                "Explain is not available on this device tier (Tier D). "
                 "Use Full Text or Summarize instead."
             ),
         )

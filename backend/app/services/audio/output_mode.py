@@ -26,7 +26,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.core.tiers.tier import Tier
+from app.core.tiers import Tier, has_llm
 from app.crud import audio as audio_crud
 from app.models.enums import OutputMode
 from app.models.processed_content import ProcessedContent
@@ -106,7 +106,7 @@ class OutputModeController:
             return speak(summary)
 
         if mode is OutputMode.EXPLAIN:
-            if tier in (Tier.C, Tier.BELOW_MIN):
+            if not has_llm(tier):
                 # No instruction-following LLM fits (§8.4) — rejected upstream (400).
                 raise ExplainNotAvailableError(EXPLAIN_UNAVAILABLE_MESSAGE)
             if pc.explanation and pc.explanation.strip():

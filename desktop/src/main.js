@@ -81,7 +81,7 @@ function parseCliFlags(argv) {
     }
   }
 
-  if (tier && !['A', 'B', 'C'].includes(tier)) tier = null;
+  if (tier && !['A', 'B', 'C', 'D'].includes(tier)) tier = null;
   return {
     tier,
     cpu,

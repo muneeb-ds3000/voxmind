@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from app.core.tiers import Tier
+from app.core.tiers import Tier, get_active_profile, has_llm
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
 
@@ -54,18 +54,18 @@ DEFAULT_FALLBACK_QUIZ = [
 
 
 STUDY_AI_UNAVAILABLE_MESSAGE = (
-    "Interactive Study AI tools require Tier A or Tier B hardware with a local LLM."
+    "Interactive Study AI tools require Tier A, B, or C hardware with a local LLM."
 )
 
 
 class StudyAINotAvailableError(RuntimeError):
-    """Raised when an interactive Study AI workflow is invoked on Tier C / BELOW_MIN."""
+    """Raised when an interactive Study AI workflow is invoked on Tier D / BELOW_MIN."""
 
 
 def study_ai_available(tier: Tier | Any) -> bool:
     """True on hardware tiers capable of running local interactive Study AI."""
-    tier_enum = getattr(tier, "tier", tier) or Tier.C
-    return tier_enum not in (Tier.C, Tier.BELOW_MIN)
+    tier_enum = getattr(tier, "tier", tier) or Tier.D
+    return has_llm(tier_enum)
 
 
 def _call_llm(
@@ -91,13 +91,20 @@ def _call_llm(
             return ""
 
         ollama_client.require_ready(model)
-        ctx = ollama_client.recommended_num_ctx(model, len(prompt))
+        prof = get_active_profile(tier_enum)
+        ctx = (
+            prof.num_ctx
+            if prof.num_ctx > 0
+            else ollama_client.recommended_num_ctx(model, len(prompt), tier=tier_enum)
+        )
         return ollama_client.generate_text(
             model,
             prompt,
             temperature=temperature,
             think=think,
             num_ctx=ctx,
+            keep_alive=prof.keep_alive,
+            num_thread=prof.num_thread,
         ).strip()
     except StudyAINotAvailableError:
         raise
@@ -119,8 +126,9 @@ def answer_document_question(
             "citations": [],
         }
 
-    # Scale document budget by tier context window while keeping latency predictable.
-    max_chars = 36000 if tier == Tier.A else 20000
+    # Scale document budget by active adaptive RuntimeProfile.
+    prof = get_active_profile(tier)
+    max_chars = prof.anchor_chars if prof.anchor_chars > 0 else (36000 if tier == Tier.A else 20000)
     truncated_text = doc_text[:max_chars]
 
     conversation_context = ""
@@ -180,7 +188,8 @@ def generate_study_pack(
             "quiz": DEFAULT_FALLBACK_QUIZ[:num_quiz],
         }
 
-    max_chars = 32000 if tier == Tier.A else 16000
+    prof = get_active_profile(tier)
+    max_chars = prof.study_pack_chars if prof.study_pack_chars > 0 else (32000 if tier == Tier.A else 16000)
     truncated_text = doc_text[:max_chars]
 
     avoid_instruction = ""
@@ -223,7 +232,9 @@ DOCUMENT CONTENT:
 JSON:"""
 
     temp = 0.65 if avoid_items else 0.35
-    raw_response = _call_llm(prompt, tier=tier, temperature=temp, think=True)
+    # Enable deeper thinking only when the host profile supports it efficiently.
+    allow_thinking = get_active_profile(tier).allow_thinking
+    raw_response = _call_llm(prompt, tier=tier, temperature=temp, think=allow_thinking)
     cleaned = (raw_response or "").strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
@@ -351,18 +362,20 @@ def generate_podcast_dialogue(
             "depth": depth,
         }
 
-    # Depth-specific prompt tuning
+    # Depth-specific prompt tuning, scaled to active device budget
+    prof = get_active_profile(tier)
+    podcast_budget = prof.podcast_chars if prof.podcast_chars > 0 else 28000
     if depth == "comprehensive":
-        truncated_text = doc_text[:28000]
+        truncated_text = doc_text[:podcast_budget]
         turn_directive = "- Aim for 20 to 28 spoken turns.\n- Systematically and deeply cover the ENTIRE document from start to finish: break down every major topic, laws, principles, specific technical terms, practical examples, and core exam takeaways."
         depth_title = "Comprehensive Deep Dive"
     elif depth == "custom" and selected_topics:
-        truncated_text = doc_text[:28000]
+        truncated_text = doc_text[:podcast_budget]
         topics_str = ", ".join(f'"{t}"' for t in selected_topics)
         turn_directive = f"- Aim for 14 to 20 spoken turns.\n- The student specifically requested to focus exclusively on these topics/sections: {topics_str}. Thoroughly explain each of these topics, how they connect, and what students must understand for exams."
         depth_title = "Focused Topic Study"
     else:
-        truncated_text = doc_text[:12000]
+        truncated_text = doc_text[: min(12000, podcast_budget)]
         turn_directive = "- Aim for 8 to 12 spoken turns.\n- Cover 3 to 4 core high-yield insights, trade-offs, and critical exam takeaways in an engaging, brisk review."
         depth_title = "Quick Catchup"
 
@@ -440,15 +453,18 @@ def synthesize_podcast_audio(
 
     Returns ``(AudioData, enriched_dialogue_with_timestamps, duration_seconds)``.
     """
-    from app.core.tiers import get_active_tier
+    from app.core.tiers import get_active_profile, get_active_tier, has_llm
     from app.services import job_progress
     from app.services.audio.audio_file import concatenate
     from app.services.audio.speech_text import strip_markdown_for_speech
     from app.services.audio.tts import factory as tts_factory
     from app.services.audio.tts.base import AudioData
-    from app.services.models import registry, runtime
+    from app.services.models import ollama_client, registry, runtime
 
     decision = get_active_tier()
+    prof = get_active_profile(decision.tier)
+    if prof.strict_sequential and has_llm(decision.tier) and prof.model:
+        ollama_client.unload_model(prof.model)
     spec = registry.resolve_tts(decision.tier, decision.usable_gpu)
     duo_cfg = VOICE_DUOS.get(duo, VOICE_DUOS["bella_michael"])
     first_voice = duo_cfg.get("Alex", "af_bella")
@@ -569,7 +585,8 @@ def generate_mermaid_concept_map(doc_text: str, tier: Tier = Tier.A) -> str:
     if not doc_text or not doc_text.strip():
         return default_diagram
 
-    max_chars = 24000 if tier == Tier.A else 14000
+    prof = get_active_profile(tier)
+    max_chars = prof.diagram_chars if prof.diagram_chars > 0 else (24000 if tier == Tier.A else 14000)
     truncated_text = doc_text[:max_chars]
 
     prompt = f"""You are a software architect and visual information designer.
@@ -606,7 +623,12 @@ def answer_collection_question(
     spec = registry.resolve(tier_enum, Task.EXPLAIN)
     model_name = spec.model or "local-llm"
 
-    max_total_chars = 28000 if tier_enum == Tier.A else 14000
+    prof = get_active_profile(tier_enum)
+    max_total_chars = (
+        prof.collection_chat_chars
+        if prof.collection_chat_chars > 0
+        else (28000 if tier_enum == Tier.A else 14000)
+    )
     per_doc_budget = max(2200, max_total_chars // max(1, min(len(documents), 8)))
     chunks: list[str] = []
     doc_lookup: dict[str, dict[str, Any]] = {}
@@ -809,7 +831,10 @@ def study_code_block(
     if not trimmed:
         raise ValueError("Code snippet cannot be empty.")
 
-    context_text = _build_code_study_context(document_context, trimmed, filename=filename)
+    code_budget = get_active_profile(tier).code_study_chars or 4500
+    context_text = _build_code_study_context(
+        document_context, trimmed, filename=filename, max_chars=code_budget
+    )
     context_section = (
         f"\nSURROUNDING DOCUMENT CONTEXT (for topic & multi-snippet continuity):\n{context_text}\n"
         if context_text
@@ -867,7 +892,9 @@ _VALID_DIAGRAM_COLORS = {"blue", "mint", "amber", "coral", "purple", "slate"}
 _VALID_DIAGRAM_DIRECTIONS = {"TB", "LR"}
 
 
-def _fallback_diagram_graph(doc_text: str, direction: str) -> dict[str, Any]:
+def _fallback_diagram_graph(
+    doc_text: str, direction: str, diagram_type: str = "architecture"
+) -> dict[str, Any]:
     """Build a deterministic starter graph from markdown headings or sentences."""
     headings: list[str] = []
     for line in (doc_text or "").splitlines():
@@ -912,8 +939,10 @@ def _fallback_diagram_graph(doc_text: str, direction: str) -> dict[str, Any]:
                 }
             )
 
+    dt = "architecture" if not diagram_type or diagram_type == "auto" else diagram_type
     return {
         "title": headings[0],
+        "diagram_type": dt,
         "flow": {
             "nodes": nodes,
             "edges": edges,
@@ -949,12 +978,12 @@ def _sanitize_diagram_graph(
     dir_norm = direction if direction in _VALID_DIAGRAM_DIRECTIONS else "TB"
     parsed = _extract_json_object(raw)
     if not parsed:
-        return _fallback_diagram_graph(doc_text, dir_norm)
+        return _fallback_diagram_graph(doc_text, dir_norm, diagram_type=diagram_type)
 
     raw_nodes = parsed.get("nodes")
     raw_edges = parsed.get("edges")
     if not isinstance(raw_nodes, list):
-        return _fallback_diagram_graph(doc_text, dir_norm)
+        return _fallback_diagram_graph(doc_text, dir_norm, diagram_type=diagram_type)
 
     nodes: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -1021,7 +1050,7 @@ def _sanitize_diagram_graph(
         nodes.append(node_entry)
 
     if len(nodes) < 2:
-        return _fallback_diagram_graph(doc_text, dir_norm)
+        return _fallback_diagram_graph(doc_text, dir_norm, diagram_type=diagram_type)
 
     valid_node_ids = {n["id"] for n in nodes}
     node_by_id = {n["id"]: n for n in nodes}
@@ -1133,9 +1162,7 @@ def generate_structured_diagram(
     has_doc = bool(doc_text and doc_text.strip())
     has_prompt = bool(custom_prompt and custom_prompt.strip())
     if not has_doc and not has_prompt:
-        out = _fallback_diagram_graph("", dir_norm)
-        out["diagram_type"] = "architecture" if diagram_type == "auto" else diagram_type
-        return out
+        return _fallback_diagram_graph("", dir_norm, diagram_type=diagram_type)
 
     type_guidance = {
         "auto": (
@@ -1167,7 +1194,8 @@ def generate_structured_diagram(
         ),
     }.get(diagram_type, "Create a clear structured system/concept diagram.")
 
-    max_chars = 24000 if tier == Tier.A else 14000
+    prof = get_active_profile(tier)
+    max_chars = prof.diagram_chars if prof.diagram_chars > 0 else (24000 if tier == Tier.A else 14000)
     truncated_text = doc_text[:max_chars] if has_doc else ""
     if has_prompt and has_doc:
         focus_clause = (

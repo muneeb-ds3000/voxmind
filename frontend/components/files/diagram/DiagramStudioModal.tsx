@@ -506,7 +506,7 @@ export function DiagramStudioModal({
       return;
     }
     if (!canGenerate) {
-      toast.error('AI diagram generation requires Tier A or Tier B hardware.');
+      toast.error('AI diagram generation requires Tier A, B, or C hardware.');
       return;
     }
     setGenerating(true);
@@ -873,7 +873,7 @@ export function DiagramStudioModal({
             title={
               canGenerate
                 ? 'Generate structured nodes and edges with local AI'
-                : 'AI diagram generation requires Tier A or Tier B hardware'
+                : 'AI diagram generation requires Tier A, B, or C hardware'
             }
           >
             {generating

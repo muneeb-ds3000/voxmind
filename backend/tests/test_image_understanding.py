@@ -40,18 +40,18 @@ def test_describe_image_tier_b_uses_gemma(monkeypatch, tmp_path):
     assert ready["model"] == settings.OLLAMA_MODEL_TIER_B  # correct tier model
 
 
-def test_describe_image_tier_c_returns_sentinel(monkeypatch, tmp_path):
+def test_describe_image_tier_d_returns_sentinel(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ollama_client, "require_ready",
-        lambda *a, **k: pytest.fail("Tier C has no image model"),
+        lambda *a, **k: pytest.fail("Tier D has no image model"),
     )
     monkeypatch.setattr(
         ollama_client, "generate_with_image",
-        lambda *a, **k: pytest.fail("Tier C has no image model"),
+        lambda *a, **k: pytest.fail("Tier D has no image model"),
     )
     img = tmp_path / "pic.png"
     img.write_bytes(b"x")
-    assert description.describe_image(img, Tier.C) == description.TIER_C_IMAGE_SENTINEL
+    assert description.describe_image(img, Tier.D) == description.TIER_D_IMAGE_SENTINEL
 
 
 def test_describe_image_empty_response_falls_back_to_sentinel(monkeypatch, tmp_path):
@@ -81,11 +81,11 @@ def test_describe_embedded_images_orders_numerically(monkeypatch, tmp_path):
     assert out == ["img_1.png", "img_2.png", "img_10.png"]  # numeric, not lexical
 
 
-def test_describe_embedded_images_tier_c_returns_empty(tmp_path):
+def test_describe_embedded_images_tier_d_returns_empty(tmp_path):
     embedded = tmp_path / "embedded"
     embedded.mkdir()
     (embedded / "img_1.png").write_bytes(b"x")
-    assert description.describe_embedded_images(embedded, Tier.C) == []
+    assert description.describe_embedded_images(embedded, Tier.D) == []
 
 
 def test_describe_embedded_images_missing_dir_returns_empty(tmp_path):
@@ -118,8 +118,8 @@ def test_append_embedded_descriptions_handles_empty_existing_text():
 # --------------------------------------------------------------------------- #
 # 3c — the guard predicate (idempotency + tier + category gates)
 # --------------------------------------------------------------------------- #
-def test_should_describe_embedded_true_for_document_on_a_and_b():
-    for tier in (Tier.A, Tier.B):
+def test_should_describe_embedded_true_for_document_on_llm_tiers():
+    for tier in (Tier.A, Tier.B, Tier.C):
         assert description.should_describe_embedded(
             category=FileCategory.DOCUMENT,
             embedded_image_count=2,
@@ -138,7 +138,7 @@ def test_should_describe_embedded_false_cases():
     assert not description.should_describe_embedded(**{**base, "already_described": True})
     assert not description.should_describe_embedded(**{**base, "embedded_image_count": 0})
     assert not description.should_describe_embedded(**{**base, "category": FileCategory.IMAGE})
-    assert not description.should_describe_embedded(**{**base, "tier": Tier.C})
+    assert not description.should_describe_embedded(**{**base, "tier": Tier.D})
 
 
 def test_inspect_embedded_images_classifies_duplicates_gifs_and_icons(tmp_path):

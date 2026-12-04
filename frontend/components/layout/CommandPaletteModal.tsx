@@ -186,7 +186,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-system',
         title: 'Go to System & Hardware Tier',
-        subtitle: 'Inspect Tier A/B/C pipeline & supported formats',
+        subtitle: 'Inspect Tier A–D pipeline & supported formats',
         badge: 'Navigation',
         icon: Cpu,
         keywords: 'system hardware tier gpu cpu pipeline',

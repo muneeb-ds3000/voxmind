@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession
-from app.core.tiers import Tier, get_active_tier
+from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import collection as collection_crud
 from app.models.uploaded_file import UploadedFile
 from app.schemas.collection import (
@@ -193,7 +193,7 @@ def chat_with_collection(
     db: DbSession,
 ) -> CollectionChatResponse:
     tier = get_active_tier().tier
-    if tier in (Tier.C, Tier.BELOW_MIN):
+    if not has_llm(tier):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=study_intelligence.STUDY_AI_UNAVAILABLE_MESSAGE,

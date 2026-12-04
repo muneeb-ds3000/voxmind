@@ -125,6 +125,28 @@ class KokoroEngine:
 
     def close(self) -> None:
         self._pipeline = None
+        try:
+            from app.core.tiers import get_active_profile
+            from app.services.models.runtime import should_keep_resident
+
+            if not should_keep_resident() or get_active_profile().strict_sequential:
+                effective_device = _resolve_effective_device(self._device)
+                cache_key = f"{self._lang_code}:{effective_device}"
+                still_in_use = any(
+                    eng is not self
+                    and getattr(eng, "_pipeline", None) is not None
+                    and getattr(eng, "_lang_code", None) == self._lang_code
+                    and _resolve_effective_device(getattr(eng, "_device", None))
+                    == effective_device
+                    for eng in list(_LIVE_ENGINES)
+                )
+                if not still_in_use:
+                    _PIPELINE_CACHE.pop(cache_key, None)
+                    import gc
+
+                    gc.collect()
+        except Exception:
+            pass
 
     def _load(self) -> Any:
         if self._pipeline is not None:
@@ -271,6 +293,30 @@ def _to_host(chunk: Any) -> Any:
         if callable(method):
             chunk = method()
     return chunk
+
+
+def evict_all_pipelines() -> int:
+    """Free all cached Kokoro ``KPipeline`` instances (CPU and CUDA) to reclaim RAM/VRAM."""
+    import gc
+
+    keys = list(_PIPELINE_CACHE.keys())
+    for key in keys:
+        _PIPELINE_CACHE.pop(key, None)
+    evicted_refs = 0
+    for eng in list(_LIVE_ENGINES):
+        if getattr(eng, "_pipeline", None) is not None:
+            eng._pipeline = None
+            evicted_refs += 1
+    if keys or evicted_refs:
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+    return len(keys) + evicted_refs
 
 
 def evict_cuda_pipelines() -> int:

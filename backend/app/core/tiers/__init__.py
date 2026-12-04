@@ -1,32 +1,44 @@
-"""Hardware tier detection and mapping (Impl. Ref. §6, §7).
-
-This subpackage is **reusable, not image-specific**: the Image Understanding
-module builds it first (it is the first model-consuming module), but Text
-Understanding (Gemma for Summarize/Explain) and Audio (TTS loading) import the
-same code to decide which models a machine can run.
-
-Public surface:
-
-* ``Tier`` — the A/B/C/BELOW_MIN enum.
-* ``HardwareSignals`` / ``detect_hardware()`` — probe RAM, GPU/VRAM, CPU, AVX2,
-  disk using only lightweight libraries (no ``torch``).
-* ``TierDecision`` / ``map_to_tier()`` — apply the §6.5 thresholds + flags.
-* ``get_active_tier()`` — cached decision for the running machine (§7.4), with
-  ``TIER_OVERRIDE`` taking precedence (§7.2).
-"""
+"""Hardware tier detection, adaptive runtime profiles, and mapping."""
 
 from __future__ import annotations
 
 from app.core.tiers.detection import HardwareSignals, detect_hardware
-from app.core.tiers.mapping import TierDecision, map_to_tier
-from app.core.tiers.tier import Tier, get_active_tier, reset_tier_cache
+from app.core.tiers.mapping import (
+    TierDecision,
+    map_to_tier,
+    max_installable_tier,
+    recommend_tier,
+    slowness_warning,
+)
+from app.core.tiers.profile import RuntimeProfile, compute_runtime_profile, get_active_profile
+from app.core.tiers.tier import (
+    LLM_TIERS,
+    NON_LLM_TIERS,
+    OFFERABLE_TIERS,
+    Tier,
+    get_active_tier,
+    has_llm,
+    reset_tier_cache,
+    tier_rank,
+)
 
 __all__ = [
     "Tier",
+    "LLM_TIERS",
+    "NON_LLM_TIERS",
+    "OFFERABLE_TIERS",
+    "has_llm",
+    "tier_rank",
     "HardwareSignals",
     "detect_hardware",
     "TierDecision",
     "map_to_tier",
+    "recommend_tier",
+    "max_installable_tier",
+    "slowness_warning",
     "get_active_tier",
     "reset_tier_cache",
+    "RuntimeProfile",
+    "compute_runtime_profile",
+    "get_active_profile",
 ]

@@ -25,13 +25,24 @@ to the CPU path as well (documented limitation — never over-promises a tier).
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes
 import logging
 import platform
+import re
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
 _GIB = 1024**3
+_MIN_DISCRETE_VRAM_BYTES = int(2.5 * _GIB)
+_DXGI_ADAPTER_FLAG_SOFTWARE = 2
+_DISCRETE_GPU_HINTS = ("arc", "rx ", "pro ", "rtx", "gtx", "quadro", "tesla", "radeon pro")
+_INTEGRATED_GPU_RE = re.compile(
+    r"(?:intel.*(?:uhd|hd|iris)|microsoft basic render|"
+    r"radeon(?:\(tm\))?\s+graphics$|vega\s+\d+\s+graphics)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -44,6 +55,7 @@ class HardwareSignals:
     has_avx2: bool = False
     usable_gpu: bool = False
     gpu_name: str | None = None
+    gpu_vendor: str | None = None
     vram_bytes: int | None = None
     is_apple_silicon: bool = False
     free_disk_bytes: int | None = None
@@ -119,33 +131,175 @@ def _detect_cpu(signals: HardwareSignals) -> None:
         signals.has_avx2 = False
 
 
-def _detect_gpu(signals: HardwareSignals) -> None:
-    # Apple Silicon: unified memory doubles as GPU memory -> usable GPU (§6.3).
-    if platform.system() == "Darwin" and platform.machine() in ("arm64", "aarch64"):
-        signals.is_apple_silicon = True
-        signals.usable_gpu = True
-        signals.gpu_name = "Apple Silicon (unified memory)"
-        return
+def _is_integrated_gpu_name(name: str) -> bool:
+    clean = (name or "").strip()
+    if not clean:
+        return True
+    lower = clean.lower()
+    if any(hint in lower for hint in _DISCRETE_GPU_HINTS):
+        return False
+    return bool(_INTEGRATED_GPU_RE.search(clean))
 
-    # NVIDIA discrete GPU via NVML. Absence/any error -> CPU-only path.
+
+def _probe_nvidia_nvml_gpus() -> list[tuple[str, int, str, int]]:
+    """Return ``[(name, vram_bytes, vendor, priority)]`` via NVML across all GPUs."""
+    candidates: list[tuple[str, int, str, int]] = []
     try:
         import pynvml
 
         pynvml.nvmlInit()
         try:
-            if pynvml.nvmlDeviceGetCount() > 0:
-                handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+            count = int(pynvml.nvmlDeviceGetCount())
+            for idx in range(count):
+                handle = pynvml.nvmlDeviceGetHandleByIndex(idx)
                 name = pynvml.nvmlDeviceGetName(handle)
-                if isinstance(name, bytes):  # older nvml returns bytes
+                if isinstance(name, bytes):
                     name = name.decode("utf-8", "replace")
                 mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
-                signals.usable_gpu = True
-                signals.gpu_name = name
-                signals.vram_bytes = int(mem.total)
+                vram = int(mem.total)
+                if vram >= _MIN_DISCRETE_VRAM_BYTES:
+                    candidates.append((str(name).strip(), vram, "nvidia", 2))
         finally:
             pynvml.nvmlShutdown()
     except Exception:  # noqa: BLE001 - no NVIDIA GPU / driver / library
-        logger.info("No usable NVIDIA GPU detected; using the CPU-only path.")
+        pass
+    return candidates
+
+
+def _probe_windows_dxgi_gpus() -> list[tuple[str, int, str, int]]:
+    """Probe discrete NVIDIA / AMD / Intel Arc GPUs on Windows via 64-bit DXGI."""
+    if platform.system() != "Windows":
+        return []
+
+    class _LUID(ctypes.Structure):
+        _fields_ = [("LowPart", ctypes.wintypes.DWORD), ("HighPart", ctypes.wintypes.LONG)]
+
+    class _DXGI_ADAPTER_DESC1(ctypes.Structure):
+        _fields_ = [
+            ("Description", ctypes.wintypes.WCHAR * 128),
+            ("VendorId", ctypes.wintypes.UINT),
+            ("DeviceId", ctypes.wintypes.UINT),
+            ("SubSysId", ctypes.wintypes.UINT),
+            ("Revision", ctypes.wintypes.UINT),
+            ("DedicatedVideoMemory", ctypes.c_size_t),
+            ("DedicatedSystemMemory", ctypes.c_size_t),
+            ("SharedSystemMemory", ctypes.c_size_t),
+            ("AdapterLuid", _LUID),
+            ("Flags", ctypes.wintypes.UINT),
+        ]
+
+    class _GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.wintypes.DWORD),
+            ("Data2", ctypes.wintypes.WORD),
+            ("Data3", ctypes.wintypes.WORD),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    vendor_map = {
+        0x10DE: "nvidia",
+        0x1002: "amd",
+        0x8086: "intel",
+    }
+    candidates: list[tuple[str, int, str, int]] = []
+    factory = ctypes.c_void_p()
+    rel_factory = None
+    try:
+        dxgi = ctypes.windll.dxgi  # type: ignore[attr-defined]
+        iid = _GUID(
+            0x770AAE78,
+            0xF26F,
+            0x4DBA,
+            (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87),
+        )
+        hr = dxgi.CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(factory))
+        if hr != 0 or not factory.value:
+            return []
+
+        vtbl = ctypes.cast(
+            ctypes.cast(factory, ctypes.POINTER(ctypes.c_void_p))[0],
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        enum_fn = ctypes.WINFUNCTYPE(
+            ctypes.c_long,
+            ctypes.c_void_p,
+            ctypes.wintypes.UINT,
+            ctypes.POINTER(ctypes.c_void_p),
+        )(vtbl[12])
+        rel_factory = ctypes.WINFUNCTYPE(ctypes.wintypes.ULONG, ctypes.c_void_p)(vtbl[2])
+
+        idx = 0
+        while True:
+            adapter = ctypes.c_void_p()
+            if enum_fn(factory, idx, ctypes.byref(adapter)) != 0 or not adapter.value:
+                break
+            idx += 1
+            rel_adapter = None
+            try:
+                avtbl = ctypes.cast(
+                    ctypes.cast(adapter, ctypes.POINTER(ctypes.c_void_p))[0],
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                desc_fn = ctypes.WINFUNCTYPE(
+                    ctypes.c_long,
+                    ctypes.c_void_p,
+                    ctypes.POINTER(_DXGI_ADAPTER_DESC1),
+                )(avtbl[10])
+                rel_adapter = ctypes.WINFUNCTYPE(
+                    ctypes.wintypes.ULONG, ctypes.c_void_p
+                )(avtbl[2])
+                desc = _DXGI_ADAPTER_DESC1()
+                if desc_fn(adapter, ctypes.byref(desc)) != 0:
+                    continue
+                if desc.Flags & _DXGI_ADAPTER_FLAG_SOFTWARE:
+                    continue
+                vram = int(desc.DedicatedVideoMemory)
+                if vram < _MIN_DISCRETE_VRAM_BYTES:
+                    continue
+                name = str(desc.Description).strip()
+                if _is_integrated_gpu_name(name):
+                    continue
+                vendor = vendor_map.get(int(desc.VendorId))
+                if vendor is None:
+                    vendor = "unknown"
+                candidates.append((name, vram, vendor, 1))
+            finally:
+                if rel_adapter is not None and adapter.value:
+                    rel_adapter(adapter)
+    except Exception:  # noqa: BLE001 - restricted VM/driver/non-Windows
+        logger.debug("Windows DXGI GPU probe failed cleanly.", exc_info=True)
+        return []
+    finally:
+        if rel_factory is not None and factory.value:
+            rel_factory(factory)
+
+    return candidates
+
+
+def _detect_gpu(signals: HardwareSignals) -> None:
+    # Apple Silicon: unified memory doubles as GPU memory -> usable GPU (§6.3).
+    if platform.system() == "Darwin" and platform.machine() in ("arm64", "aarch64"):
+        signals.is_apple_silicon = True
+        signals.usable_gpu = True
+        signals.gpu_vendor = "apple"
+        signals.gpu_name = "Apple Silicon (unified memory)"
+        return
+
+    candidates = _probe_nvidia_nvml_gpus() + _probe_windows_dxgi_gpus()
+    if not candidates:
+        logger.info("No usable discrete GPU detected; using the CPU-only path.")
+        return
+
+    # Prefer NVML over DXGI for the same physical GPU (NVML reports full VRAM
+    # without the OS display reserve), otherwise pick the largest VRAM adapter.
+    best_name, best_vram, best_vendor, _ = max(
+        candidates,
+        key=lambda item: (round(item[1] / (256 * 1024 * 1024)), item[3], item[1]),
+    )
+    signals.usable_gpu = True
+    signals.gpu_name = best_name
+    signals.gpu_vendor = best_vendor
+    signals.vram_bytes = best_vram
 
 
 def _detect_disk(signals: HardwareSignals) -> None:

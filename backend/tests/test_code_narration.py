@@ -66,13 +66,13 @@ And some text.
     assert 'print("world")' in code
 
 
-def test_prepare_code_for_speech_tier_c_mutes_lines():
+def test_prepare_code_for_speech_tier_d_mutes_lines():
     code = """```python
 class Car:
     speed = 0
 ```"""
     pc = ProcessedContent(id=999, narration_labels="{}")
-    result = prepare_code_for_speech(code, Tier.C, pc)
+    result = prepare_code_for_speech(code, Tier.D, pc)
 
     assert "skipped for audio" in result
     muted = narration_prefs.muted_lines(pc)

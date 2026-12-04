@@ -59,7 +59,7 @@ export function CollectionChatModal({
     const q = (override ?? input).trim();
     if (!q || sending) return;
     if (!canUseAi) {
-      toast.error('Folder AI Q&A requires Tier A or Tier B hardware.');
+      toast.error('Folder AI Q&A requires Tier A, B, or C hardware.');
       return;
     }
 
@@ -140,12 +140,12 @@ export function CollectionChatModal({
           </button>
         </div>
 
-        {/* Tier C Notice */}
+        {/* Tier D Notice */}
         {!canUseAi && (
           <div className="border-b border-amber-ink/20 bg-amber-wash/45 px-5 py-2.5 text-xs text-amber-ink flex items-center gap-2">
             <AlertTriangle className="size-4 shrink-0" />
             <span>
-              Interactive cross-document Q&amp;A requires Tier A or Tier B. Switch hardware tier or inspect files individually.
+              Interactive cross-document Q&amp;A requires Tier A, B, or C. Switch hardware tier or inspect files individually.
             </span>
           </div>
         )}

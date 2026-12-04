@@ -1,16 +1,16 @@
 /**
  * Lightweight client-side hardware classification for pre-auth UI badges.
  *
- * When authenticated, Slide 3 enriches/overrides this with exact telemetry from
- * `GET /api/system/tier`. Before sign-in, WebGL renderer introspection +
- * `navigator.deviceMemory` / `hardwareConcurrency` let VoxMind surface the
- * likely hardware tier immediately without exposing unauthenticated host endpoints.
+ * When authenticated, Slide 2/3 enriches/overrides this with exact telemetry
+ * from `GET /api/system/tier`. Before sign-in, WebGL renderer introspection +
+ * `window.voxmindDesktop.systemRamGb` / `hardwareConcurrency` let VoxMind
+ * estimate Tier A / B / C / D immediately without exposing host endpoints.
  */
 
 import { getDesktopBridge } from './apiBaseUrl';
 
 export interface DetectedHardware {
-  tier: 'A' | 'B' | 'C';
+  tier: 'A' | 'B' | 'C' | 'D';
   gpuLabel: string | null;
   ramGb: number | null;
   vramGb: number | null;
@@ -52,25 +52,47 @@ export function cleanWebGLRenderer(raw: string): string {
   return text;
 }
 
+// 12 GB+ discrete GPUs & high-memory Apple Silicon
 const TIER_A_PATTERNS = [
-  /\brtx\s*(?:30[6-9]0|40[6-9]0|50[6-9]0)\b/i,
+  /\brtx\s*(?:3060\s*12|3080|3090|4070|4080|4090|5060\s*ti|5070|5080|5090)\b/i,
   /\brtx\s*(?:a[456]000|\d{4}\s*ada)\b/i,
-  /\brx\s*(?:6800|6900|6950|7800|7900|9070)\b/i,
+  /\brx\s*(?:6700\s*xt|6750|6800|6900|6950|7700|7800|7900|9070)\b/i,
+  /\bintel\s*arc\s*(?:a770|b580)\b/i,
   /\bapple\s*m[1-5]\s*(?:pro|max|ultra)\b/i,
 ];
 
+// 6-8 GB mid-range discrete GPUs
 const TIER_B_PATTERNS = [
-  /\brtx\s*(?:20[5-8]0|3050|4050|5050)\b/i,
-  /\bgtx\s*(?:10[78]0|16[56]0)\b/i,
-  /\brx\s*(?:6[67]00|7[67]00)\b/i,
-  /\bintel\s*arc\b/i,
+  /\brtx\s*(?:20[6-8]0|3060|3070|4050|4060|5050|5060)\b/i,
+  /\bgtx\s*(?:10[78]0|1660)\b/i,
+  /\brx\s*(?:6600|6650|7600)\b/i,
+  /\bintel\s*arc\s*(?:a580|a750|b570)\b/i,
   /\bapple\s*m[1-5]\b/i,
 ];
 
-const INTEGRATED_OR_SOFTWARE_PATTERN =
-  /(?:swiftshader|llvmpipe|microsoft basic render|intel.*(?:uhd|hd|iris)|radeon\s+graphics\b)/i;
+// 4 GB entry discrete GPUs
+const TIER_C_GPU_PATTERNS = [
+  /\b(?:gtx\s*1650|rtx\s*(?:2050|3050)|rx\s*(?:6400|6500))\b/i,
+];
 
-/** Classifies a client GPU renderer + RAM/CPU hints into Tier A, B, or C. */
+const INTEGRATED_OR_SOFTWARE_PATTERN =
+  /(?:swiftshader|llvmpipe|microsoft basic render|intel.*(?:uhd|hd|iris)|radeon(?:\(tm\))?\s+graphics\b|vega\s+\d+\s+graphics\b)/i;
+
+const DISCRETE_GPU_PATTERN =
+  /(?:nvidia|geforce|quadro|radeon\s+rx|radeon\s+pro|intel\s*arc|apple\s*m\d)/i;
+
+const APPLE_SILICON_PATTERN = /\bapple\s*m\d/i;
+
+function classifyGpuOnly(gpuLabel: string | null): 'A' | 'B' | 'C' | 'NONE' {
+  if (!gpuLabel || INTEGRATED_OR_SOFTWARE_PATTERN.test(gpuLabel)) return 'NONE';
+  if (TIER_A_PATTERNS.some((re) => re.test(gpuLabel))) return 'A';
+  if (TIER_B_PATTERNS.some((re) => re.test(gpuLabel))) return 'B';
+  if (TIER_C_GPU_PATTERNS.some((re) => re.test(gpuLabel))) return 'C';
+  if (DISCRETE_GPU_PATTERN.test(gpuLabel)) return 'B';
+  return 'NONE';
+}
+
+/** Classifies a client GPU renderer + RAM/CPU hints into Tier A, B, C, or D. */
 export function classifyHardwareClient(
   renderer: string | null,
   deviceMemoryGb: number | null,
@@ -78,14 +100,40 @@ export function classifyHardwareClient(
   exactHostRamGb: number | null = null,
 ): DetectedHardware {
   const gpuLabel = renderer ? cleanWebGLRenderer(renderer) || null : null;
+  const gpuClass = classifyGpuOnly(gpuLabel);
+  const isAppleSilicon = Boolean(gpuLabel && APPLE_SILICON_PATTERN.test(gpuLabel));
+  const quadOrUnknown = cores === null || cores >= 4;
 
   if (typeof exactHostRamGb === 'number' && Number.isFinite(exactHostRamGb) && exactHostRamGb > 0) {
-    const tier: 'A' | 'B' | 'C' =
-      exactHostRamGb >= 15 ? 'A' : exactHostRamGb >= 7 ? 'B' : 'C';
+    let tier: 'A' | 'B' | 'C' | 'D' = 'D';
+    if (isAppleSilicon) {
+      tier =
+        exactHostRamGb >= 23
+          ? 'A'
+          : exactHostRamGb >= 15
+            ? 'B'
+            : exactHostRamGb >= 7
+              ? 'C'
+              : 'D';
+    } else if (gpuClass === 'A' && exactHostRamGb >= 15) {
+      tier = 'A';
+    } else if (
+      (gpuClass === 'A' || gpuClass === 'B') &&
+      exactHostRamGb >= 7
+    ) {
+      tier = 'B';
+    } else if (gpuClass === 'C' && exactHostRamGb >= 7) {
+      tier = exactHostRamGb >= 11.5 && quadOrUnknown ? 'B' : 'C';
+    } else if (exactHostRamGb >= 11.5 && quadOrUnknown) {
+      tier = 'B';
+    } else if (exactHostRamGb >= 7 && quadOrUnknown) {
+      tier = 'C';
+    } else {
+      tier = 'D';
+    }
+
     const computeLabel =
-      gpuLabel && !INTEGRATED_OR_SOFTWARE_PATTERN.test(gpuLabel)
-        ? gpuLabel
-        : 'CPU Mode';
+      gpuLabel && gpuClass !== 'NONE' ? gpuLabel : 'CPU Mode';
     return {
       tier,
       gpuLabel,
@@ -101,34 +149,23 @@ export function classifyHardwareClient(
       ? deviceMemoryGb
       : null;
 
-  let tier: 'A' | 'B' | 'C' = 'C';
-  if (gpuLabel && TIER_A_PATTERNS.some((re) => re.test(gpuLabel))) {
-    tier = 'A';
-  } else if (gpuLabel && INTEGRATED_OR_SOFTWARE_PATTERN.test(gpuLabel)) {
+  let tier: 'A' | 'B' | 'C' | 'D' = 'D';
+  if (gpuClass === 'A') {
+    tier = ramGb !== null && ramGb < 8 ? 'B' : 'A';
+  } else if (gpuClass === 'B') {
+    tier = ramGb !== null && ramGb < 4 ? 'D' : 'B';
+  } else if (gpuClass === 'C') {
     tier = 'C';
-  } else if (gpuLabel && TIER_B_PATTERNS.some((re) => re.test(gpuLabel))) {
+  } else if (ramGb !== null && ramGb >= 12 && quadOrUnknown) {
     tier = 'B';
-  } else if (
-    gpuLabel &&
-    /(?:nvidia|geforce|quadro|radeon\s+rx|radeon\s+pro)/i.test(gpuLabel) &&
-    (ramGb === null || ramGb >= 8) &&
-    (cores === null || cores >= 8)
-  ) {
-    tier = 'B';
-  } else if (
-    !gpuLabel &&
-    ramGb !== null &&
-    ramGb >= 16 &&
-    cores !== null &&
-    cores >= 8
-  ) {
-    tier = 'B';
+  } else if (ramGb !== null && ramGb >= 8 && quadOrUnknown) {
+    tier = 'C';
   }
 
   const summaryParts: string[] = [];
   if (gpuLabel && !/swiftshader|basic render/i.test(gpuLabel)) {
     summaryParts.push(gpuLabel);
-  } else if (tier === 'C') {
+  } else if (tier === 'D') {
     summaryParts.push(gpuLabel ?? 'CPU Mode');
   }
   if (ramGb !== null) {

@@ -48,8 +48,11 @@ export type FileType =
 /** lowercase — the ONE lowercase enum in the API. Sent in the audio request body. */
 export type OutputMode = 'full_text' | 'summarize' | 'explain';
 
-/** UPPERCASE. `BELOW_MIN` = under the 4 GB floor; no tier is offered at all. */
-export type Tier = 'A' | 'B' | 'C' | 'BELOW_MIN';
+/** UPPERCASE. `D` = extractive only; `BELOW_MIN` = under the 4 GB floor. */
+export type Tier = 'A' | 'B' | 'C' | 'D' | 'BELOW_MIN';
+
+export const hasLlm = (tier: Tier | null | undefined): boolean =>
+  tier === 'A' || tier === 'B' || tier === 'C';
 
 /** UPPERCASE. Which flow a one-time code belongs to. */
 export type OtpPurpose = 'SIGNUP_VERIFY' | 'PASSWORD_RESET' | 'PASSWORD_CHANGE';
@@ -340,20 +343,43 @@ export interface TierSignals {
   has_avx2: boolean;
   usable_gpu: boolean;
   gpu_name: string | null;
+  gpu_vendor?: string | null;
   vram_gb: number | null;
   is_apple_silicon: boolean;
   free_disk_gb: number | null;
 }
 
+export interface RuntimeProfile {
+  model: string | null;
+  mode_label: string;
+  num_ctx: number;
+  kv_cache_quantized: boolean;
+  chunk_chars: number;
+  anchor_chars: number;
+  study_pack_chars: number;
+  diagram_chars: number;
+  podcast_chars: number;
+  allow_thinking: boolean;
+  keep_alive: string;
+  num_thread: number | null;
+  strict_sequential: boolean;
+  gpu_offload: 'full' | 'partial' | 'none';
+}
+
 export interface TierInfo {
   tier: Tier;
+  recommended_tier?: Tier;
+  max_allowed_tier?: Tier;
+  recommendation_reason?: string;
+  warning?: string | null;
   usable_gpu: boolean;
   is_apple_silicon: boolean;
-  /** 16 GB+ but weak CPU on the no-GPU path — capable, just slower. */
+  /** Weak CPU on the no-GPU path — capable, just slower. */
   cpu_limited: boolean;
-  /** True when TIER_OVERRIDE or a persisted selection is in force. */
+  /** True when TIER_OVERRIDE or a non-recommended selection is in force. */
   overridden: boolean;
   signals: TierSignals;
+  profile?: RuntimeProfile;
 }
 
 /** pending | downloading | done | skipped | failed — reported per artifact. */
@@ -387,16 +413,23 @@ export interface TierReadiness {
 
 export interface TierOption {
   tier: Tier;
-  /** False for tiers heavier than the hardware supports — shown, but blocked. */
+  /** False for tiers heavier than the hardware memory floor — shown, but blocked. */
   allowed: boolean;
   recommended: boolean;
   total_download_mb: number;
   /** Why it's blocked, in plain language. Render this, don't invent copy. */
   reason: string | null;
+  /** Slowness warning when allowed above recommended tier. */
+  warning?: string | null;
+  model_label?: string;
+  effective_num_ctx?: number | null;
+  profile_mode?: string;
 }
 
 export interface SetupOverview {
   detected_tier: Tier;
+  max_allowed_tier?: Tier | null;
+  recommendation_reason?: string | null;
   selected_tier: Tier | null;
   options: TierOption[];
   readiness: TierReadiness;
@@ -572,13 +605,13 @@ export const canEnrichWithImages = (
   f.category === 'DOCUMENT' &&
   f.embedded_image_count > 0 &&
   !f.embedded_images_described &&
-  (tier === 'A' || tier === 'B');
+  hasLlm(tier);
 
 /**
  * Images exist, aren't described, and this machine can't describe them.
  *
  * The `!embedded_images_described` clause matters: a document analyzed on
- * Tier A and then opened on a machine switched to Tier C still HAS its
+ * Tier A and then opened on a machine switched to Tier D still HAS its
  * descriptions, and telling that user the feature is unavailable would
  * contradict the descriptions sitting on screen right below the message.
  */
@@ -589,7 +622,7 @@ export const imagesUnavailableOnTier = (
   f.category === 'DOCUMENT' &&
   f.embedded_image_count > 0 &&
   !f.embedded_images_described &&
-  tier === 'C';
+  (tier === 'D' || tier === 'BELOW_MIN');
 
 /**
  * True once images have genuinely been described — safe for the 🟢 badge.
@@ -698,9 +731,8 @@ export const isExplanationStale = (
   },
 ): boolean => explanationStaleReason(f) !== null;
 
-/** Explain needs an instruction-following LLM, which Tier C cannot run. */
-export const canExplain = (tier: Tier | null): boolean =>
-  tier === 'A' || tier === 'B';
+/** Explain needs an instruction-following LLM, which Tier D / BELOW_MIN cannot run. */
+export const canExplain = (tier: Tier | null): boolean => hasLlm(tier);
 
 /* ==========================================================================
    Refinement conversation (backend §12.9)

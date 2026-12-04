@@ -469,7 +469,7 @@ export function DocumentChatDrawer({
     const q = (questionText || chatInput).trim();
     if (!q || isChatLoading) return;
     if (!chatAvailable) {
-      toast.error('Document Copilot Q&A requires Tier A or Tier B hardware.');
+      toast.error('Document Copilot Q&A requires Tier A, B, or C hardware.');
       return;
     }
 
@@ -800,7 +800,7 @@ export function DocumentChatDrawer({
                 <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber/40 bg-amber-wash px-2.5 py-1.5 text-[11px] font-medium text-amber-ink">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    AI Q&amp;A is unavailable on Tier C (&lt;6 GB RAM). Audio narration &amp; text reading remain active.
+                    AI Q&amp;A is unavailable on Tier D. Audio narration &amp; text reading remain active.
                   </span>
                 </div>
               )}
@@ -818,7 +818,7 @@ export function DocumentChatDrawer({
                   placeholder={
                     chatAvailable
                       ? 'Ask any question or dictate via mic…'
-                      : 'AI Q&A requires Tier A or Tier B hardware'
+                      : 'AI Q&A requires Tier A, B, or C hardware'
                   }
                   disabled={isChatLoading || !chatAvailable}
                   className="flex-1 rounded-xl border border-line bg-paper-alt px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-1 focus:ring-blue disabled:opacity-60"

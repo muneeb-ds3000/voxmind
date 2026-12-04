@@ -702,7 +702,7 @@ def cleanup_other_tiers(keep: Tier) -> list[str]:
     """
     keep_names = {a.name for a in artifacts_for(keep)}
     removed: list[str] = []
-    for tier in (Tier.A, Tier.B, Tier.C):
+    for tier in (Tier.A, Tier.B, Tier.C, Tier.D):
         if tier is keep:
             continue
         for art in weights_for(tier):

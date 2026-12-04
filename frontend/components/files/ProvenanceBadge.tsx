@@ -20,6 +20,7 @@ import { Chip } from '@/components/ui/Card';
 import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
   canEnrichWithImages,
+  hasLlm,
   imagesUnavailableOnTier,
   includesImageContent,
   type FileDetail,
@@ -47,7 +48,7 @@ export function ProvenanceBadge({
   }
 
   if (includesImageContent(file)) {
-    if (file.category === 'DOCUMENT' && (tier === 'A' || tier === 'B')) {
+    if (file.category === 'DOCUMENT' && hasLlm(tier)) {
       const analyzedCount = parseExtractedText(file.extracted_text).images.length;
       const total = file.embedded_image_count;
       const label =

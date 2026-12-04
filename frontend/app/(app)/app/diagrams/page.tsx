@@ -31,6 +31,7 @@ import {
 import { useTierValue } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 import { formatRelative } from '@/lib/utils/format';
+import { hasLlm } from '@/types/api';
 
 const DiagramStudioModal = dynamic(
   () =>
@@ -44,7 +45,7 @@ type ScopeTab = 'all' | 'standalone' | 'linked';
 
 export default function DiagramsLibraryPage() {
   const tier = useTierValue();
-  const canGenerate = tier === 'A' || tier === 'B';
+  const canGenerate = hasLlm(tier);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 

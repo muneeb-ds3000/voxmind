@@ -204,9 +204,9 @@ def test_rewrite_selection_endpoint(client: TestClient, monkeypatch):
         == 404
     )
 
-    # Tier C check
-    _force_tier(monkeypatch, "C")
-    tier_c = client.post(
+    # Tier D check (no LLM)
+    _force_tier(monkeypatch, "D")
+    tier_d = client.post(
         f"/api/files/{fid}/rewrite-selection",
         headers=auth,
         json={
@@ -215,4 +215,4 @@ def test_rewrite_selection_endpoint(client: TestClient, monkeypatch):
             "instruction": "Fix OCR",
         },
     )
-    assert tier_c.status_code == 400
+    assert tier_d.status_code == 400

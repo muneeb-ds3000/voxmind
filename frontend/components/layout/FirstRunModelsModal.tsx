@@ -19,14 +19,16 @@ const DISMISSED_KEY = 'voxmind.setupPromptDismissed';
 const TIER_LABEL: Record<Tier, string> = {
   A: 'Tier A · High-end profile',
   B: 'Tier B · Balanced profile',
-  C: 'Tier C · Lightweight CPU',
+  C: 'Tier C · Compact AI',
+  D: 'Tier D · Lightweight CPU',
   BELOW_MIN: 'Below minimum specs',
 };
 
 const TIER_TONE: Record<Tier, 'mint' | 'blue' | 'amber' | 'coral'> = {
   A: 'mint',
   B: 'blue',
-  C: 'amber',
+  C: 'blue',
+  D: 'amber',
   BELOW_MIN: 'coral',
 };
 
@@ -62,15 +64,14 @@ export function FirstRunModelsModal() {
     setup.data?.selected_tier ??
     setup.data?.detected_tier ??
     tier.data?.tier ??
-    'C';
+    'D';
 
   const suppressedRoute =
     pathname === '/app/setup' || pathname === '/app/system';
   const hasMissingModels = summary.hasMissing && missingMb > 0;
   const open = !dismissed && !suppressedRoute && Boolean(setup.data) && hasMissingModels;
 
-  const showCpuTierATip =
-    activeTier === 'A' && tier.data != null && !tier.data.usable_gpu;
+  const tierWarning = tier.data?.warning ?? null;
 
   function handleDismiss() {
     writeDismissedForSession();
@@ -121,12 +122,9 @@ export function FirstRunModelsModal() {
           </span>
         </div>
 
-        {showCpuTierATip && (
+        {tierWarning && (
           <div className="rounded-xl border border-amber/30 bg-amber-wash/60 px-3.5 py-2.5 text-caption text-ink">
-            <strong>Tip for CPU-only laptops:</strong> Your PC meets Tier A
-            RAM (16 GB+), but without a dedicated GPU, Gemma 4 12B (~8 GB) runs
-            slower on CPU. You can pick lighter <strong>Tier B (Qwen 3.5 4B)</strong>{' '}
-            on the next screen for faster downloads and quicker replies.
+            <strong>Performance note:</strong> {tierWarning}
           </div>
         )}
 

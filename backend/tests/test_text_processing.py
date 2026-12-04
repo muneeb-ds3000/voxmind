@@ -118,13 +118,13 @@ def test_summarize_tier_a_populates_summary(client: TestClient, monkeypatch):
     assert detail["error_message"] is None
 
 
-def test_summarize_tier_c_uses_sumy_not_llm(client: TestClient, monkeypatch):
+def test_summarize_tier_d_uses_sumy_not_llm(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
-    _force_tier(monkeypatch, "C")
+    _force_tier(monkeypatch, "D")
     fid = _extracted_txt(client, auth, "One here. Two here. Three here. Four here.")
     monkeypatch.setattr(
         ollama_client, "generate_text",
-        lambda *a, **k: pytest.fail("Tier C summarize must not call the LLM"),
+        lambda *a, **k: pytest.fail("Tier D summarize must not call the LLM"),
     )
     monkeypatch.setattr(summarize, "run_sumy", lambda text: "One here. Three here.")
 
@@ -135,7 +135,7 @@ def test_summarize_tier_c_uses_sumy_not_llm(client: TestClient, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# Explain — Tiers A/B only
+# Explain — Tiers A/B/C only
 # --------------------------------------------------------------------------- #
 def test_explain_tier_b_populates_explanation(client: TestClient, monkeypatch):
     auth = _register(client, EMAIL_A)
@@ -152,15 +152,15 @@ def test_explain_tier_b_populates_explanation(client: TestClient, monkeypatch):
     assert detail["summary"] is None                 # distinct feature untouched
 
 
-def test_explain_tier_c_rejected_400_and_explanation_stays_null(
+def test_explain_tier_d_rejected_400_and_explanation_stays_null(
     client: TestClient, monkeypatch
 ):
     auth = _register(client, EMAIL_A)
-    _force_tier(monkeypatch, "C")
+    _force_tier(monkeypatch, "D")
     fid = _extracted_txt(client, auth, "Some content that would need explaining.")
     monkeypatch.setattr(
         ollama_client, "generate_text",
-        lambda *a, **k: pytest.fail("Tier C must not run Explain"),
+        lambda *a, **k: pytest.fail("Tier D must not run Explain"),
     )
 
     r = client.post(f"/api/files/{fid}/explain", headers=auth)

@@ -38,6 +38,7 @@ def build_rewrite_prompt(
     selection: str,
     instruction: str,
     mode: OutputMode,
+    tier: Tier | None = None,
     context_before: str | None = None,
     context_after: str | None = None,
 ) -> str:
@@ -64,7 +65,7 @@ def build_rewrite_prompt(
         "3. Preserve existing Markdown structure (headings, lists, code formatting, bold) "
         "unless the instruction specifically asks to change formatting.\n\n"
         "ORIGINAL DOCUMENT SOURCE:\n"
-        f"{_anchor(source)}\n"
+        f"{_anchor(source, tier=tier)}\n"
         f"{neighbors}\n"
         "SELECTED EXCERPT TO REWRITE:\n"
         f"<<<\n{selection.strip()}\n>>>\n\n"
@@ -126,6 +127,7 @@ def rewrite_selection(
         selection=cleaned_selection,
         instruction=cleaned_instruction,
         mode=mode,
+        tier=tier,
         context_before=context_before,
         context_after=context_after,
     )
@@ -138,11 +140,17 @@ def rewrite_selection(
     )
 
     ollama_client.require_ready(spec.model)
+    prof_kwargs = ollama_client.profile_kwargs_for(tier)
     raw = ollama_client.generate_text(
         spec.model,
         prompt,
         temperature=0.25,
-        num_ctx=ollama_client.recommended_num_ctx(spec.model, len(prompt)),
+        num_ctx=prof_kwargs.get(
+            "num_ctx",
+            ollama_client.recommended_num_ctx(spec.model, len(prompt), tier=tier),
+        ),
+        keep_alive=prof_kwargs.get("keep_alive"),
+        num_thread=prof_kwargs.get("num_thread"),
     )
     rewritten = _clean_model_output(raw, cleaned_selection)
     if not rewritten:
