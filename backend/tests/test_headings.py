@@ -376,3 +376,116 @@ def test_a_word_file_with_no_styled_headings_extracts_plainly(tmp_path):
 
     assert "#" not in text
     assert "Just a line." in text
+
+
+# --------------------------------------------------------------------------- #
+# Novel / Book PDF Quality — alternating headers, page numbers, TOC, reflow,
+# soft hyphens, invisible Unicode, and tracked ALL-CAPS de-splitting
+# --------------------------------------------------------------------------- #
+def test_alternating_even_odd_running_headers_and_page_numbers_are_stripped(tmp_path):
+    """Alternating verso/recto running headers and margin page numbers must be stripped,
+    while preserving the book title/author on the title page and keeping body numbers."""
+    doc = fitz.open()
+    # Page 1: Title page (title & author sit in the middle body, not running margin)
+    p0 = doc.new_page()
+    p0.insert_text((180, 260), "The Metamorphosis", fontname=PLAIN, fontsize=22)
+    p0.insert_text((195, 320), "FRANZ KAFKA", fontname=PLAIN, fontsize=12)
+
+    # Pages 2..9: Alternating even/odd running headers + bottom margin page numbers
+    for n in range(1, 9):
+        page = doc.new_page()
+        header = "FRANZ KAFKA" if (n % 2 == 1) else "The Metamorphosis"
+        page.insert_text((72, 30), header, fontname=PLAIN, fontsize=9)
+        page.insert_text(
+            (72, 180),
+            f"Paragraph {n} explains item 1 and item 2 inside the body prose carefully.",
+            fontname=PLAIN,
+            fontsize=12,
+        )
+        # Bare digits, dashed page num on one, Roman on front-like page covered separately
+        page.insert_text((280, 800), str(n), fontname=PLAIN, fontsize=11)
+
+    data = doc.tobytes()
+    doc.close()
+
+    text = _extract(data, tmp_path)
+    assert "## The Metamorphosis" in text
+    assert text.count("FRANZ KAFKA") == 1
+    assert not any(line.strip().isdigit() for line in text.splitlines())
+    assert "item 1 and item 2" in text
+
+
+def test_cross_page_paragraphs_and_soft_hyphens_rejoin_cleanly(tmp_path):
+    """Mid-sentence page breaks (even with mirrored book margins) merge cleanly while
+    indented new-page paragraphs stay separated; soft hyphens and U+2060/U+00A0 clean up."""
+    from app.services.extraction.typography import clean_unicode, dehyphenate_join
+
+    doc = fitz.open()
+    long_left = "This is a full-width narrative line that reaches to the edge."
+    # Page 0: ends mid-sentence with line-wrap hyphen
+    p0 = doc.new_page(width=420, height=595)
+    for k in range(4):
+        p0.insert_text((45, 100 + k * 20), long_left, fontname=PLAIN, fontsize=12)
+    p0.insert_text((45, 180), "Gregor wanted to give an immediate expla\u00ad", fontname=PLAIN, fontsize=12)
+
+    # Page 1: mirrored left margin (62pt), continues flush-left at 62pt (not indented!),
+    # followed by an indented new paragraph at 79pt.
+    p1 = doc.new_page(width=420, height=595)
+    p1.insert_text((62, 100), "nation to\u00a0Mr. Samsa before leaving this room right away.", fontname=PLAIN, fontsize=12)
+    p1.insert_text((62, 120), "Still the same flush paragraph continuing on page two now.", fontname=PLAIN, fontsize=12)
+    p1.insert_text((62, 140), "Wrapping nicely down to the third full line of body prose.", fontname=PLAIN, fontsize=12)
+    p1.insert_text((62, 160), "And ending the first paragraph cleanly right here.", fontname=PLAIN, fontsize=12)
+    p1.insert_text((79, 180), "A second indented paragraph starts cleanly on a new block.", fontname=PLAIN, fontsize=12)
+
+    data = doc.tobytes()
+    doc.close()
+
+    text = _extract(data, tmp_path)
+    assert "immediate explanation to Mr. Samsa before leaving" in text
+    assert "\u00ad" not in text
+    assert "\u00a0" not in text
+    assert "right here.\n\nA second indented paragraph" in text
+
+    # Direct verification for CID-font soft hyphen (\u00ad) & Word Joiner (\u2060)
+    joined, did_hyph = dehyphenate_join("immediate expla\u00ad", clean_unicode("nation\u2060—\u2060today"))
+    assert did_hyph is True
+    assert joined == "immediate explanation—today"
+    assert "\u2060" not in joined
+
+
+def test_toc_split_rows_merge_and_tracked_caps_desplit_works(tmp_path):
+    """TOC lines with dot leaders and same-baseline page numbers merge into clean bullets,
+    and tracked ALL-CAPS synthetic spaces drop while real word spaces stay intact."""
+    from app.services.extraction.typography import desplit_tracked_caps_chars
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 100), "Chapter 1 . . . . . . . . . . . . . . . .", fontname=PLAIN, fontsize=12)
+    page.insert_text((365, 100), "1", fontname=PLAIN, fontsize=12)
+    page.insert_text((72, 120), "Chapter 2 . . . . . . . . . . . . . . . .", fontname=PLAIN, fontsize=12)
+    page.insert_text((365, 120), "31", fontname=PLAIN, fontsize=12)
+    page.insert_text((72, 160), BODY, fontname=PLAIN, fontsize=12)
+    data = doc.tobytes()
+    doc.close()
+
+    text = _extract(data, tmp_path)
+    assert "- Chapter 1 — p. 1" in text
+    assert "- Chapter 2 — p. 31" in text
+
+    # Synthetic zero-padded space inside "DO WNLOAD" vs real padded space inside "AND DO"
+    # med_intra = 1.38pt on 9.8pt tracked caps; synthetic O_W = 1.74pt (pad 0), real D_D = 5.22pt (pad 1.38)
+    chars = [
+        {"c": "A", "bbox": (0.0, 0.0, 7.0, 10.0)},
+        {"c": "N", "bbox": (8.38, 0.0, 15.38, 10.0)},
+        {"c": "D", "bbox": (16.76, 0.0, 23.76, 10.0)},
+        {"c": " ", "bbox": (25.14, 0.0, 27.60, 10.0)},
+        {"c": "D", "bbox": (28.98, 0.0, 35.88, 10.0)},
+        {"c": "O", "bbox": (37.26, 0.0, 44.17, 10.0)},
+        {"c": " ", "bbox": (44.17, 0.0, 45.91, 10.0)},  # synthetic 1.74pt, zero pad!
+        {"c": "W", "bbox": (45.91, 0.0, 55.27, 10.0)},
+        {"c": "N", "bbox": (56.65, 0.0, 63.53, 10.0)},
+    ]
+    fixed, tracking_em = desplit_tracked_caps_chars(chars, 9.8)
+    assert fixed == "AND DOWN"
+    assert tracking_em >= 0.10
+

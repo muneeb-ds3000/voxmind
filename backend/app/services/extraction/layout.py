@@ -35,9 +35,13 @@ from dataclasses import dataclass, field
 
 from app.services.extraction.typography import (
     add_gap_spaces,
+    clean_unicode,
+    collapse_prose_spaces,
+    dehyphenate_join,
     normalise,
     place_markers,
     strip_private_use,
+    tracked_caps_info,
     translate_known_symbols,
 )
 
@@ -78,10 +82,57 @@ class _Row:
     x1: float = 0.0
     spans: list = field(default_factory=list)
     bullet_at: float | None = None   # x of the marker, when this row is a list item
+    font_size: float = 12.0
+    is_toc: bool = False
 
     @property
     def plain(self) -> str:
         return "".join(s["text"] for s in self.spans).strip()
+
+
+@dataclass
+class PageRender:
+    """One rendered Markdown page plus boundary metadata for cross-page reflow."""
+
+    text: str
+    starts_plain_text: bool = False
+    starts_indented: bool = False
+    starts_centered: bool = False
+    ends_plain_text: bool = False
+    ends_near_right: bool = False
+    ends_hyphenated: str | None = None
+    has_indented_para: bool = False
+
+
+# Margin-zone page numbers recognised across multi-page documents.
+_MARGIN_PAGE_NUMBER_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^\d{1,4}$"),
+    re.compile(r"^[-–—·|•]\s*\d{1,4}\s*[-–—·|•]$"),
+    re.compile(r"^(?:page|p\.?)\s*\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?$", re.I),
+    re.compile(r"^\d{1,4}\s*/\s*\d{1,4}$"),
+    re.compile(
+        r"^(?=[ivxlcdm]{1,6}$)m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$"
+    ),
+)
+
+_TRAILING_DOT_LEADER = re.compile(
+    r"^(?P<label>.+?)\s*(?:(?:[ \t]*\.){4,}|[\u2024\u2025\u2026·…]{2,})[ \t]*$"
+)
+_INLINE_TOC = re.compile(
+    r"^(?P<label>.+?)\s*(?:(?:[ \t]*\.){4,}|[\u2024\u2025\u2026·…]{2,})[ \t]*"
+    r"(?P<page>\d{1,4}|[ivxlcdm]{1,6})\s*$"
+)
+_TOC_PAGE_NUM = re.compile(r"^(?:\d{1,4}|[ivxlcdm]{1,6})$")
+_SENTENCE_END = re.compile(r"""[.!?…]["'”’)\]]*$""")
+_URL_IN_TEXT = re.compile(r"(?:https?://\S+|\b[a-z0-9-]+\.(?:org|com|net|edu|io|gov)/\S+)", re.I)
+_ORDERED_START = re.compile(r"^\d+[.)]\s+")
+
+
+def _is_margin_page_number(text: str) -> bool:
+    cleaned = clean_unicode(text, strip_soft_hyphen=True).strip()
+    if not cleaned:
+        return False
+    return any(p.match(cleaned) for p in _MARGIN_PAGE_NUMBER_PATTERNS)
 
 
 # A running header or footer lives in the page's margin. Ten per cent of the
@@ -96,38 +147,89 @@ _BOILERPLATE_MIN_PAGES = 4
 def boilerplate(doc) -> set[str]:
     """Normalised text of the document's running headers and footers.
 
-    A lecture deck repeats its title and copyright on all forty slides. On paper
-    the eye never lands on them; read aloud they are spoken forty times, and in
-    one of these documents they were a fifth of the whole text.
-
-    Both tests are needed, and position is the one that makes it safe. Judging
-    by repetition alone flagged ``@abstractmethod``, ``pass``, ``Inputs:`` and
-    ``Example:`` — real content that a tutorial legitimately repeats. Adding the
-    margin requirement dropped the false positives to none across thirty-one
-    documents while still catching every genuine footer.
+    Checks both document-wide repetition and alternating verso/recto
+    (even/odd) running headers, keeping everything strictly gated to the
+    top/bottom 10% margin bands so repeated body text is never touched.
     """
     try:
         pages = doc.page_count
         if pages < _BOILERPLATE_MIN_PAGES:
             return set()
 
-        seen: dict[str, int] = {}
-        for page in doc:
+        seen_all: dict[str, int] = {}
+        seen_even: dict[str, int] = {}
+        seen_odd: dict[str, int] = {}
+        n_even = 0
+        n_odd = 0
+        for idx, page in enumerate(doc):
             height = page.rect.height
-            for text in {t for t in _margin_texts(page, height)}:
-                seen[text] = seen.get(text, 0) + 1
+            is_even = (idx % 2) == 0
+            if is_even:
+                n_even += 1
+            else:
+                n_odd += 1
+            for text in set(_margin_texts(page, height)):
+                seen_all[text] = seen_all.get(text, 0) + 1
+                bucket = seen_even if is_even else seen_odd
+                bucket[text] = bucket.get(text, 0) + 1
 
-        threshold = max(3, int(pages * _BOILERPLATE_SHARE))
-        return {text for text, count in seen.items() if count >= threshold}
+        threshold_all = max(3, int(pages * _BOILERPLATE_SHARE))
+        out = {text for text, count in seen_all.items() if count >= threshold_all}
+        if pages >= 6:
+            if n_even >= 3:
+                thresh_e = max(3, int(n_even * _BOILERPLATE_SHARE))
+                out.update(t for t, c in seen_even.items() if c >= thresh_e)
+            if n_odd >= 3:
+                thresh_o = max(3, int(n_odd * _BOILERPLATE_SHARE))
+                out.update(t for t, c in seen_odd.items() if c >= thresh_o)
+        return out
     except Exception:  # noqa: BLE001 - furniture detection must never break extraction
         return set()
+
+
+def margin_page_number_bands(doc) -> tuple[bool, bool]:
+    """Return ``(strip_top, strip_bottom)`` when margin bands carry page numbers."""
+    try:
+        pages = doc.page_count
+        if pages < 3:
+            return (False, False)
+        top_hits = 0
+        bot_hits = 0
+        for page in doc:
+            height = page.rect.height
+            has_top = False
+            has_bot = False
+            for block in page.get_text("dict").get("blocks", []):
+                for line in block.get("lines", []):
+                    text = clean_unicode(
+                        "".join(s["text"] for s in line["spans"]),
+                        strip_soft_hyphen=True,
+                    ).strip()
+                    if not text or not _is_margin_page_number(text):
+                        continue
+                    middle = (line["bbox"][1] + line["bbox"][3]) / 2
+                    if middle < height * _MARGIN:
+                        has_top = True
+                    elif middle > height * (1 - _MARGIN):
+                        has_bot = True
+            if has_top:
+                top_hits += 1
+            if has_bot:
+                bot_hits += 1
+        min_pages = max(3, int(pages * 0.25))
+        return (top_hits >= min_pages, bot_hits >= min_pages)
+    except Exception:  # noqa: BLE001
+        return (False, False)
 
 
 def _margin_texts(page, height: float) -> list[str]:
     out: list[str] = []
     for block in page.get_text("dict").get("blocks", []):
         for line in block.get("lines", []):
-            text = "".join(s["text"] for s in line["spans"]).strip()
+            text = clean_unicode(
+                "".join(s["text"] for s in line["spans"]),
+                strip_soft_hyphen=True,
+            ).strip()
             if not text:
                 continue
             middle = (line["bbox"][1] + line["bbox"][3]) / 2
@@ -142,58 +244,122 @@ def render(
     skip: list[tuple[float, float]],
     furniture: set[str] | None = None,
     bold_means_emphasis: bool = True,
+    strip_page_numbers: tuple[bool, bool] = (False, False),
 ) -> str:
-    """The page as Markdown, ignoring any vertical band in ``skip``.
+    """The page as Markdown, ignoring any vertical band in ``skip``."""
+    rendered = render_with_meta(
+        page,
+        page_headings,
+        skip,
+        furniture=furniture,
+        bold_means_emphasis=bold_means_emphasis,
+        strip_page_numbers=strip_page_numbers,
+    )
+    return rendered.text.replace("\u00ad", "")
 
-    ``skip`` is where the tables are: the caller renders those with pdfplumber,
-    which can see ruling lines, and splices them back in at the right place.
-    ``furniture`` is the running headers and footers, dropped only where they
-    appear in the margin — the same words in the body are the author's.
-    """
-    rows = _rows(page, skip, furniture or set(), page.rect.height)
+
+def render_with_meta(
+    page,
+    page_headings: dict[str, int],
+    skip: list[tuple[float, float]],
+    furniture: set[str] | None = None,
+    bold_means_emphasis: bool = True,
+    strip_page_numbers: tuple[bool, bool] = (False, False),
+) -> PageRender:
+    """Render one page as Markdown plus boundary hints for cross-page reflow."""
+    rows, gutter = _rows(
+        page,
+        skip,
+        furniture or set(),
+        page.rect.height,
+        strip_page_numbers=strip_page_numbers,
+    )
     if not rows:
-        return ""
+        return PageRender(text="")
 
     levels = _bullet_levels(rows)
-    return _write(rows, levels, page_headings, bold_means_emphasis)
+    return _write_with_meta(
+        rows,
+        levels,
+        page_headings,
+        bold_means_emphasis,
+        page_width=float(getattr(page.rect, "width", 0.0) or 0.0),
+        gutter=gutter,
+    )
 
 
 # --------------------------------------------------------------------------- #
 # Reading the page
 # --------------------------------------------------------------------------- #
+def _row_is_monospace(spans: list[dict]) -> bool:
+    for s in spans:
+        font = s.get("font", "").lower()
+        flags = s.get("flags", 0)
+        if (flags & 8) or any(mf in font for mf in _MONO_FONTS):
+            return True
+    return False
+
+
 def _rows(
     page,
     skip: list[tuple[float, float]],
     furniture: set[str],
     height: float,
-) -> list[_Row]:
-    """Visual rows, in reading order, with bullet markers attached."""
+    strip_page_numbers: tuple[bool, bool] = (False, False),
+) -> tuple[list[_Row], float | None]:
+    """Visual rows, in reading order, with bullet markers and TOC lines merged."""
+    page_dict = page.get_text("dict")
+    tracked_caps = tracked_caps_info(page, page_dict=page_dict)
     lines: list[_Row] = []
-    for block in page.get_text("dict").get("blocks", []):
+    for block in page_dict.get("blocks", []):
         for line in block.get("lines", []):
-            spans = [s for s in line["spans"] if s["text"].strip()]
+            spans = [dict(s) for s in line["spans"] if s["text"].strip()]
             if not spans:
                 continue
             x0, y0, x1, y1 = line["bbox"]
             middle = (y0 + y1) / 2
             if any(top <= middle <= bottom for top, bottom in skip):
                 continue
-            in_margin = middle < height * _MARGIN or middle > height * (1 - _MARGIN)
-            if in_margin and furniture:
-                text = "".join(s["text"] for s in line["spans"]).strip()
-                if normalise(text) in furniture:
+            in_top = middle < height * _MARGIN
+            in_bot = middle > height * (1 - _MARGIN)
+            if in_top or in_bot:
+                raw_margin = clean_unicode(
+                    "".join(s["text"] for s in line["spans"]),
+                    strip_soft_hyphen=True,
+                ).strip()
+                if furniture and normalise(raw_margin) in furniture:
                     continue
-            # Once, here, so `plain` and the marked-up text agree and the
-            # heading lookup sees the same string `headings` built its key from.
-            # Only known symbols (arrows, checkmarks, >=) are translated before
-            # bullet matching; private-use bullet glyphs (\uf06e, \uf06c, \uf0b7)
-            # are preserved until `_GLYPH_ONLY` and `_LEADING_GLYPH` have matched.
-            add_gap_spaces(spans)
-            for span in spans:
-                span["text"] = translate_known_symbols(span["text"])
-            lines.append(_Row(y=y0, x0=x0, x1=x1, spans=spans))
+                if (in_top and strip_page_numbers[0] and _is_margin_page_number(raw_margin)) or (
+                    in_bot and strip_page_numbers[1] and _is_margin_page_number(raw_margin)
+                ):
+                    continue
 
-    lines = _reading_order(lines, page.rect.width)
+            cap_entry = tracked_caps.get((round(float(y0), 1), round(float(x0), 1)))
+            if cap_entry is not None:
+                fixed_caps = cap_entry[0]
+                orig_caps = collapse_prose_spaces(
+                    clean_unicode(
+                        "".join(s["text"] for s in line["spans"]),
+                        strip_soft_hyphen=True,
+                    ).strip()
+                )
+                if fixed_caps and fixed_caps != orig_caps:
+                    spans = [{**spans[0], "text": fixed_caps}]
+
+            add_gap_spaces(spans)
+            is_mono = _row_is_monospace(spans)
+            for span in spans:
+                t = translate_known_symbols(span["text"])
+                if is_mono:
+                    t = clean_unicode(t, strip_soft_hyphen=True)
+                else:
+                    t = collapse_prose_spaces(clean_unicode(t, strip_soft_hyphen=False))
+                span["text"] = t
+
+            font_size = max((float(s.get("size", 12.0)) for s in spans), default=12.0)
+            lines.append(_Row(y=y0, x0=x0, x1=x1, spans=spans, font_size=font_size))
+
+    lines, gutter = _reading_order_info(lines, page.rect.width)
 
     # A glyph drawn on its own is the marker for the text beside it.
     markers = [r for r in lines if _GLYPH_ONLY.match(r.plain)]
@@ -203,8 +369,6 @@ def _rows(
         target = _nearest_right_of(marker, rows)
         if target is not None:
             target.bullet_at = marker.x0
-        # A marker with nothing beside it is a drawing artefact; dropping it is
-        # better than reading "•" aloud or printing it as a stray paragraph.
 
     # A glyph that leads its own line is the same thing, written differently.
     for row in rows:
@@ -216,8 +380,7 @@ def _rows(
             _strip_leading_glyph(row, match.group("glyph"))
 
     # Strip any remaining private-use glyphs now that bullet markers have been
-    # identified, and drop any rows that became empty so ghost rows never skew
-    # the line-spacing calculation in `_leading_of`.
+    # identified, and drop empty ghost rows.
     cleaned_rows: list[_Row] = []
     for row in rows:
         for span in row.spans:
@@ -226,7 +389,53 @@ def _rows(
         if row.plain:
             cleaned_rows.append(row)
 
-    return cleaned_rows
+    return _merge_toc_rows(cleaned_rows), gutter
+
+
+def _merge_toc_rows(rows: list[_Row]) -> list[_Row]:
+    """Merge split ``Chapter 1 . . . . .`` + ``1`` baseline pairs into TOC items."""
+    out: list[_Row] = []
+    i = 0
+    while i < len(rows):
+        curr = rows[i]
+        curr_text = clean_unicode(curr.plain, strip_soft_hyphen=True).strip()
+        inline_m = _INLINE_TOC.match(curr_text)
+        if inline_m and curr.bullet_at is None:
+            label = inline_m.group("label").strip()
+            page_num = inline_m.group("page").strip()
+            curr.spans = [{**curr.spans[0], "text": f"{label} — p. {page_num}"}]
+            curr.is_toc = True
+            out.append(curr)
+            i += 1
+            continue
+
+        if i + 1 < len(rows) and curr.bullet_at is None:
+            nxt = rows[i + 1]
+            lead_m = _TRAILING_DOT_LEADER.match(curr_text)
+            nxt_text = clean_unicode(nxt.plain, strip_soft_hyphen=True).strip()
+            if (
+                lead_m
+                and nxt.bullet_at is None
+                and abs(curr.y - nxt.y) <= 2.5
+                and nxt.x0 > curr.x1 - 4.0
+                and _TOC_PAGE_NUM.match(nxt_text)
+            ):
+                label = lead_m.group("label").strip()
+                merged = _Row(
+                    y=curr.y,
+                    x0=curr.x0,
+                    x1=nxt.x1,
+                    spans=[{**curr.spans[0], "text": f"{label} — p. {nxt_text}"}],
+                    font_size=curr.font_size,
+                    is_toc=True,
+                )
+                out.append(merged)
+                i += 2
+                continue
+
+        out.append(curr)
+        i += 1
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -244,22 +453,16 @@ _MIN_LINES_FOR_COLUMNS = 10
 
 
 def _reading_order(lines: list[_Row], width: float) -> list[_Row]:
-    """Lines in the order a person reads them.
+    ordered, _ = _reading_order_info(lines, width)
+    return ordered
 
-    Sorting by vertical position alone is right for one column and wrong for
-    two: a paper set in columns comes back as left line, right line, left line,
-    which is unreadable as text and gibberish as audio.
 
-    So a gutter is looked for first — a vertical strip down the middle that no
-    line crosses. When there is one, each band of the page is emitted a column
-    at a time. A line that spans the gutter (a title, a full-width figure) is
-    neither column's, and closes the band: everything above it is read in
-    columns, then it, then the next band begins.
-    """
+def _reading_order_info(lines: list[_Row], width: float) -> tuple[list[_Row], float | None]:
+    """Lines in the order a person reads them, plus detected column gutter if any."""
     ordered = sorted(lines, key=lambda r: (round(r.y, 1), r.x0))
     gutter = _find_gutter(ordered, width)
     if gutter is None:
-        return ordered
+        return ordered, None
 
     out: list[_Row] = []
     band: list[_Row] = []
@@ -271,7 +474,7 @@ def _reading_order(lines: list[_Row], width: float) -> list[_Row]:
         else:
             band.append(row)
     out.extend(_by_column(band, gutter))
-    return out
+    return out, gutter
 
 
 def _by_column(band: list[_Row], gutter: float) -> list[_Row]:
@@ -474,17 +677,148 @@ def _detect_code_language(lines: list[str]) -> str:
 # --------------------------------------------------------------------------- #
 # Writing it out
 # --------------------------------------------------------------------------- #
+def _is_centered(row: _Row, page_width: float) -> bool:
+    if page_width <= 0:
+        return False
+    width = row.x1 - row.x0
+    center = (row.x0 + row.x1) / 2
+    return width < page_width * 0.55 and abs(center - page_width / 2) <= page_width * 0.05
+
+
+def _col_bounds_map(
+    rows: list[_Row],
+    page_headings: dict[str, int],
+    page_width: float,
+    gutter: float | None,
+) -> dict[str, tuple[float, float, float, int]]:
+    buckets: dict[str, list[_Row]] = {"all": [], "left": [], "right": []}
+    for r in rows:
+        t = r.plain
+        if not t or r.is_toc or r.bullet_at is not None:
+            continue
+        if page_headings.get(normalise(t)) and not (_row_is_monospace(r.spans) and t.lstrip().startswith("#")):
+            continue
+        if _classify_code_row(r, page_headings) in ("code", "code_continuation"):
+            continue
+        if _is_centered(r, page_width):
+            continue
+        buckets["all"].append(r)
+        if gutter is not None:
+            if r.x1 <= gutter:
+                buckets["left"].append(r)
+            elif r.x0 >= gutter:
+                buckets["right"].append(r)
+
+    out: dict[str, tuple[float, float, float, int]] = {}
+    for key, items in buckets.items():
+        if not items:
+            out[key] = (0.0, page_width, page_width, 0)
+            continue
+        x0s = sorted(r.x0 for r in items)
+        x1s = sorted(r.x1 for r in items)
+        bx0 = x0s[len(x0s) // 10]
+        bx1 = x1s[min(len(x1s) - 1, (len(x1s) * 85) // 100)]
+        out[key] = (bx0, bx1, max(bx1 - bx0, 0.0), len(items))
+    return out
+
+
+def _col_for_row(
+    row: _Row,
+    col_map: dict[str, tuple[float, float, float, int]],
+    gutter: float | None,
+) -> tuple[float, float, float, int]:
+    if gutter is not None:
+        if row.x1 <= gutter and col_map["left"][3] >= 4:
+            return col_map["left"]
+        if row.x0 >= gutter and col_map["right"][3] >= 4:
+            return col_map["right"]
+    return col_map["all"]
+
+
+def _ends_sentence(text: str) -> bool:
+    return bool(_SENTENCE_END.search(text.rstrip()))
+
+
+def _should_unwrap(
+    prev_row: _Row,
+    prev_marked: str,
+    curr_row: _Row,
+    col_x1: float,
+    col_width: float,
+    page_width: float,
+) -> bool:
+    prev_plain = prev_row.plain
+    curr_plain = curr_row.plain
+    if not prev_plain or not curr_plain:
+        return False
+
+    # Mandatory unwrap for soft-hyphenated or line-wrap-hyphenated words.
+    if prev_plain.endswith("\u00ad") and curr_plain[:1].isalpha():
+        return True
+    if (
+        re.search(r"[a-z]{2,}-$", prev_plain)
+        and not prev_plain.endswith("--")
+        and curr_plain[:1].islower()
+    ):
+        return True
+
+    if _is_centered(prev_row, page_width):
+        return False
+    if _is_centered(curr_row, page_width) and abs(curr_row.x0 - (col_x1 - col_width)) > 8.0:
+        return False
+    if col_width < 180.0 or len(prev_plain) < 30:
+        return False
+    if prev_row.x1 < col_x1 - max(prev_row.font_size * 5.0, col_width * 0.16):
+        return False
+    if prev_plain.endswith(":") or _ORDERED_START.match(curr_plain):
+        return False
+    if _URL_IN_TEXT.search(prev_plain) or _URL_IN_TEXT.search(curr_plain):
+        return False
+    pm = prev_marked.strip()
+    if pm.startswith("**") and pm.endswith("**") and pm.count("**") == 2:
+        return False
+    return True
+
+
 def _write(
     rows: list[_Row],
     levels: dict[float, int],
     page_headings: dict[str, int],
     bold_means_emphasis: bool = True,
 ) -> str:
+    return _write_with_meta(rows, levels, page_headings, bold_means_emphasis).text.replace("\u00ad", "")
+
+
+def _write_with_meta(
+    rows: list[_Row],
+    levels: dict[float, int],
+    page_headings: dict[str, int],
+    bold_means_emphasis: bool = True,
+    *,
+    page_width: float = 0.0,
+    gutter: float | None = None,
+) -> PageRender:
     out: list[str] = []
-    previous = ""   # "heading" | "bullet" | "text" | "code"
+    previous = ""   # "heading" | "bullet" | "toc" | "text" | "code"
     bullet_x: float | None = None   # where the open bullet's marker sits
     last_y: float | None = None
     leading = _leading_of(rows)
+
+    col_map = _col_bounds_map(rows, page_headings, page_width, gutter)
+    prev_text_row: _Row | None = None
+    prev_text_marked = ""
+    first_kind: str | None = None
+    first_row: _Row | None = None
+    last_kind: str | None = None
+    last_row: _Row | None = None
+    last_marked = ""
+    has_indented_para = False
+
+    def _note_first(kind: str, r: _Row) -> None:
+        nonlocal first_kind, first_row
+        if first_kind is None:
+            first_kind = kind
+            first_row = r
 
     i = 0
     while i < len(rows):
@@ -494,14 +828,30 @@ def _write(
             i += 1
             continue
 
-        level = page_headings.get(normalise(text))
-        if level and not (_is_monospace_row(row) and text.lstrip().startswith("#")):
-            # A heading is wholly bold by definition; marking it up again would
-            # put `**` inside the `##`.
+        clean_heading_text = clean_unicode(text, strip_soft_hyphen=True).strip()
+        level = page_headings.get(normalise(clean_heading_text))
+        if level and not (_is_monospace_row(row) and clean_heading_text.lstrip().startswith("#")):
             _separate(out)
-            out.append(f"{'#' * level} {text}")
+            out.append(f"{'#' * level} {clean_heading_text}")
+            _note_first("heading", row)
+            last_kind, last_row, last_marked = "heading", row, clean_heading_text
             previous = "heading"
             bullet_x = None
+            prev_text_row = None
+            last_y = row.y
+            i += 1
+            continue
+
+        if row.is_toc:
+            if previous != "toc":
+                _separate(out)
+            toc_text = clean_unicode(text, strip_soft_hyphen=True).strip()
+            out.append(f"- {toc_text}")
+            _note_first("toc", row)
+            last_kind, last_row, last_marked = "toc", row, toc_text
+            previous = "toc"
+            bullet_x = None
+            prev_text_row = None
             last_y = row.y
             i += 1
             continue
@@ -513,7 +863,11 @@ def _write(
             cluster: list[_Row] = []
             while j < len(rows):
                 curr = rows[j]
-                if _classify_code_row(curr, page_headings) in ("code", "code_continuation") and curr.bullet_at is None:
+                if (
+                    not curr.is_toc
+                    and _classify_code_row(curr, page_headings) in ("code", "code_continuation")
+                    and curr.bullet_at is None
+                ):
                     cluster.append(curr)
                     j += 1
                 else:
@@ -531,7 +885,6 @@ def _write(
                 code_lines: list[str] = []
                 prev_cy: float | None = None
                 for c_row in cluster:
-                    # If there was an actual empty line gap between blocks
                     if prev_cy is not None and leading > 0 and (c_row.y - prev_cy) > leading * 2.2:
                         code_lines.append("")
                     code_lines.append(_row_raw_text(c_row))
@@ -541,64 +894,179 @@ def _write(
                 out.append(f"```{lang}")
                 out.extend(code_lines)
                 out.append("```")
+                _note_first("code", row)
+                last_kind, last_row, last_marked = "code", cluster[-1], "```"
                 previous = "code"
                 bullet_x = None
+                prev_text_row = None
                 last_y = cluster[-1].y
                 i = j
                 continue
 
         marked = _with_emphasis(row.spans, bold_means_emphasis)
-        # A non-heading line that starts with `#` (such as a Python comment `# Plain Coffee`
-        # in a code listing) must not be emitted as a Markdown heading.
         if marked.startswith("#"):
             marked = "\\" + marked
 
         if row.bullet_at is not None:
-            if previous in ("text", "code"):
+            if previous in ("text", "code", "toc"):
                 _separate(out)
-            out.append(f"{'  ' * _level_of(row, levels)}- {marked}")
+            marked_clean = marked.replace("\u00ad", "") if not marked.rstrip().endswith("\u00ad") else marked
+            out.append(f"{'  ' * _level_of(row, levels)}- {marked_clean}")
+            _note_first("bullet", row)
+            last_kind, last_row, last_marked = "bullet", row, marked_clean
             previous = "bullet"
             bullet_x = row.bullet_at
+            prev_text_row = None
             last_y = row.y
             i += 1
             continue
 
-        # Plain text. After a heading it starts a paragraph. After a bullet it
-        # depends on where the page put it, and getting that wrong is expensive:
-        # an unindented line under a list item is a *continuation* to Markdown,
-        # so a new section written directly beneath a bullet was swallowed by it.
-        # A whole run of headings — "2. Checklists", "3. Assumptions analysis",
-        # "4. Diagramming techniques" — ended up inside the bullet above them,
-        # and the reader saw one unbroken paragraph where the document had four.
-        #
-        # The page distinguishes them plainly, in two ways. A line that wraps
-        # the one above is set at the body's own leading; a line that begins
-        # something new is pushed down by the space between paragraphs. And a
-        # line that wraps a bullet is indented under that bullet's *text*, while
-        # one that leaves the list returns to the margin, left of its marker.
-        #
-        # In the risk notes those are 17pt against 25pt, and 144pt against 72pt:
-        # not close calls. Either signal alone is enough to end the block.
-        starts_block = last_y is not None and row.y - last_y > leading * _NEW_BLOCK_LEADING
+        col_x0, col_x1, col_width, col_count = _col_for_row(row, col_map, gutter)
+        indent_threshold = max(8.0, row.font_size * 0.7)
+        row_indented = (
+            col_count >= 4
+            and not _is_centered(row, page_width)
+            and (row.x0 - col_x0 >= indent_threshold)
+        )
+        indent_break = (
+            previous == "text"
+            and prev_text_row is not None
+            and row_indented
+            and (row.x0 - prev_text_row.x0 >= 6.0 or _ends_sentence(prev_text_row.plain))
+        )
+        if row_indented:
+            has_indented_para = True
+
+        starts_block = (last_y is not None and row.y - last_y > leading * _NEW_BLOCK_LEADING) or indent_break
         leaves_list = (
             previous == "bullet" and bullet_x is not None and row.x0 < bullet_x - _WRAP_SLACK
         )
-        if (starts_block or leaves_list) and previous in ("bullet", "text", "code"):
+        if (starts_block or leaves_list or previous == "toc") and previous in ("bullet", "text", "code", "toc"):
             _separate(out)
             previous = "heading"   # so the branch below leaves it alone
             bullet_x = None
+            prev_text_row = None
 
         if previous == "heading":
             _separate(out)
         if previous == "bullet" and out:
-            out[-1] = f"{out[-1]} {marked}"
+            out[-1], _ = dehyphenate_join(out[-1], marked)
+            last_kind, last_row, last_marked = "bullet", row, out[-1]
+        elif (
+            previous == "text"
+            and prev_text_row is not None
+            and out
+            and _should_unwrap(prev_text_row, prev_text_marked, row, col_x1, col_width, page_width)
+        ):
+            out[-1], _ = dehyphenate_join(out[-1], marked)
+            prev_text_row = row
+            prev_text_marked = marked
+            last_kind, last_row, last_marked = "text", row, marked
         else:
+            if out and out[-1] and "\u00ad" in out[-1]:
+                out[-1] = out[-1].replace("\u00ad", "")
             out.append(marked)
             previous = "text"
+            prev_text_row = row
+            prev_text_marked = marked
+            _note_first("text", row)
+            last_kind, last_row, last_marked = "text", row, marked
         last_y = row.y
         i += 1
 
-    return merge_adjacent_code_blocks("\n".join(out).strip())
+    # Strip internal soft hyphens in finished lines, preserving a trailing soft hyphen
+    # on the very last plain-text line for cross-page reflow.
+    for idx in range(len(out)):
+        if idx == len(out) - 1 and last_kind == "text" and out[idx].rstrip().endswith("\u00ad"):
+            head = out[idx].rstrip()
+            out[idx] = head[:-1].replace("\u00ad", "") + "\u00ad"
+        elif "\u00ad" in out[idx]:
+            out[idx] = out[idx].replace("\u00ad", "")
+
+    rendered_text = merge_adjacent_code_blocks("\n".join(out).strip())
+
+    starts_indented = False
+    starts_centered = False
+    if first_kind == "text" and first_row is not None:
+        fc_x0, _, _, fc_count = _col_for_row(first_row, col_map, gutter)
+        starts_centered = _is_centered(first_row, page_width)
+        starts_indented = (
+            fc_count >= 4
+            and not starts_centered
+            and (first_row.x0 - fc_x0 >= max(8.0, first_row.font_size * 0.7))
+        )
+        if starts_indented:
+            has_indented_para = True
+
+    ends_near_right = False
+    ends_hyphenated: str | None = None
+    if last_kind == "text" and last_row is not None:
+        _, lc_x1, lc_width, lc_count = _col_for_row(last_row, col_map, gutter)
+        if lc_count >= 4 and lc_width > 0:
+            ends_near_right = last_row.x1 >= lc_x1 - max(last_row.font_size * 5.0, lc_width * 0.16)
+        elif page_width > 0:
+            ends_near_right = (last_row.x1 - last_row.x0) >= page_width * 0.55
+
+        tail = last_marked.rstrip()
+        if tail.endswith("\u00ad"):
+            ends_hyphenated = "soft"
+        elif re.search(r"[a-z]{2,}-$", tail) and not tail.endswith("--"):
+            ends_hyphenated = "hard"
+
+    return PageRender(
+        text=rendered_text,
+        starts_plain_text=(first_kind == "text"),
+        starts_indented=starts_indented,
+        starts_centered=starts_centered,
+        ends_plain_text=(last_kind == "text"),
+        ends_near_right=ends_near_right,
+        ends_hyphenated=ends_hyphenated,
+        has_indented_para=has_indented_para,
+    )
+
+
+def join_pages(renders: list[PageRender]) -> str:
+    """Join rendered pages with paragraph breaks, merging mid-paragraph page continuations."""
+    non_empty = [r for r in renders if r.text and r.text.strip()]
+    if not non_empty:
+        return ""
+
+    doc_uses_indent = sum(1 for r in non_empty if r.has_indented_para) >= 3
+    acc = non_empty[0].text.strip()
+    prev = non_empty[0]
+
+    for curr in non_empty[1:]:
+        curr_text = curr.text.strip()
+        tail = acc.rstrip()
+        head = curr_text.lstrip()
+
+        can_merge = (
+            prev.ends_plain_text
+            and curr.starts_plain_text
+            and not curr.starts_indented
+            and not curr.starts_centered
+            and not tail.endswith((":", "```"))
+            and not bool(_URL_IN_TEXT.search(tail.splitlines()[-1]))
+            and not head.startswith(("#", "- ", "```", "|"))
+            and not bool(_ORDERED_START.match(head))
+            and not bool(_URL_IN_TEXT.search(head.splitlines()[0]))
+            and (
+                prev.ends_hyphenated is not None
+                or not _ends_sentence(tail)
+                or (doc_uses_indent and prev.ends_near_right)
+            )
+        )
+        if can_merge:
+            acc, _ = dehyphenate_join(acc, curr_text)
+        else:
+            if acc.rstrip().endswith("\u00ad"):
+                acc = acc.rstrip()[:-1]
+            acc = f"{acc}\n\n{curr_text}"
+        prev = curr
+
+    if "\u00ad" in acc:
+        acc = acc.replace("\u00ad", "")
+    return merge_adjacent_code_blocks(acc).strip()
 
 
 def merge_adjacent_code_blocks(markdown: str) -> str:

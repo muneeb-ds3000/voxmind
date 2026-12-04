@@ -24,6 +24,21 @@ import unicodedata
 # letter spacing inside a word does not invent one.
 _GAP_RATIO = 0.18
 
+_SPACE_VARIANTS = ("\u00a0", "\u2007", "\u202f", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2008", "\u2009", "\u200a")
+_ZERO_WIDTH_CHARS = ("\u2060", "\u200b", "\ufeff")
+
+_COMPOUND_PREFIXES = frozenset(
+    {
+        "self", "non", "anti", "all", "co", "ex", "half", "mid", "no", "pre",
+        "re", "sub", "well", "high", "low", "full", "long", "short", "old",
+        "open", "one", "two", "three", "four", "five", "six", "seven", "eight",
+        "nine", "ten", "first", "second", "third", "cross", "up", "over",
+        "under", "out", "off", "by", "armour", "grey", "blue", "red", "black",
+        "white", "dark", "light", "wide", "deep", "near", "far", "ill", "thick",
+        "thin", "sweet", "much", "ever", "sixteen", "dry", "tip",
+    }
+)
+
 
 # Symbol and Wingdings characters have no Unicode identity: a PDF stores them as
 # private-use codepoints that only make sense with the original font loaded. A
@@ -73,9 +88,201 @@ def translate_symbols(text: str) -> str:
     return strip_private_use(translate_known_symbols(text))
 
 
+def clean_unicode(text: str, *, strip_soft_hyphen: bool = False) -> str:
+    """Normalize space variants and strip invisible format/zero-width joiners."""
+    if not text:
+        return text
+    for ch in _SPACE_VARIANTS:
+        if ch in text:
+            text = text.replace(ch, " ")
+    for ch in _ZERO_WIDTH_CHARS:
+        if ch in text:
+            text = text.replace(ch, "")
+    if strip_soft_hyphen and "\u00ad" in text:
+        text = text.replace("\u00ad", "")
+    return text
+
+
+def collapse_prose_spaces(text: str) -> str:
+    """Collapse repeated horizontal spaces/tabs in prose spans to a single space."""
+    if not text or ("  " not in text and "\t" not in text):
+        return text
+    return re.sub(r"[ \t]{2,}", " ", text)
+
+
+def dehyphenate_join(left: str, right: str) -> tuple[str, bool]:
+    """Join two wrapped prose lines, rejoining broken hyphenated words when appropriate.
+
+    Returns ``(joined_text, was_dehyphenated)``.
+    """
+    r_stripped = right.lstrip()
+    if not left:
+        return r_stripped, False
+    l_stripped = left.rstrip()
+    if not r_stripped:
+        return l_stripped, False
+
+    # Soft hyphen at line end is always a discretionary break inside one word.
+    if l_stripped.endswith("\u00ad") and r_stripped[0].isalpha():
+        return l_stripped[:-1] + r_stripped, True
+
+    # ASCII hyphen at line wrap: rejoin unless stem is a common compound prefix.
+    m = re.search(r"([a-z]{2,})-$", l_stripped)
+    if m and not l_stripped.endswith("--") and r_stripped[0].islower():
+        stem = m.group(1)
+        if stem in _COMPOUND_PREFIXES:
+            return l_stripped + r_stripped, True
+        return l_stripped[:-1] + r_stripped, True
+
+    return f"{l_stripped} {r_stripped}", False
+
+
 def normalise(text: str) -> str:
     """Compare text by its words, ignoring case and spacing."""
-    return " ".join(text.split()).casefold()
+    cleaned = clean_unicode(text, strip_soft_hyphen=True)
+    return " ".join(cleaned.split()).casefold()
+
+
+def _is_short_all_caps(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or len(stripped) > 80:
+        return False
+    letters = [c for c in stripped if c.isalpha()]
+    return 4 <= len(letters) <= 60 and all(c.isupper() for c in letters)
+
+
+def desplit_tracked_caps_chars(chars: list[dict], font_size: float) -> tuple[str, float]:
+    """Rebuild a tracked ALL-CAPS line from rawdict chars, dropping synthetic intra-word spaces.
+
+    PyMuPDF inserts zero-padded synthetic spaces inside wide tracked uppercase pairs
+    (e.g. ``O`` + ``W`` in ``DO WNLOAD`` or ``HO W``). Real word spaces on tracked lines
+    carry the line's letter-spacing padding on both sides and a much wider total gap.
+    """
+    if not chars:
+        return "", 0.0
+
+    # Strip leading/trailing whitespace chars
+    start = 0
+    end = len(chars)
+    while start < end and chars[start].get("c", "").isspace():
+        start += 1
+    while end > start and chars[end - 1].get("c", "").isspace():
+        end -= 1
+    trimmed = chars[start:end]
+    if not trimmed:
+        return "", 0.0
+
+    intra = [
+        trimmed[i + 1]["bbox"][0] - trimmed[i]["bbox"][2]
+        for i in range(len(trimmed) - 1)
+        if trimmed[i].get("c", "").isalpha() and trimmed[i + 1].get("c", "").isalpha()
+    ]
+    med_intra = sorted(intra)[len(intra) // 2] if len(intra) >= 3 else 0.0
+    tracking_em = med_intra / max(font_size, 1.0)
+
+    space_entries: list[tuple[int, float, float, float]] = []
+    for i, ch in enumerate(trimmed):
+        if ch.get("c") != " " or i == 0 or i + 1 >= len(trimmed):
+            continue
+        prev_c = trimmed[i - 1]
+        next_c = trimmed[i + 1]
+        if prev_c.get("c", "").isspace() or next_c.get("c", "").isspace():
+            continue
+        total = next_c["bbox"][0] - prev_c["bbox"][2]
+        pad_l = ch["bbox"][0] - prev_c["bbox"][2]
+        pad_r = next_c["bbox"][0] - ch["bbox"][2]
+        space_entries.append((i, total, pad_l, pad_r))
+
+    drop_indices: set[int] = set()
+    if space_entries:
+        max_space = max(t for _, t, _, _ in space_entries)
+        min_space = min(t for _, t, _, _ in space_entries)
+        if tracking_em >= 0.06:
+            for i, total, pad_l, pad_r in space_entries:
+                if pad_l <= 0.15 and pad_r <= 0.15 and total <= med_intra * 1.9:
+                    if max_space <= med_intra * 2.5 or total < max_space * 0.55:
+                        drop_indices.add(i)
+        else:
+            # Handle extreme single-char letter-spaced lines (few adjacent alpha pairs).
+            raw_joined = "".join(c.get("c", "") for c in trimmed)
+            tokens = raw_joined.split()
+            single_char_tokens = sum(1 for tok in tokens if len(tok) == 1)
+            if (
+                len(tokens) >= 4
+                and single_char_tokens >= 4
+                and all(pl <= 0.15 and pr <= 0.15 for _, _, pl, pr in space_entries)
+                and min_space > 0
+                and max_space >= min_space * 2.0
+            ):
+                for i, total, _, _ in space_entries:
+                    if total < max_space * 0.55:
+                        drop_indices.add(i)
+                tracking_em = max(tracking_em, (min_space / max(font_size, 1.0)) * 0.5)
+
+    rebuilt = "".join(
+        ch.get("c", "") for idx, ch in enumerate(trimmed) if idx not in drop_indices
+    )
+    return clean_unicode(rebuilt, strip_soft_hyphen=True).strip(), tracking_em
+
+
+def tracked_caps_info(
+    page,
+    page_dict: dict | None = None,
+) -> dict[tuple[float, float], tuple[str, float]]:
+    """Detect tracked ALL-CAPS lines on ``page`` and return fixed text + tracking ratio.
+
+    Fast-paths cleanly without calling ``rawdict`` when the page contains no
+    short ALL-CAPS candidate lines outside the extreme top/bottom running margins.
+    """
+    try:
+        d = page_dict if page_dict is not None else page.get_text("dict")
+        rect = getattr(page, "rect", None)
+        height = float(getattr(rect, "height", 0.0) or 0.0)
+    except Exception:  # noqa: BLE001
+        return {}
+
+    has_candidate = False
+    for block in d.get("blocks", []):
+        for line in block.get("lines", []):
+            spans = [s for s in line.get("spans", []) if s.get("text", "").strip()]
+            if not spans:
+                continue
+            y0, y1 = line["bbox"][1], line["bbox"][3]
+            if height > 0:
+                mid = (y0 + y1) / 2
+                if mid < height * 0.09 or mid > height * 0.91:
+                    continue
+            text = clean_unicode("".join(s["text"] for s in line["spans"]), strip_soft_hyphen=True)
+            if _is_short_all_caps(text):
+                has_candidate = True
+                break
+        if has_candidate:
+            break
+
+    if not has_candidate:
+        return {}
+
+    try:
+        raw = page.get_text("rawdict")
+    except Exception:  # noqa: BLE001
+        return {}
+
+    out: dict[tuple[float, float], tuple[str, float]] = {}
+    for block in raw.get("blocks", []):
+        for line in block.get("lines", []):
+            spans = line.get("spans", [])
+            chars = [c for s in spans for c in s.get("chars", [])]
+            if not chars:
+                continue
+            raw_text = clean_unicode("".join(c.get("c", "") for c in chars), strip_soft_hyphen=True)
+            if not _is_short_all_caps(raw_text):
+                continue
+            font_size = max((float(s.get("size", 1.0)) for s in spans), default=1.0)
+            fixed, tracking_em = desplit_tracked_caps_chars(chars, font_size)
+            if fixed:
+                key = (round(float(line["bbox"][1]), 1), round(float(line["bbox"][0]), 1))
+                out[key] = (fixed, tracking_em)
+    return out
 
 
 def add_gap_spaces(spans: list) -> None:

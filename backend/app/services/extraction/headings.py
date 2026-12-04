@@ -40,7 +40,12 @@ from __future__ import annotations
 import logging
 import re
 
-from app.services.extraction.typography import join, normalise  # noqa: F401 (re-exported)
+from app.services.extraction.typography import (
+    clean_unicode,
+    join,
+    normalise,  # noqa: F401 (re-exported)
+    tracked_caps_info,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,14 +64,8 @@ _MAX_HEADING_CHARS = 80
 _LEVELS = (2, 3, 4)
 
 
-def detect(doc) -> dict[int, dict[str, int]]:
-    """Map page index -> ``{heading text: markdown level}`` for a PyMuPDF doc.
-
-    Levels are assigned by size, largest first. A document whose headings are
-    all one size — which is the common case, since most are distinguished by
-    weight alone — gets a single level, and reads as a flat list of sections
-    rather than a fake hierarchy invented from nothing.
-    """
+def detect(doc, furniture: set[str] | None = None) -> dict[int, dict[str, int]]:
+    """Map page index -> ``{heading text: markdown level}`` for a PyMuPDF doc."""
     try:
         body_size, bold_ratio = _profile(doc)
     except Exception:  # noqa: BLE001 - never let styling break extraction
@@ -78,7 +77,7 @@ def detect(doc) -> dict[int, dict[str, int]]:
     try:
         candidates: dict[int, dict[str, float]] = {}
         for index, page in enumerate(doc):
-            found = _page_candidates(page, body_size, use_bold)
+            found = _page_candidates(page, body_size, use_bold, furniture=furniture)
             if found:
                 candidates[index] = found
     except Exception:  # noqa: BLE001
@@ -131,9 +130,60 @@ def _profile(doc) -> tuple[float, float]:
     return body_size, (bold_chars / total_chars if total_chars else 0.0)
 
 
-def _page_candidates(page, body_size: float, use_bold: bool) -> dict[str, float]:
+def _is_centered_tracked_heading(
+    line: dict,
+    lines: list[dict],
+    body_size: float,
+    page_width: float,
+    page_height: float,
+    furniture: set[str] | None,
+) -> bool:
+    """Recognise standalone centered, letter-spaced ALL-CAPS section titles."""
+    text = line["text"]
+    if furniture and normalise(text) in furniture:
+        return False
+    if page_height > 0 and not (0.095 * page_height <= line["middle"] <= 0.85 * page_height):
+        return False
+    if line.get("tracking_em", 0.0) < 0.06:
+        return False
+    letters = [c for c in text if c.isalpha()]
+    if not (4 <= len(letters) <= 60 and all(c.isupper() for c in letters)):
+        return False
+
+    x0, y0, x1, y1 = line["bbox"]
+    if page_width <= 0:
+        return False
+    if (x1 - x0) >= page_width * 0.75:
+        return False
+    if abs(((x0 + x1) / 2) - page_width / 2) > page_width * 0.08:
+        return False
+
+    # Exclude author bylines directly underneath a larger title on the same page.
+    above_max_size = max(
+        (other["size"] for other in lines if other is not line and other["bbox"][3] <= y0 + 2.0),
+        default=0.0,
+    )
+    if above_max_size >= body_size * 1.3:
+        return False
+
+    below_y0s = [other["bbox"][1] for other in lines if other is not line and other["bbox"][1] > y1 + 1.0]
+    if not below_y0s:
+        return False
+    min_gap = min(below_y0s) - y1
+    return min_gap >= max(line["height"] * 2.0, 22.0)
+
+
+def _page_candidates(
+    page,
+    body_size: float,
+    use_bold: bool,
+    furniture: set[str] | None = None,
+) -> dict[str, float]:
     """Heading text -> its size, for one page."""
     lines = _lines(page)
+    rect = getattr(page, "rect", None)
+    page_width = float(getattr(rect, "width", 0.0) or 0.0)
+    page_height = float(getattr(rect, "height", 0.0) or 0.0)
     found: dict[str, float] = {}
 
     for line in lines:
@@ -141,7 +191,13 @@ def _page_candidates(page, body_size: float, use_bold: bool) -> dict[str, float]
         if not could_be_heading(text):
             continue
         larger = line["size"] >= body_size * _LARGER_THAN_BODY
-        if not larger and not (use_bold and line["bold"]):
+        bold_hit = use_bold and line["bold"]
+        tracked_hit = (
+            not larger
+            and not bold_hit
+            and _is_centered_tracked_heading(line, lines, body_size, page_width, page_height, furniture)
+        )
+        if not larger and not bold_hit and not tracked_hit:
             continue
         if _has_sibling(line, lines):
             continue
@@ -194,31 +250,41 @@ def _has_sibling(line: dict, lines: list[dict]) -> bool:
 
 def _lines(page) -> list[dict]:
     """Every non-empty line on a page, with the typography kept."""
+    page_dict = page.get_text("dict")
+    tracked = tracked_caps_info(page, page_dict=page_dict)
     out: list[dict] = []
-    for block in page.get_text("dict").get("blocks", []):
+    for block in page_dict.get("blocks", []):
         for line in block.get("lines", []):
-            info = _line_info(line)
+            info = _line_info(line, tracked=tracked)
             if info:
                 out.append(info)
     return out
 
 
-def _line_info(line) -> dict | None:
+def _line_info(
+    line,
+    tracked: dict[tuple[float, float], tuple[str, float]] | None = None,
+) -> dict | None:
     # Spans that are pure whitespace carry no weight — an emoji bullet renders
     # as a blank span here, and judging a line by it would call every heading
     # non-bold.
-    spans = [s for s in line["spans"] if s["text"].strip()]
+    spans = [dict(s) for s in line["spans"] if s["text"].strip()]
     if not spans:
         return None
 
     # `join` restores the spaces the page expressed as distance rather than as
     # characters, so this text matches what `layout` writes out and the lookup
     # actually finds the heading.
-    text = join(line["spans"]).strip()
+    x0, y0, x1, y1 = line["bbox"]
+    cap_entry = (tracked or {}).get((round(float(y0), 1), round(float(x0), 1)))
+    tracking_em = cap_entry[1] if cap_entry else 0.0
+    if cap_entry and cap_entry[0]:
+        text = clean_unicode(cap_entry[0], strip_soft_hyphen=True).strip()
+    else:
+        text = clean_unicode(join([dict(s) for s in line["spans"]]), strip_soft_hyphen=True).strip()
     if not text:
         return None
 
-    x0, y0, x1, y1 = line["bbox"]
     return {
         "text": text,
         "bold": all(_is_bold(s) for s in spans),
@@ -227,6 +293,7 @@ def _line_info(line) -> dict | None:
         "bbox": (x0, y0, x1, y1),
         "middle": (y0 + y1) / 2,
         "height": max(y1 - y0, 1.0),
+        "tracking_em": tracking_em,
     }
 
 

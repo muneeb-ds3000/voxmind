@@ -77,6 +77,8 @@ _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 
 _MULTI_BLANK = re.compile(r"\n{3,}")
 _TRAILING_WS = re.compile(r"[ \t]+$", re.MULTILINE)
+# Four or more dot-leader dots (never three-dot ellipses `...`).
+_DOT_LEADER = re.compile(r"(?:\s*\.\s*){4,}|[ \t]*[\u2024\u2025·…]{2,}[ \t]*")
 
 
 def strip_markdown_for_speech(
@@ -109,11 +111,17 @@ def strip_markdown_for_speech(
         return ""
 
     out = text.replace("\r\n", "\n").replace("\r", "\n")
+    out = re.sub(r"(\w)\u00ad[ \t]*\n[ \t]*(\w)", r"\1\2", out)
+    out = out.replace("\u00a0", " ")
+    for ch in ("\u00ad", "\u2060", "\u200b", "\ufeff"):
+        if ch in out:
+            out = out.replace(ch, "")
 
     # Rejoin PDF line-wraps BEFORE markers are stripped, while `- ` and `##`
     # still mark which lines own their own line. Stripping first made two
     # separate bullets look like one wrapped sentence, and they were merged.
     out = unwrap_wrapped_lines(out)
+    out = _DOT_LEADER.sub(", ", out)
 
     # Before every rule below, because all of them read markers. A tag arriving
     # as `\<div>` is not recognised as a tag, so the block it opens is read out

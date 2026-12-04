@@ -347,3 +347,18 @@ def test_sub_sentence_phrase_muting_cleans_commas_and_spacing():
     assert "docx" not in res
     assert ",," not in res
     assert res == "The system supports multiple formats, for study."
+
+
+def test_strip_cleans_soft_hyphens_joiners_and_dot_leaders_but_keeps_ellipsis():
+    raw = (
+        "expla\u00ad\nnation of\u00a0Mr.\u2060\u2014\u2060Samsa...\n"
+        "Chapter 1 . . . . . . . . . . 1\n"
+    )
+    out = strip(raw)
+    assert "explanation" in out
+    assert "\u00ad" not in out
+    assert "\u2060" not in out
+    assert "\u00a0" not in out
+    assert "..." in out
+    assert ". . . ." not in out
+

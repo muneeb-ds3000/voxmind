@@ -46,6 +46,9 @@ def clean_text(raw: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("\f", "\n").replace("\v", "\n")
 
+    # Rejoin soft-hyphenated words BEFORE stripping Unicode Cf format chars.
+    text = re.sub(r"(\w)\u00ad[ \t]*\n[ \t]*(\w)", r"\1\2", text)
+
     text = _strip_control_chars(text)
 
     # De-hyphenate words split across a line break: "inter-\nnational" →

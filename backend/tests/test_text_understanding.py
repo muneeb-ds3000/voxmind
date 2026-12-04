@@ -387,3 +387,13 @@ def test_tier_aware_chunking_keeps_medium_docs_single_pass():
         source=text, current="Short summary.", instruction="Keep brief", prior_instructions=[], tier=Tier.A
     )
     assert "source truncated for length" not in prompt_a
+
+
+def test_clean_text_rejoins_soft_hyphens_before_control_char_strip():
+    raw = "immediate expla\u00ad\nnation for Mr.\u00a0Samsa\u2060—\u2060today"
+    cleaned = clean_text(raw)
+    assert "explanation" in cleaned
+    assert "\u00ad" not in cleaned
+    assert "\u2060" not in cleaned
+    assert "\u00a0" not in cleaned
+

@@ -46,27 +46,31 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
 
     with fitz.open(file_path) as doc:
         page_count = doc.page_count
-        # Read the typography once, before any page is flattened to a string.
-        page_headings = headings.detect(doc)
         # Running headers and footers, found once across the whole document.
         furniture = layout.boilerplate(doc)
+        # Alternating/consistent margin page-number bands, found once across the doc.
+        strip_page_numbers = layout.margin_page_number_bands(doc)
+        # Read the typography once, before any page is flattened to a string.
+        page_headings = headings.detect(doc, furniture=furniture)
         # A wholly bold document has a bold body, not bold emphasis.
         bold_means_emphasis = headings.bold_is_meaningful(doc)
         # Repeated slide-template graphics (logos, watermarks) that recur across
         # 3+ pages in a deck are furniture, not content figures.
         template_xrefs = _template_image_xrefs(doc)
         seen_hashes: set[str] = set()
+        page_renders: list[layout.PageRender] = []
 
         for index, page in enumerate(doc):
-            page_text = _render_page(
+            rendered = _render_page_with_meta(
                 page,
                 page_headings.get(index, {}),
                 table_pages.get(index, []),
                 furniture,
                 bold_means_emphasis,
+                strip_page_numbers=strip_page_numbers,
             )
-            if page_text:
-                text_parts.append(page_text)
+            if rendered.text:
+                page_renders.append(rendered)
             if embedded_dir is not None:
                 embedded_count += _save_page_images(
                     doc,
@@ -76,7 +80,7 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
                     seen_hashes=seen_hashes,
                 )
 
-    text = layout.merge_adjacent_code_blocks("\n".join(text_parts)).strip()
+    text = layout.join_pages(page_renders).strip()
     return ExtractionResult(
         text=text,
         page_count=page_count,
@@ -90,36 +94,91 @@ def _render_page(
     page_tables: list,
     furniture: set[str],
     bold_means_emphasis: bool = True,
+    strip_page_numbers: tuple[bool, bool] = (False, False),
 ) -> str:
-    """One page as Markdown: prose from its typography, tables from their rules.
+    return _render_page_with_meta(
+        page,
+        page_headings,
+        page_tables,
+        furniture,
+        bold_means_emphasis,
+        strip_page_numbers=strip_page_numbers,
+    ).text.replace("\u00ad", "")
 
-    The two renderers see different things and neither replaces the other.
-    pdfplumber finds ruling lines, so it owns the grids; it returns flat text
-    everywhere else, which would throw away the bullets, nesting and emphasis
-    that ``layout`` recovers. So each table is cut out by position and the bands
-    between them are rendered from the page's spans.
-    """
+
+def _render_page_with_meta(
+    page,
+    page_headings: dict[str, int],
+    page_tables: list,
+    furniture: set[str],
+    bold_means_emphasis: bool = True,
+    strip_page_numbers: tuple[bool, bool] = (False, False),
+) -> layout.PageRender:
+    """One page as Markdown: prose from its typography, tables from their rules."""
     bands = [(top, bottom) for top, bottom, _ in page_tables]
-    prose = layout.render(page, page_headings, bands, furniture, bold_means_emphasis)
-
     if not page_tables:
-        return prose
+        return layout.render_with_meta(
+            page,
+            page_headings,
+            bands,
+            furniture,
+            bold_means_emphasis,
+            strip_page_numbers=strip_page_numbers,
+        )
 
     # Rebuild top to bottom so a table stays where the author put it.
     parts: list[str] = []
+    first_slice: layout.PageRender | None = None
+    last_slice: layout.PageRender | None = None
+    has_indented = False
     cursor = 0.0
     for top, bottom, markdown in page_tables:
-        above = layout.render(page, page_headings, _outside(bands, cursor, top), furniture, bold_means_emphasis)
-        if above:
-            parts.append(above)
+        above = layout.render_with_meta(
+            page,
+            page_headings,
+            _outside(bands, cursor, top),
+            furniture,
+            bold_means_emphasis,
+            strip_page_numbers=strip_page_numbers,
+        )
+        if above.text:
+            if first_slice is None:
+                first_slice = above
+            last_slice = above
+            has_indented = has_indented or above.has_indented_para
+            parts.append(above.text)
+        elif first_slice is None:
+            first_slice = layout.PageRender(text="", starts_plain_text=False)
         parts.append(markdown)
+        last_slice = layout.PageRender(text=markdown, ends_plain_text=False)
         cursor = bottom
 
-    trailing = layout.render(page, page_headings, _outside(bands, cursor, page.rect.y1), furniture, bold_means_emphasis)
-    if trailing:
-        parts.append(trailing)
+    trailing = layout.render_with_meta(
+        page,
+        page_headings,
+        _outside(bands, cursor, page.rect.y1),
+        furniture,
+        bold_means_emphasis,
+        strip_page_numbers=strip_page_numbers,
+    )
+    if trailing.text:
+        if first_slice is None:
+            first_slice = trailing
+        last_slice = trailing
+        has_indented = has_indented or trailing.has_indented_para
+        parts.append(trailing.text)
 
-    return "\n\n".join(parts).strip()
+    combined = "\n\n".join(parts).strip()
+    return layout.PageRender(
+        text=combined,
+        starts_plain_text=bool(first_slice and first_slice.starts_plain_text),
+        starts_indented=bool(first_slice and first_slice.starts_indented),
+        starts_centered=bool(first_slice and first_slice.starts_centered),
+        ends_plain_text=bool(last_slice and last_slice.ends_plain_text),
+        ends_near_right=bool(last_slice and last_slice.ends_near_right),
+        ends_hyphenated=last_slice.ends_hyphenated if last_slice else None,
+        has_indented_para=has_indented,
+    )
 
 
 def _outside(bands: list, top: float, bottom: float) -> list[tuple[float, float]]:
