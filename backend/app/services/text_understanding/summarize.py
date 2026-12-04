@@ -28,6 +28,7 @@ from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import (
     COMBINE_SUMMARY_PROMPT,
     SUMMARIZE_PROMPT,
+    build_combine_summary_prompt,
     build_summarize_prompt,
 )
 
@@ -81,17 +82,22 @@ def _summarize_llm(
 ) -> str:
     chunks = chunker.chunk_text(text)
     ollama_client.require_ready(model)
+    total_words = len(text.split())
 
-    def prompt_for(chunk_text: str) -> str:
+    def prompt_for(chunk_text: str, words_hint: int) -> str:
         return build_summarize_prompt(
-            chunk_text, profile=profile, detail_level=detail_level, format_style=format_style
+            chunk_text,
+            profile=profile,
+            detail_level=detail_level,
+            format_style=format_style,
+            source_words=words_hint,
         )
 
     if len(chunks) <= 1:
         if progress_id is not None:
             job_progress.configure(progress_id, "Summarizing", total=1)
         single = chunks[0] if chunks else text
-        result = _generate(model, prompt_for(single), progress_id, tier=tier)
+        result = _generate(model, prompt_for(single, total_words), progress_id, tier=tier)
         if progress_id is not None:
             job_progress.advance(progress_id)
         return result
@@ -102,7 +108,7 @@ def _summarize_llm(
     prof_kwargs = ollama_client.profile_kwargs_for(tier)
     partials = []
     for chunk in chunks:
-        chunk_prompt = prompt_for(chunk)
+        chunk_prompt = prompt_for(chunk, len(chunk.split()))
         partials.append(
             ollama_client.generate_text(
                 model,
@@ -123,9 +129,16 @@ def _summarize_llm(
     # Only the combine step streams. The per-chunk partials are working notes
     # that the combine pass rewrites, so showing them would put text on screen
     # and then take it away — the map phase reports countable steps instead.
+    combine_prompt = build_combine_summary_prompt(
+        "\n\n".join(partials),
+        profile=profile,
+        detail_level=detail_level,
+        format_style=format_style,
+        source_words=total_words,
+    )
     result = _generate(
         model,
-        COMBINE_SUMMARY_PROMPT.format(parts="\n\n".join(partials)),
+        combine_prompt,
         progress_id,
         tier=tier,
     )

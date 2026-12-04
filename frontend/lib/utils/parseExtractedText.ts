@@ -157,15 +157,92 @@ export function escapeRawHtmlTags(markdown: string): string {
     .join('\n');
 }
 
+export interface ImagePlacementAnchor {
+  index: number;
+  url?: string;
+  name?: string;
+  page?: number | null;
+  y_ratio?: number | null;
+  before_text?: string | null;
+  after_text?: string | null;
+  placement?: string | null;
+  page_count?: number | null;
+}
+
+function compactAlnum(text: string): string {
+  return text.replace(/\u00ad/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function findBestAnchorBlock(
+  blockKeys: string[],
+  needle: string,
+  mode: 'tail' | 'head',
+  expectedRatio: number | null,
+  minBlockIdx: number,
+): number | null {
+  const key = compactAlnum(needle);
+  if (key.length < 6 || blockKeys.length === 0) return null;
+
+  const probes: string[] = [];
+  for (const length of [64, 32, 18]) {
+    if (key.length >= Math.min(length, 6)) {
+      const probe = mode === 'tail' ? key.slice(-length) : key.slice(0, length);
+      if (probe.length >= 6 && !probes.includes(probe)) {
+        probes.push(probe);
+      }
+    }
+  }
+
+  let candidates: number[] = [];
+  for (const probe of probes) {
+    candidates = [];
+    for (let bi = 0; bi < blockKeys.length; bi++) {
+      if (blockKeys[bi]!.includes(probe)) candidates.push(bi);
+    }
+    if (candidates.length > 0) break;
+  }
+
+  if (candidates.length === 0) {
+    for (let bi = 0; bi < blockKeys.length; bi++) {
+      const bk = blockKeys[bi]!;
+      if (bk.length < 8) continue;
+      if (mode === 'tail' ? key.endsWith(bk) : key.startsWith(bk)) {
+        candidates.push(bi);
+      }
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  const total = Math.max(1, blockKeys.length - 1);
+  if (expectedRatio !== null) {
+    let bestBi = candidates[0]!;
+    let bestScore = Infinity;
+    for (const bi of candidates) {
+      const score =
+        Math.abs(bi / total - expectedRatio) - (bi >= minBlockIdx ? 0.02 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        bestBi = bi;
+      }
+    }
+    return bestBi;
+  }
+
+  const afterCursor = candidates.find((bi) => bi >= minBlockIdx);
+  return afterCursor !== undefined ? afterCursor : candidates[0]!;
+}
+
 /**
- * Deterministically match analyzed embedded images to their natural lead-in
- * paragraphs, bullet lists, or section headings in the document body so diagrams
- * appear inline where they belong in the reading flow (as well as in the bottom
- * reference gallery).
+ * Place analyzed embedded images inline where they belong in the document body.
+ * Prefers source position anchors (page, vertical coordinate, before/after text)
+ * when available, falling back to structural heuristics for legacy uploads.
  */
 export function computeInlineImagePlacements(
   source: string,
   images?: ParsedImage[],
+  anchors?: ImagePlacementAnchor[] | Map<number, ImagePlacementAnchor>,
+  pageCount?: number | null,
 ): Map<number, ParsedImage[]> {
   const placements = new Map<number, ParsedImage[]>();
   if (!source || !images || images.length === 0) return placements;
@@ -187,7 +264,7 @@ export function computeInlineImagePlacements(
     const line = rawLines[i] ?? '';
     const trimmed = line.trim();
 
-    if (/^`/.test(trimmed)) {
+    if (/^(?:```|~~~)/.test(trimmed)) {
       inFence = !inFence;
       i += 1;
       continue;
@@ -202,7 +279,7 @@ export function computeInlineImagePlacements(
       continue;
     }
 
-    if (/^#{1,4}\s+/.test(trimmed)) {
+    if (/^#{1,6}\s+/.test(trimmed)) {
       blocks.push({
         startLine: i + 1,
         endLine: i + 1,
@@ -222,8 +299,8 @@ export function computeInlineImagePlacements(
       const nextTrimmed = (rawLines[i + 1] ?? '').trim();
       if (
         !nextTrimmed ||
-        /^`/.test(nextTrimmed) ||
-        /^#{1,4}\s+/.test(nextTrimmed) ||
+        /^(?:```|~~~)/.test(nextTrimmed) ||
+        /^#{1,6}\s+/.test(nextTrimmed) ||
         /^\|/.test(nextTrimmed)
       ) {
         break;
@@ -248,6 +325,106 @@ export function computeInlineImagePlacements(
   }
 
   if (blocks.length === 0) return placements;
+
+  const anchorMap =
+    anchors instanceof Map
+      ? anchors
+      : new Map((anchors ?? []).map((a) => [a.index, a]));
+  const blockKeys = blocks.map((b) => compactAlnum(b.text));
+  const unanchored: ParsedImage[] = [];
+  let minBlockIdx = 0;
+
+  for (const img of images) {
+    const anchor = anchorMap.get(img.index);
+    const hasAnchor = Boolean(
+      anchor &&
+        (anchor.placement ||
+          anchor.before_text ||
+          anchor.after_text ||
+          (anchor.page !== null && anchor.page !== undefined)),
+    );
+    if (!hasAnchor || !anchor) {
+      unanchored.push(img);
+      continue;
+    }
+
+    const page = anchor.page ?? null;
+    const yRatio = anchor.y_ratio ?? null;
+    const effPages = anchor.page_count ?? pageCount ?? null;
+    let expectedRatio: number | null = null;
+    if (page !== null && page >= 1 && effPages !== null && effPages > 0) {
+      const yr = yRatio !== null ? yRatio : 0.5;
+      expectedRatio = Math.max(0, Math.min(1, (page - 1 + yr) / effPages));
+    }
+
+    const beforeText = (anchor.before_text ?? '').trim();
+    const afterText = (anchor.after_text ?? '').trim();
+    const placement = anchor.placement;
+
+    if (
+      placement === 'before_start' ||
+      (!beforeText && page === 1 && (yRatio ?? 0) < 0.2)
+    ) {
+      const existing = placements.get(0) ?? [];
+      existing.push(img);
+      placements.set(0, existing);
+      continue;
+    }
+
+    const bi = beforeText
+      ? findBestAnchorBlock(
+          blockKeys,
+          beforeText,
+          'tail',
+          expectedRatio,
+          minBlockIdx,
+        )
+      : null;
+    if (bi !== null) {
+      minBlockIdx = Math.max(minBlockIdx, bi);
+      const endLine = blocks[bi]!.endLine;
+      const existing = placements.get(endLine) ?? [];
+      existing.push(img);
+      placements.set(endLine, existing);
+      continue;
+    }
+
+    const ai = afterText
+      ? findBestAnchorBlock(
+          blockKeys,
+          afterText,
+          'head',
+          expectedRatio,
+          minBlockIdx,
+        )
+      : null;
+    if (ai !== null) {
+      minBlockIdx = Math.max(minBlockIdx, ai);
+      const endLine = ai === 0 ? 0 : blocks[ai - 1]!.endLine;
+      const existing = placements.get(endLine) ?? [];
+      existing.push(img);
+      placements.set(endLine, existing);
+      continue;
+    }
+
+    if (expectedRatio !== null) {
+      let endLine: number;
+      if (page === 1 && (yRatio ?? 0) < 0.15 && expectedRatio <= 0.01) {
+        endLine = 0;
+      } else {
+        const posIdx = Math.round(expectedRatio * (blocks.length - 1));
+        endLine = blocks[posIdx]!.endLine;
+      }
+      const existing = placements.get(endLine) ?? [];
+      existing.push(img);
+      placements.set(endLine, existing);
+      continue;
+    }
+
+    unanchored.push(img);
+  }
+
+  if (unanchored.length === 0) return placements;
 
   const scored: { endLine: number; score: number }[] = [];
   for (let idx = 0; idx < blocks.length; idx++) {
@@ -292,7 +469,7 @@ export function computeInlineImagePlacements(
 
   const chosenLines: number[] = [];
   const tryPick = (endLine: number) => {
-    if (chosenLines.length >= images.length) return;
+    if (chosenLines.length >= unanchored.length) return;
     if (chosenLines.some((l) => Math.abs(l - endLine) < 2)) return;
     chosenLines.push(endLine);
   };
@@ -305,9 +482,9 @@ export function computeInlineImagePlacements(
   }
 
   // Distribute any remaining images across candidate blocks (works for ANY number of images)
-  if (chosenLines.length < images.length) {
+  if (chosenLines.length < unanchored.length) {
     const remaining = scored.filter((s) => !chosenLines.includes(s.endLine));
-    const needed = images.length - chosenLines.length;
+    const needed = unanchored.length - chosenLines.length;
     for (let k = 0; k < needed && remaining.length > 0; k++) {
       const pickIdx = Math.min(
         remaining.length - 1,
@@ -322,7 +499,7 @@ export function computeInlineImagePlacements(
 
   // If we still need lines (e.g. more images than candidate blocks), allow cycling
   let cycle = 0;
-  while (chosenLines.length < images.length && scored.length > 0) {
+  while (chosenLines.length < unanchored.length && scored.length > 0) {
     const cand = scored[cycle % scored.length];
     if (cand) chosenLines.push(cand.endLine);
     cycle++;
@@ -331,7 +508,7 @@ export function computeInlineImagePlacements(
   chosenLines.sort((a, b) => a - b);
 
   chosenLines.forEach((endLine, idx) => {
-    const img = images[idx];
+    const img = unanchored[idx];
     if (!img) return;
     const existing = placements.get(endLine) ?? [];
     existing.push(img);

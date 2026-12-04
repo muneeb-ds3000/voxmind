@@ -3,15 +3,14 @@
 Explain is DISTINCT from Summarize: it keeps all the meaning but rewrites the
 content in everyday words for someone with no background. Engine per tier (§8.4):
 
-* **Tier A/B (LLM):** preprocess → chunk → Gemma with the Explain prompt. For
+* **Tier A/B/C (LLM):** preprocess → chunk → Ollama LLM with the Explain prompt. For
   multiple chunks each is explained and the results are concatenated in order
   (no reduce step — kept simple per the brief).
-* **Tier C:** **not available** — an instruction-following LLM is required and a
-  4 GB device cannot fit one; the extractive Tier C summarizer can only pull
-  existing sentences, not rewrite them. ``explain_text`` raises
-  ``ExplainNotAvailableError`` (there is deliberately no extractive fallback).
+* **Tier D / BELOW_MIN:** **not available** — an instruction-following LLM is
+  required and extractive ``sumy`` can only pull existing sentences, not rewrite
+  them. ``explain_text`` raises ``ExplainNotAvailableError``.
 
-The endpoint blocks Tier C Explain with a 400 before scheduling; the pipeline
+The endpoint blocks unsupported tiers with a 400 before scheduling; the pipeline
 also guards it as defense-in-depth. The LLM seam (``ollama_client``) is mockable.
 """
 
@@ -80,12 +79,19 @@ def _explain_llm(
         job_progress.configure(progress_id, "Explaining", total=max(1, len(chunks)))
 
     parts = []
-    for chunk in chunks:
+    total_chunks = len(chunks)
+    for chunk_idx, chunk in enumerate(chunks, start=1):
         # Every chunk's output ends up in the result, so all of it streams.
         parts.append(
             _generate(
                 model,
-                build_explain_prompt(chunk, profile=profile, complexity=complexity),
+                build_explain_prompt(
+                    chunk,
+                    profile=profile,
+                    complexity=complexity,
+                    chunk_index=chunk_idx if total_chunks > 1 else None,
+                    total_chunks=total_chunks if total_chunks > 1 else None,
+                ),
                 progress_id,
                 tier=tier,
             )

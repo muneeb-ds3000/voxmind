@@ -225,6 +225,12 @@ class EmbeddedImageItem(BaseModel):
     is_likely_decorative: bool = False
     filter_reason: str | None = None
     default_selected: bool = True
+    page: int | None = None
+    y_ratio: float | None = None
+    before_text: str | None = None
+    after_text: str | None = None
+    placement: str | None = None
+    page_count: int | None = None
 
 
 class EmbeddedImagesListResponse(BaseModel):

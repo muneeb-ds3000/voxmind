@@ -180,24 +180,79 @@ REFINE_HISTORY_HEADER = (
 # --------------------------------------------------------------------------- #
 # Parameterized Prompt Builders (Universal Profiles & Adjustable Depth)
 # --------------------------------------------------------------------------- #
-def build_summarize_prompt(
-    text: str,
-    profile: str = "structured_clean",
-    detail_level: str = "balanced",
-    format_style: str = "hybrid",
-) -> str:
-    """Construct a tailored summarization prompt based on user-chosen profile and parameters."""
+def _summary_word_budget(
+    source_words: int,
+    detail_level: str,
+    profile: str,
+) -> tuple[int, int, int]:
+    """Return ``(low, high, hard_max)`` target summary word bounds from source size."""
+    w = max(1, source_words)
+    is_exec = profile == "executive_tldr"
+
+    if w < 80:
+        scale_map = {
+            "concise": (
+                max(15, round(w * (0.15 if is_exec else 0.18))),
+                max(25, round(w * (0.25 if is_exec else 0.30))),
+                max(32, round(w * 0.40)),
+            ),
+            "balanced": (
+                max(28, round(w * 0.35)),
+                max(42, round(w * 0.50)),
+                max(55, round(w * 0.65)),
+            ),
+            "detailed": (
+                max(45, round(w * 0.60)),
+                max(65, round(w * 0.78)),
+                max(75, w),
+            ),
+            "complete": (
+                max(60, round(w * 0.80)),
+                max(80, w),
+                max(90, round(w * 1.10)),
+            ),
+        }
+        return scale_map.get(detail_level, scale_map["balanced"])
+
+    if detail_level == "concise":
+        low_cap, high_cap = (180, 280) if is_exec else (260, 420)
+        low_r, high_r = (0.12, 0.18) if is_exec else (0.15, 0.22)
+        low = min(low_cap, max(45, round(w * low_r)))
+        high = min(high_cap, max(low + 25, round(w * high_r)))
+    elif detail_level == "detailed":
+        low = min(1200, max(240, round(w * 0.60)))
+        high = min(1800, max(low + 90, round(w * 0.75)))
+    elif detail_level == "complete":
+        low = min(1600, max(320, round(w * 0.80)))
+        high = min(2600, max(low + 120, round(w * 1.00)))
+    else:  # balanced
+        low_cap, high_cap = (320, 480) if is_exec else (600, 900)
+        low_r, high_r = (0.22, 0.30) if is_exec else (0.35, 0.45)
+        low = min(low_cap, max(110, round(w * low_r)))
+        high = min(high_cap, max(low + 50, round(w * high_r)))
+
+    hard_max = max(high, round(high * 1.15))
+    return low, high, hard_max
+
+
+def _summarize_rules(
+    profile: str,
+    detail_level: str,
+    format_style: str,
+    source_words: int,
+) -> tuple[str, str, str, str]:
+    """Build non-contradictory ``(profile_goal, specifics, length, format)`` rules."""
     profile_instructions = {
         "structured_clean": (
-            "Goal: Clean, reorganize, and structure the text into an immaculate, fully comprehensive document.\n"
-            "- Resolve fragmented bullets, choppy OCR lines, scattered tables, and diagram references into smooth, logical paragraphs and clearly grouped topics.\n"
-            "- Synthesize and explain the full content—including code concepts, architecture, formulas, and specifics—without omitting topics or sections.\n"
-            "- Fix awkward formatting into a polished, professional document outline with clear headings."
+            "Goal: Clean, reorganize, and structure the document into a cohesive topic-by-topic summary.\n"
+            "- Repair choppy fragments or formatting artifacts and group related ideas cleanly under topic headings.\n"
+            "- Cover the whole document proportionally (beginning, middle, and end) at the target depth below."
         ),
         "executive_tldr": (
-            "Goal: Produce a concise, high-impact Executive Brief for decision-makers.\n"
-            "- Focus exclusively on bottom-line findings, core conclusions, key metrics, and strategic implications.\n"
-            "- Omit procedural background and tangential explanations; deliver maximum insight in minimum reading time."
+            "Goal: Produce a sharp, high-impact Executive Brief (TL;DR) for busy readers.\n"
+            "- Start immediately with a single-line `**Bottom Line:** <one-sentence core thesis or outcome>`.\n"
+            "- Follow ONLY with top-tier findings, pivotal outcomes, central conclusions, or main arc.\n"
+            "- Deliberately skip background setup, minor subplots, anecdotes, and procedural filler."
         ),
         "comprehensive_notes": (
             "Goal: Generate exhaustive, in-depth study and research notes.\n"
@@ -205,44 +260,131 @@ def build_summarize_prompt(
             "- Never compress away technical substance or nuance. Organize into deep hierarchical sections."
         ),
         "action_takeaways": (
-            "Goal: Extract actionable takeaways, key decisions, and recommendations.\n"
-            "- Highlight concrete actions, next steps, policy implications, or practical rules of thumb.\n"
-            "- Group by priority with action-oriented phrasing."
+            "Goal: Extract actionable takeaways, concrete decisions, practical rules, and key outcomes.\n"
+            "- Group items cleanly by relevance (`## High-Priority Takeaways`, `## Key Decisions & Rules`, `## Next Steps & Lessons`).\n"
+            "- If the source is narrative, historical, or literary without explicit to-dos, extract pivotal decisions, turning-point consequences, and thematic lessons grounded in the text—never invent tasks."
         ),
         "qa_concepts": (
-            "Goal: Transform the document into a high-yield Question-and-Answer review format.\n"
-            "- For each major concept, frame a clear conceptual question (`### Q: ...`) followed by a precise, comprehensive answer (`**A:** ...`).\n"
-            "- Cover fundamental principles, definitions, problem-solving, and applications."
+            "Goal: Transform the document into a high-yield Question-and-Answer study review.\n"
+            "- Convert every important concept, event, argument, or distinction into an explicit question-and-answer pair.\n"
+            "- Make each answer self-contained, accurate, and grounded directly in the text."
         ),
     }
 
+    low, high, hard_max = _summary_word_budget(source_words, detail_level, profile)
     detail_instructions = {
-        "concise": "- Length: High compression (~20% of original text). Focus only on top-tier essentials.",
-        "balanced": "- Length: Balanced coverage (~35-45% of original text). Thorough yet concise.",
-        "detailed": "- Length: Thorough coverage (~60-70% of original text). Retain comprehensive detail and nuance.",
-        "complete": "- Length: Complete coverage (100% full detail). Retain 100% of the concepts, sections, definitions, code logic/principles, and specific examples from the original text without dropping any topics—restructure, organize, and clean up choppy formatting into an immaculate, fully comprehensive document.",
+        "concise": (
+            f"- Length: High compression (~15–22% of original). STRICT TARGET: ~{low}–{high} words "
+            f"(do NOT exceed {hard_max} words)."
+        ),
+        "balanced": (
+            f"- Length: Balanced coverage (~35–45% of original). TARGET: ~{low}–{high} words "
+            f"(stay under {hard_max} words)."
+        ),
+        "detailed": (
+            f"- Length: Thorough coverage (~60–75% of original). TARGET: ~{low}–{high} words "
+            f"(stay under {hard_max} words). Retain key nuances, examples, and major sections."
+        ),
+        "complete": (
+            f"- Length: Complete coverage (~80–100% full detail). TARGET: ~{low}–{high} words. "
+            "Retain every concept, section, definition, and key example without dropping topics."
+        ),
     }
 
-    format_instructions = {
-        "hybrid": "- Format: Use `##` headings for main topics, brief introductory sentences, and `-` bullets for specifics, lists, and metrics.",
-        "bullets": "- Format: Structure predominantly with `##` headings and concise `-` bullet points for rapid visual scanning.",
-        "paragraphs": "- Format: Structure with `##` headings and flowing, cohesive narrative paragraphs with smooth transitions.",
-    }
+    if detail_level == "concise":
+        specifics_rule = (
+            "- Brevity priority: Retain only the essential core names, headline figures, or pivotal outcomes; "
+            "aggressively cut secondary names, minor examples, and subplots so you stay within the strict word budget."
+        )
+    else:
+        specifics_rule = _KEEP_SPECIFICS
+
+    if profile == "qa_concepts":
+        format_rule = (
+            "- Format (STRICT Q&A STRUCTURE): Write EVERY point strictly as a question heading "
+            "`### Q: <specific question>?` immediately followed by `**A:** <direct, concise answer>`. "
+            "Do NOT output unlabelled paragraphs or loose bullet lists outside Q&A pairs."
+        )
+    elif profile == "action_takeaways":
+        format_rule = (
+            "- Format (STRICT CHECKLIST STRUCTURE): Use `##` headings and concise `-` bullet points "
+            "formatted as `- [ ] **Takeaway / Action:** concise grounded impact or reason`. "
+            "Do NOT write multi-sentence prose paragraphs."
+        )
+    elif format_style == "bullets":
+        format_rule = (
+            "- Format (STRICT BULLETS ONLY): Structure exclusively with `##` topic headings and concise `-` bullet points "
+            "(1–2 short sentences max per bullet, e.g. `- **Point:** ...`). "
+            "STRICT RULE: Do NOT write multi-sentence prose paragraphs anywhere."
+        )
+    elif format_style == "paragraphs":
+        format_rule = (
+            "- Format (STRICT NARRATIVE PROSE ONLY): Structure strictly with `##` topic headings and flowing, cohesive narrative paragraphs "
+            "with smooth transitions. STRICT RULE: Do NOT use bullet points (`-`, `*`), checkboxes (`- [ ]`), or numbered lists anywhere."
+        )
+    else:  # hybrid
+        format_rule = (
+            "- Format (MIXED BRIEF + BULLETS): Under each `##` topic heading, write a brief 1–2 sentence introductory paragraph, "
+            "followed by concise `-` bullet points for supporting facts, examples, or sub-points."
+        )
 
     p_inst = profile_instructions.get(profile, profile_instructions["structured_clean"])
     d_inst = detail_instructions.get(detail_level, detail_instructions["balanced"])
-    f_inst = format_instructions.get(format_style, format_instructions["hybrid"])
+    return p_inst, specifics_rule, d_inst, format_rule
 
+
+def build_summarize_prompt(
+    text: str,
+    profile: str = "structured_clean",
+    detail_level: str = "balanced",
+    format_style: str = "hybrid",
+    *,
+    source_words: int | None = None,
+) -> str:
+    """Construct a tailored summarization prompt based on user-chosen profile and parameters."""
+    words = source_words if source_words is not None else len(text.split())
+    p_inst, specifics_rule, d_inst, f_inst = _summarize_rules(
+        profile, detail_level, format_style, words
+    )
     return (
-        f"You are an expert document analyst and writer.\n\n"
+        "You are an expert document analyst and writer.\n\n"
         f"{p_inst}\n\n"
-        f"Requirements:\n"
-        f"{_KEEP_SPECIFICS}\n"
+        "Requirements:\n"
+        f"{specifics_rule}\n"
         f"{d_inst}\n"
         f"{f_inst}\n"
-        f"- The text below is the only factual authority. Add no outside claims or fabricated facts.\n"
+        "- The text below is the only factual authority. Add no outside claims or fabricated facts.\n"
         f"- {_NO_PREAMBLE}\n\n"
         f"Text:\n{text}"
+    )
+
+
+def build_combine_summary_prompt(
+    parts: str,
+    profile: str = "structured_clean",
+    detail_level: str = "balanced",
+    format_style: str = "hybrid",
+    *,
+    source_words: int | None = None,
+) -> str:
+    """Build a reduce-step combine prompt preserving the user's chosen style, length, and format."""
+    words = source_words if source_words is not None else len(parts.split())
+    p_inst, specifics_rule, d_inst, f_inst = _summarize_rules(
+        profile, detail_level, format_style, words
+    )
+    return (
+        "Below are partial summaries of consecutive sections of one document. "
+        "Synthesize them into a SINGLE coherent summary that strictly obeys the style, length, and format requirements below.\n\n"
+        f"{p_inst}\n\n"
+        "Requirements:\n"
+        "- Cover the whole document proportionally (beginning, middle, and end) so early sections never crowd out later ones.\n"
+        "- Merge overlapping points and eliminate repetition.\n"
+        f"{specifics_rule}\n"
+        f"{d_inst}\n"
+        f"{f_inst}\n"
+        "- Do not invent any facts or claims absent from the partial summaries.\n"
+        f"- {_NO_PREAMBLE}\n\n"
+        f"Partial summaries:\n{parts}"
     )
 
 
@@ -250,49 +392,75 @@ def build_explain_prompt(
     text: str,
     profile: str = "intuitive_analogies",
     complexity: str = "beginner",
+    *,
+    chunk_index: int | None = None,
+    total_chunks: int | None = None,
 ) -> str:
-    """Construct a tailored explanation prompt based on user-chosen style and complexity."""
+    """Construct a tailored explanation prompt with distinct structure per style."""
     profile_instructions = {
         "intuitive_analogies": (
-            "Goal: Demystify complex concepts using plain language, real-world examples, and everyday analogies.\n"
-            "- When encountering dense terminology or abstract ideas, illustrate them with an intuitive metaphor.\n"
-            "- Break down intimidating concepts into relatable, visual mental models without sounding patronizing."
+            "Goal: Demystify complex concepts or dense passages using plain language, real-world examples, and everyday analogies.\n"
+            "- Explain ideas primarily in warm, approachable prose paragraphs (avoid dry bullet lists).\n"
+            "- For every key idea, abstract mechanism, or character/thematic tension, add a highlighted analogy block:\n"
+            "  `> **Analogy:** <concrete, relatable everyday comparison>`\n"
+            "- Format strictly with `##` topic headings, readable prose paragraphs, and `> **Analogy:**` callouts."
         ),
         "step_by_step": (
-            "Goal: Provide a sequential, procedural explanation of the mechanisms, workflows, or processes.\n"
-            "- Explain how things work step by step: input to output, cause to effect, or problem to solution.\n"
-            "- Number the stages clearly (`1. ...`, `2. ...`) and describe the mechanics of each phase."
+            "Goal: Explain the material step by step as a clear, sequential cause-and-effect progression.\n"
+            "- Break the process, argument, mechanism, or sequence of events into explicit numbered stages using headings:\n"
+            "  `### Step 1: <Stage Title>` -> explain what happens, why it triggers the next step, and what changes.\n"
+            "  `### Step 2: <Stage Title>`, and so on in logical chronological or causal order.\n"
+            "- Finish with a short `## Quick Flow Summary` showing the end-to-end chain (`Stage 1 -> Stage 2 -> ...`).\n"
+            "- STRICT RULE: Follow the sequential `### Step N:` structure instead of generic unordered topic bullets."
         ),
         "technical_deep_dive": (
-            "Goal: Provide a rigorous technical deep dive for engineers, researchers, or specialists.\n"
-            "- Analyze underlying architecture, system design, algorithmic logic, trade-offs, and failure modes.\n"
-            "- Discuss edge cases, prerequisites, performance characteristics, and practical implementation concerns."
+            "Goal: Provide a rigorous technical deep dive and analytical breakdown of the source material.\n"
+            "- Unpack underlying mechanisms, structural logic, implicit assumptions, trade-offs, edge cases, and failure modes.\n"
+            "- Structure the response strictly into these three sections:\n"
+            "  `## Core Mechanism & Structure`\n"
+            "  `## Implicit Logic, Trade-Offs & Nuances`\n"
+            "  `## Key Terms & Distinctions` (formatted as a Markdown table: `| Term / Concept | Meaning in Context | Why It Matters |`)."
         ),
         "business_impact": (
             "Goal: Explain the real-world significance, business impact, and practical value of the material.\n"
-            "- Focus on why this matters, who is impacted, potential risks or opportunities, and cost/benefit considerations.\n"
-            "- Translate technical statements into tangible outcomes and strategic relevance."
+            "- Organize cleanly under `## Strategic Relevance`, `## Stakeholders & Outcomes`, and `## Risks & Opportunities`.\n"
+            "- Translate abstract or technical points into concrete implications grounded in the text."
         ),
     }
 
     complexity_instructions = {
-        "beginner": "- Audience: A reader with no prior background in this domain. Define all essential terms simply.",
-        "intermediate": "- Audience: A practitioner or learner with basic background knowledge. Focus on mechanisms and application.",
-        "advanced": "- Audience: A domain specialist. Maintain technical precision, formal terminology, and conceptual rigor.",
+        "beginner": (
+            "- Audience: A newcomer with no prior background in this domain. "
+            "Use short, clear sentences and everyday words; define every specialized term in plain language the first time it appears, and spell out background context the author assumed."
+        ),
+        "intermediate": (
+            "- Audience: A learner with basic background knowledge. "
+            "Skip basic dictionary definitions of familiar words and focus clearly on how components interact, why decisions follow, and practical application."
+        ),
+        "advanced": (
+            "- Audience: A domain specialist. "
+            "Preserve formal terminology, precision, subtle distinctions, edge cases, and caveats without oversimplifying concepts."
+        ),
     }
 
     p_inst = profile_instructions.get(profile, profile_instructions["intuitive_analogies"])
     c_inst = complexity_instructions.get(complexity, complexity_instructions["beginner"])
+    chunk_note = ""
+    if chunk_index is not None and total_chunks is not None and total_chunks > 1:
+        chunk_note = (
+            f"- Multi-part continuity: You are explaining part {chunk_index} of {total_chunks} of one document. "
+            "Dive straight into this section's material without a document-wide introduction or premature final wrap-up.\n"
+        )
 
     return (
-        f"You are an expert educator and technical communicator.\n\n"
+        "You are an expert educator and clear communicator.\n\n"
         f"{p_inst}\n\n"
-        f"Requirements:\n"
-        f"- Make explicit what the text leaves implicit: unpack dense sentences and explain the logic and connections between ideas.\n"
+        "Requirements:\n"
+        "- Make explicit what the text leaves implicit: unpack dense sentences and spell out the reasoning and connections between ideas.\n"
         f"{_KEEP_SPECIFICS}\n"
         f"{c_inst}\n"
-        f"- Grounding: Draw exclusively from the substance of the text. Do not invent facts, figures, or external claims.\n"
-        f"- Format in Markdown using `##` headings and `-` bullet points so the explanation is clean and structured.\n"
+        f"{chunk_note}"
+        "- Grounding: Draw exclusively from the substance of the text. Do not invent facts, figures, or external claims.\n"
         f"- {_NO_PREAMBLE}\n\n"
         f"Text:\n{text}"
     )

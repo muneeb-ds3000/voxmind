@@ -27,6 +27,7 @@ import io
 from pathlib import Path
 import re
 
+from app.services.extraction import image_positions
 from app.services.text_reflow import unwrap_wrapped_lines
 
 _EMBEDDED_MARKER = re.compile(r"\[Embedded image\s+(\d+)\s*:\s*")
@@ -153,15 +154,7 @@ def _split_image_text(description: str) -> tuple[str, str | None]:
     return description.strip(), None
 
 
-def compute_inline_image_placements(
-    source: str,
-    images: list[dict],
-) -> dict[int, list[dict]]:
-    """Mirror frontend ``computeInlineImagePlacements`` for Word/clipboard exports."""
-    placements: dict[int, list[dict]] = {}
-    if not source or not images:
-        return placements
-
+def _parse_markdown_blocks(source: str) -> list[dict]:
     raw_lines = source.split("\n")
     blocks: list[dict] = []
     in_fence = False
@@ -169,7 +162,7 @@ def compute_inline_image_placements(
 
     while i < len(raw_lines):
         trimmed = raw_lines[i].strip()
-        if trimmed.startswith("`"):
+        if re.match(r"^(?:```|~~~)", trimmed):
             in_fence = not in_fence
             i += 1
             continue
@@ -177,7 +170,7 @@ def compute_inline_image_placements(
             i += 1
             continue
 
-        if re.match(r"^#{1,4}\s+", trimmed):
+        if re.match(r"^#{1,6}\s+", trimmed):
             blocks.append(
                 {
                     "start_line": i + 1,
@@ -195,8 +188,8 @@ def compute_inline_image_placements(
             nxt = raw_lines[i + 1].strip()
             if (
                 not nxt
-                or nxt.startswith("`")
-                or re.match(r"^#{1,4}\s+", nxt)
+                or re.match(r"^(?:```|~~~)", nxt)
+                or re.match(r"^#{1,6}\s+", nxt)
                 or nxt.startswith("|")
             ):
                 break
@@ -215,7 +208,140 @@ def compute_inline_image_placements(
         )
         i += 1
 
+    return blocks
+
+
+def _find_anchor_block(
+    block_keys: list[str],
+    needle: str,
+    mode: str,
+    expected_ratio: float | None,
+    min_block_idx: int,
+) -> int | None:
+    key = image_positions.compact_alnum(needle)
+    if len(key) < 6 or not block_keys:
+        return None
+
+    probes: list[str] = []
+    for length in (64, 32, 18):
+        if len(key) >= min(length, 6):
+            probe = key[-length:] if mode == "tail" else key[:length]
+            if len(probe) >= 6 and probe not in probes:
+                probes.append(probe)
+
+    candidates: list[int] = []
+    for probe in probes:
+        candidates = [bi for bi, bk in enumerate(block_keys) if probe in bk]
+        if candidates:
+            break
+
+    if not candidates:
+        candidates = [
+            bi
+            for bi, bk in enumerate(block_keys)
+            if len(bk) >= 8 and (key.endswith(bk) if mode == "tail" else key.startswith(bk))
+        ]
+
+    if not candidates:
+        return None
+
+    total = max(1, len(block_keys) - 1)
+    if expected_ratio is not None:
+        return min(
+            candidates,
+            key=lambda bi: (abs((bi / total) - expected_ratio) - (0.02 if bi >= min_block_idx else 0.0), bi),
+        )
+    after_cursor = [bi for bi in candidates if bi >= min_block_idx]
+    return after_cursor[0] if after_cursor else candidates[0]
+
+
+def compute_inline_image_placements(
+    source: str,
+    images: list[dict],
+    anchors: dict[int, dict] | None = None,
+    page_count: int | None = None,
+) -> dict[int, list[dict]]:
+    """Place analyzed embedded images using source anchors, falling back to heuristics."""
+    placements: dict[int, list[dict]] = {}
+    if not source or not images:
+        return placements
+
+    blocks = _parse_markdown_blocks(source)
     if not blocks:
+        return placements
+
+    anchor_map = anchors or {}
+    block_keys = [image_positions.compact_alnum(b["text"]) for b in blocks]
+    unanchored: list[dict] = []
+    min_block_idx = 0
+
+    for img in images:
+        idx = img.get("index")
+        anchor = anchor_map.get(idx) if idx is not None else None
+        has_anchor = bool(
+            anchor
+            and (
+                anchor.get("placement")
+                or anchor.get("before_text")
+                or anchor.get("after_text")
+                or anchor.get("page") is not None
+            )
+        )
+        if not has_anchor or anchor is None:
+            unanchored.append(img)
+            continue
+
+        page = anchor.get("page")
+        y_ratio = anchor.get("y_ratio")
+        eff_pages = anchor.get("page_count") or page_count
+        expected_ratio: float | None = None
+        if isinstance(page, int) and page >= 1 and isinstance(eff_pages, int) and eff_pages > 0:
+            yr = float(y_ratio) if isinstance(y_ratio, (int, float)) else 0.5
+            expected_ratio = max(0.0, min(1.0, ((page - 1) + yr) / eff_pages))
+
+        before_text = (anchor.get("before_text") or "").strip()
+        after_text = (anchor.get("after_text") or "").strip()
+        placement = anchor.get("placement")
+
+        if placement == "before_start" or (
+            not before_text and page == 1 and float(y_ratio or 0.0) < 0.2
+        ):
+            placements.setdefault(0, []).append(img)
+            continue
+
+        bi = (
+            _find_anchor_block(block_keys, before_text, "tail", expected_ratio, min_block_idx)
+            if before_text
+            else None
+        )
+        if bi is not None:
+            min_block_idx = max(min_block_idx, bi)
+            placements.setdefault(blocks[bi]["end_line"], []).append(img)
+            continue
+
+        ai = (
+            _find_anchor_block(block_keys, after_text, "head", expected_ratio, min_block_idx)
+            if after_text
+            else None
+        )
+        if ai is not None:
+            min_block_idx = max(min_block_idx, ai)
+            end_line = 0 if ai == 0 else blocks[ai - 1]["end_line"]
+            placements.setdefault(end_line, []).append(img)
+            continue
+
+        if expected_ratio is not None:
+            if page == 1 and float(y_ratio or 0.0) < 0.15 and expected_ratio <= 0.01:
+                end_line = 0
+            else:
+                pos_idx = round(expected_ratio * (len(blocks) - 1))
+                end_line = blocks[pos_idx]["end_line"]
+            placements.setdefault(end_line, []).append(img)
+            continue
+
+        unanchored.append(img)
+
+    if not unanchored:
         return placements
 
     scored: list[tuple[int, int]] = []
@@ -244,7 +370,7 @@ def compute_inline_image_placements(
     chosen: list[int] = []
 
     def try_pick(end_line: int) -> None:
-        if len(chosen) >= len(images):
+        if len(chosen) >= len(unanchored):
             return
         if any(abs(line - end_line) < 2 for line in chosen):
             return
@@ -257,9 +383,9 @@ def compute_inline_image_placements(
         if score == 2:
             try_pick(end_line)
 
-    if len(chosen) < len(images):
+    if len(chosen) < len(unanchored):
         remaining = [end_line for end_line, _ in scored if end_line not in chosen]
-        needed = len(images) - len(chosen)
+        needed = len(unanchored) - len(chosen)
         for k in range(needed):
             if not remaining:
                 break
@@ -272,15 +398,15 @@ def compute_inline_image_placements(
                 chosen.append(cand)
 
     cycle = 0
-    while len(chosen) < len(images) and scored:
+    while len(chosen) < len(unanchored) and scored:
         chosen.append(scored[cycle % len(scored)][0])
         cycle += 1
 
     chosen.sort()
     for idx, end_line in enumerate(chosen):
-        if idx >= len(images):
+        if idx >= len(unanchored):
             break
-        placements.setdefault(end_line, []).append(images[idx])
+        placements.setdefault(end_line, []).append(unanchored[idx])
 
     return placements
 
@@ -342,7 +468,14 @@ def _build_document_blocks(
     if not parse_ok or not images:
         return _blocks(_with_inferred_structure(text or ""))
 
-    placements = compute_inline_image_placements(body, images)
+    anchors, page_count = (
+        image_positions.ensure_positions(embedded_images_dir)
+        if embedded_images_dir is not None
+        else ({}, None)
+    )
+    placements = compute_inline_image_placements(
+        body, images, anchors=anchors, page_count=page_count
+    )
     if not placements:
         out = _blocks(_with_inferred_structure(body)) if body else []
         for img in images:

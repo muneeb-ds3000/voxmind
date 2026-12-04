@@ -26,7 +26,7 @@ import logging
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from app.core.tiers import Tier, get_active_tier
+from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import file as file_crud
 from app.services import job_progress, token_stream
 from app.crud import refinement as refinement_crud
@@ -67,7 +67,7 @@ def run_summarize(
             job_progress.ensure_started(pc.id, "Summarizing")
             token_stream.start(pc.id)
             profile = options.get("profile", "structured_clean") if options else "structured_clean"
-            default_detail = "complete" if profile == "structured_clean" else "balanced"
+            default_detail = "concise" if profile == "executive_tldr" else "balanced"
             detail_level = options.get("detail_level", default_detail) if options else default_detail
             format_style = options.get("format_style", "hybrid") if options else "hybrid"
             summary = summarize_service.summarize_text(
@@ -101,7 +101,7 @@ def run_explain(
     processed_content_id: int,
     options: dict | None = None,
 ) -> None:
-    """BackgroundTask: explain one file's extracted text (Tiers A/B only)."""
+    """BackgroundTask: explain one file's extracted text (Tiers A/B/C with LLM)."""
     with Session(bind=engine, expire_on_commit=False) as db:
         pc = file_crud.get_processed_content(db, processed_content_id)
         if pc is None or not _ready_for_text(pc):  # pragma: no cover - endpoint guards
@@ -109,7 +109,7 @@ def run_explain(
 
         try:
             tier = get_active_tier().tier
-            if tier in (Tier.C, Tier.BELOW_MIN):
+            if not has_llm(tier):
                 # Defense-in-depth: the endpoint returns 400 before scheduling.
                 # Not a failure — leave EXTRACTED, explanation NULL.
                 file_crud.set_text_unavailable(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)

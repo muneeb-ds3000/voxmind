@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  BookOpen,
   Briefcase,
   Check,
   ChevronDown,
@@ -27,66 +26,93 @@ export interface UnderstandingConfigPanelProps {
   hasContent: boolean;
   isLoading: boolean;
   onGenerate: (options: SummarizeOptions | ExplainOptions) => void;
+  onSummarizeOptionsChange?: (options: SummarizeOptions) => void;
+  onExplainOptionsChange?: (options: ExplainOptions) => void;
 }
 
 const SUMMARIZE_PROFILES = [
   {
-    id: 'structured_clean' as const,
-    label: 'Structured & Clean',
-    icon: Layers,
-    description: 'Clean & reorganize choppy text, OCR bullets, and tables into a polished document with clear headings.',
-  },
-  {
     id: 'executive_tldr' as const,
-    label: 'Executive Brief (TL;DR)',
+    label: 'Quick Brief (TL;DR)',
+    shortLabel: 'Quick Brief',
+    defaultDetail: 'concise' as const,
+    fixedFormatLabel: null as string | null,
     icon: Briefcase,
-    description: '1-minute high-impact summary with core conclusions, key metrics, and strategic takeaways.',
+    description:
+      'Bottom-line thesis plus top findings only — skips background filler and minor details.',
   },
   {
-    id: 'comprehensive_notes' as const,
-    label: 'Comprehensive Notes',
-    icon: BookOpen,
-    description: 'Exhaustive study/research notes preserving all facts, dates, formulas, metrics, and definitions.',
+    id: 'structured_clean' as const,
+    label: 'Key Points & Notes',
+    shortLabel: 'Key Points',
+    defaultDetail: 'balanced' as const,
+    fixedFormatLabel: null as string | null,
+    icon: Layers,
+    description:
+      'Clean topic-by-topic summary across the whole document at your chosen depth and layout.',
   },
   {
     id: 'action_takeaways' as const,
-    label: 'Actionable Takeaways',
+    label: 'Action Checklist',
+    shortLabel: 'Checklist',
+    defaultDetail: 'balanced' as const,
+    fixedFormatLabel: 'Fixed: Prioritized - [ ] checklist items',
     icon: ListChecks,
-    description: 'Prioritized checklist of decisions, concrete recommendations, and actionable next steps.',
+    description:
+      'Prioritized [ ] checklist of concrete decisions, rules, lessons, and next steps.',
   },
   {
     id: 'qa_concepts' as const,
-    label: 'Conceptual Q&A',
+    label: 'Q&A Review',
+    shortLabel: 'Q&A Review',
+    defaultDetail: 'balanced' as const,
+    fixedFormatLabel: 'Fixed: Question & Answer study pairs (Q: / A:)',
     icon: HelpCircle,
-    description: 'High-yield Question-and-Answer pairs covering fundamental ideas, principles, and applications.',
+    description:
+      'Converts key concepts, events, and ideas into Q: / A: flashcard-style review pairs.',
   },
+];
+
+const SUMMARIZE_LENGTHS = [
+  { id: 'concise' as const, label: 'Short (~15–20%)', shortLabel: 'Short' },
+  { id: 'balanced' as const, label: 'Medium (~35–45%)', shortLabel: 'Medium' },
+  { id: 'detailed' as const, label: 'Detailed (~60–75%)', shortLabel: 'Detailed' },
+];
+
+const SUMMARIZE_FORMATS = [
+  { id: 'hybrid' as const, label: 'Mixed' },
+  { id: 'bullets' as const, label: 'Bullets Only' },
+  { id: 'paragraphs' as const, label: 'Paragraphs' },
 ];
 
 const EXPLAIN_PROFILES = [
   {
     id: 'intuitive_analogies' as const,
-    label: 'Everyday Analogies',
+    label: 'Plain & Analogies',
     icon: Lightbulb,
-    description: 'Demystifies dense ideas using intuitive, familiar real-world analogies and simple language.',
+    description:
+      'Warm narrative prose paired with everyday > Analogy callouts to make dense ideas click.',
   },
   {
     id: 'step_by_step' as const,
-    label: 'Step-by-Step Workflow',
+    label: 'Step-by-Step',
     icon: Workflow,
-    description: 'Procedural breakdown of mechanisms, processes, or algorithms from start to finish.',
+    description:
+      'Sequential numbered stages (Step 1, Step 2...) showing cause-and-effect and an end flow chain.',
   },
   {
     id: 'technical_deep_dive' as const,
-    label: 'Technical Deep-Dive',
+    label: 'Deep Analysis',
     icon: Wrench,
-    description: 'In-depth architectural analysis, logic, trade-offs, constraints, and edge cases for specialists.',
+    description:
+      'Unpacks mechanisms, hidden assumptions, trade-offs, and includes a Key Terms glossary table.',
   },
-  {
-    id: 'business_impact' as const,
-    label: 'Real-World Impact',
-    icon: Briefcase,
-    description: 'Focuses on practical significance: why this matters, who is affected, risks, and ROI.',
-  },
+];
+
+const EXPLAIN_LEVELS = [
+  { id: 'beginner' as const, label: 'Beginner' },
+  { id: 'intermediate' as const, label: 'Intermediate' },
+  { id: 'advanced' as const, label: 'Advanced' },
 ];
 
 export function UnderstandingConfigPanel({
@@ -94,53 +120,127 @@ export function UnderstandingConfigPanel({
   hasContent,
   isLoading,
   onGenerate,
+  onSummarizeOptionsChange,
+  onExplainOptionsChange,
 }: UnderstandingConfigPanelProps) {
   const [open, setOpen] = useState(!hasContent);
 
   // Summarize state
   const [sumProfile, setSumProfile] = useState<
-    'structured_clean' | 'executive_tldr' | 'comprehensive_notes' | 'action_takeaways' | 'qa_concepts'
+    'structured_clean' | 'executive_tldr' | 'action_takeaways' | 'qa_concepts'
   >('structured_clean');
-  const [detailLevel, setDetailLevel] = useState<'concise' | 'balanced' | 'detailed' | 'complete'>('complete');
+  const [detailLevel, setDetailLevel] = useState<'concise' | 'balanced' | 'detailed'>('balanced');
+  const [lengthTouched, setLengthTouched] = useState(false);
   const [formatStyle, setFormatStyle] = useState<'hybrid' | 'bullets' | 'paragraphs'>('hybrid');
 
   // Explain state
   const [expProfile, setExpProfile] = useState<
-    'intuitive_analogies' | 'step_by_step' | 'technical_deep_dive' | 'business_impact'
+    'intuitive_analogies' | 'step_by_step' | 'technical_deep_dive'
   >('intuitive_analogies');
   const [complexity, setComplexity] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
 
+  const notifySummarize = (
+    nextProfile: typeof sumProfile,
+    nextDetail: typeof detailLevel,
+    nextFormat: typeof formatStyle,
+  ) => {
+    onSummarizeOptionsChange?.({
+      profile: nextProfile,
+      detail_level: nextDetail,
+      format_style: nextFormat,
+    });
+  };
+
+  const notifyExplain = (
+    nextProfile: typeof expProfile,
+    nextComplexity: typeof complexity,
+  ) => {
+    onExplainOptionsChange?.({
+      profile: nextProfile,
+      complexity: nextComplexity,
+    });
+  };
+
+  const handleSelectSumProfile = (p: (typeof SUMMARIZE_PROFILES)[number]) => {
+    const nextDetail = lengthTouched ? detailLevel : p.defaultDetail;
+    setSumProfile(p.id);
+    if (!lengthTouched) {
+      setDetailLevel(nextDetail);
+    }
+    notifySummarize(p.id, nextDetail, formatStyle);
+  };
+
+  const handleSelectDetail = (nextDetail: typeof detailLevel) => {
+    setDetailLevel(nextDetail);
+    setLengthTouched(true);
+    notifySummarize(sumProfile, nextDetail, formatStyle);
+  };
+
+  const handleSelectFormat = (nextFormat: typeof formatStyle) => {
+    setFormatStyle(nextFormat);
+    notifySummarize(sumProfile, detailLevel, nextFormat);
+  };
+
+  const handleSelectExpProfile = (nextProfile: typeof expProfile) => {
+    setExpProfile(nextProfile);
+    notifyExplain(nextProfile, complexity);
+  };
+
+  const handleSelectComplexity = (nextComplexity: typeof complexity) => {
+    setComplexity(nextComplexity);
+    notifyExplain(expProfile, nextComplexity);
+  };
+
   const handleSubmit = () => {
     if (mode === 'summarize') {
-      onGenerate({
+      const opts: SummarizeOptions = {
         profile: sumProfile,
         detail_level: detailLevel,
         format_style: formatStyle,
-      });
+      };
+      onSummarizeOptionsChange?.(opts);
+      onGenerate(opts);
     } else {
-      onGenerate({
+      const opts: ExplainOptions = {
         profile: expProfile,
         complexity,
-      });
+      };
+      onExplainOptionsChange?.(opts);
+      onGenerate(opts);
     }
   };
 
-  const activeProfileLabel =
+  const activeSumMeta = SUMMARIZE_PROFILES.find((p) => p.id === sumProfile);
+  const activeLengthLabel =
+    SUMMARIZE_LENGTHS.find((l) => l.id === detailLevel)?.shortLabel ?? detailLevel;
+  const activeFormatLabel =
+    activeSumMeta?.fixedFormatLabel !== null
+      ? activeSumMeta?.id === 'qa_concepts'
+        ? 'Q&A format'
+        : 'Checklist'
+      : SUMMARIZE_FORMATS.find((f) => f.id === formatStyle)?.label ?? formatStyle;
+  const activeExpMeta = EXPLAIN_PROFILES.find((p) => p.id === expProfile);
+  const activeComplexityLabel =
+    EXPLAIN_LEVELS.find((c) => c.id === complexity)?.label ?? complexity;
+
+  const activeBadge =
     mode === 'summarize'
-      ? SUMMARIZE_PROFILES.find((p) => p.id === sumProfile)?.label
-      : EXPLAIN_PROFILES.find((p) => p.id === expProfile)?.label;
+      ? `${activeSumMeta?.shortLabel ?? sumProfile} · ${activeLengthLabel} · ${activeFormatLabel}`
+      : `${activeExpMeta?.label ?? expProfile} · ${activeComplexityLabel}`;
+
+  const ownsFormat = Boolean(activeSumMeta?.fixedFormatLabel);
 
   return (
     <div className="mb-5 overflow-hidden rounded-xl border border-line bg-paper shadow-2xs transition-all">
       {/* Header bar / Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-paper-alt/50 px-4 py-3">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Settings2 className="size-4 text-blue-ink" aria-hidden="true" />
           <span className="text-body font-semibold text-ink">
-            {mode === 'summarize' ? 'Summary Parameters' : 'Explanation Parameters'}
+            {mode === 'summarize' ? 'Summary Style' : 'Explanation Style'}
           </span>
           <span className="rounded-full bg-blue-wash px-2.5 py-0.5 text-[11px] font-semibold text-blue-ink">
-            {activeProfileLabel}
+            {activeBadge}
           </span>
         </div>
 
@@ -158,7 +258,7 @@ export function UnderstandingConfigPanel({
                 </>
               ) : (
                 <>
-                  <span>Customize profile</span>
+                  <span>Customize style</span>
                   <ChevronDown className="size-3.5" />
                 </>
               )}
@@ -189,12 +289,16 @@ export function UnderstandingConfigPanel({
       {/* Expanded Controls */}
       {open && (
         <div className="space-y-4 border-t border-line/70 p-4 sm:p-5">
-          {/* Profile Cards */}
           <div>
             <label className="text-caption font-semibold uppercase tracking-wider text-muted">
-              Choose Style / Profile
+              Choose Style
             </label>
-            <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div
+              className={cn(
+                'mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2',
+                mode === 'summarize' ? 'lg:grid-cols-4' : 'lg:grid-cols-3',
+              )}
+            >
               {mode === 'summarize'
                 ? SUMMARIZE_PROFILES.map((p) => {
                     const isSelected = sumProfile === p.id;
@@ -203,12 +307,7 @@ export function UnderstandingConfigPanel({
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => {
-                          setSumProfile(p.id);
-                          if (p.id === 'structured_clean' || p.id === 'comprehensive_notes') {
-                            setDetailLevel('complete');
-                          }
-                        }}
+                        onClick={() => handleSelectSumProfile(p)}
                         className={cn(
                           'flex flex-col text-left rounded-lg border p-3 transition-all cursor-pointer',
                           isSelected
@@ -234,7 +333,7 @@ export function UnderstandingConfigPanel({
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => setExpProfile(p.id)}
+                        onClick={() => handleSelectExpProfile(p.id)}
                         className={cn(
                           'flex flex-col text-left rounded-lg border p-3 transition-all cursor-pointer',
                           isSelected
@@ -256,26 +355,18 @@ export function UnderstandingConfigPanel({
             </div>
           </div>
 
-          {/* Secondary Parameters (Length & Format for Summarize; Complexity for Explain) */}
           {mode === 'summarize' ? (
             <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
               <div>
                 <label className="text-caption font-semibold uppercase tracking-wider text-muted">
-                  Detail & Length
+                  Summary Length
                 </label>
                 <div className="mt-1.5 flex rounded-lg border border-line bg-paper-alt/40 p-1">
-                  {(
-                    [
-                      { id: 'concise', label: 'Concise (~20%)' },
-                      { id: 'balanced', label: 'Balanced (~40%)' },
-                      { id: 'detailed', label: 'Detailed (~65%)' },
-                      { id: 'complete', label: 'Complete (100%)' },
-                    ] as const
-                  ).map((opt) => (
+                  {SUMMARIZE_LENGTHS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setDetailLevel(opt.id)}
+                      onClick={() => handleSelectDetail(opt.id)}
                       className={cn(
                         'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
                         detailLevel === opt.id
@@ -293,48 +384,42 @@ export function UnderstandingConfigPanel({
                 <label className="text-caption font-semibold uppercase tracking-wider text-muted">
                   Formatting Structure
                 </label>
-                <div className="mt-1.5 flex rounded-lg border border-line bg-paper-alt/40 p-1">
-                  {(
-                    [
-                      { id: 'hybrid', label: 'Hybrid' },
-                      { id: 'bullets', label: 'Bullets Only' },
-                      { id: 'paragraphs', label: 'Paragraphs' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setFormatStyle(opt.id)}
-                      className={cn(
-                        'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
-                        formatStyle === opt.id
-                          ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
-                          : 'text-muted hover:text-ink',
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+                {ownsFormat ? (
+                  <div className="mt-1.5 flex min-h-[34px] items-center rounded-lg border border-dashed border-line bg-paper-alt/40 px-3 py-1.5 text-caption text-muted">
+                    {activeSumMeta?.fixedFormatLabel}
+                  </div>
+                ) : (
+                  <div className="mt-1.5 flex rounded-lg border border-line bg-paper-alt/40 p-1">
+                    {SUMMARIZE_FORMATS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectFormat(opt.id)}
+                        className={cn(
+                          'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
+                          formatStyle === opt.id
+                            ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                            : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
             <div className="pt-1">
               <label className="text-caption font-semibold uppercase tracking-wider text-muted">
-                Familiarity / Complexity Level
+                Reader Depth Level
               </label>
               <div className="mt-1.5 flex max-w-md rounded-lg border border-line bg-paper-alt/40 p-1">
-                {(
-                  [
-                    { id: 'beginner', label: 'Beginner / Layman' },
-                    { id: 'intermediate', label: 'Intermediate' },
-                    { id: 'advanced', label: 'Advanced Specialist' },
-                  ] as const
-                ).map((opt) => (
+                {EXPLAIN_LEVELS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setComplexity(opt.id)}
+                    onClick={() => handleSelectComplexity(opt.id)}
                     className={cn(
                       'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
                       complexity === opt.id

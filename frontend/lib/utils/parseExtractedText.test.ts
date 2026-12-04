@@ -236,4 +236,97 @@ describe('computeInlineImagePlacements', () => {
     const totalPlaced = Array.from(placements.values()).reduce((acc, arr) => acc + arr.length, 0);
     expect(totalPlaced).toBe(10);
   });
+
+  it('places page-1 cover image at line 0 and QR image right after its tracked ALL-CAPS heading', () => {
+    const bookDoc = [
+      '## The Metamorphosis',
+      '',
+      'FRANZ KAFKA',
+      '',
+      'This book is part of **Project Aldus**.',
+      '',
+      '#### READ AND DOWNLOAD FREE BOOKS',
+      '',
+      'Scan the code or go to infobooks.org',
+      '',
+      'One morning Gregor Samsa woke from anxious dreams.',
+    ].join('\n');
+
+    const placements = computeInlineImagePlacements(
+      bookDoc,
+      [
+        { index: 1, description: 'Green beetle book cover.' },
+        { index: 2, description: 'QR code linking to infobooks.' },
+      ],
+      [
+        {
+          index: 1,
+          name: 'img_1.jpeg',
+          page: 1,
+          y_ratio: 0,
+          before_text: '',
+          after_text: 'The Metamorphosis',
+          placement: 'before_start',
+          page_count: 100,
+        },
+        {
+          index: 2,
+          name: 'img_2.png',
+          page: 3,
+          y_ratio: 0.18,
+          before_text: 'READ AND DO WNLOAD FREE BOOKS',
+          after_text: 'Scan the code or go to',
+          placement: 'after',
+          page_count: 100,
+        },
+      ],
+      100,
+    );
+
+    expect(placements.get(0)?.map((i) => i.index)).toEqual([1]);
+    expect(placements.get(7)?.map((i) => i.index)).toEqual([2]);
+  });
+
+  it('falls back cleanly to after_text, proportional page ratio, and ignores inline code backticks', () => {
+    const doc = [
+      '`const x = 1` is an inline code sentence.',
+      '',
+      'Middle explanation paragraph here.',
+      '',
+      'Closing remarks near the end of the file.',
+    ].join('\n');
+
+    const placements = computeInlineImagePlacements(
+      doc,
+      [
+        { index: 1, description: 'Top figure.' },
+        { index: 2, description: 'Early page chart.' },
+      ],
+      [
+        {
+          index: 1,
+          page: 1,
+          y_ratio: 0.25,
+          before_text: 'Missing OCR text',
+          after_text: 'const x = 1 is an inline code sentence.',
+          placement: 'after',
+          page_count: 20,
+        },
+        {
+          index: 2,
+          page: 1,
+          y_ratio: 0.6,
+          before_text: '',
+          after_text: '',
+          placement: 'after',
+          page_count: 20,
+        },
+      ],
+      20,
+    );
+
+    expect(placements.get(0)?.map((i) => i.index)).toEqual([1]);
+    // Proportional page 1 / 20 lands near the start (line 1), not the middle/end
+    expect(placements.get(1)?.map((i) => i.index)).toEqual([2]);
+  });
 });

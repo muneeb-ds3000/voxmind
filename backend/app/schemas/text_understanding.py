@@ -47,7 +47,7 @@ class SummarizeRequest(BaseModel):
     )
     detail_level: str = Field(
         default=DetailLevel.BALANCED.value,
-        description="Detail and depth level: concise (~20%), balanced (~40%), detailed (~65%), complete (100% full coverage)",
+        description="Detail and depth level: concise (~15-22%), balanced (~35-45%), detailed (~60-75%), complete (80-100% legacy alias)",
     )
     format_style: str = Field(
         default=FormatStyle.HYBRID.value,

@@ -31,6 +31,7 @@ from typing import Any, Iterable
 from app.core.tiers import Tier, has_llm
 from app.models.enums import FileCategory
 from app.services import job_progress
+from app.services.extraction import image_positions
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
 
@@ -139,12 +140,22 @@ def _classify_embedded_image(
 
 
 def inspect_embedded_images(embedded_dir: str | Path) -> list[dict[str, Any]]:
-    """Return ordered metadata and smart-filter flags for pre-analysis preview."""
+    """Return ordered metadata, smart-filter flags, and source placement anchors."""
+    directory = Path(embedded_dir)
     seen_hashes: set[str] = set()
-    return [
-        _classify_embedded_image(path, seen_hashes)
-        for path in _ordered_embedded_images(embedded_dir)
-    ]
+    positions, page_count = image_positions.ensure_positions(directory)
+    items: list[dict[str, Any]] = []
+    for path in _ordered_embedded_images(directory):
+        item = _classify_embedded_image(path, seen_hashes)
+        pos = positions.get(item["index"], {})
+        item["page"] = pos.get("page")
+        item["y_ratio"] = pos.get("y_ratio")
+        item["before_text"] = pos.get("before_text")
+        item["after_text"] = pos.get("after_text")
+        item["placement"] = pos.get("placement")
+        item["page_count"] = page_count
+        items.append(item)
+    return items
 
 
 def describe_embedded_images(

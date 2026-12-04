@@ -22,7 +22,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from app.services.extraction import headings, layout, tables
+from app.services.extraction import headings, image_positions, layout, tables
 from app.services.extraction.extractors import ExtractionResult
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,7 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
         # 3+ pages in a deck are furniture, not content figures.
         template_xrefs = _template_image_xrefs(doc)
         seen_hashes: set[str] = set()
+        recorded_images: list[tuple[int, int, int]] = []
         page_renders: list[layout.PageRender] = []
 
         for index, page in enumerate(doc):
@@ -78,7 +79,18 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
                     embedded_dir,
                     skip_xrefs=template_xrefs,
                     seen_hashes=seen_hashes,
+                    page_index=index,
+                    recorded=recorded_images,
                 )
+
+        if embedded_dir is not None and recorded_images:
+            positions = image_positions.compute_pdf_positions(
+                doc,
+                recorded_images,
+                furniture=furniture,
+                strip_page_numbers=strip_page_numbers,
+            )
+            image_positions.save_positions(embedded_dir, positions, page_count=page_count)
 
     text = layout.join_pages(page_renders).strip()
     return ExtractionResult(
@@ -231,6 +243,8 @@ def _save_page_images(
     *,
     skip_xrefs: set[int] | None = None,
     seen_hashes: set[str] | None = None,
+    page_index: int | None = None,
+    recorded: list[tuple[int, int, int]] | None = None,
 ) -> int:
     """Extract embedded raster images on a page to disk; return how many."""
     saved = 0
@@ -255,5 +269,7 @@ def _save_page_images(
         # Index across the whole document by counting existing files.
         index = sum(1 for _ in embedded_dir.glob("img_*")) + 1
         (embedded_dir / f"img_{index}.{ext}").write_bytes(data)
+        if recorded is not None and page_index is not None:
+            recorded.append((index, page_index, xref))
         saved += 1
     return saved

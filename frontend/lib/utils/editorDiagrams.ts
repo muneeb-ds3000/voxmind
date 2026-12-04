@@ -1,5 +1,9 @@
 import { markdownToHtml } from './markdownHtml';
-import { computeInlineImagePlacements, type ParsedImage } from './parseExtractedText';
+import {
+  computeInlineImagePlacements,
+  type ImagePlacementAnchor,
+  type ParsedImage,
+} from './parseExtractedText';
 
 function escapeHtmlAttr(value: string): string {
   return value
@@ -13,11 +17,13 @@ function buildDiagramPlaceholder(
   img: ParsedImage,
   originalDescription: string,
   fileId?: number,
+  imageName?: string,
 ): string {
   return (
     `<div data-voxmind-diagram="${img.index}" ` +
     `data-description="${escapeHtmlAttr(img.description)}" ` +
     `data-original-description="${escapeHtmlAttr(originalDescription)}" ` +
+    `data-image-name="${escapeHtmlAttr(imageName ?? '')}" ` +
     `data-file-id="${fileId ?? ''}"></div>`
   );
 }
@@ -70,12 +76,22 @@ export function buildEditorHtmlWithDiagrams(
   images?: ParsedImage[],
   fileId?: number,
   originalImages?: ParsedImage[],
+  imageAnchors?: ImagePlacementAnchor[],
+  pageCount?: number | null,
 ): string {
+  const imageNameFor = (index: number) =>
+    imageAnchors?.find((a) => a.index === index)?.name;
+
   if (!images || images.length === 0) {
     return reflowSoftLineWrapsInHtml(markdownToHtml(markdownBody));
   }
 
-  const placements = computeInlineImagePlacements(markdownBody, images);
+  const placements = computeInlineImagePlacements(
+    markdownBody,
+    images,
+    imageAnchors,
+    pageCount,
+  );
   if (placements.size === 0) {
     const baseHtml = reflowSoftLineWrapsInHtml(markdownToHtml(markdownBody));
     const tail = images
@@ -83,7 +99,7 @@ export function buildEditorHtmlWithDiagrams(
         const orig =
           originalImages?.find((o) => o.index === img.index)?.description ??
           img.description;
-        return buildDiagramPlaceholder(img, orig, fileId);
+        return buildDiagramPlaceholder(img, orig, fileId, imageNameFor(img.index));
       })
       .join('\n');
     return baseHtml ? `${baseHtml}\n${tail}` : tail;
@@ -107,7 +123,9 @@ export function buildEditorHtmlWithDiagrams(
       const orig =
         originalImages?.find((o) => o.index === img.index)?.description ??
         img.description;
-      htmlParts.push(buildDiagramPlaceholder(img, orig, fileId));
+      htmlParts.push(
+        buildDiagramPlaceholder(img, orig, fileId, imageNameFor(img.index)),
+      );
     }
     cursor = clampedEnd;
   }
@@ -125,7 +143,9 @@ export function buildEditorHtmlWithDiagrams(
       const orig =
         originalImages?.find((o) => o.index === img.index)?.description ??
         img.description;
-      htmlParts.push(buildDiagramPlaceholder(img, orig, fileId));
+      htmlParts.push(
+        buildDiagramPlaceholder(img, orig, fileId, imageNameFor(img.index)),
+      );
     }
   }
 

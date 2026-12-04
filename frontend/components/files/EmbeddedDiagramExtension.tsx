@@ -19,6 +19,7 @@ function EmbeddedDiagramNodeView({
   const description = String(node.attrs.description ?? '');
   const originalDescription = String(node.attrs.originalDescription ?? '');
   const rawFileId = node.attrs.fileId;
+  const imageName = String(node.attrs.imageName ?? '') || `img_${index}.png`;
   const fileId =
     typeof rawFileId === 'number' && Number.isFinite(rawFileId) && rawFileId > 0
       ? rawFileId
@@ -79,7 +80,7 @@ function EmbeddedDiagramNodeView({
             <div className="flex min-h-[180px] max-h-[340px] items-center justify-center overflow-hidden rounded-lg border border-line bg-card p-3 shadow-2xs">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={filesApi.embeddedImageUrl(fileId, `img_${index}.png`)}
+                src={filesApi.embeddedImageUrl(fileId, imageName)}
                 alt={`Diagram ${index}`}
                 className="h-auto max-h-[310px] w-auto max-w-full rounded object-contain"
                 onError={(e) => {
@@ -165,6 +166,13 @@ export const EmbeddedDiagramExtension = Node.create({
         },
         renderHTML: (attrs) => ({
           'data-file-id': attrs.fileId ? String(attrs.fileId) : '',
+        }),
+      },
+      imageName: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-image-name') ?? '',
+        renderHTML: (attrs) => ({
+          'data-image-name': String(attrs.imageName ?? ''),
         }),
       },
     };

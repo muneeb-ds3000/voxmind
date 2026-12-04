@@ -47,6 +47,7 @@ import {
   useAddStudyNote,
   useAudioInfo,
   useDeleteStudyNote,
+  useEmbeddedImages,
   useFileDetail,
   useJobProgress,
   useOptimisticJob,
@@ -175,6 +176,10 @@ export default function FileDetailPage({
   const enqueueAudio = useAudioStore((s) => s.enqueue);
 
   const { data: file, isPending, error } = useFileDetail(fileId);
+  const { data: embeddedImagesData } = useEmbeddedImages(
+    fileId,
+    Boolean(file && file.embedded_image_count > 0 && file.embedded_images_described),
+  );
   const jobProgress = useJobProgress(fileId);
   const [imagesSkipped, skipImages, unskipImages] = useImageAnalysisSkipped(fileId);
   const [reanalyzeOpen, setReanalyzeOpen] = useState(false);
@@ -227,6 +232,15 @@ export default function FileDetailPage({
     defaultMode === 'explain' && !canExplain(tier) ? 'full_text' : defaultMode,
   );
   const [busyMode, setBusyMode] = useState<OutputMode | null>(null);
+  const [activeSummarizeOpts, setActiveSummarizeOpts] = useState<SummarizeOptions>({
+    profile: 'structured_clean',
+    detail_level: 'balanced',
+    format_style: 'hybrid',
+  });
+  const [activeExplainOpts, setActiveExplainOpts] = useState<ExplainOptions>({
+    profile: 'intuitive_analogies',
+    complexity: 'beginner',
+  });
 
   // Audio for the mode currently on screen — not "does this document have any
   // audio", which is what made all three modes look finished at once.
@@ -565,12 +579,14 @@ export default function FileDetailPage({
     options?: SummarizeOptions | ExplainOptions,
   ) => {
     if (target === 'full_text') return;
+    const effectiveOptions =
+      options ?? (target === 'summarize' ? activeSummarizeOpts : activeExplainOpts);
     setBusyMode(target);
     try {
       const updated =
         target === 'summarize'
-          ? await filesApi.summarize(fileId, options as SummarizeOptions)
-          : await filesApi.explain(fileId, options as ExplainOptions);
+          ? await filesApi.summarize(fileId, effectiveOptions as SummarizeOptions)
+          : await filesApi.explain(fileId, effectiveOptions as ExplainOptions);
       // Immediately reflect SUMMARIZING in cache so /status polling starts on frame 0
       // and captures progress timing even for fast jobs.
       queryClient.setQueryData(queryKeys.file(fileId), updated);
@@ -1971,6 +1987,8 @@ export default function FileDetailPage({
               hasContent={content !== null}
               isLoading={busyMode === mode}
               onGenerate={(opts) => handleGenerate(mode, opts)}
+              onSummarizeOptionsChange={setActiveSummarizeOpts}
+              onExplainOptionsChange={setActiveExplainOpts}
             />
           )}
 
@@ -2046,6 +2064,10 @@ export default function FileDetailPage({
                     embeddedImages={
                       parsedFull && parsedFull.parseOk ? parsedFull.images : undefined
                     }
+                    imageAnchors={
+                      mode === 'full_text' ? embeddedImagesData?.images : undefined
+                    }
+                    pageCount={file.page_count}
                     fileId={file.id}
                     mode={mode}
                     canAiRewrite={canExplain(tier)}
@@ -2132,6 +2154,8 @@ export default function FileDetailPage({
                     onToggle={mutedLines.toggle}
                     onTogglePhrase={mutedLines.togglePhrase}
                     images={images}
+                    imageAnchors={embeddedImagesData?.images}
+                    pageCount={file.page_count}
                     onEditSectionAtLine={startQuickEditSection}
                     highlights={studyNotes}
                     onAddHighlight={handleAddHighlight}

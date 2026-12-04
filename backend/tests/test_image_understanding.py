@@ -197,3 +197,150 @@ def test_read_vision_bytes_converts_gif_to_png(tmp_path):
 
     out = ollama_client._read_vision_bytes(gif_path)
     assert out[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_pdf_positions_recorded_and_lazy_backfilled(tmp_path):
+    import io
+    import json
+    import fitz
+    from PIL import Image
+    from app.services.extraction.extractors import pdf as pdf_extractor
+    from app.services.extraction import image_positions
+    from app.services import document_export
+
+    def _png_bytes(color):
+        buf = io.BytesIO()
+        Image.new("RGB", (180, 140), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    cover_bytes = _png_bytes((20, 40, 80))
+    qr_bytes = _png_bytes((200, 30, 30))
+
+    doc = fitz.open()
+    # Page 1: cover image only, no text -> should anchor before_start (endLine 0)
+    p1 = doc.new_page(width=420, height=595)
+    p1.insert_image(fitz.Rect(0, 0, 420, 595), stream=cover_bytes)
+    # Page 2: title + intro prose
+    p2 = doc.new_page(width=420, height=595)
+    p2.insert_text((60, 80), "The Metamorphosis", fontsize=20)
+    p2.insert_text((60, 140), "One morning Gregor Samsa woke up.", fontsize=12)
+    # Page 3: heading, QR image below it, caption below QR image
+    p3 = doc.new_page(width=420, height=595)
+    p3.insert_text((60, 60), "READ AND DOWNLOAD FREE BOOKS", fontsize=14)
+    p3.insert_image(fitz.Rect(140, 110, 240, 210), stream=qr_bytes)
+    p3.insert_text((60, 250), "Scan the code or go to example.org", fontsize=11)
+
+    upload_dir = tmp_path / "upload"
+    upload_dir.mkdir()
+    pdf_path = upload_dir / "original.pdf"
+    embedded_dir = upload_dir / "embedded"
+    doc.save(pdf_path)
+    doc.close()
+
+    res = pdf_extractor.extract(pdf_path, embedded_dir=embedded_dir)
+    assert res.embedded_image_count == 2
+    pos_file = embedded_dir / "positions.json"
+    assert pos_file.is_file()
+    raw = json.loads(pos_file.read_text(encoding="utf-8"))
+    assert raw["page_count"] == 3
+    assert raw["images"]["1"]["placement"] == "before_start"
+    assert raw["images"]["1"]["page"] == 1
+    assert raw["images"]["2"]["page"] == 3
+    assert "READ AND DOWNLOAD FREE BOOKS" in raw["images"]["2"]["before_text"]
+    assert "Scan the code" in raw["images"]["2"]["after_text"]
+
+    # Delete positions.json and verify inspect_embedded_images backfills it lazily
+    pos_file.unlink()
+    items = description.inspect_embedded_images(embedded_dir)
+    assert pos_file.is_file()
+    assert items[0]["placement"] == "before_start"
+    assert items[1]["page"] == 3
+    assert "FREE BOOKS" in (items[1]["before_text"] or "")
+
+    # Verify document_export places cover at line 0 and QR after simulated tracked-space heading
+    body = "\n".join(
+        [
+            "## The Metamorphosis",
+            "",
+            "One morning Gregor Samsa woke up.",
+            "",
+            "#### READ AND DOWNLOAD FREE BOOKS",
+            "",
+            "Scan the code or go to example.org",
+            "",
+            "Chapter 1 begins here.",
+        ]
+    )
+    anchors, page_count = image_positions.ensure_positions(embedded_dir)
+    # Simulate PyMuPDF tracked ALL-CAPS synthetic space in before_text
+    anchors[2]["before_text"] = "READ AND DO WNLOAD FREE BOOKS"
+    imgs = [
+        {"index": 1, "description": "Book cover."},
+        {"index": 2, "description": "QR code."},
+    ]
+    placements = document_export.compute_inline_image_placements(
+        body, imgs, anchors=anchors, page_count=page_count
+    )
+    assert [im["index"] for im in placements.get(0, [])] == [1]
+    assert [im["index"] for im in placements.get(5, [])] == [2]
+
+    blocks = document_export._build_document_blocks(
+        f"{body}\n\n[Embedded image 1: Cover]\n\n[Embedded image 2: QR]",
+        embedded_images_dir=embedded_dir,
+    )
+    assert blocks[0]["kind"] == "embedded_image" and blocks[0]["index"] == 1
+    heading_pos = next(
+        i for i, b in enumerate(blocks) if b.get("kind", "").startswith("h") and "READ AND DOWNLOAD" in b.get("text", "")
+    )
+    assert blocks[heading_pos + 1]["kind"] == "embedded_image"
+    assert blocks[heading_pos + 1]["index"] == 2
+
+
+def test_docx_and_pptx_extract_write_positions_json(tmp_path):
+    import io
+    import docx
+    from docx.shared import Inches
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.util import Inches as PptxInches
+    from app.services.extraction.extractors import docx as docx_extractor
+    from app.services.extraction.extractors import pptx as pptx_extractor
+    from app.services.extraction import image_positions
+
+    buf = io.BytesIO()
+    Image.new("RGB", (120, 120), (40, 160, 90)).save(buf, format="PNG")
+    img_path = tmp_path / "pic.png"
+    img_path.write_bytes(buf.getvalue())
+
+    # DOCX with intro paragraph -> inline picture -> trailing paragraph
+    d = docx.Document()
+    d.add_paragraph("Before DOCX picture.")
+    d.add_picture(str(img_path), width=Inches(1.5))
+    d.add_paragraph("After DOCX picture.")
+    docx_file = tmp_path / "sample.docx"
+    d.save(docx_file)
+
+    docx_embed = tmp_path / "docx_embed"
+    res_d = docx_extractor.extract(docx_file, embedded_dir=docx_embed)
+    assert res_d.embedded_image_count == 1
+    d_pos, _ = image_positions.load_positions(docx_embed)
+    assert "Before DOCX picture." in d_pos[1]["before_text"]
+    assert "After DOCX picture." in d_pos[1]["after_text"]
+
+    # PPTX with slide 1 text -> slide 2 title + image
+    prs = Presentation()
+    s1 = prs.slides.add_slide(prs.slide_layouts[5])
+    s1.shapes.title.text = "Deck Title"
+    s2 = prs.slides.add_slide(prs.slide_layouts[5])
+    s2.shapes.title.text = "Architecture Diagram"
+    s2.shapes.add_picture(str(img_path), PptxInches(1), PptxInches(2), width=PptxInches(2))
+    pptx_file = tmp_path / "sample.pptx"
+    prs.save(pptx_file)
+
+    pptx_embed = tmp_path / "pptx_embed"
+    res_p = pptx_extractor.extract(pptx_file, embedded_dir=pptx_embed)
+    assert res_p.embedded_image_count == 1
+    p_pos, p_pages = image_positions.load_positions(pptx_embed)
+    assert p_pages == 2
+    assert p_pos[1]["page"] == 2
+    assert "Architecture Diagram" in p_pos[1]["before_text"]

@@ -77,6 +77,7 @@ import type { AudioTimingSpan, NoteColor, OutputMode, StudyNote } from '@/types/
 import {
   computeInlineImagePlacements,
   splitImageText,
+  type ImagePlacementAnchor,
   type ParsedImage,
 } from '@/lib/utils/parseExtractedText';
 
@@ -114,6 +115,7 @@ interface MuteState {
   onBlockClick: (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => void;
   source: string;
   inlineImagesByEndLine: Map<number, ParsedImage[]>;
+  imageNameByIndex?: Map<number, string>;
   activeSentenceClean?: string | null;
   activeSentenceStartLine?: number | null;
   activeSentenceEndLine?: number | null;
@@ -585,6 +587,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       onEditSectionAtLine,
       hasAudio,
       fileId,
+      imageNameByIndex,
     } = useContext(MuteContext);
     const range = getBlockRange(node, source);
 
@@ -726,7 +729,12 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
         {attachedImages && (
           <div className="my-5 flex flex-col gap-4">
             {attachedImages.map((img) => (
-              <InlineDiagramCard key={img.index} image={img} fileId={fileId} />
+              <InlineDiagramCard
+                key={img.index}
+                image={img}
+                fileId={fileId}
+                imageName={imageNameByIndex?.get(img.index)}
+              />
             ))}
           </div>
         )}
@@ -745,12 +753,18 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
 function InlineDiagramCard({
   image,
   fileId,
+  imageName,
 }: {
   image: ParsedImage;
   fileId?: number;
+  imageName?: string;
 }) {
   const { prose, imageText } = splitImageText(image.description);
   const [collapsed, setCollapsed] = useState(false);
+  const resolvedName = imageName || `img_${image.index}.png`;
+  const primaryImageUrl = fileId
+    ? filesApi.embeddedImageUrl(fileId, resolvedName)
+    : undefined;
 
   return (
     <div
@@ -770,9 +784,9 @@ function InlineDiagramCard({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          {fileId && (
+          {primaryImageUrl && (
             <a
-              href={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+              href={primaryImageUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-blue hover:underline"
@@ -795,10 +809,10 @@ function InlineDiagramCard({
       {!collapsed && (
         <div className="mt-3.5 grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
           {/* Authentic Extracted Diagram Image */}
-          {fileId ? (
+          {fileId && primaryImageUrl ? (
             <div className="group relative flex min-h-[180px] max-h-[340px] items-center justify-center overflow-hidden rounded-lg border border-line bg-card p-3 shadow-2xs">
               <img
-                src={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+                src={primaryImageUrl}
                 alt={`Extracted visual ${image.index}`}
                 className="h-auto max-h-[310px] w-auto max-w-full rounded object-contain transition-transform group-hover:scale-[1.02]"
                 onError={(e) => {
@@ -813,7 +827,7 @@ function InlineDiagramCard({
                 }}
               />
               <a
-                href={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+                href={primaryImageUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="absolute bottom-2 right-2 flex items-center gap-1 rounded bg-ink/75 px-2 py-1 text-[10px] font-medium text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100 shadow-sm"
@@ -899,6 +913,18 @@ const COMPONENTS = {
   h4: mutable(
     (k) => (
       <h4 className="mt-4 mb-1 text-base font-medium text-ink first:mt-0">{k}</h4>
+    ),
+    true,
+  ),
+  h5: mutable(
+    (k) => (
+      <h5 className="mt-3 mb-1 text-sm font-semibold text-ink first:mt-0">{k}</h5>
+    ),
+    true,
+  ),
+  h6: mutable(
+    (k) => (
+      <h6 className="mt-3 mb-1 text-sm font-medium text-muted first:mt-0">{k}</h6>
     ),
     true,
   ),
@@ -1000,6 +1026,8 @@ export function MutableMarkdown({
   onDeleteHighlight,
   onClickHighlight,
   onMergeCodeBlocks,
+  imageAnchors,
+  pageCount,
 }: {
   children: string;
   muted: Set<string>;
@@ -1010,6 +1038,8 @@ export function MutableMarkdown({
   onTogglePhrase?: (phrase: string, mute: boolean) => void;
   /** Optional parsed embedded images to display inline where diagrams appear. */
   images?: ParsedImage[];
+  imageAnchors?: ImagePlacementAnchor[];
+  pageCount?: number | null;
   fileId?: number;
   /** Current document tab mode, used to scope audio read-along highlighting. */
   activeMode?: OutputMode;
@@ -1256,9 +1286,17 @@ export function MutableMarkdown({
   }, [children, readingMode]);
 
   const inlineImagesByEndLine = useMemo(
-    () => computeInlineImagePlacements(children, images),
-    [children, images],
+    () => computeInlineImagePlacements(children, images, imageAnchors, pageCount),
+    [children, images, imageAnchors, pageCount],
   );
+  const imageNameByIndex = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const anchor of imageAnchors ?? []) {
+      if (anchor.name) map.set(anchor.index, anchor.name);
+    }
+    return map;
+  }, [imageAnchors]);
+  const leadingImages = inlineImagesByEndLine.get(0);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1615,6 +1653,7 @@ export function MutableMarkdown({
       fileId,
       canUseAi,
       onMergeCodeBlocks,
+      imageNameByIndex,
     }),
     [
       muted,
@@ -1636,6 +1675,7 @@ export function MutableMarkdown({
       fileId,
       canUseAi,
       onMergeCodeBlocks,
+      imageNameByIndex,
     ],
   );
 
@@ -1975,6 +2015,19 @@ export function MutableMarkdown({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {leadingImages && leadingImages.length > 0 && (
+          <div className="mb-5 flex flex-col gap-4">
+            {leadingImages.map((img) => (
+              <InlineDiagramCard
+                key={img.index}
+                image={img}
+                fileId={fileId}
+                imageName={imageNameByIndex.get(img.index)}
+              />
+            ))}
           </div>
         )}
 

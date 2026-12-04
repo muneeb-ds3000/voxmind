@@ -215,6 +215,12 @@ export interface EmbeddedImageInfo {
   is_likely_decorative: boolean;
   filter_reason: string | null;
   default_selected: boolean;
+  page?: number | null;
+  y_ratio?: number | null;
+  before_text?: string | null;
+  after_text?: string | null;
+  placement?: string | null;
+  page_count?: number | null;
 }
 
 export interface EmbeddedImagesListResponse {

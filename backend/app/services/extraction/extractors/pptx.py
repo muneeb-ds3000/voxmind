@@ -28,7 +28,7 @@ import re
 import zipfile
 from pathlib import Path
 
-from app.services.extraction import tables
+from app.services.extraction import image_positions, tables
 from app.services.extraction.extractors import ExtractionResult
 from app.services.extraction.typography import emphasise
 
@@ -78,6 +78,13 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     embedded_count = (
         _extract_media(file_path, embedded_dir, presentation) if embedded_dir is not None else 0
     )
+    if embedded_dir is not None and embedded_count > 0:
+        positions, pos_slide_count = image_positions.compute_pptx_positions(
+            presentation, image_positions.ordered_image_files(embedded_dir)
+        )
+        image_positions.save_positions(
+            embedded_dir, positions, page_count=pos_slide_count or (slide_count or None)
+        )
     return ExtractionResult(
         text=text,
         page_count=slide_count if slide_count > 0 else None,

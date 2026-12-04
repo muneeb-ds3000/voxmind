@@ -63,7 +63,7 @@ import {
   isMeaningfullyDifferent,
   markdownToHtml,
 } from '@/lib/utils/markdownHtml';
-import type { ParsedImage } from '@/lib/utils/parseExtractedText';
+import type { ImagePlacementAnchor, ParsedImage } from '@/lib/utils/parseExtractedText';
 import { computeTextDiff } from '@/lib/utils/textDiff';
 import type { OutputMode } from '@/types/api';
 
@@ -86,6 +86,9 @@ export interface RichEditorProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Optional embedded diagram descriptions when editing `full_text`. */
   embeddedImages?: ParsedImage[];
+  /** Optional source placement anchors and page count for inline diagram positioning. */
+  imageAnchors?: ImagePlacementAnchor[];
+  pageCount?: number | null;
   /** File ID used to render embedded diagram thumbnails inside the editor. */
   fileId?: number;
   /** Output mode context for telemetry labels and AI rewrite grounding. */
@@ -259,6 +262,8 @@ export function RichEditor({
   onCancel,
   onDirtyChange,
   embeddedImages,
+  imageAnchors,
+  pageCount,
   fileId,
   mode = 'full_text',
   sectionLabel = null,
@@ -275,8 +280,16 @@ export function RichEditor({
     [embeddedImages],
   );
   const initialHtml = useMemo(
-    () => buildEditorHtmlWithDiagrams(initialText, initialImages, fileId, initialImages),
-    [initialText, initialImages, fileId],
+    () =>
+      buildEditorHtmlWithDiagrams(
+        initialText,
+        initialImages,
+        fileId,
+        initialImages,
+        imageAnchors,
+        pageCount,
+      ),
+    [initialText, initialImages, fileId, imageAnchors, pageCount],
   );
 
   const [imagesState, setImagesState] = useState<ParsedImage[]>(
