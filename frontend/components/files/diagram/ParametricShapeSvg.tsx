@@ -20,6 +20,7 @@ interface ParametricShapeSvgProps {
   gradientColor?: string;
   gradientDirection?: 'south' | 'north' | 'east' | 'west';
   rounded?: boolean;
+  preserveAspectRatio?: string;
   className?: string;
 }
 
@@ -48,6 +49,7 @@ export function ParametricShapeSvg({
   gradientColor,
   gradientDirection = 'south',
   rounded,
+  preserveAspectRatio = 'none',
   className = 'h-full w-full',
 }: ParametricShapeSvgProps) {
   const ve = 'non-scaling-stroke' as const;
@@ -79,6 +81,7 @@ export function ParametricShapeSvg({
     headerFill,
     strokeWidth,
     strokeDasharray,
+    preserveAspectRatio,
     className,
     gradientDef: gradDef,
   });
@@ -93,6 +96,7 @@ export function ParametricShapeSvg({
     strokeWidth,
     strokeDasharray,
     rounded,
+    preserveAspectRatio,
     className,
     gradientDef: gradDef,
   });
@@ -105,7 +109,7 @@ export function ParametricShapeSvg({
     case 'flowchart.process':
     case 'dfd.external_entity':
       return (
-        <svg viewBox="0 0 100 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect
             x="2"
@@ -121,7 +125,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.terminator':
       return (
-        <svg viewBox="0 0 120 50" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 50" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="2" y="2" width="116" height="46" rx="23" ry="23" fill={effectiveFill} {...common} />
         </svg>
@@ -129,7 +133,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.decision':
       return (
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="50,3 97,50 50,97 3,50" fill={effectiveFill} {...common} />
         </svg>
@@ -137,7 +141,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.subprocess':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="2" y="2" width="116" height="56" rx={rounded ? 8 : 2} fill={effectiveFill} {...common} />
           <line x1="16" y1="2" x2="16" y2="58" {...common} />
@@ -147,7 +151,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.delay':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <path d="M2 2 L76 2 C108 2, 118 14, 118 30 C118 46, 108 58, 76 58 L2 58 Z" fill={effectiveFill} {...common} />
         </svg>
@@ -155,7 +159,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.preparation':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="18,2 102,2 118,30 102,58 18,58 2,30" fill={effectiveFill} {...common} />
         </svg>
@@ -163,7 +167,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.manual_op':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="2,2 118,2 102,58 18,58" fill={effectiveFill} {...common} />
         </svg>
@@ -171,7 +175,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.loop_start':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="18,2 102,2 118,18 118,58 2,58 2,18" fill={effectiveFill} {...common} />
         </svg>
@@ -179,7 +183,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.loop_end':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="2,2 118,2 118,42 102,58 18,58 2,42" fill={effectiveFill} {...common} />
         </svg>
@@ -187,7 +191,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.or_junction':
       return (
-        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="34" fill={effectiveFill} {...common} />
           <line x1="40" y1="16" x2="40" y2="64" {...common} />
           <line x1="16" y1="40" x2="64" y2="40" {...common} />
@@ -196,7 +200,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.summing_junction':
       return (
-        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="34" fill={effectiveFill} {...common} />
           <line x1="18" y1="18" x2="62" y2="62" {...common} />
           <line x1="62" y1="18" x2="18" y2="62" {...common} />
@@ -205,7 +209,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.io':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="18,2 118,2 102,58 2,58" fill={effectiveFill} {...common} />
         </svg>
@@ -213,7 +217,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.document':
       return (
-        <svg viewBox="0 0 120 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <path d="M2 2 L118 2 L118 62 C92 48, 60 80, 2 62 Z" fill={effectiveFill} {...common} />
         </svg>
@@ -221,7 +225,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.multi_document':
       return (
-        <svg viewBox="0 0 120 84" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <path d="M18 4 L118 4 L118 54 C96 42, 70 68, 18 54 Z" fill={headerFill} {...common} />
           <path d="M10 12 L110 12 L110 62 C88 50, 62 76, 10 62 Z" fill={effectiveFill} {...common} />
           <path d="M2 20 L102 20 L102 70 C80 58, 54 84, 2 70 Z" fill={effectiveFill} {...common} />
@@ -230,7 +234,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.manual_input':
       return (
-        <svg viewBox="0 0 120 70" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 70" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="2,20 118,2 118,68 2,68" fill={effectiveFill} {...common} />
         </svg>
@@ -238,7 +242,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.display':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <path d="M24 2 L98 2 C116 14, 116 46, 98 58 L24 58 L2 30 Z" fill={effectiveFill} {...common} />
         </svg>
@@ -248,7 +252,7 @@ export function ParametricShapeSvg({
     case 'erd.database':
     case 'bpmn.data_store':
       return (
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <path d="M 4 16 A 46 9 0 0 1 96 16 L 96 84 A 46 9 0 0 1 4 84 Z" fill={effectiveFill} {...common} />
           <ellipse cx="50" cy="16" rx="46" ry="9" fill={headerFill} {...common} />
@@ -257,7 +261,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.internal_storage':
       return (
-        <svg viewBox="0 0 100 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="2" y="2" width="96" height="76" rx="3" fill={effectiveFill} {...common} />
           <line x1="18" y1="2" x2="18" y2="78" {...common} />
@@ -268,7 +272,7 @@ export function ParametricShapeSvg({
     case 'flowchart.direct_storage':
     case 'erd.data_store':
       return (
-        <svg viewBox="0 0 120 70" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 70" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <path d="M18 4 L102 4 C114 4, 114 66, 102 66 L18 66 C6 66, 6 4, 18 4 Z" fill={effectiveFill} {...common} />
           <ellipse cx="18" cy="35" rx="10" ry="31" fill={headerFill} {...common} />
@@ -278,7 +282,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.sequential_storage':
       return (
-        <svg viewBox="0 0 90 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <circle cx="42" cy="40" r="34" fill={effectiveFill} {...common} />
           <line x1="42" y1="74" x2="86" y2="74" {...common} strokeWidth={strokeWidth + 0.5} />
@@ -287,7 +291,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.stored_data':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <path d="M22 4 L114 4 C100 18, 100 46, 114 60 L22 60 C2 46, 2 18, 22 4 Z" fill={effectiveFill} {...common} />
         </svg>
@@ -295,7 +299,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.paper_tape':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <path d="M3 14 Q30 2 60 14 T117 14 L117 50 Q90 62 60 50 T3 50 Z" fill={effectiveFill} {...common} />
         </svg>
@@ -303,7 +307,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.punched_card':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="24,3 117,3 117,61 3,61 3,24" fill={effectiveFill} {...common} />
         </svg>
@@ -311,7 +315,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.collate':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="6,4 74,4 40,40 74,76 6,76 40,40" fill={effectiveFill} {...common} />
         </svg>
@@ -319,7 +323,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.sort':
       return (
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="50,3 97,50 50,97 3,50" fill={effectiveFill} {...common} />
           <line x1="3" y1="50" x2="97" y2="50" {...common} />
@@ -328,7 +332,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.merge':
       return (
-        <svg viewBox="0 0 100 90" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 90" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="4,4 96,4 50,86" fill={effectiveFill} {...common} />
         </svg>
@@ -336,7 +340,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.extract':
       return (
-        <svg viewBox="0 0 100 90" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 90" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="50,4 96,86 4,86" fill={effectiveFill} {...common} />
         </svg>
@@ -345,7 +349,7 @@ export function ParametricShapeSvg({
     case 'flowchart.on_page':
     case 'dfd.process_yd':
       return (
-        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <circle cx="40" cy="40" r="35" fill={effectiveFill} {...common} />
         </svg>
@@ -353,7 +357,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.off_page':
       return (
-        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="4,4 76,4 76,52 40,76 4,52" fill={effectiveFill} {...common} />
         </svg>
@@ -361,7 +365,7 @@ export function ParametricShapeSvg({
 
     case 'flowchart.annotation':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="4" width="112" height="56" fill={effectiveFill} opacity="0.25" stroke="none" />
           <polyline points="28,4 4,4 4,60 28,60" fill="none" {...common} />
         </svg>
@@ -372,7 +376,7 @@ export function ParametricShapeSvg({
     case 'bpmn.lane':
     case 'uml.activity_partition':
       return (
-        <svg viewBox="0 0 160 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="2" y="2" width="156" height="76" fill={effectiveFill} {...common} />
           <rect x="2" y="2" width="24" height="76" fill={headerFill} {...common} />
           <line x1="26" y1="40" x2="158" y2="40" stroke={stroke} strokeWidth="1" opacity="0.35" vectorEffect={ve} />
@@ -382,7 +386,7 @@ export function ParametricShapeSvg({
     case 'flowchart.swimlane_v':
     case 'bpmn.pool_vertical':
       return (
-        <svg viewBox="0 0 100 120" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 120" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="2" y="2" width="96" height="116" fill={effectiveFill} {...common} />
           <rect x="2" y="2" width="96" height="22" fill={headerFill} {...common} />
         </svg>
@@ -393,7 +397,7 @@ export function ParametricShapeSvg({
     // =========================================================================
     case 'erd.table':
       return (
-        <svg viewBox="0 0 120 90" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 90" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="2" y="2" width="116" height="86" rx="5" fill={effectiveFill} {...common} />
           <rect x="2" y="2" width="116" height="24" rx="5" fill={headerFill} {...common} />
           <line x1="2" y1="46" x2="118" y2="46" stroke={stroke} strokeWidth="1" opacity="0.45" vectorEffect={ve} />
@@ -404,7 +408,7 @@ export function ParametricShapeSvg({
 
     case 'erd.entity':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="3" y="3" width="114" height="54" rx="1" fill={effectiveFill} {...common} />
         </svg>
@@ -412,7 +416,7 @@ export function ParametricShapeSvg({
 
     case 'erd.weak_entity':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="2" y="2" width="116" height="60" rx="1" fill={effectiveFill} {...common} />
           <rect x="9" y="8" width="102" height="48" rx="1" fill="none" stroke={stroke} strokeWidth="1.5" vectorEffect={ve} />
@@ -421,7 +425,7 @@ export function ParametricShapeSvg({
 
     case 'erd.attribute':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <ellipse cx="60" cy="32" rx="56" ry="28" fill={effectiveFill} {...common} />
         </svg>
@@ -429,7 +433,7 @@ export function ParametricShapeSvg({
 
     case 'erd.key_attribute':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <ellipse cx="60" cy="32" rx="56" ry="28" fill={effectiveFill} {...common} />
           <line x1="30" y1="45" x2="90" y2="45" stroke={stroke} strokeWidth="1.8" vectorEffect={ve} />
@@ -438,7 +442,7 @@ export function ParametricShapeSvg({
 
     case 'erd.derived_attribute':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <ellipse
             cx="60"
@@ -456,7 +460,7 @@ export function ParametricShapeSvg({
 
     case 'erd.multivalued_attribute':
       return (
-        <svg viewBox="0 0 120 68" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 68" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <ellipse cx="60" cy="34" rx="57" ry="31" fill={effectiveFill} {...common} />
           <ellipse cx="60" cy="34" rx="50" ry="24" fill="none" stroke={stroke} strokeWidth="1.5" vectorEffect={ve} />
@@ -465,7 +469,7 @@ export function ParametricShapeSvg({
 
     case 'erd.relationship':
       return (
-        <svg viewBox="0 0 100 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="50,3 97,40 50,77 3,40" fill={effectiveFill} {...common} />
         </svg>
@@ -473,7 +477,7 @@ export function ParametricShapeSvg({
 
     case 'erd.identifying_relationship':
       return (
-        <svg viewBox="0 0 100 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="50,3 97,40 50,77 3,40" fill={effectiveFill} {...common} />
           <polygon points="50,11 87,40 50,69 13,40" fill="none" stroke={stroke} strokeWidth="1.5" vectorEffect={ve} />
@@ -482,7 +486,7 @@ export function ParametricShapeSvg({
 
     case 'erd.associative_entity':
       return (
-        <svg viewBox="0 0 120 74" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 74" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="3" y="3" width="114" height="68" rx="2" fill={effectiveFill} {...common} />
           <polygon points="60,8 110,37 60,66 10,37" fill={headerFill} stroke={stroke} strokeWidth="1.4" vectorEffect={ve} />
@@ -510,7 +514,7 @@ export function ParametricShapeSvg({
       const isSolidEnd = shapeId === 'bpmn.end_terminate';
       const sw = isEnd ? strokeWidth + 2.5 : strokeWidth;
       return (
-        <svg viewBox="0 0 80 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="33" fill={effectiveFill} stroke={stroke} strokeWidth={sw} />
           {isInt && <circle cx="40" cy="40" r="27" fill="none" stroke={stroke} strokeWidth="1.6" />}
           {isSolidEnd && <circle cx="40" cy="40" r="20" fill={stroke} />}
@@ -561,7 +565,7 @@ export function ParametricShapeSvg({
     case 'bpmn.call_activity': {
       const sw = shapeId === 'bpmn.call_activity' ? strokeWidth + 2 : strokeWidth;
       return (
-        <svg viewBox="0 0 140 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="3" y="3" width="134" height="74" rx="12" fill={effectiveFill} {...common} strokeWidth={sw} />
           {shapeId === 'bpmn.task_user' && (
@@ -623,7 +627,7 @@ export function ParametricShapeSvg({
     case 'bpmn.gateway_event':
     case 'bpmn.gateway_complex':
       return (
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="50,4 96,50 50,96 4,50" fill={effectiveFill} {...common} />
           {shapeId === 'bpmn.gateway_xor' && (
@@ -661,7 +665,7 @@ export function ParametricShapeSvg({
 
     case 'bpmn.data_object':
       return (
-        <svg viewBox="0 0 80 96" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 96" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <polygon points="8,4 54,4 72,22 72,92 8,92" fill={effectiveFill} {...common} />
           <polyline points="54,4 54,22 72,22" fill={headerFill} {...common} />
@@ -673,7 +677,7 @@ export function ParametricShapeSvg({
     // =========================================================================
     case 'dfd.datastore_yd':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="2" y="4" width="116" height="52" fill={effectiveFill} stroke="none" />
           <line x1="2" y1="4" x2="118" y2="4" {...common} />
           <line x1="2" y1="56" x2="118" y2="56" {...common} />
@@ -682,7 +686,7 @@ export function ParametricShapeSvg({
 
     case 'dfd.process_gs':
       return (
-        <svg viewBox="0 0 120 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="3" width="114" height="74" rx="12" fill={effectiveFill} {...common} />
           <line x1="3" y1="24" x2="117" y2="24" {...common} />
         </svg>
@@ -690,7 +694,7 @@ export function ParametricShapeSvg({
 
     case 'dfd.datastore_gs':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="4" width="114" height="52" fill={effectiveFill} stroke="none" />
           <polyline points="117,4 3,4 3,56 117,56" fill="none" {...common} />
           <line x1="28" y1="4" x2="28" y2="56" {...common} />
@@ -699,7 +703,7 @@ export function ParametricShapeSvg({
 
     case 'c4.person':
       return (
-        <svg viewBox="0 0 100 100" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="50" cy="22" r="15" fill={headerFill} {...common} />
           <rect x="8" y="38" width="84" height="56" rx="16" fill={effectiveFill} {...common} />
         </svg>
@@ -710,7 +714,7 @@ export function ParametricShapeSvg({
     case 'c4.container':
     case 'c4.component':
       return (
-        <svg viewBox="0 0 120 74" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 74" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect
             x="3"
             y="3"
@@ -728,7 +732,7 @@ export function ParametricShapeSvg({
 
     case 'c4.database':
       return (
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <path d="M 6 18 A 44 10 0 0 1 94 18 L 94 82 A 44 10 0 0 1 6 82 Z" fill={effectiveFill} {...common} />
           <ellipse cx="50" cy="18" rx="44" ry="10" fill={headerFill} {...common} />
         </svg>
@@ -750,7 +754,7 @@ export function ParametricShapeSvg({
     case 'sysml.block':
     case 'sysml.requirement':
       return (
-        <svg viewBox="0 0 120 90" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 90" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="2" y="2" width="116" height="86" rx="5" fill={effectiveFill} {...common} />
           <rect x="2" y="2" width="116" height="24" rx="5" fill={headerFill} {...common} />
           <line x1="2" y1="56" x2="118" y2="56" stroke={stroke} strokeWidth="1.2" opacity="0.45" vectorEffect={ve} />
@@ -768,7 +772,7 @@ export function ParametricShapeSvg({
     case 'net.subnet_boundary':
     case 'net.az_boundary':
       return (
-        <svg viewBox="0 0 120 84" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect
             x="3"
             y="3"
@@ -788,7 +792,7 @@ export function ParametricShapeSvg({
     case 'uml.interaction_use':
     case 'uml.interaction_frame':
       return (
-        <svg viewBox="0 0 120 84" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="3" width="114" height="78" fill="none" {...common} />
           <polygon points="3,3 44,3 44,18 34,26 3,26" fill={headerFill} {...common} />
         </svg>
@@ -796,7 +800,7 @@ export function ParametricShapeSvg({
 
     default:
       return (
-        <svg viewBox="0 0 100 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradDef}
           <rect x="2" y="2" width="96" height="56" rx="8" fill={effectiveFill} {...common} />
         </svg>

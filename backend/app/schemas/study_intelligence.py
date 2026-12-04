@@ -163,6 +163,7 @@ class DiagramFlowState(BaseModel):
     nodes: list[DiagramNodeSpec] = Field(default_factory=list)
     edges: list[DiagramEdgeSpec] = Field(default_factory=list)
     direction: Literal["TB", "LR"] = "TB"
+    background: dict[str, Any] | None = None
 
 
 class DiagramWhiteboardState(BaseModel):

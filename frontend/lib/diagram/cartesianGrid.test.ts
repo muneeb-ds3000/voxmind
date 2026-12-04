@@ -14,7 +14,7 @@ describe('cartesianGrid', () => {
     expect(MINOR_GRID_GAP).toBe(10);
     expect(MAJOR_GRID_GAP).toBe(40);
 
-    for (const zoom of [1, 5.12, 16, 160]) {
+    for (const zoom of [1, 5.12, 8, 10]) {
       const layers = computeFixedGridLayers(zoom);
       expect(layers).toHaveLength(2);
       const [minor, major] = layers;
@@ -42,6 +42,6 @@ describe('cartesianGrid', () => {
     expect(at25pct[1].opacity).toBe(1);
 
     expect(ZOOM_PRESETS[0]).toBe(0.05);
-    expect(ZOOM_PRESETS[ZOOM_PRESETS.length - 1]).toBe(160);
+    expect(ZOOM_PRESETS[ZOOM_PRESETS.length - 1]).toBe(10);
   });
 });

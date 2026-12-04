@@ -20,7 +20,7 @@ import {
   useReactFlow,
   useViewport,
 } from '@xyflow/react';
-import { toBlob, toPng, toSvg } from 'html-to-image';
+import { toSvg } from 'html-to-image';
 import {
   ArrowDownUp,
   ArrowLeftRight,
@@ -36,10 +36,10 @@ import {
   Maximize2,
   MousePointer,
   PackagePlus,
+  Palette,
   PenTool,
-  Pin,
-  PinOff,
   Redo2,
+  Repeat,
   Search,
   Sparkles,
   Trash2,
@@ -80,6 +80,7 @@ import {
 import { ParametricShapeSvg } from '@/components/files/diagram/ParametricShapeSvg';
 import { ShapeThumbnail } from '@/components/files/diagram/ShapeThumbnail';
 import type {
+  DiagramCanvasBackground,
   DiagramEdgeRouting,
   DiagramEdgeStyleProps,
   DiagramFlowState,
@@ -88,7 +89,27 @@ import type {
   DiagramNodeSpec,
   DiagramNodeStyleProps,
 } from '@/lib/api/endpoints';
-import { ZOOM_PRESETS } from '@/lib/diagram/cartesianGrid';
+import {
+  MAX_CANVAS_ZOOM,
+  MIN_CANVAS_ZOOM,
+  ZOOM_PRESETS,
+} from '@/lib/diagram/cartesianGrid';
+import {
+  CANVAS_BG_PRESETS,
+  CANVAS_DARK_TOKEN_OVERRIDES,
+  CANVAS_LIGHT_TOKEN_OVERRIDES,
+  collectComputedThemeVars,
+  DEFAULT_CANVAS_BACKGROUND,
+  exportNodeFilter,
+  extractSvgFromDataUrl,
+  injectExportBackground,
+  inlineElementSvgCssVars,
+  resolveEffectiveCanvasSurface,
+  resolveSvgCssVars,
+  svgMarkupToDataUrl,
+  svgMarkupToPngBlob,
+  svgMarkupToPngDataUrl,
+} from '@/lib/diagram/diagramExport';
 import {
   CORE_CATEGORIES,
   CORE_SHAPES,
@@ -306,6 +327,42 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       initialState.direction ?? 'TB',
     );
     const [showMiniMap, setShowMiniMap] = useState(true);
+    const [canvasBg, setCanvasBg] = useState<DiagramCanvasBackground>(
+      () => initialState.background ?? DEFAULT_CANVAS_BACKGROUND,
+    );
+    const [bgMenuOpen, setBgMenuOpen] = useState(false);
+    const bgMenuRef = useRef<HTMLDivElement>(null);
+
+    const effectiveBg = useMemo(
+      () => resolveEffectiveCanvasSurface(canvasBg, isDark),
+      [canvasBg, isDark],
+    );
+
+    const updateCanvasBg = useCallback(
+      (updater: DiagramCanvasBackground | ((prev: DiagramCanvasBackground) => DiagramCanvasBackground)) => {
+        setCanvasBg((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+        onDirtyChange();
+      },
+      [onDirtyChange],
+    );
+
+    useEffect(() => {
+      if (!bgMenuOpen) return;
+      const onPointerDown = (ev: MouseEvent) => {
+        if (!bgMenuRef.current?.contains(ev.target as Node)) {
+          setBgMenuOpen(false);
+        }
+      };
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') setBgMenuOpen(false);
+      };
+      window.addEventListener('mousedown', onPointerDown);
+      window.addEventListener('keydown', onKeyDown);
+      return () => {
+        window.removeEventListener('mousedown', onPointerDown);
+        window.removeEventListener('keydown', onKeyDown);
+      };
+    }, [bgMenuOpen]);
 
     // Excalidraw-inspired Canvas Tool Dock state (Select tool by default)
     const [activeTool, setActiveTool] = useState<CanvasToolMode>('select');
@@ -1007,8 +1064,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         if (shapeId) {
           event.preventDefault();
           void insertShapeAt(shapeId, flowPos);
-          setArmedShapeId(null);
-          setActiveTool('select');
+          if (toolLocked) {
+            setArmedShapeId(shapeId);
+            setActiveTool('place');
+          } else {
+            setArmedShapeId(null);
+            setActiveTool('select');
+          }
           return;
         }
         const droppedFile = event.dataTransfer.files?.[0];
@@ -1017,7 +1079,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           void handleInsertImageFile(droppedFile, flowPos);
         }
       },
-      [handleInsertImageFile, insertShapeAt, reactFlow],
+      [handleInsertImageFile, insertShapeAt, reactFlow, toolLocked],
     );
 
     const applyLayout = useCallback(
@@ -1108,14 +1170,57 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         viewportEl,
         imageWidth,
         imageHeight,
-        backgroundColor: isDark ? '#0f141b' : '#fffdf7',
+        viewport: vp,
         style: {
           width: `${imageWidth}px`,
           height: `${imageHeight}px`,
           transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
         },
       };
-    }, [isDark, nodes]);
+    }, [nodes]);
+
+    const captureCanvasAsResolvedSvg = useCallback(async () => {
+      const cfg = buildExportParams();
+      const canvasRoot = wrapperRef.current;
+      if (!cfg || !canvasRoot) return null;
+
+      const fallbackVars = effectiveBg.isDarkCanvas
+        ? CANVAS_DARK_TOKEN_OVERRIDES
+        : CANVAS_LIGHT_TOKEN_OVERRIDES;
+      const computedVars = {
+        ...fallbackVars,
+        ...collectComputedThemeVars(canvasRoot),
+      };
+
+      const restore = inlineElementSvgCssVars(cfg.viewportEl, fallbackVars);
+      let rawSvgDataUrl: string;
+      try {
+        rawSvgDataUrl = await toSvg(cfg.viewportEl, {
+          width: cfg.imageWidth,
+          height: cfg.imageHeight,
+          style: cfg.style,
+          filter: exportNodeFilter,
+        });
+      } finally {
+        restore();
+      }
+
+      const rawSvgMarkup = extractSvgFromDataUrl(rawSvgDataUrl);
+      const varResolvedSvg = resolveSvgCssVars(rawSvgMarkup, computedVars, fallbackVars);
+      const finalSvgMarkup = injectExportBackground(varResolvedSvg, {
+        width: cfg.imageWidth,
+        height: cfg.imageHeight,
+        background: canvasBg,
+        isDarkCanvas: effectiveBg.isDarkCanvas,
+        surfaceColor: effectiveBg.surfaceColor,
+        viewport: cfg.viewport,
+      });
+      return {
+        ...cfg,
+        svgMarkup: finalSvgMarkup,
+        svgDataUrl: svgMarkupToDataUrl(finalSvgMarkup),
+      };
+    }, [buildExportParams, canvasBg, effectiveBg.isDarkCanvas, effectiveBg.surfaceColor]);
 
     useImperativeHandle(
       ref,
@@ -1124,11 +1229,13 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           nodes: fromReactFlowNodes(nodes),
           edges: fromReactFlowEdges(edges),
           direction,
+          background: canvasBg,
         }),
         loadFlowState: (next: DiagramFlowState) => {
           pushUndoSnapshot(nodes, edges, direction);
           const dir = next.direction ?? 'TB';
           setDirection(dir);
+          setCanvasBg(next.background ?? DEFAULT_CANVAS_BACKGROUND);
           const positioned =
             next.nodes.length > 0 && next.nodes.some((n) => !n.position)
               ? layoutFlowGraph(next.nodes, next.edges, dir)
@@ -1148,48 +1255,43 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
           void reactFlow.fitView({ padding: 0.2, duration: 250 });
         },
         exportPng: async (fileStem: string) => {
-          const cfg = buildExportParams();
-          if (!cfg) {
+          const captured = await captureCanvasAsResolvedSvg();
+          if (!captured) {
             toast.error('Add at least one node before exporting.');
             return;
           }
-          const dataUrl = await toPng(cfg.viewportEl, {
-            backgroundColor: cfg.backgroundColor,
-            width: cfg.imageWidth,
-            height: cfg.imageHeight,
-            pixelRatio: 2,
-            style: cfg.style,
-          });
-          triggerDownload(dataUrl, `${fileStem || 'diagram'}.png`);
+          const pngDataUrl = await svgMarkupToPngDataUrl(
+            captured.svgMarkup,
+            captured.imageWidth,
+            captured.imageHeight,
+            2,
+          );
+          triggerDownload(pngDataUrl, `${fileStem || 'diagram'}.png`);
         },
         exportSvg: async (fileStem: string) => {
-          const cfg = buildExportParams();
-          if (!cfg) {
+          const captured = await captureCanvasAsResolvedSvg();
+          if (!captured) {
             toast.error('Add at least one node before exporting.');
             return;
           }
-          const dataUrl = await toSvg(cfg.viewportEl, {
-            backgroundColor: cfg.backgroundColor,
-            width: cfg.imageWidth,
-            height: cfg.imageHeight,
-            style: cfg.style,
+          const svgBlob = new Blob([captured.svgMarkup], {
+            type: 'image/svg+xml;charset=utf-8',
           });
-          triggerDownload(dataUrl, `${fileStem || 'diagram'}.svg`);
+          const svgUrl = URL.createObjectURL(svgBlob);
+          triggerDownload(svgUrl, `${fileStem || 'diagram'}.svg`);
         },
         copyPng: async () => {
-          const cfg = buildExportParams();
-          if (!cfg) {
+          const captured = await captureCanvasAsResolvedSvg();
+          if (!captured) {
             toast.error('Add at least one node before copying.');
             return;
           }
-          const blob = await toBlob(cfg.viewportEl, {
-            backgroundColor: cfg.backgroundColor,
-            width: cfg.imageWidth,
-            height: cfg.imageHeight,
-            pixelRatio: 2,
-            style: cfg.style,
-          });
-          if (!blob) throw new Error('PNG capture returned empty blob');
+          const blob = await svgMarkupToPngBlob(
+            captured.svgMarkup,
+            captured.imageWidth,
+            captured.imageHeight,
+            2,
+          );
           await navigator.clipboard.write([
             new ClipboardItem({ 'image/png': blob }),
           ]);
@@ -1200,7 +1302,8 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
         applyLayout,
         attachEdgeCallbacks,
         attachNodeCallbacks,
-        buildExportParams,
+        canvasBg,
+        captureCanvasAsResolvedSvg,
         direction,
         edges,
         nodes,
@@ -1774,56 +1877,67 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
       ],
     );
 
-    const copySelectedNodeAsImage = useCallback(async () => {
-      if (!selectedNode) return;
+    const captureSelectedNodeSvg = useCallback(async () => {
+      if (!selectedNode) return null;
       const safeId =
         typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
           ? CSS.escape(selectedNode.id)
           : selectedNode.id.replace(/["\\]/g, '\\$&');
       const nodeEl = document.querySelector(`.react-flow__node[data-id="${safeId}"]`) as HTMLElement | null;
-      if (!nodeEl) return;
+      const canvasRoot = wrapperRef.current;
+      if (!nodeEl || !canvasRoot) return null;
+
+      const fallbackVars = effectiveBg.isDarkCanvas
+        ? CANVAS_DARK_TOKEN_OVERRIDES
+        : CANVAS_LIGHT_TOKEN_OVERRIDES;
+      const computedVars = {
+        ...fallbackVars,
+        ...collectComputedThemeVars(canvasRoot),
+      };
+
+      const rect = nodeEl.getBoundingClientRect();
+      const w = Math.max(40, Math.round(selectedNode.measured?.width ?? selectedNode.width ?? rect.width ?? 160));
+      const h = Math.max(40, Math.round(selectedNode.measured?.height ?? selectedNode.height ?? rect.height ?? 100));
+
+      const restore = inlineElementSvgCssVars(nodeEl, fallbackVars);
+      let rawSvgDataUrl: string;
       try {
-        const blob = await toBlob(nodeEl, {
-          pixelRatio: 2,
-          filter: (dom) => {
-            if (!(dom instanceof Element)) return true;
-            return !dom.classList.contains('react-flow__handle') &&
-              !dom.classList.contains('vm-resize-handle') &&
-              !dom.classList.contains('vm-resize-line');
-          },
-        });
-        if (!blob) throw new Error('empty');
+        rawSvgDataUrl = await toSvg(nodeEl, { filter: exportNodeFilter });
+      } finally {
+        restore();
+      }
+      const rawSvgMarkup = extractSvgFromDataUrl(rawSvgDataUrl);
+      const svgMarkup = resolveSvgCssVars(rawSvgMarkup, computedVars, fallbackVars);
+      return { svgMarkup, width: w, height: h };
+    }, [effectiveBg.isDarkCanvas, selectedNode]);
+
+    const copySelectedNodeAsImage = useCallback(async () => {
+      try {
+        const captured = await captureSelectedNodeSvg();
+        if (!captured) return;
+        const blob = await svgMarkupToPngBlob(
+          captured.svgMarkup,
+          captured.width,
+          captured.height,
+          2,
+        );
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         toast.success('Copied shape image to clipboard.');
       } catch {
         toast.error('Could not copy shape as image.');
       }
-    }, [selectedNode]);
+    }, [captureSelectedNodeSvg]);
 
     const copySelectedNodeAsSvg = useCallback(async () => {
-      if (!selectedNode) return;
-      const safeId =
-        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(selectedNode.id)
-          : selectedNode.id.replace(/["\\]/g, '\\$&');
-      const nodeEl = document.querySelector(`.react-flow__node[data-id="${safeId}"]`) as HTMLElement | null;
-      if (!nodeEl) return;
       try {
-        const dataUrl = await toSvg(nodeEl, {
-          filter: (dom) => {
-            if (!(dom instanceof Element)) return true;
-            return !dom.classList.contains('react-flow__handle') &&
-              !dom.classList.contains('vm-resize-handle') &&
-              !dom.classList.contains('vm-resize-line');
-          },
-        });
-        const svgMarkup = decodeURIComponent(dataUrl.split(',')[1] ?? '');
-        await navigator.clipboard.writeText(svgMarkup);
+        const captured = await captureSelectedNodeSvg();
+        if (!captured) return;
+        await navigator.clipboard.writeText(captured.svgMarkup);
         toast.success('Copied SVG markup to clipboard.');
       } catch {
         toast.error('Could not copy SVG.');
       }
-    }, [selectedNode]);
+    }, [captureSelectedNodeSvg]);
 
     const addSelectedNodeToScratchpad = useCallback(() => {
       if (!selectedNode) return;
@@ -3406,9 +3520,9 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 <button
                   type="button"
                   onClick={() =>
-                    void reactFlow.zoomTo(Math.min(160, currentZoom * 1.5), { duration: 140 })
+                    void reactFlow.zoomTo(Math.min(MAX_CANVAS_ZOOM, currentZoom * 1.5), { duration: 140 })
                   }
-                  title="Zoom In (up to 16,000%)"
+                  title="Zoom In (up to 1,000%)"
                   aria-label="Zoom in"
                   className="px-1.5 py-1 text-ink hover:bg-paper-alt"
                 >
@@ -3423,6 +3537,205 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 <Maximize2 className="size-3" aria-hidden="true" />
                 <span>Fit View</span>
               </button>
+
+              {/* Background Settings Popover */}
+              <div ref={bgMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setBgMenuOpen((v) => !v)}
+                  aria-expanded={bgMenuOpen}
+                  title="Canvas & Export Background Settings"
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
+                    bgMenuOpen
+                      ? 'border-blue bg-blue-wash/55 text-blue-ink'
+                      : 'border-line bg-card text-ink hover:border-blue/40',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-3 rounded-[3px] border border-line',
+                      !canvasBg.enabled &&
+                        'bg-[linear-gradient(45deg,#cbd5e1_25%,transparent_25%,transparent_75%,#cbd5e1_75%),linear-gradient(45deg,#cbd5e1_25%,transparent_25%,transparent_75%,#cbd5e1_75%)] bg-[length:6px_6px] bg-[position:0_0,3px_3px]',
+                    )}
+                    style={
+                      canvasBg.enabled
+                        ? { backgroundColor: effectiveBg.surfaceColor }
+                        : undefined
+                    }
+                  />
+                  <Palette className="size-3 text-muted" aria-hidden="true" />
+                  <span>
+                    {!canvasBg.enabled
+                      ? 'BG: Clear'
+                      : canvasBg.mode === 'solid'
+                        ? 'BG: Solid'
+                        : 'BG: Grid'}
+                  </span>
+                </button>
+
+                {bgMenuOpen && (
+                  <div className="vm-floating-ui absolute right-0 top-full z-50 mt-1.5 w-64 rounded-xl border border-line bg-card p-3 shadow-xl">
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-line/70">
+                      <div>
+                        <p className="text-[11.5px] font-bold text-ink">
+                          Canvas Background
+                        </p>
+                        <p className="text-[10px] text-muted">
+                          Applied on canvas, PNG, SVG &amp; .voxdiagram
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={canvasBg.enabled}
+                        onClick={() =>
+                          updateCanvasBg((prev) => ({
+                            ...prev,
+                            enabled: !prev.enabled,
+                          }))
+                        }
+                        className={cn(
+                          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
+                          canvasBg.enabled
+                            ? 'border-blue bg-blue'
+                            : 'border-line bg-paper-alt',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'inline-block size-3.5 rounded-full bg-white shadow transition-transform',
+                            canvasBg.enabled ? 'translate-x-4' : 'translate-x-0.5',
+                          )}
+                        />
+                      </button>
+                    </div>
+
+                    {!canvasBg.enabled ? (
+                      <div className="mt-2.5 rounded-lg border border-dashed border-line bg-paper-alt/60 p-2 text-[10.5px] leading-snug text-muted">
+                        Background is <strong className="text-ink">Clear / Transparent</strong>. Downloaded PNG, SVG, and copied images will have no background fill or grid.
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 space-y-2.5">
+                        <div>
+                          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-muted">
+                            Style
+                          </span>
+                          <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-paper-alt p-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateCanvasBg((prev) => ({ ...prev, mode: 'grid' }))
+                              }
+                              className={cn(
+                                'rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
+                                canvasBg.mode === 'grid'
+                                  ? 'bg-card text-blue-ink shadow-xs'
+                                  : 'text-muted hover:text-ink',
+                              )}
+                            >
+                              4×4 Grid
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateCanvasBg((prev) => ({ ...prev, mode: 'solid' }))
+                              }
+                              className={cn(
+                                'rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
+                                canvasBg.mode === 'solid'
+                                  ? 'bg-card text-blue-ink shadow-xs'
+                                  : 'text-muted hover:text-ink',
+                              )}
+                            >
+                              Solid Color
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 flex items-center justify-between">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                              Background Color
+                            </span>
+                            <span className="font-mono text-[10px] text-muted">
+                              {canvasBg.color ? canvasBg.color.toUpperCase() : 'Auto'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {CANVAS_BG_PRESETS.map((preset) => {
+                              const active =
+                                (preset.color ?? undefined) ===
+                                (canvasBg.color?.trim() || undefined);
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  title={preset.label}
+                                  onClick={() =>
+                                    updateCanvasBg((prev) => ({
+                                      ...prev,
+                                      color: preset.color,
+                                    }))
+                                  }
+                                  className={cn(
+                                    'relative flex size-6 items-center justify-center rounded-md border text-[9px] font-bold transition-transform hover:scale-105',
+                                    active
+                                      ? 'border-blue ring-2 ring-blue/40'
+                                      : 'border-line',
+                                  )}
+                                  style={{
+                                    backgroundColor:
+                                      preset.swatch === 'auto'
+                                        ? isDark
+                                          ? '#0f141b'
+                                          : '#fffdf7'
+                                        : preset.swatch,
+                                    color:
+                                      preset.id === 'slate-dark' ||
+                                      preset.id === 'midnight' ||
+                                      (preset.swatch === 'auto' && isDark)
+                                        ? '#e8edf4'
+                                        : '#2a2a32',
+                                  }}
+                                >
+                                  {preset.swatch === 'auto' ? 'A' : active ? <Check className="size-3" /> : null}
+                                </button>
+                              );
+                            })}
+                            <label
+                              title="Pick custom background color"
+                              className="relative flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-dashed border-blue/60 bg-paper-alt hover:scale-105"
+                            >
+                              <input
+                                type="color"
+                                aria-label="Custom background color"
+                                value={canvasBg.color || effectiveBg.surfaceColor}
+                                onChange={(e) =>
+                                  updateCanvasBg((prev) => ({
+                                    ...prev,
+                                    color: e.target.value,
+                                  }))
+                                }
+                                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                              />
+                              <span
+                                className="size-3.5 rounded-sm border border-line/70"
+                                style={{
+                                  background:
+                                    'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)',
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => setShowMiniMap((v) => !v)}
@@ -3515,8 +3828,19 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 flowPos,
               });
             }}
+            style={{
+              ...(canvasBg.enabled && canvasBg.color
+                ? (effectiveBg.isDarkCanvas
+                    ? CANVAS_DARK_TOKEN_OVERRIDES
+                    : CANVAS_LIGHT_TOKEN_OVERRIDES)
+                : {}),
+              ...(canvasBg.enabled
+                ? { backgroundColor: effectiveBg.surfaceColor }
+                : {}),
+            }}
             className={cn(
               'vm-canvas-root relative min-h-0 flex-1',
+              !canvasBg.enabled && 'vm-canvas-transparent',
               (effectiveTool === 'hand' || tempHandActive) &&
                 !isTempPanning &&
                 'vm-canvas-hand cursor-grab',
@@ -3677,23 +4001,21 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 <button
                   type="button"
                   onClick={() => setToolLocked((v) => !v)}
+                  aria-pressed={toolLocked}
                   title={
                     toolLocked
-                      ? 'Keep active tool locked after placing shapes (click to auto-return to Hand)'
-                      : 'Keep active tool selected across multiple placements'
+                      ? 'Keep Tool Active (ON) — stays in Shape / Text / Frame mode for multiple placements. Click to auto-return to Select after each placement.'
+                      : 'Keep Tool Active (OFF) — automatically returns to Select after placing a shape, text, or frame. Click to keep placing multiple items.'
                   }
                   className={cn(
-                    'inline-flex items-center rounded-xl p-1.5 transition-colors',
+                    'inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold transition-colors',
                     toolLocked
-                      ? 'bg-blue-wash text-blue-ink'
+                      ? 'bg-blue-wash text-blue-ink ring-1 ring-blue/45'
                       : 'text-muted hover:bg-paper-alt hover:text-ink',
                   )}
                 >
-                  {toolLocked ? (
-                    <Pin className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <PinOff className="size-3.5" aria-hidden="true" />
-                  )}
+                  <Repeat className="size-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">Keep Tool</span>
                 </button>
               </div>
 
@@ -3859,14 +4181,16 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
               selectionOnDrag={effectiveTool === 'select'}
               selectionMode={SelectionMode.Partial}
               zoomOnDoubleClick={false}
-              forceColorMode={isDark ? 'dark' : 'light'}
-              minZoom={0.05}
-              maxZoom={160}
+              forceColorMode={effectiveBg.isDarkCanvas ? 'dark' : 'light'}
+              minZoom={MIN_CANVAS_ZOOM}
+              maxZoom={MAX_CANVAS_ZOOM}
               deleteKeyCode={['Backspace', 'Delete']}
               fitView
               fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
             >
-              <CartesianGridBackground isDark={isDark} />
+              {canvasBg.enabled && canvasBg.mode === 'grid' && (
+                <CartesianGridBackground isDark={effectiveBg.isDarkCanvas} />
+              )}
               <Controls showFitView={false} showInteractive />
               {showMiniMap && (
                 <MiniMap
@@ -3992,6 +4316,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                           {armedDef.renderKind === 'parametric' && armedDef.cardKind === 'custom-svg' && armedDef.svgBody ? (
                             <svg
                               viewBox={armedDef.viewBox || '0 0 120 100'}
+                              preserveAspectRatio="none"
                               className="h-full w-full overflow-visible"
                               aria-hidden="true"
                               dangerouslySetInnerHTML={{ __html: armedDef.svgBody }}
@@ -4002,10 +4327,12 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                               fill="var(--card)"
                               stroke="var(--blue)"
                               headerFill="var(--blue-wash)"
+                              preserveAspectRatio="none"
                             />
                           ) : armedDef.svgBody ? (
                             <svg
                               viewBox={armedDef.viewBox || '0 0 100 100'}
+                              preserveAspectRatio="none"
                               className="h-full w-full overflow-visible"
                               aria-hidden="true"
                               dangerouslySetInnerHTML={{ __html: armedDef.svgBody }}

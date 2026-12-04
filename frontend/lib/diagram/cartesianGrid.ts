@@ -1,3 +1,6 @@
+export const MIN_CANVAS_ZOOM = 0.05;
+export const MAX_CANVAS_ZOOM = 10;
+
 export const ZOOM_PRESETS = [
   0.05,
   0.1,
@@ -7,12 +10,11 @@ export const ZOOM_PRESETS = [
   1,
   1.5,
   2,
+  3,
   4,
+  6,
   8,
-  16,
-  40,
-  80,
-  160,
+  10,
 ] as const;
 
 export const MINOR_GRID_GAP = 10;

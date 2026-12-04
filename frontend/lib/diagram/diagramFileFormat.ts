@@ -1,4 +1,4 @@
-import type { DiagramStudioState } from '@/lib/api/endpoints';
+import type { DiagramCanvasBackground, DiagramStudioState } from '@/lib/api/endpoints';
 
 export interface VoxDiagramFileV1 {
   format: 'voxmind-diagram';
@@ -64,6 +64,18 @@ export function downloadVoxDiagramFile(
   return filename;
 }
 
+function normalizeBackground(rawBg: unknown): DiagramCanvasBackground | undefined {
+  if (!rawBg || typeof rawBg !== 'object' || Array.isArray(rawBg)) {
+    return undefined;
+  }
+  const obj = rawBg as Record<string, unknown>;
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : true;
+  const mode: 'grid' | 'solid' = obj.mode === 'solid' ? 'solid' : 'grid';
+  const rawColor = typeof obj.color === 'string' ? obj.color.trim() : '';
+  const color = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawColor) ? rawColor : undefined;
+  return color ? { enabled, mode, color } : { enabled, mode };
+}
+
 function normalizeState(raw: Record<string, unknown>, fallbackTitle: string): DiagramStudioState {
   const flowObj =
     raw.flow && typeof raw.flow === 'object'
@@ -75,6 +87,7 @@ function normalizeState(raw: Record<string, unknown>, fallbackTitle: string): Di
       : {};
   const rawDir = flowObj.direction;
   const direction: 'TB' | 'LR' = rawDir === 'LR' ? 'LR' : 'TB';
+  const background = normalizeBackground(flowObj.background);
 
   return {
     active_engine: raw.active_engine === 'whiteboard' ? 'whiteboard' : 'flow',
@@ -90,6 +103,7 @@ function normalizeState(raw: Record<string, unknown>, fallbackTitle: string): Di
       nodes: Array.isArray(flowObj.nodes) ? flowObj.nodes : [],
       edges: Array.isArray(flowObj.edges) ? flowObj.edges : [],
       direction,
+      ...(background ? { background } : {}),
     },
     whiteboard: {
       elements: Array.isArray(wbObj.elements) ? wbObj.elements : [],

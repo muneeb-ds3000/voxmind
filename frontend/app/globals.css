@@ -1049,3 +1049,42 @@ mark[data-active-sentence='true'] {
 .vm-resize-handle:hover {
   transform: scale(1.25);
 }
+
+.vm-canvas-root .react-flow {
+  background: transparent !important;
+}
+
+.vm-canvas-transparent {
+  background-color: #f8fafc;
+  background-image:
+    linear-gradient(45deg, rgba(148, 163, 184, 0.14) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(148, 163, 184, 0.14) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.14) 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+:root[data-theme='dark'] .vm-canvas-transparent,
+[data-theme='dark'] .vm-canvas-transparent,
+:root[data-theme='midnight'] .vm-canvas-transparent,
+[data-theme='midnight'] .vm-canvas-transparent,
+:root[data-theme='nord'] .vm-canvas-transparent,
+[data-theme='nord'] .vm-canvas-transparent {
+  background-color: #0b0f15;
+  background-image:
+    linear-gradient(45deg, rgba(148, 163, 184, 0.09) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(148, 163, 184, 0.09) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.09) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.09) 75%);
+}
+
+.vm-stretch-svg svg path,
+.vm-stretch-svg svg rect,
+.vm-stretch-svg svg circle,
+.vm-stretch-svg svg ellipse,
+.vm-stretch-svg svg line,
+.vm-stretch-svg svg polygon,
+.vm-stretch-svg svg polyline {
+  vector-effect: non-scaling-stroke;
+}

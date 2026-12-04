@@ -145,9 +145,20 @@ describe('shapeBoundary', () => {
       legacyShape: 'process',
     };
 
+    // Default unlocked mode stretches shapes edge-to-edge (preserveAspectRatio="none")
+    const stretched = buildShapeContourPorts(mockAlertDef.id, mockAlertDef, {
+      width: 110,
+      height: 40,
+      aspectLocked: false,
+    });
+    expect(stretched.mainPorts.find((p) => p.id === 'n')?.y).toBeCloseTo(0, 3);
+    expect(stretched.mainPorts.find((p) => p.id === 's')?.y).toBeCloseTo(1, 3);
+
+    // Aspect-locked mode preserves `xMidYMid meet` letterboxing inside tall boxes
     const { mainPorts, perimeterPorts } = buildShapeContourPorts(mockAlertDef.id, mockAlertDef, {
       width: 110,
       height: 40,
+      aspectLocked: true,
     });
     const renH = 110 * (70 / 713);
     const expectedTopY = (40 - renH) / 2 / 40;

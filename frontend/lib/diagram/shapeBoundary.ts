@@ -105,6 +105,7 @@ export interface ShapeContourOptions {
   rotation?: number;
   flipH?: boolean;
   flipV?: boolean;
+  aspectLocked?: boolean;
   customViewBox?: string;
   contourKey?: string;
 }
@@ -131,8 +132,6 @@ export const PARAMETRIC_MEET_VIEWBOX: Record<string, [number, number]> = {
   'flowchart.collate': [80, 80],
   'bpmn.data_object': [80, 96],
   'c4.person': [100, 100],
-  'arrow.bent_right': [100, 80],
-  'arrow.uturn': [90, 80],
   'arrow.cycle': [80, 80],
   'basic.cross': [80, 80],
   'basic.bracket_left': [40, 120],
@@ -206,8 +205,6 @@ const MEASURED_PARAMETRIC_SHAPES = new Set([
   'flowchart.sequential_storage',
   'uml.actor',
   'c4.person',
-  'arrow.bent_right',
-  'arrow.uturn',
   'arrow.cycle',
   'uml.required_interface',
   'uml.provided_interface',
@@ -1351,9 +1348,11 @@ export function buildShapeContourPorts(
     perimeterCandidates = buildPerimeterForProfile(profile);
   }
 
-  // Apply `preserveAspectRatio="xMidYMid meet"` viewport mapping whenever applicable
+  // Apply `preserveAspectRatio="xMidYMid meet"` viewport mapping ONLY when aspectLocked is true
+  // (unlocked SVGs render with `preserveAspectRatio="none"` and fill 0..width x 0..height directly)
   let meetVb: [number, number] | null = null;
   if (
+    Boolean(options?.aspectLocked) &&
     hasSize &&
     !(def?.cardKind && CARD_KINDS.has(def.cardKind)) &&
     shapeId !== 'core.frame' &&
@@ -1452,6 +1451,7 @@ export function getAbsoluteShapeContourPoints(
     rotation?: number;
     flipH?: boolean;
     flipV?: boolean;
+    aspectLocked?: boolean;
     customViewBox?: string;
     contourKey?: string;
   },
@@ -1463,6 +1463,7 @@ export function getAbsoluteShapeContourPoints(
     rotation: node.rotation,
     flipH: node.flipH,
     flipV: node.flipV,
+    aspectLocked: node.aspectLocked,
     customViewBox: node.customViewBox,
     contourKey: node.contourKey,
   });

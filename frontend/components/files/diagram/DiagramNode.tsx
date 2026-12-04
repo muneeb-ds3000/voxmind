@@ -411,12 +411,14 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
   }, [contourKey, def, resolvedCustomSvg, resolvedCustomVb, shapeId]);
 
   const rotationDeg = typeof sp.rotation === 'number' ? sp.rotation : 0;
+  const aspectLocked = Boolean(sp.aspectLocked);
   const { mainPorts, perimeterPorts, boundaryKey } = buildShapeContourPorts(shapeId, def, {
     width: resolvedW,
     height: resolvedH,
     rotation: rotationDeg,
     flipH: Boolean(sp.flipH),
     flipV: Boolean(sp.flipV),
+    aspectLocked,
     customViewBox: resolvedCustomVb,
     contourKey,
   });
@@ -428,7 +430,6 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
   const effectiveStrokeWidth = sp.strokeWidth ?? 2;
   const effectiveDash = strokeDashArrayFor(sp.strokePattern);
   const nodeOpacity = typeof sp.opacity === 'number' ? sp.opacity / 100 : 1;
-  const aspectLocked = Boolean(sp.aspectLocked);
   const onUpdateGeometry = (data as Record<string, unknown>).onUpdateGeometry as
     | ((
         nodeId: string,
@@ -688,7 +689,10 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
                   .filter(Boolean)
                   .join(' ') || undefined,
             }}
-            className="pointer-events-none h-full w-full select-none rounded-md object-contain"
+            className={cn(
+              'pointer-events-none h-full w-full select-none rounded-md',
+              sp.aspectLocked !== false ? 'object-contain' : 'object-fill',
+            )}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center rounded-md border border-dashed border-line bg-card/50 text-[11px] text-muted">
@@ -1089,7 +1093,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
           className="relative flex h-full w-full flex-col items-center justify-center"
           style={rotationStyle}
         >
-          <div className="absolute inset-0" style={graphicStyle}>
+          <div className={cn('absolute inset-0', !aspectLocked && 'vm-stretch-svg')} style={graphicStyle}>
             {isPerson ? (
               <ParametricShapeSvg
                 shapeId="c4.person"
@@ -1098,6 +1102,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
                 headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
                 strokeWidth={effectiveStrokeWidth}
                 strokeDasharray={effectiveDash}
+                preserveAspectRatio={aspectLocked ? 'xMidYMid meet' : 'none'}
               />
             ) : isDb ? (
               <ParametricShapeSvg
@@ -1107,6 +1112,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
                 headerFill={sp.fillColor ? sp.fillColor : palette.headerVar}
                 strokeWidth={effectiveStrokeWidth}
                 strokeDasharray={effectiveDash}
+                preserveAspectRatio={aspectLocked ? 'xMidYMid meet' : 'none'}
               />
             ) : (
               <ParametricShapeSvg
@@ -1116,6 +1122,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
                 headerFill={palette.headerVar}
                 strokeWidth={effectiveStrokeWidth}
                 strokeDasharray={effectiveDash}
+                preserveAspectRatio={aspectLocked ? 'xMidYMid meet' : 'none'}
               />
             )}
           </div>
@@ -1142,6 +1149,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         }}
         style={{
           opacity: nodeOpacity,
+          backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${effectiveStrokeWidth}px`,
           borderStyle: sp.strokePattern ? cssBorderStyleFor(sp.strokePattern) : 'dashed',
@@ -1154,6 +1162,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={180}
           minHeight={120}
@@ -1185,6 +1196,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         }}
         style={{
           opacity: nodeOpacity,
+          backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${effectiveStrokeWidth}px`,
           borderStyle: sp.strokePattern ? cssBorderStyleFor(sp.strokePattern) : 'dashed',
@@ -1198,6 +1210,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={180}
           minHeight={120}
@@ -1230,6 +1245,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         }}
         style={{
           opacity: nodeOpacity,
+          backgroundColor: sp.fillEnabled === false ? 'transparent' : sp.fillColor || undefined,
           borderColor: sp.strokeEnabled === false ? 'transparent' : sp.strokeColor || undefined,
           borderWidth: `${effectiveStrokeWidth}px`,
           borderStyle: sp.strokePattern ? cssBorderStyleFor(sp.strokePattern) : 'dashed',
@@ -1242,6 +1258,9 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         )}
       >
         <ShapeTransformControls
+          nodeId={id}
+          width={resolvedW}
+          height={resolvedH}
           isVisible={showTransformControls}
           minWidth={160}
           minHeight={90}
@@ -1484,9 +1503,14 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="relative h-full w-full" style={rotationStyle}>
-          <div ref={svgHostRef} className="h-full w-full" style={graphicStyle}>
+          <div
+            ref={svgHostRef}
+            className={cn('h-full w-full', !aspectLocked && 'vm-stretch-svg')}
+            style={graphicStyle}
+          >
             <svg
               viewBox={resolvedCustomVb}
+              preserveAspectRatio={aspectLocked ? 'xMidYMid meet' : 'none'}
               className="h-full w-full overflow-visible"
               aria-hidden="true"
               dangerouslySetInnerHTML={{ __html: resolvedCustomSvg }}
@@ -1541,9 +1565,14 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
         <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
         <div className="relative h-full w-full" style={rotationStyle}>
-          <div ref={svgHostRef} className="h-full w-full" style={graphicStyle}>
+          <div
+            ref={svgHostRef}
+            className={cn('h-full w-full', !aspectLocked && 'vm-stretch-svg')}
+            style={graphicStyle}
+          >
             <svg
               viewBox={def.viewBox || '0 0 100 100'}
+              preserveAspectRatio={aspectLocked ? 'xMidYMid meet' : 'none'}
               className="h-full w-full overflow-visible"
               aria-hidden="true"
               dangerouslySetInnerHTML={{ __html: def.svgBody }}
@@ -1607,7 +1636,11 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
       <PortHandles mainPorts={mainPorts} perimeterPorts={perimeterPorts} />
 
       <div className="relative flex h-full w-full items-center justify-center" style={rotationStyle}>
-        <div ref={svgHostRef} className="absolute inset-0" style={graphicStyle}>
+        <div
+          ref={svgHostRef}
+          className={cn('absolute inset-0', !aspectLocked && 'vm-stretch-svg')}
+          style={graphicStyle}
+        >
           <ParametricShapeSvg
             shapeId={shapeId}
             fill={effectiveFill}
@@ -1619,6 +1652,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
             gradientColor={sp.gradientColor}
             gradientDirection={sp.gradientDirection}
             rounded={sp.rounded}
+            preserveAspectRatio={aspectLocked ? 'xMidYMid meet' : 'none'}
           />
         </div>
 

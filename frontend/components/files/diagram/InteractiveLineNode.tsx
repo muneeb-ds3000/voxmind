@@ -292,6 +292,7 @@ export function InteractiveLineNode({
             rotation: csp?.rotation ?? 0,
             flipH: Boolean(csp?.flipH),
             flipV: Boolean(csp?.flipV),
+            aspectLocked: Boolean(csp?.aspectLocked),
             customViewBox: candidate.data.customViewBox,
           },
           cDef,

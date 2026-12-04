@@ -788,10 +788,17 @@ export interface DiagramEdgeSpec {
   locked?: boolean | null;
 }
 
+export interface DiagramCanvasBackground {
+  enabled: boolean;
+  mode: 'grid' | 'solid';
+  color?: string;
+}
+
 export interface DiagramFlowState {
   nodes: DiagramNodeSpec[];
   edges: DiagramEdgeSpec[];
   direction: 'TB' | 'LR';
+  background?: DiagramCanvasBackground | null;
 }
 
 export interface DiagramWhiteboardState {

@@ -14,6 +14,7 @@ export interface TechSvgProps {
   strokeWidth?: number;
   strokeDasharray?: string;
   rounded?: boolean;
+  preserveAspectRatio?: string;
   className?: string;
   gradientDef?: React.ReactNode;
 }
@@ -26,6 +27,7 @@ export function ParametricTechSvg({
   strokeWidth = 2,
   strokeDasharray,
   rounded,
+  preserveAspectRatio = 'none',
   className = 'h-full w-full',
   gradientDef,
 }: TechSvgProps) {
@@ -45,7 +47,7 @@ export function ParametricTechSvg({
     // -------------------------------------------------------------------------
     case 'uml.note':
       return (
-        <svg viewBox="0 0 100 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="2,2 82,2 98,18 98,78 2,78" fill={effectiveFill} {...common} />
           <polyline points="82,2 82,18 98,18" fill={headerFill} {...common} />
@@ -54,7 +56,7 @@ export function ParametricTechSvg({
 
     case 'uml.component':
       return (
-        <svg viewBox="0 0 140 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="10" y="3" width="127" height="74" rx={rounded ? 6 : 2} fill={effectiveFill} {...common} />
           <rect x="3" y="16" width="16" height="12" fill={headerFill} {...common} />
@@ -73,7 +75,7 @@ export function ParametricTechSvg({
     case 'uml.object_node':
     case 'uml.comm_object':
       return (
-        <svg viewBox="0 0 100 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="94" height="54" rx={rounded ? 6 : 1} fill={effectiveFill} {...common} />
         </svg>
@@ -81,7 +83,7 @@ export function ParametricTechSvg({
 
     case 'uml.role':
       return (
-        <svg viewBox="0 0 100 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect
             x="3"
@@ -100,7 +102,7 @@ export function ParametricTechSvg({
 
     case 'uml.provided_interface':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <line x1="6" y1="40" x2="32" y2="40" {...common} />
           <circle cx="50" cy="40" r="18" fill={effectiveFill} {...common} />
@@ -109,7 +111,7 @@ export function ParametricTechSvg({
 
     case 'uml.constraint':
       return (
-        <svg viewBox="0 0 120 56" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 56" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect
             x="3"
@@ -128,7 +130,7 @@ export function ParametricTechSvg({
 
     case 'uml.qualifier':
       return (
-        <svg viewBox="0 0 110 42" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 110 42" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="104" height="36" rx="1" fill={effectiveFill} {...common} />
         </svg>
@@ -136,7 +138,7 @@ export function ParametricTechSvg({
 
     case 'uml.module':
       return (
-        <svg viewBox="0 0 140 80" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="16" y="4" width="120" height="72" rx="2" fill={effectiveFill} {...common} />
           <rect x="3" y="16" width="24" height="14" fill={headerFill} {...common} />
@@ -146,7 +148,7 @@ export function ParametricTechSvg({
 
     case 'uml.subsystem':
       return (
-        <svg viewBox="0 0 140 86" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 86" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="4" width="134" height="78" rx="3" fill={effectiveFill} {...common} />
           <text x="58" y="16" textAnchor="middle" fill={stroke} fontSize="7.5" fontWeight="700">
@@ -158,7 +160,7 @@ export function ParametricTechSvg({
 
     case 'uml.required_interface':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <line x1="6" y1="40" x2="30" y2="40" {...common} />
           <path d="M56 18 A22 22 0 0 0 56 62" fill="none" {...common} strokeWidth={strokeWidth + 0.5} />
@@ -167,7 +169,7 @@ export function ParametricTechSvg({
 
     case 'uml.provided_required_interface':
       return (
-        <svg viewBox="0 0 90 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <line x1="4" y1="40" x2="26" y2="40" {...common} />
           <circle cx="42" cy="40" r="14" fill={effectiveFill} {...common} />
@@ -178,7 +180,7 @@ export function ParametricTechSvg({
 
     case 'uml.artifact':
       return (
-        <svg viewBox="0 0 100 76" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 76" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="2" y="2" width="96" height="72" rx="3" fill={effectiveFill} {...common} />
           <path d="M74 8 L88 8 L92 12 L92 28 L74 28 Z" fill={headerFill} stroke={stroke} strokeWidth="1.4" vectorEffect={ve} />
@@ -190,7 +192,7 @@ export function ParametricTechSvg({
     case 'uml.device':
     case 'uml.exec_env':
       return (
-        <svg viewBox="0 0 120 84" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="3,16 18,3 117,3 117,68 102,81 3,81" fill={effectiveFill} {...common} />
           <polyline points="3,16 102,16 117,3" fill="none" {...common} />
@@ -206,7 +208,7 @@ export function ParametricTechSvg({
     case 'uml.package':
     case 'uml.profile':
       return (
-        <svg viewBox="0 0 140 96" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 96" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <path d="M3 20 L3 5 L56 5 L64 20 Z" fill={headerFill} {...common} />
           <rect x="3" y="20" width="134" height="73" fill={effectiveFill} {...common} />
@@ -221,7 +223,7 @@ export function ParametricTechSvg({
     case 'uml.collaboration':
     case 'uml.collaboration_use':
       return (
-        <svg viewBox="0 0 120 70" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 70" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <ellipse
             cx="60"
@@ -242,7 +244,7 @@ export function ParametricTechSvg({
     // -------------------------------------------------------------------------
     case 'uml.actor':
       return (
-        <svg viewBox="0 0 80 106" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 106" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <circle cx="40" cy="20" r="14" fill={headerFill} {...common} />
           <line x1="40" y1="34" x2="40" y2="68" {...common} />
@@ -255,7 +257,7 @@ export function ParametricTechSvg({
     case 'uml.usecase':
     case 'uml.usecase_ext':
       return (
-        <svg viewBox="0 0 130 76" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 130 76" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <ellipse cx="65" cy="38" rx="61" ry="34" fill={effectiveFill} {...common} />
           {shapeId === 'uml.usecase_ext' && (
@@ -267,14 +269,14 @@ export function ParametricTechSvg({
     case 'uml.initial_node':
     case 'uml.junction':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r={shapeId === 'uml.junction' ? 20 : 30} fill={stroke} stroke="none" />
         </svg>
       );
 
     case 'uml.activity_final':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="32" fill="none" {...common} />
           <circle cx="40" cy="40" r="20" fill={stroke} stroke="none" />
         </svg>
@@ -283,7 +285,7 @@ export function ParametricTechSvg({
     case 'uml.flow_final':
     case 'uml.exit_point':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="30" fill={effectiveFill} {...common} />
           <line x1="20" y1="20" x2="60" y2="60" {...common} />
           <line x1="60" y1="20" x2="20" y2="60" {...common} />
@@ -293,7 +295,7 @@ export function ParametricTechSvg({
     case 'uml.action':
     case 'uml.state_invariant':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="114" height="54" rx="18" ry="18" fill={effectiveFill} {...common} />
         </svg>
@@ -302,7 +304,7 @@ export function ParametricTechSvg({
     case 'uml.decision_merge':
     case 'uml.choice_state':
       return (
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="50,4 96,50 50,96 4,50" fill={effectiveFill} {...common} />
         </svg>
@@ -310,7 +312,7 @@ export function ParametricTechSvg({
 
     case 'uml.submachine_state':
       return (
-        <svg viewBox="0 0 140 72" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 72" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="134" height="66" rx="16" ry="16" fill={effectiveFill} {...common} />
           <g stroke={stroke} strokeWidth="1.4" fill="none" vectorEffect={ve}>
@@ -323,7 +325,7 @@ export function ParametricTechSvg({
 
     case 'uml.orthogonal_state':
       return (
-        <svg viewBox="0 0 160 100" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 100" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="154" height="94" rx="16" ry="16" fill={effectiveFill} {...common} />
           <line x1="3" y1="26" x2="157" y2="26" {...common} />
@@ -342,7 +344,7 @@ export function ParametricTechSvg({
 
     case 'uml.call_behavior':
       return (
-        <svg viewBox="0 0 140 66" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 66" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="134" height="60" rx="14" ry="14" fill={effectiveFill} {...common} />
           <path d="M122 44 v8 m-7 0 h14 v7 m-14 -7 v7 m7 -7 v7" fill="none" stroke={stroke} strokeWidth="1.5" vectorEffect={ve} />
@@ -351,7 +353,7 @@ export function ParametricTechSvg({
 
     case 'uml.input_pin':
       return (
-        <svg viewBox="0 0 60 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 60 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="8" y="8" width="44" height="44" rx="2" fill={effectiveFill} {...common} />
           <path d="M18 30 H42 M35 23 L42 30 L35 37" fill="none" {...common} />
@@ -360,7 +362,7 @@ export function ParametricTechSvg({
 
     case 'uml.expansion_node':
       return (
-        <svg viewBox="0 0 112 38" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 112 38" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="106" height="32" rx="2" fill={effectiveFill} {...common} />
           <line x1="30" y1="3" x2="30" y2="35" {...common} />
@@ -371,21 +373,21 @@ export function ParametricTechSvg({
 
     case 'uml.fork_join_h':
       return (
-        <svg viewBox="0 0 140 20" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 20" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="2" y="3" width="136" height="14" rx="3" fill={stroke} stroke="none" />
         </svg>
       );
 
     case 'uml.fork_join_v':
       return (
-        <svg viewBox="0 0 20 140" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 20 140" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="2" width="14" height="136" rx="3" fill={stroke} stroke="none" />
         </svg>
       );
 
     case 'uml.send_signal':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="3,4 96,4 117,30 96,56 3,56" fill={effectiveFill} {...common} />
         </svg>
@@ -393,7 +395,7 @@ export function ParametricTechSvg({
 
     case 'uml.accept_event':
       return (
-        <svg viewBox="0 0 120 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="3,4 117,4 117,56 3,56 24,30" fill={effectiveFill} {...common} />
         </svg>
@@ -401,7 +403,7 @@ export function ParametricTechSvg({
 
     case 'uml.time_event':
       return (
-        <svg viewBox="0 0 80 90" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 90" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="12,8 68,8 12,82 68,82" fill={effectiveFill} {...common} />
         </svg>
@@ -409,7 +411,7 @@ export function ParametricTechSvg({
 
     case 'uml.central_buffer':
       return (
-        <svg viewBox="0 0 120 64" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 64" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="114" height="58" rx="2" fill={effectiveFill} {...common} />
           <text x="60" y="16" textAnchor="middle" fill={stroke} fontSize="8" fontWeight="700">
@@ -420,7 +422,7 @@ export function ParametricTechSvg({
 
     case 'uml.entry_point':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="28" fill={effectiveFill} {...common} />
         </svg>
       );
@@ -428,7 +430,7 @@ export function ParametricTechSvg({
     case 'uml.shallow_history':
     case 'uml.deep_history':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="32" fill={effectiveFill} {...common} />
           <text x="40" y="49" textAnchor="middle" fill={stroke} fontSize="26" fontWeight="800">
             {shapeId === 'uml.deep_history' ? 'H*' : 'H'}
@@ -439,7 +441,7 @@ export function ParametricTechSvg({
     case 'uml.terminate':
     case 'uml.destruction':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <line x1="12" y1="12" x2="68" y2="68" {...common} strokeWidth={strokeWidth + 2} />
           <line x1="68" y1="12" x2="12" y2="68" {...common} strokeWidth={strokeWidth + 2} />
         </svg>
@@ -447,7 +449,7 @@ export function ParametricTechSvg({
 
     case 'uml.lifeline':
       return (
-        <svg viewBox="0 0 120 200" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="6" y="4" width="108" height="44" rx="4" fill={headerFill} {...common} />
           <line x1="60" y1="48" x2="60" y2="196" stroke={stroke} strokeWidth="2" strokeDasharray="6 5" vectorEffect={ve} />
@@ -456,7 +458,7 @@ export function ParametricTechSvg({
 
     case 'uml.actor_lifeline':
       return (
-        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="50" cy="14" r="9" fill={headerFill} {...common} />
           <line x1="50" y1="23" x2="50" y2="43" {...common} />
           <line x1="34" y1="30" x2="66" y2="30" {...common} />
@@ -468,7 +470,7 @@ export function ParametricTechSvg({
 
     case 'uml.boundary_lifeline':
       return (
-        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <line x1="20" y1="12" x2="20" y2="48" {...common} />
           <line x1="20" y1="30" x2="34" y2="30" {...common} />
@@ -479,7 +481,7 @@ export function ParametricTechSvg({
 
     case 'uml.control_lifeline':
       return (
-        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <circle cx="50" cy="33" r="21" fill={headerFill} {...common} />
           <path d="M44 12 L54 4 M44 12 L54 19" fill="none" {...common} />
@@ -489,7 +491,7 @@ export function ParametricTechSvg({
 
     case 'uml.entity_lifeline':
       return (
-        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <circle cx="50" cy="28" r="21" fill={headerFill} {...common} />
           <line x1="26" y1="49" x2="74" y2="49" {...common} />
@@ -499,7 +501,7 @@ export function ParametricTechSvg({
 
     case 'uml.database_lifeline':
       return (
-        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <path d="M24 14 A26 6 0 0 1 76 14 L76 48 A26 6 0 0 1 24 48 Z" fill={effectiveFill} {...common} />
           <ellipse cx="50" cy="14" rx="26" ry="6" fill={headerFill} {...common} />
@@ -509,7 +511,7 @@ export function ParametricTechSvg({
 
     case 'uml.queue_lifeline':
       return (
-        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <path d="M22 14 L78 14 A8 16 0 0 1 78 46 L22 46 A8 16 0 0 1 22 14 Z" fill={effectiveFill} {...common} />
           <ellipse cx="78" cy="30" rx="8" ry="16" fill={headerFill} {...common} />
@@ -519,7 +521,7 @@ export function ParametricTechSvg({
 
     case 'uml.collections_lifeline':
       return (
-        <svg viewBox="0 0 100 200" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="24" y="8" width="64" height="34" rx="2" fill={effectiveFill} {...common} />
           <rect x="14" y="16" width="64" height="34" rx="2" fill={headerFill} {...common} />
@@ -529,7 +531,7 @@ export function ParametricTechSvg({
 
     case 'uml.active_lifeline':
       return (
-        <svg viewBox="0 0 120 200" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 200" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="6" y="4" width="108" height="44" rx="3" fill={headerFill} {...common} />
           <line x1="16" y1="4" x2="16" y2="48" {...common} />
@@ -540,7 +542,7 @@ export function ParametricTechSvg({
 
     case 'uml.found_message':
       return (
-        <svg viewBox="0 0 90 40" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="14" cy="20" r="7" fill={stroke} stroke="none" />
           <line x1="21" y1="20" x2="80" y2="20" {...common} />
           <polyline points="68,12 80,20 68,28" fill="none" {...common} />
@@ -549,7 +551,7 @@ export function ParametricTechSvg({
 
     case 'uml.lost_message':
       return (
-        <svg viewBox="0 0 90 40" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <line x1="8" y1="20" x2="67" y2="20" {...common} />
           <polyline points="55,12 67,20 55,28" fill="none" {...common} />
           <circle cx="76" cy="20" r="7" fill={stroke} stroke="none" />
@@ -558,7 +560,7 @@ export function ParametricTechSvg({
 
     case 'uml.continuation':
       return (
-        <svg viewBox="0 0 140 44" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 44" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="134" height="38" rx="19" ry="19" fill={effectiveFill} {...common} />
         </svg>
@@ -566,7 +568,7 @@ export function ParametricTechSvg({
 
     case 'uml.boundary_object':
       return (
-        <svg viewBox="0 0 96 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 96 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <line x1="12" y1="12" x2="12" y2="68" {...common} />
           <line x1="12" y1="40" x2="28" y2="40" {...common} />
@@ -576,7 +578,7 @@ export function ParametricTechSvg({
 
     case 'uml.control_object':
       return (
-        <svg viewBox="0 0 80 90" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 90" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <circle cx="40" cy="50" r="30" fill={effectiveFill} {...common} />
           <path d="M32 20 L46 8 M32 20 L46 30" fill="none" {...common} />
@@ -585,7 +587,7 @@ export function ParametricTechSvg({
 
     case 'uml.entity_object':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <circle cx="40" cy="36" r="29" fill={effectiveFill} {...common} />
           <line x1="10" y1="68" x2="70" y2="68" {...common} />
@@ -594,14 +596,14 @@ export function ParametricTechSvg({
 
     case 'uml.activation':
       return (
-        <svg viewBox="0 0 36 120" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 36 120" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="3" width="28" height="114" rx="3" fill={headerFill} {...common} />
         </svg>
       );
 
     case 'uml.comm_message':
       return (
-        <svg viewBox="0 0 140 44" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 44" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <line x1="10" y1="34" x2="124" y2="34" {...common} />
           <polygon points="116,28 132,34 116,40" fill={stroke} />
           <rect x="14" y="4" width="112" height="22" rx="4" fill={effectiveFill} stroke={stroke} strokeWidth="1.2" vectorEffect={ve} />
@@ -610,7 +612,7 @@ export function ParametricTechSvg({
 
     case 'uml.timing_waveform':
       return (
-        <svg viewBox="0 0 220 76" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 220 76" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <polyline
             points="6,60 44,60 44,20 106,20 106,42 158,42 158,16 214,16"
             fill="none"
@@ -624,7 +626,7 @@ export function ParametricTechSvg({
 
     case 'uml.duration_constraint':
       return (
-        <svg viewBox="0 0 130 50" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 130 50" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <line x1="8" y1="6" x2="8" y2="44" {...common} />
           <line x1="122" y1="6" x2="122" y2="44" {...common} />
           <line x1="8" y1="25" x2="122" y2="25" stroke={stroke} strokeWidth="1.5" strokeDasharray="4 3" vectorEffect={ve} />
@@ -633,7 +635,7 @@ export function ParametricTechSvg({
 
     case 'uml.time_observation':
       return (
-        <svg viewBox="0 0 100 50" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 50" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="6" y="6" width="88" height="32" rx="16" fill={effectiveFill} {...common} />
           <line x1="50" y1="38" x2="50" y2="48" {...common} />
         </svg>
@@ -644,7 +646,7 @@ export function ParametricTechSvg({
     // -------------------------------------------------------------------------
     case 'net.router':
       return (
-        <svg viewBox="0 0 100 84" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <path d="M8 30 C8 16, 92 16, 92 30 L92 60 C92 74, 8 74, 8 60 Z" fill={effectiveFill} {...common} />
           <ellipse cx="50" cy="30" rx="42" ry="14" fill={headerFill} {...common} />
@@ -654,7 +656,7 @@ export function ParametricTechSvg({
 
     case 'net.switch':
       return (
-        <svg viewBox="0 0 120 70" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 70" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="6" y="14" width="108" height="44" rx="6" fill={effectiveFill} {...common} />
           <path d="M24 27 L92 27 M82 21 L94 27 L82 33" fill="none" stroke={stroke} strokeWidth="2.2" />
@@ -664,7 +666,7 @@ export function ParametricTechSvg({
 
     case 'net.firewall':
       return (
-        <svg viewBox="0 0 100 84" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="8" y="12" width="84" height="60" rx="4" fill={effectiveFill} {...common} />
           <line x1="8" y1="32" x2="92" y2="32" {...common} />
@@ -680,7 +682,7 @@ export function ParametricTechSvg({
 
     case 'net.load_balancer':
       return (
-        <svg viewBox="0 0 110 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 110 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="6" y="8" width="98" height="64" rx="10" fill={effectiveFill} {...common} />
           <circle cx="30" cy="40" r="8" fill={headerFill} {...common} />
@@ -693,7 +695,7 @@ export function ParametricTechSvg({
 
     case 'net.server_tower':
       return (
-        <svg viewBox="0 0 80 110" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 110" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="14" y="6" width="52" height="98" rx="6" fill={effectiveFill} {...common} />
           <line x1="22" y1="22" x2="58" y2="22" {...common} />
@@ -705,7 +707,7 @@ export function ParametricTechSvg({
 
     case 'net.blade_stack':
       return (
-        <svg viewBox="0 0 100 90" className={className} aria-hidden="true">
+        <svg viewBox="0 0 100 90" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="8" y="8" width="84" height="22" rx="4" fill={headerFill} {...common} />
           <rect x="8" y="34" width="84" height="22" rx="4" fill={effectiveFill} {...common} />
@@ -721,7 +723,7 @@ export function ParametricTechSvg({
 
     case 'net.rack_42u':
       return (
-        <svg viewBox="0 0 120 180" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 180" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="6" y="4" width="108" height="172" rx="4" fill={effectiveFill} {...common} />
           <rect x="6" y="4" width="108" height="22" rx="4" fill={headerFill} {...common} />
@@ -732,7 +734,7 @@ export function ParametricTechSvg({
 
     case 'net.cloud':
       return (
-        <svg viewBox="0 0 140 86" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 86" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <path
             d="M32 76 L108 76 C126 76 135 64 135 50 C135 37 125 27 112 26 C108 11 94 3 78 3 C62 3 49 12 45 25 C40 23 34 22 28 24 C15 28 6 39 6 52 C6 66 17 76 32 76 Z"
@@ -750,7 +752,7 @@ export function ParametricTechSvg({
     case 'net.k8s_pv': {
       const tag = shapeId.replace('net.k8s_', '').toUpperCase();
       return (
-        <svg viewBox="0 0 90 86" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 86" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="45,4 82,20 86,58 62,82 28,82 4,58 8,20" fill={headerFill} {...common} />
           <circle cx="45" cy="40" r="18" fill={effectiveFill} stroke={stroke} strokeWidth="1.6" />
@@ -766,7 +768,7 @@ export function ParametricTechSvg({
     // -------------------------------------------------------------------------
     case 'ui.browser':
       return (
-        <svg viewBox="0 0 160 110" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 110" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="2" y="2" width="156" height="106" rx="6" fill={effectiveFill} {...common} />
           <rect x="2" y="2" width="156" height="24" rx="6" fill={headerFill} {...common} />
@@ -779,7 +781,7 @@ export function ParametricTechSvg({
 
     case 'ui.mobile':
       return (
-        <svg viewBox="0 0 90 150" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 150" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="4" y="3" width="82" height="144" rx="14" fill={effectiveFill} {...common} />
           <line x1="34" y1="12" x2="56" y2="12" stroke={stroke} strokeWidth="2.5" strokeLinecap="round" vectorEffect={ve} />
@@ -789,7 +791,7 @@ export function ParametricTechSvg({
 
     case 'ui.tablet':
       return (
-        <svg viewBox="0 0 140 105" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 105" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="4" y="4" width="132" height="97" rx="10" fill={effectiveFill} {...common} />
           <circle cx="128" cy="52" r="3" fill={stroke} />
@@ -799,7 +801,7 @@ export function ParametricTechSvg({
 
     case 'ui.modal':
       return (
-        <svg viewBox="0 0 140 96" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 96" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="134" height="90" rx="8" fill={effectiveFill} {...common} />
           <rect x="3" y="3" width="134" height="22" rx="8" fill={headerFill} {...common} />
@@ -812,21 +814,21 @@ export function ParametricTechSvg({
 
     case 'ui.btn_primary':
       return (
-        <svg viewBox="0 0 120 40" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="3" width="114" height="34" rx="8" fill={headerFill} {...common} />
         </svg>
       );
 
     case 'ui.btn_secondary':
       return (
-        <svg viewBox="0 0 120 40" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="3" width="114" height="34" rx="8" fill={effectiveFill} {...common} />
         </svg>
       );
 
     case 'ui.toggle':
       return (
-        <svg viewBox="0 0 70 36" className={className} aria-hidden="true">
+        <svg viewBox="0 0 70 36" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="5" width="62" height="26" rx="13" fill={headerFill} {...common} />
           <circle cx="50" cy="18" r="9" fill={stroke} />
         </svg>
@@ -834,7 +836,7 @@ export function ParametricTechSvg({
 
     case 'ui.radio':
       return (
-        <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
+        <svg viewBox="0 0 40 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="20" cy="20" r="15" fill={effectiveFill} {...common} />
           <circle cx="20" cy="20" r="7" fill={stroke} />
         </svg>
@@ -842,7 +844,7 @@ export function ParametricTechSvg({
 
     case 'ui.checkbox':
       return (
-        <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
+        <svg viewBox="0 0 40 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="5" y="5" width="30" height="30" rx="6" fill={headerFill} {...common} />
           <polyline points="12,21 18,27 29,14" fill="none" stroke={stroke} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
@@ -850,14 +852,14 @@ export function ParametricTechSvg({
 
     case 'ui.text_input':
       return (
-        <svg viewBox="0 0 160 40" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="4" width="154" height="32" rx="6" fill={effectiveFill} {...common} />
         </svg>
       );
 
     case 'ui.dropdown':
       return (
-        <svg viewBox="0 0 160 40" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="4" width="154" height="32" rx="6" fill={effectiveFill} {...common} />
           <polyline points="136,16 143,24 150,16" fill="none" stroke={stroke} strokeWidth="2" vectorEffect={ve} />
         </svg>
@@ -865,7 +867,7 @@ export function ParametricTechSvg({
 
     case 'ui.search_bar':
       return (
-        <svg viewBox="0 0 160 40" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="4" width="154" height="32" rx="16" fill={effectiveFill} {...common} />
           <circle cx="19" cy="18" r="5" fill="none" stroke={stroke} strokeWidth="1.8" />
           <line x1="23" y1="22" x2="27" y2="26" stroke={stroke} strokeWidth="2" />
@@ -874,7 +876,7 @@ export function ParametricTechSvg({
 
     case 'ui.date_picker':
       return (
-        <svg viewBox="0 0 160 40" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="4" width="154" height="32" rx="6" fill={effectiveFill} {...common} />
           <rect x="132" y="12" width="16" height="16" rx="2" fill="none" stroke={stroke} strokeWidth="1.5" />
           <line x1="132" y1="17" x2="148" y2="17" stroke={stroke} strokeWidth="1.5" />
@@ -883,7 +885,7 @@ export function ParametricTechSvg({
 
     case 'ui.slider':
       return (
-        <svg viewBox="0 0 160 36" className={className} aria-hidden="true">
+        <svg viewBox="0 0 160 36" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <line x1="10" y1="18" x2="150" y2="18" stroke={stroke} strokeWidth="3" opacity="0.35" strokeLinecap="round" />
           <line x1="10" y1="18" x2="96" y2="18" stroke={stroke} strokeWidth="3.5" strokeLinecap="round" />
           <circle cx="96" cy="18" r="8" fill={headerFill} {...common} />
@@ -892,7 +894,7 @@ export function ParametricTechSvg({
 
     case 'ui.tabs':
       return (
-        <svg viewBox="0 0 180 40" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 180 40" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="6" width="54" height="28" rx="4" fill={headerFill} {...common} />
           <rect x="62" y="6" width="54" height="28" rx="4" fill={effectiveFill} stroke={stroke} strokeWidth="1.2" opacity="0.6" vectorEffect={ve} />
           <rect x="120" y="6" width="54" height="28" rx="4" fill={effectiveFill} stroke={stroke} strokeWidth="1.2" opacity="0.6" vectorEffect={ve} />
@@ -902,7 +904,7 @@ export function ParametricTechSvg({
 
     case 'ui.breadcrumb':
       return (
-        <svg viewBox="0 0 180 34" className={className} aria-hidden="true">
+        <svg viewBox="0 0 180 34" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="8" width="42" height="18" rx="4" fill={effectiveFill} stroke={stroke} strokeWidth="1.4" />
           <polyline points="54,12 60,17 54,22" fill="none" stroke={stroke} strokeWidth="1.8" />
           <rect x="68" y="8" width="48" height="18" rx="4" fill={effectiveFill} stroke={stroke} strokeWidth="1.4" />
@@ -913,7 +915,7 @@ export function ParametricTechSvg({
 
     case 'ui.pagination':
       return (
-        <svg viewBox="0 0 180 38" className={className} aria-hidden="true">
+        <svg viewBox="0 0 180 38" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {[14, 46, 78, 110, 142].map((x, idx) => (
             <rect
               key={x}
@@ -932,7 +934,7 @@ export function ParametricTechSvg({
 
     case 'ui.avatar':
       return (
-        <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+        <svg viewBox="0 0 80 80" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <circle cx="40" cy="40" r="35" fill={headerFill} {...common} />
           <circle cx="40" cy="29" r="11" fill={effectiveFill} {...common} />
           <path d="M18 64 C22 49, 58 49, 62 64" fill={effectiveFill} {...common} />
@@ -941,7 +943,7 @@ export function ParametricTechSvg({
 
     case 'ui.image_placeholder':
       return (
-        <svg viewBox="0 0 120 84" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="3" width="114" height="78" rx="4" fill={effectiveFill} {...common} />
           <line x1="3" y1="3" x2="117" y2="81" stroke={stroke} strokeWidth="1.4" opacity="0.6" vectorEffect={ve} />
           <line x1="117" y1="3" x2="3" y2="81" stroke={stroke} strokeWidth="1.4" opacity="0.6" vectorEffect={ve} />
@@ -950,7 +952,7 @@ export function ParametricTechSvg({
 
     case 'ui.data_table':
       return (
-        <svg viewBox="0 0 150 96" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 150 96" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="3" y="3" width="144" height="90" rx="4" fill={effectiveFill} {...common} />
           <rect x="3" y="3" width="144" height="22" rx="4" fill={headerFill} {...common} />
           <line x1="3" y1="48" x2="147" y2="48" stroke={stroke} strokeWidth="1.2" opacity="0.55" vectorEffect={ve} />
@@ -965,7 +967,7 @@ export function ParametricTechSvg({
     // -------------------------------------------------------------------------
     case 'archi.actor':
       return (
-        <svg viewBox="0 0 130 70" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 130 70" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="124" height="64" rx="2" fill={effectiveFill} {...common} />
           <circle cx="115" cy="11" r="3" fill="none" stroke={stroke} strokeWidth="1.2" />
@@ -975,7 +977,7 @@ export function ParametricTechSvg({
 
     case 'archi.app_component':
       return (
-        <svg viewBox="0 0 130 70" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 130 70" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="124" height="64" rx="2" fill={effectiveFill} {...common} />
           <rect x="108" y="8" width="12" height="14" fill={headerFill} stroke={stroke} strokeWidth="1.2" />
@@ -986,7 +988,7 @@ export function ParametricTechSvg({
 
     case 'archi.node':
       return (
-        <svg viewBox="0 0 120 84" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 84" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <polygon points="3,16 18,3 117,3 117,68 102,81 3,81" fill={effectiveFill} {...common} />
           <polyline points="3,16 102,16 117,3" fill="none" {...common} />
@@ -996,7 +998,7 @@ export function ParametricTechSvg({
 
     case 'archi.process':
       return (
-        <svg viewBox="0 0 130 70" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 130 70" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="124" height="64" rx="12" fill={effectiveFill} {...common} />
           <polygon points="104,12 114,12 114,9 121,15 114,21 114,18 104,18" fill={headerFill} stroke={stroke} strokeWidth="1.2" />
@@ -1005,7 +1007,7 @@ export function ParametricTechSvg({
 
     case 'archi.service':
       return (
-        <svg viewBox="0 0 130 60" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 130 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="124" height="54" rx="27" ry="27" fill={effectiveFill} {...common} />
         </svg>
@@ -1013,7 +1015,7 @@ export function ParametricTechSvg({
 
     case 'archi.data_object':
       return (
-        <svg viewBox="0 0 120 74" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 120 74" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <rect x="3" y="3" width="114" height="68" rx="2" fill={effectiveFill} {...common} />
           <rect x="3" y="3" width="114" height="14" fill={headerFill} {...common} />
@@ -1022,7 +1024,7 @@ export function ParametricTechSvg({
 
     case 'sysml.flow_port':
       return (
-        <svg viewBox="0 0 60 60" className={className} aria-hidden="true">
+        <svg viewBox="0 0 60 60" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="8" y="8" width="44" height="44" rx="3" fill={effectiveFill} {...common} />
           <line x1="14" y1="30" x2="40" y2="30" stroke={stroke} strokeWidth="2.4" />
           <polygon points="36,23 48,30 36,37" fill={stroke} />
@@ -1031,7 +1033,7 @@ export function ParametricTechSvg({
 
     case 'eip.channel':
       return (
-        <svg viewBox="0 0 140 54" preserveAspectRatio="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 140 54" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           {gradientDef}
           <path d="M16 6 L124 6 C134 6, 134 48, 124 48 L16 48 C6 48, 6 6, 16 6 Z" fill={effectiveFill} {...common} />
           <ellipse cx="124" cy="27" rx="8" ry="21" fill={headerFill} {...common} />
@@ -1040,7 +1042,7 @@ export function ParametricTechSvg({
 
     case 'eip.router':
       return (
-        <svg viewBox="0 0 90 76" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 76" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="4" width="82" height="68" rx="8" fill={effectiveFill} {...common} />
           <polygon points="45,14 68,38 45,62 22,38" fill={headerFill} stroke={stroke} strokeWidth="1.6" />
           <path d="M12 38 L34 38 M56 26 L76 26 M56 50 L76 50" stroke={stroke} strokeWidth="2" />
@@ -1049,7 +1051,7 @@ export function ParametricTechSvg({
 
     case 'eip.filter':
       return (
-        <svg viewBox="0 0 90 76" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 76" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="4" width="82" height="68" rx="8" fill={effectiveFill} {...common} />
           <polygon points="20,16 70,16 50,40 50,60 40,60 40,40" fill={headerFill} stroke={stroke} strokeWidth="1.8" strokeLinejoin="round" />
         </svg>
@@ -1057,7 +1059,7 @@ export function ParametricTechSvg({
 
     case 'eip.splitter':
       return (
-        <svg viewBox="0 0 90 76" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 76" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="4" width="82" height="68" rx="8" fill={effectiveFill} {...common} />
           <path d="M14 38 L40 38 M40 38 L72 20 M40 38 L74 38 M40 38 L72 56" fill="none" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
         </svg>
@@ -1065,7 +1067,7 @@ export function ParametricTechSvg({
 
     case 'eip.aggregator':
       return (
-        <svg viewBox="0 0 90 76" className={className} aria-hidden="true">
+        <svg viewBox="0 0 90 76" preserveAspectRatio={preserveAspectRatio} className={className} aria-hidden="true">
           <rect x="4" y="4" width="82" height="68" rx="8" fill={effectiveFill} {...common} />
           <path d="M16 20 L48 38 M14 38 L48 38 M16 56 L48 38 M48 38 L76 38" fill="none" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
         </svg>

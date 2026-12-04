@@ -23,8 +23,19 @@ describe('lineGeometry', () => {
     expect(isInteractiveLineShape('arrow.right')).toBe(true);
     expect(isInteractiveLineShape('arrow.dashed_right')).toBe(true);
     expect(isInteractiveLineShape('arrow.curved_right')).toBe(true);
+    expect(isInteractiveLineShape('arrow.bent_right')).toBe(true);
+    expect(isInteractiveLineShape('arrow.uturn')).toBe(true);
     expect(isInteractiveLineShape('arrow.block_right')).toBe(false);
     expect(isInteractiveLineShape('basic.star')).toBe(false);
+
+    const bent = defaultLineGeometryForShape('arrow.bent_right', 140, 100);
+    expect(bent.waypoints).toHaveLength(1);
+    expect(bent.markerEnd).toBe('arrow');
+
+    const uturn = defaultLineGeometryForShape('arrow.uturn', 140, 100);
+    expect(uturn.waypoints).toHaveLength(2);
+    expect(uturn.roundedCorners).toBe(true);
+    expect(uturn.markerEnd).toBe('arrow');
   });
 
   it('computes a quadratic Bézier control point whose midpoint passes exactly through mid', () => {

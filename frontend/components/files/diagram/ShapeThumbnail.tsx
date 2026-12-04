@@ -31,6 +31,7 @@ export function ShapeThumbnail({
           fill="var(--card)"
           stroke="currentColor"
           headerFill="var(--blue-wash)"
+          preserveAspectRatio="xMidYMid meet"
         />
       </div>
     );

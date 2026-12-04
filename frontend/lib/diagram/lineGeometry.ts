@@ -21,6 +21,8 @@ export const INTERACTIVE_LINE_SHAPE_IDS = new Set<string>([
   'arrow.bidirectional_v',
   'arrow.filled_right',
   'arrow.curved_right',
+  'arrow.bent_right',
+  'arrow.uturn',
 ]);
 
 export function isInteractiveLineShape(shapeId?: string | null): boolean {
@@ -170,6 +172,35 @@ export function defaultLineGeometryForShape(
         bendMode: 'arc',
         roundedCorners: false,
         cornerRadius: 14,
+        markerStart: 'none',
+        markerEnd: 'arrow',
+        strokePattern: 'solid',
+      };
+    case 'arrow.bent_right':
+      return {
+        start: { x: padX, y: h - padY },
+        end: { x: w - padX, y: padY },
+        mid: null,
+        waypoints: [{ x: padX, y: padY }],
+        bendMode: 'polyline',
+        roundedCorners: false,
+        cornerRadius: 14,
+        markerStart: 'none',
+        markerEnd: 'arrow',
+        strokePattern: 'solid',
+      };
+    case 'arrow.uturn':
+      return {
+        start: { x: padX, y: h - padY },
+        end: { x: padX, y: padY },
+        mid: null,
+        waypoints: [
+          { x: w - padX, y: h - padY },
+          { x: w - padX, y: padY },
+        ],
+        bendMode: 'polyline',
+        roundedCorners: true,
+        cornerRadius: Math.max(10, Math.round((h - padY * 2) * 0.45)),
         markerStart: 'none',
         markerEnd: 'arrow',
         strokePattern: 'solid',

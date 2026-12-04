@@ -51,4 +51,36 @@ describe('diagramFileFormat', () => {
     expect(() => parseVoxDiagramFile('not json')).toThrow();
     expect(() => parseVoxDiagramFile('{"hello":"world"}')).toThrow();
   });
+
+  it('preserves flow.background settings across clear/transparent and solid-color saves', () => {
+    const clearState: DiagramStudioState = {
+      ...SAMPLE_STATE,
+      flow: {
+        ...SAMPLE_STATE.flow,
+        background: { enabled: false, mode: 'grid' },
+      },
+    };
+    const clearParsed = parseVoxDiagramFile(
+      serializeVoxDiagramFile('Clear Bg', 'flowchart', clearState),
+      'clear.voxdiagram',
+    );
+    expect(clearParsed.state.flow.background).toEqual({ enabled: false, mode: 'grid' });
+
+    const solidState: DiagramStudioState = {
+      ...SAMPLE_STATE,
+      flow: {
+        ...SAMPLE_STATE.flow,
+        background: { enabled: true, mode: 'solid', color: '#ffffff' },
+      },
+    };
+    const solidParsed = parseVoxDiagramFile(
+      serializeVoxDiagramFile('White Solid Bg', 'flowchart', solidState),
+      'solid.voxdiagram',
+    );
+    expect(solidParsed.state.flow.background).toEqual({
+      enabled: true,
+      mode: 'solid',
+      color: '#ffffff',
+    });
+  });
 });
