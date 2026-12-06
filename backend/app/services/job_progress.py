@@ -148,6 +148,16 @@ def set_stage(processed_content_id: int, stage: str) -> None:
             job.stage = stage
 
 
+def add_total(processed_content_id: int, delta: int) -> None:
+    """Expand the declared total when extra dynamic steps (e.g. tree-reduce) are scheduled."""
+    if delta <= 0:
+        return
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is not None and job.finished_seconds is None:
+            job.total += delta
+
+
 def get(processed_content_id: int) -> JobProgress | None:
     """Current progress, or ``None`` when nothing is being tracked."""
     with _lock:

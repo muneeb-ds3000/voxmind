@@ -50,6 +50,13 @@ class RuntimeProfile:
     strict_sequential: bool
     gpu_offload: str  # "full" | "partial" | "none"
 
+    @property
+    def summarize_chunk_chars(self) -> int:
+        """Larger chunk window for Summarize on 16K-ctx Tier B hosts without enlarging Explain."""
+        if self.tier is Tier.B and self.num_ctx >= 16384 and self.chunk_chars < 26000:
+            return 26000
+        return self.chunk_chars
+
 
 def is_kv_cache_quantized() -> bool:
     """True when Ollama is configured with Flash Attention + quantized KV cache."""
@@ -258,7 +265,7 @@ def compute_runtime_profile(
                 podcast_chars=12000,
                 code_study_chars=4500,
                 allow_thinking=False,
-                keep_alive="4m",
+                keep_alive="6m" if ram >= RAM_16G_MIN else "4m",
                 num_thread=phys_cores,
                 strict_sequential=True,
                 gpu_offload="partial" if gpu_ok else "none",
@@ -278,7 +285,7 @@ def compute_runtime_profile(
                 podcast_chars=10000,
                 code_study_chars=4000,
                 allow_thinking=False,
-                keep_alive="4m",
+                keep_alive="6m" if ram >= RAM_16G_MIN else "4m",
                 num_thread=phys_cores,
                 strict_sequential=True,
                 gpu_offload="none",

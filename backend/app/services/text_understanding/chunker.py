@@ -26,16 +26,19 @@ _SENTENCE_END = re.compile(r"[.!?][\"')\]]?\s")
 
 _DEFAULT_MAX_CHUNK_CHARS = 12000
 _TIER_SCOPE: ContextVar[Tier | None] = ContextVar("chunker_tier_scope", default=None)
+_TASK_SCOPE: ContextVar[str | None] = ContextVar("chunker_task_scope", default=None)
 
 
 @contextmanager
-def tier_chunk_scope(tier: Tier | None) -> Iterator[None]:
-    """Bind an explicit tier for ``chunk_text(text)`` calls without changing its 1-arg signature."""
-    token = _TIER_SCOPE.set(tier)
+def tier_chunk_scope(tier: Tier | None, *, task: str | None = None) -> Iterator[None]:
+    """Bind an explicit tier and optional task for ``chunk_text(text)`` calls."""
+    tier_token = _TIER_SCOPE.set(tier)
+    task_token = _TASK_SCOPE.set(task)
     try:
         yield
     finally:
-        _TIER_SCOPE.reset(token)
+        _TASK_SCOPE.reset(task_token)
+        _TIER_SCOPE.reset(tier_token)
 
 
 def effective_max_chunk_chars(tier: Tier | None = None) -> int:
@@ -47,7 +50,8 @@ def effective_max_chunk_chars(tier: Tier | None = None) -> int:
     if resolved_tier is None:
         resolved_tier = get_active_tier().tier
     prof = get_active_profile(resolved_tier)
-    return prof.chunk_chars if prof.chunk_chars > 0 else configured
+    chosen = prof.summarize_chunk_chars if _TASK_SCOPE.get() == "summarize" else prof.chunk_chars
+    return chosen if chosen > 0 else configured
 
 
 def chunk_text(text: str) -> list[str]:

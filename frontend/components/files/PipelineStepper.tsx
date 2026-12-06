@@ -175,14 +175,15 @@ export function PipelineStepper({
         : stageLower.includes('image') || stageLower.includes('vision')
           ? 'image'
           : stageLower.includes('combin')
-            ? 'pass'
+            ? 'step'
             : stageLower.includes('summar') ||
                 stageLower.includes('explain') ||
                 stageLower.includes('refin')
               ? 'chunk'
               : 'segment';
+    const hasInlineCount = /\(\s*[^)]*\bof\s+\d+\s*\)$/i.test(jobProgress?.stage ?? '');
     const progressDetail =
-      isDeterminate && jobProgress
+      isDeterminate && jobProgress && !hasInlineCount
         ? ` (${unitLabel} ${Math.min(jobProgress.current + 1, jobProgress.total)} of ${jobProgress.total})`
         : '';
     const liveElapsed = serverElapsed + extraSeconds;

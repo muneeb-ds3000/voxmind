@@ -29,7 +29,9 @@ from app.services.models.registry import Engine, Task
 from app.services import job_progress, token_stream
 from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import (
+    _summary_word_budget,
     build_combine_summary_prompt,
+    build_intermediate_merge_prompt,
     build_summarize_prompt,
 )
 
@@ -57,7 +59,7 @@ def summarize_text(
     spec = registry.resolve(tier, Task.SUMMARIZE)
 
     if spec.engine is Engine.OLLAMA and spec.model:
-        with chunker.tier_chunk_scope(tier):
+        with chunker.tier_chunk_scope(tier, task="summarize"):
             return _summarize_llm(cleaned, spec.model, progress_id, profile, detail_level, format_style, tier=tier)
     # Engine.SUMY (Tier D / BELOW_MIN) — extractive, no model weights.
     if progress_id is not None:
@@ -72,18 +74,54 @@ def summarize_text(
 # LLM path (Tiers A/B) — map-reduce over chunks
 # --------------------------------------------------------------------------- #
 def _estimate_tokens(text: str) -> int:
-    """Conservative upper-bound token estimate for Ollama truncation safety."""
+    """Conservative token estimate for Ollama context budgeting."""
     if not text:
         return 0
-    return max(len(text) // 3, int(len(text.split()) * 1.45))
+    return max(len(text) // 4 + 1, int(len(text.split()) * 1.32))
 
 
 def _combine_payload_budget(num_ctx: int) -> int:
-    """Safe partial-summary token budget staying below Ollama's ~num_ctx/2 input cap."""
+    """Safe partial-summary token budget leaving ample headroom for prompt + output."""
     ctx = max(4096, int(num_ctx or 8192))
-    cap = 6400 if ctx <= 16384 else 12800
-    total_limit = min(int(ctx * 0.40), cap)
-    return max(800, total_limit - 450)
+    cap = 10500 if ctx <= 16384 else 20000
+    total_limit = min(int(ctx * 0.62), cap)
+    return max(1200, total_limit - 650)
+
+
+def _map_chunk_word_budget(
+    chunk_words: int,
+    total_words: int,
+    num_chunks: int,
+    detail_level: str,
+    profile: str,
+) -> tuple[int, int, int]:
+    """Scale per-chunk map target words inversely with chunk count for clean synthesis."""
+    base_low, base_high, base_hard = _summary_word_budget(chunk_words, detail_level, profile)
+    if num_chunks <= 1:
+        return base_low, base_high, base_hard
+    _, final_high, _ = _summary_word_budget(total_words, detail_level, profile)
+    budget_params = {
+        "concise": (2.2, 120, 360),
+        "balanced": (2.6, 180, 700),
+        "detailed": (2.2, 260, 1000),
+        "complete": (2.0, 320, 1300),
+    }
+    mult, floor_w, cap_w = budget_params.get(detail_level, (2.6, 180, 700))
+    if base_high < floor_w:
+        return base_low, base_high, base_hard
+    per_chunk_high = round((final_high * mult) / max(1, num_chunks))
+    high = min(base_high, cap_w, max(floor_w, per_chunk_high))
+    low = max(60, min(base_low, round(high * 0.68)))
+    hard_max = max(high, round(high * 1.15))
+    return low, high, hard_max
+
+
+def _num_predict_for_words(hard_max_words: int, *, num_ctx: int, prompt: str) -> int:
+    """Generous output-token safety cap from word budget while fitting inside ``num_ctx``."""
+    prompt_toks = _estimate_tokens(prompt)
+    avail = max(256, int(num_ctx or 8192) - prompt_toks - 128)
+    raw = max(384, round(hard_max_words * 1.95))
+    return min(raw, avail)
 
 
 def _trim_partial_to_tokens(text: str, max_tokens: int) -> str:
@@ -142,16 +180,18 @@ def _call_generate_text(
     keep_alive: Any,
     num_thread: Any,
     temperature: float,
+    num_predict: int | None = None,
 ) -> str:
+    kwargs: dict[str, Any] = {
+        "temperature": temperature,
+        "num_ctx": num_ctx,
+        "keep_alive": keep_alive,
+        "num_thread": num_thread,
+    }
+    if num_predict is not None:
+        kwargs["num_predict"] = num_predict
     try:
-        return ollama_client.generate_text(
-            model,
-            prompt,
-            temperature=temperature,
-            num_ctx=num_ctx,
-            keep_alive=keep_alive,
-            num_thread=num_thread,
-        ).strip()
+        return ollama_client.generate_text(model, prompt, **kwargs).strip()
     except TypeError:
         return ollama_client.generate_text(
             model,
@@ -192,7 +232,18 @@ def _summarize_llm(
         if progress_id is not None:
             job_progress.configure(progress_id, "Summarizing", total=1)
         single = chunks[0] if chunks else text
-        result = _generate(model, prompt_for(single, total_words), progress_id, tier=tier)
+        single_prompt = prompt_for(single, total_words)
+        _, _, single_hard = _summary_word_budget(total_words, detail_level, profile)
+        single_predict = _num_predict_for_words(
+            single_hard, num_ctx=resolved_ctx, prompt=single_prompt
+        )
+        result = _generate(
+            model,
+            single_prompt,
+            progress_id,
+            tier=tier,
+            num_predict=single_predict,
+        )
         if progress_id is not None:
             job_progress.advance(progress_id)
         record_perf(
@@ -212,10 +263,24 @@ def _summarize_llm(
 
     partials: list[str] = []
     for chunk in chunks:
-        chunk_prompt = prompt_for(chunk, len(chunk.split()))
+        chunk_words = len(chunk.split())
+        map_budget = _map_chunk_word_budget(
+            chunk_words, total_words, len(chunks), detail_level, profile
+        )
+        chunk_prompt = build_summarize_prompt(
+            chunk,
+            profile=profile,
+            detail_level=detail_level,
+            format_style=format_style,
+            source_words=chunk_words,
+            word_budget=map_budget,
+        )
         chunk_ctx = prof_kwargs.get(
             "num_ctx",
             ollama_client.recommended_num_ctx(model, len(chunk_prompt), tier=tier),
+        )
+        map_predict = _num_predict_for_words(
+            map_budget[2], num_ctx=chunk_ctx, prompt=chunk_prompt
         )
         partials.append(
             _call_generate_text(
@@ -225,6 +290,7 @@ def _summarize_llm(
                 keep_alive=prof_kwargs.get("keep_alive"),
                 num_thread=prof_kwargs.get("num_thread"),
                 temperature=0.3,
+                num_predict=map_predict,
             )
         )
         if progress_id is not None:
@@ -237,24 +303,43 @@ def _summarize_llm(
         and _estimate_tokens("\n\n".join(partials)) > payload_budget
         and combine_passes < 5
     ):
+        prev_tokens = _estimate_tokens("\n\n".join(partials))
         groups = _partition_partials(partials, payload_budget)
         if len(groups) >= len(partials):
             break
+        merge_calls = sum(1 for g in groups if len(g) > 1)
+        if merge_calls == 0:
+            break
         combine_passes += 1
         if progress_id is not None:
-            job_progress.set_stage(progress_id, f"Combining summaries (pass {combine_passes})")
+            job_progress.add_total(progress_id, merge_calls)
         next_level: list[str] = []
+        batch_idx = 0
         for group in groups:
             if len(group) == 1:
                 next_level.append(group[0])
                 continue
+            batch_idx += 1
+            if progress_id is not None:
+                job_progress.set_stage(
+                    progress_id,
+                    f"Combining summaries (pass {combine_passes}, batch {batch_idx} of {merge_calls})",
+                )
             group_body = "\n\n".join(group)
-            intermediate_prompt = build_combine_summary_prompt(
+            group_toks = _estimate_tokens(group_body)
+            target_toks = max(260, min(int(group_toks * 0.42), int(payload_budget * 0.42)))
+            target_words = max(160, int(target_toks / 1.38))
+            intermediate_prompt = build_intermediate_merge_prompt(
                 group_body,
-                profile=profile,
+                target_words=target_words,
                 detail_level=detail_level,
-                format_style=format_style,
-                source_words=max(200, int(payload_budget * 0.45)),
+            )
+            avail = max(
+                256, int(resolved_ctx or 8192) - _estimate_tokens(intermediate_prompt) - 128
+            )
+            merge_predict = min(
+                avail,
+                max(384, min(int(group_toks * 0.58), int(payload_budget * 0.55))),
             )
             next_level.append(
                 _call_generate_text(
@@ -264,9 +349,21 @@ def _summarize_llm(
                     keep_alive=prof_kwargs.get("keep_alive"),
                     num_thread=prof_kwargs.get("num_thread"),
                     temperature=0.3,
+                    num_predict=merge_predict,
                 )
             )
+            if progress_id is not None:
+                job_progress.advance(progress_id)
+        next_tokens = _estimate_tokens("\n\n".join(next_level))
         partials = next_level
+        if next_tokens >= int(prev_tokens * 0.78):
+            logger.warning(
+                "Intermediate summary combine pass %d did not shrink enough (%d -> %d est. tokens); proceeding to final combine.",
+                combine_passes,
+                prev_tokens,
+                next_tokens,
+            )
+            break
 
     if progress_id is not None:
         job_progress.set_stage(progress_id, "Combining summary")
@@ -282,11 +379,16 @@ def _summarize_llm(
         format_style=format_style,
         source_words=total_words,
     )
+    _, _, final_hard = _summary_word_budget(total_words, detail_level, profile)
+    final_predict = _num_predict_for_words(
+        final_hard, num_ctx=resolved_ctx, prompt=combine_prompt
+    )
     result = _generate(
         model,
         combine_prompt,
         progress_id,
         tier=tier,
+        num_predict=final_predict,
     )
     if progress_id is not None:
         job_progress.advance(progress_id)
@@ -303,7 +405,14 @@ def _summarize_llm(
     return result
 
 
-def _generate(model: str, prompt: str, stream_id: int | None, *, tier: Tier | None = None) -> str:
+def _generate(
+    model: str,
+    prompt: str,
+    stream_id: int | None,
+    *,
+    tier: Tier | None = None,
+    num_predict: int | None = None,
+) -> str:
     """Generate, streaming to any watching client when there is one to watch.
 
     The returned text is what gets persisted either way; the stream is purely a
@@ -320,16 +429,22 @@ def _generate(model: str, prompt: str, stream_id: int | None, *, tier: Tier | No
             keep_alive=prof_kwargs.get("keep_alive"),
             num_thread=prof_kwargs.get("num_thread"),
             temperature=0.3,
+            num_predict=num_predict,
         )
+    kwargs: dict[str, Any] = {
+        "temperature": 0.3,
+        "num_ctx": ctx,
+        "keep_alive": prof_kwargs.get("keep_alive"),
+        "num_thread": prof_kwargs.get("num_thread"),
+    }
+    if num_predict is not None:
+        kwargs["num_predict"] = num_predict
     try:
         return ollama_client.generate_text_streamed(
             model,
             prompt,
             lambda delta: token_stream.publish(stream_id, delta),
-            temperature=0.3,
-            num_ctx=ctx,
-            keep_alive=prof_kwargs.get("keep_alive"),
-            num_thread=prof_kwargs.get("num_thread"),
+            **kwargs,
         )
     except TypeError:
         return ollama_client.generate_text_streamed(

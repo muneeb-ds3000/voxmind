@@ -25,7 +25,7 @@ from app.services.models import ollama_client
 _REAL_GENERATE_TEXT_STREAMED = ollama_client.generate_text_streamed
 from app.services.ocr import ocr_service
 from app.services.provisioning import provisioner
-from app.services.text_understanding import chunker, explain, preprocess, refine, summarize
+from app.services.text_understanding import chunker, explain, preprocess, prompts, refine, summarize
 
 
 def test_perf_jsonl_and_stream_done_chunk_timings(monkeypatch, tmp_path):
@@ -130,10 +130,12 @@ def test_summarize_tree_reduction_stays_within_budget(monkeypatch):
     monkeypatch.setattr(summarize, "_combine_payload_budget", lambda _ctx: 260)
 
     calls: list[str] = []
+    combine_predicts: list[int | None] = []
 
     def fake_gen(model, prompt, **kwargs):
         calls.append(prompt)
         if "partial summaries:" in prompt.lower():
+            combine_predicts.append(kwargs.get("num_predict"))
             return "Merged summary covering early and late sections. " * 2
         return ("Section detail alpha beta gamma delta epsilon zeta. " * 4).strip()
 
@@ -143,6 +145,7 @@ def test_summarize_tree_reduction_stays_within_budget(monkeypatch):
     assert "Merged summary" in out
     combine_calls = [c for c in calls if "partial summaries:" in c.lower()]
     assert len(combine_calls) >= 2  # intermediate pass(es) + final combine
+    assert all(isinstance(n, int) and n > 0 for n in combine_predicts)
 
 
 def test_chunker_min_cut_floor_and_tail_rebalance(monkeypatch):
@@ -354,3 +357,81 @@ def test_q3_regressions_fences_fallbacks_crud_streaming_and_ttls(client: TestCli
     import inspect
 
     assert "exclude_unset=True" in inspect.getsource(summarize_file_endpoint)
+
+
+def test_phase1_1_summarize_chunking_prompt_pct_and_convergence_guard(monkeypatch, tmp_path):
+    # 1. Long-book prompt omits contradictory "% of original" while short doc keeps it
+    long_prompt = prompts.build_summarize_prompt(
+        "Sample book text",
+        profile="structured_clean",
+        detail_level="balanced",
+        format_style="hybrid",
+        source_words=22000,
+    )
+    assert "Length: Balanced coverage." in long_prompt
+    assert "~35–45% of original" not in long_prompt
+    assert "600–900 words" in long_prompt
+
+    short_prompt = prompts.build_summarize_prompt(
+        "Sample short text",
+        profile="structured_clean",
+        detail_level="balanced",
+        format_style="hybrid",
+        source_words=1000,
+    )
+    assert "~35–45% of original" in short_prompt
+
+    # 2. 16 GB 4-core Tier B uses 26K chunking for Summarize and keeps 12K for Explain
+    from app.core.tiers.detection import HardwareSignals
+    from app.core.tiers.profile import compute_runtime_profile
+
+    sig_laptop = HardwareSignals(
+        ram_bytes=int(15.8 * 1024**3),
+        cpu_cores_physical=4,
+        cpu_cores_logical=8,
+        has_avx2=True,
+        usable_gpu=False,
+    )
+    prof_laptop = compute_runtime_profile(sig_laptop, Tier.B)
+    monkeypatch.setattr(chunker, "get_active_profile", lambda *_a, **_k: prof_laptop)
+    monkeypatch.setattr(settings, "TEXT_MAX_CHUNK_CHARS", 12000)
+    with chunker.tier_chunk_scope(Tier.B, task="summarize"):
+        assert chunker.effective_max_chunk_chars() == 26000
+    with chunker.tier_chunk_scope(Tier.B):
+        assert chunker.effective_max_chunk_chars() == 12000
+
+    # 3. Convergence guard stops non-shrinking intermediate combine after pass 1 & job_progress tracks total
+    perf_file = tmp_path / "perf_guard.jsonl"
+    monkeypatch.setenv("VOXMIND_PERF_LOG", str(perf_file))
+    monkeypatch.setattr(settings, "TEXT_MAX_CHUNK_CHARS", 120)
+    monkeypatch.setattr(settings, "TEXT_CHUNK_OVERLAP_CHARS", 0)
+    monkeypatch.setattr(ollama_client, "require_ready", lambda *a, **k: None)
+    monkeypatch.setattr(summarize, "_combine_payload_budget", lambda _ctx: 220)
+
+    pid = 777
+    job_progress.start(pid, "Summarizing", total=1)
+
+    def non_shrinking_gen(model, prompt, **kwargs):
+        if "consolidating consecutive section summaries" in prompt.lower():
+            # Return nearly the same token size as input to trigger convergence guard
+            body = prompt.split("Partial summaries:\n", 1)[-1]
+            return body
+        if "below are partial summaries" in prompt.lower():
+            return "Final synthesized summary across entire book."
+        return ("Important event with character details and plot notes. " * 6).strip()
+
+    monkeypatch.setattr(ollama_client, "generate_text", non_shrinking_gen)
+    long_book = ("Gregor Samsa awoke one morning from uneasy dreams in his room. " * 30).strip()
+    final_out = summarize.summarize_text(long_book, Tier.B, progress_id=pid)
+    assert final_out == "Final synthesized summary across entire book."
+
+    job = job_progress.get(pid)
+    assert job is not None
+    chunks_count = len(chunker.chunk_text(long_book))
+    assert job.total > chunks_count + 1  # add_total expanded total for intermediate batches
+    job_progress.clear(pid)
+
+    events = [json.loads(line) for line in perf_file.read_text(encoding="utf-8").splitlines() if line]
+    sum_events = [e for e in events if e.get("event") == "summarize"]
+    assert len(sum_events) == 1
+    assert sum_events[0]["combine_passes"] == 1  # exited after pass 1 instead of looping to pass 5!

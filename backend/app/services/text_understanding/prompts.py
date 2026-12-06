@@ -240,6 +240,8 @@ def _summarize_rules(
     detail_level: str,
     format_style: str,
     source_words: int,
+    *,
+    word_budget_override: tuple[int, int, int] | None = None,
 ) -> tuple[str, str, str, str]:
     """Build non-contradictory ``(profile_goal, specifics, length, format)`` rules."""
     profile_instructions = {
@@ -271,22 +273,31 @@ def _summarize_rules(
         ),
     }
 
-    low, high, hard_max = _summary_word_budget(source_words, detail_level, profile)
+    low, high, hard_max = (
+        word_budget_override
+        if word_budget_override is not None
+        else _summary_word_budget(source_words, detail_level, profile)
+    )
+    pct_ratios = {"concise": 0.15, "balanced": 0.35, "detailed": 0.60, "complete": 0.80}
+    low_ratio = pct_ratios.get(detail_level, 0.35)
+    show_pct = word_budget_override is None and (source_words * low_ratio) <= (high * 1.15)
     detail_instructions = {
         "concise": (
-            f"- Length: High compression (~15–22% of original). STRICT TARGET: ~{low}–{high} words "
-            f"(do NOT exceed {hard_max} words)."
+            f"- Length: High compression{' (~15–22% of original)' if show_pct else ''}. "
+            f"STRICT TARGET: ~{low}–{high} words (do NOT exceed {hard_max} words)."
         ),
         "balanced": (
-            f"- Length: Balanced coverage (~35–45% of original). TARGET: ~{low}–{high} words "
-            f"(stay under {hard_max} words)."
+            f"- Length: Balanced coverage{' (~35–45% of original)' if show_pct else ''}. "
+            f"STRICT TARGET: ~{low}–{high} words (do NOT exceed {hard_max} words)."
         ),
         "detailed": (
-            f"- Length: Thorough coverage (~60–75% of original). TARGET: ~{low}–{high} words "
-            f"(stay under {hard_max} words). Retain key nuances, examples, and major sections."
+            f"- Length: Thorough coverage{' (~60–75% of original)' if show_pct else ''}. "
+            f"TARGET: ~{low}–{high} words (stay under {hard_max} words). "
+            "Retain key nuances, examples, and major sections."
         ),
         "complete": (
-            f"- Length: Complete coverage (~80–100% full detail). TARGET: ~{low}–{high} words. "
+            f"- Length: Complete coverage{' (~80–100% full detail)' if show_pct else ''}. "
+            f"TARGET: ~{low}–{high} words. "
             "Retain every concept, section, definition, and key example without dropping topics."
         ),
     }
@@ -340,11 +351,12 @@ def build_summarize_prompt(
     format_style: str = "hybrid",
     *,
     source_words: int | None = None,
+    word_budget: tuple[int, int, int] | None = None,
 ) -> str:
     """Construct a tailored summarization prompt based on user-chosen profile and parameters."""
     words = source_words if source_words is not None else len(text.split())
     p_inst, specifics_rule, d_inst, f_inst = _summarize_rules(
-        profile, detail_level, format_style, words
+        profile, detail_level, format_style, words, word_budget_override=word_budget
     )
     return (
         "You are an expert document analyst and writer.\n\n"
@@ -383,6 +395,34 @@ def build_combine_summary_prompt(
         f"{d_inst}\n"
         f"{f_inst}\n"
         "- Do not invent any facts or claims absent from the partial summaries.\n"
+        f"- {_NO_PREAMBLE}\n\n"
+        f"Partial summaries:\n{parts}"
+    )
+
+
+def build_intermediate_merge_prompt(
+    parts: str,
+    *,
+    target_words: int,
+    detail_level: str = "balanced",
+) -> str:
+    """Build a compact intermediate tree-reduce merge prompt that enforces strict shrinkage."""
+    low = max(120, int(target_words * 0.72))
+    high = max(low + 40, int(target_words))
+    hard_max = max(high + 30, int(high * 1.15))
+    keep_note = (
+        "Preserve all essential characters, events, technical terms, definitions, and outcomes concisely."
+        if detail_level in ("detailed", "complete")
+        else "Keep only key events, core concepts, names, and decisive outcomes; eliminate redundancy and examples."
+    )
+    return (
+        "You are consolidating consecutive section summaries into shorter working notes for a final synthesis.\n\n"
+        "Requirements:\n"
+        f"- STRICT COMPRESSION TARGET: Write ~{low}–{high} words total (HARD LIMIT: do NOT exceed {hard_max} words). "
+        "Your output MUST be substantially shorter than the input partial summaries.\n"
+        "- Format strictly with `##` topic headings and tight `-` bullets (1 short sentence per bullet).\n"
+        f"- {keep_note}\n"
+        "- Ground every claim strictly in the partial summaries below without adding outside facts.\n"
         f"- {_NO_PREAMBLE}\n\n"
         f"Partial summaries:\n{parts}"
     )
