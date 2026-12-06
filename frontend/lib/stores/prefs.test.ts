@@ -57,4 +57,47 @@ describe('prefs store theme hydration', () => {
     });
     host.remove();
   });
+
+  it('defaults autoSignOutHours to 0 and deduplicates theme IPC calls across non-theme writes', async () => {
+    vi.useFakeTimers();
+    const setThemeSpy = vi.fn().mockResolvedValue(true);
+    (window as Window & { voxmindDesktop?: { setTheme?: (t: string) => Promise<boolean> } }).voxmindDesktop = {
+      setTheme: setThemeSpy,
+    };
+    const { initPrefs, setPref, usePrefs } = await import('./prefs');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    let capturedHours = -1;
+    function Probe() {
+      const p = usePrefs();
+      capturedHours = p.autoSignOutHours;
+      return React.createElement('span', null, String(p.autoSignOutHours));
+    }
+
+    await act(async () => {
+      root.render(React.createElement(Probe));
+      initPrefs();
+      vi.advanceTimersByTime(300);
+    });
+    expect(capturedHours).toBe(0);
+    expect(setThemeSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      setPref('audioVolume', 0.4);
+      setPref('audioVolume', 0.6);
+      setPref('autoSignOutHours', 8);
+      vi.advanceTimersByTime(300);
+    });
+    expect(capturedHours).toBe(8);
+    expect(setThemeSpy).toHaveBeenCalledTimes(1);
+
+    delete (window as Window & { voxmindDesktop?: unknown }).voxmindDesktop;
+    vi.useRealTimers();
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
 });

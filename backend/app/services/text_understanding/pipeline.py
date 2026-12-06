@@ -205,6 +205,7 @@ def run_refine(
                 prior_instructions=prior,
                 tier=tier,
                 mode=mode,
+                progress_id=pc.id,
             )
             # Records the turn AND promotes the result to the live column.
             refinement_crud.add_turn(db, pc, mode, instruction, result)

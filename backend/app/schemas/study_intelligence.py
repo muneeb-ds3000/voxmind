@@ -187,6 +187,7 @@ class DiagramGenerateRequest(BaseModel):
     )
     prompt: str = Field(default="", max_length=1200)
     direction: Literal["TB", "LR"] = "TB"
+    use_document_context: bool | None = None
 
 
 class DiagramGenerateResponse(BaseModel):

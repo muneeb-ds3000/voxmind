@@ -36,6 +36,7 @@ from app.api.routes import (
     users,
 )
 from app.core.config import settings
+from app.core.logging_config import configure_logging
 from app.db.session import SessionLocal
 from app.models.collection import DocumentCollection
 from app.models.diagram import Diagram
@@ -45,6 +46,7 @@ from app.models.user import User
 from app.services.job_recovery import recover_interrupted_jobs
 
 logger = logging.getLogger(__name__)
+configure_logging()
 
 
 def _ensure_collection_schema(db) -> None:

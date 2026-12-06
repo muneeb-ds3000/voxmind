@@ -15,9 +15,11 @@ import json
 import logging
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
+from app.core.perf import record_perf
 from app.core.tiers import Tier, get_active_profile, has_llm
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
@@ -73,6 +75,8 @@ def _call_llm(
     tier: Tier | Any = Tier.A,
     temperature: float = 0.3,
     think: bool = False,
+    format: str | dict[str, Any] | None = None,
+    num_predict: int | None = None,
 ) -> str:
     """Internal helper to call the local Ollama understanding model safely."""
     tier_enum = getattr(tier, "tier", tier) or Tier.A
@@ -97,15 +101,18 @@ def _call_llm(
             if prof.num_ctx > 0
             else ollama_client.recommended_num_ctx(model, len(prompt), tier=tier_enum)
         )
-        return ollama_client.generate_text(
-            model,
-            prompt,
-            temperature=temperature,
-            think=think,
-            num_ctx=ctx,
-            keep_alive=prof.keep_alive,
-            num_thread=prof.num_thread,
-        ).strip()
+        kwargs: dict[str, Any] = {
+            "temperature": temperature,
+            "think": think,
+            "num_ctx": ctx,
+            "keep_alive": prof.keep_alive,
+            "num_thread": prof.num_thread,
+        }
+        if format is not None:
+            kwargs["format"] = format
+        if num_predict is not None:
+            kwargs["num_predict"] = num_predict
+        return ollama_client.generate_text(model, prompt, **kwargs).strip()
     except StudyAINotAvailableError:
         raise
     except Exception as exc:
@@ -155,7 +162,14 @@ USER QUESTION: {question}
 
 RESPONSE:"""
 
+    t0 = time.perf_counter()
     response = _call_llm(prompt, tier=tier)
+    record_perf(
+        "chat",
+        tier=getattr(tier, "value", str(tier)),
+        chars=len(prompt),
+        wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+    )
     answer = (response or "").strip()
 
     if not answer:
@@ -186,6 +200,7 @@ def generate_study_pack(
         return {
             "flashcards": DEFAULT_FALLBACK_CARDS[:num_cards],
             "quiz": DEFAULT_FALLBACK_QUIZ[:num_quiz],
+            "is_fallback": True,
         }
 
     prof = get_active_profile(tier)
@@ -231,10 +246,17 @@ DOCUMENT CONTENT:
 \"\"\"
 JSON:"""
 
+    t0 = time.perf_counter()
     temp = 0.65 if avoid_items else 0.35
     # Enable deeper thinking only when the host profile supports it efficiently.
     allow_thinking = get_active_profile(tier).allow_thinking
     raw_response = _call_llm(prompt, tier=tier, temperature=temp, think=allow_thinking)
+    record_perf(
+        "study_pack",
+        tier=getattr(tier, "value", str(tier)),
+        chars=len(prompt),
+        wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+    )
     cleaned = (raw_response or "").strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
@@ -262,8 +284,8 @@ JSON:"""
             }
 
     return {
-        "flashcards": DEFAULT_FALLBACK_CARDS,
-        "quiz": DEFAULT_FALLBACK_QUIZ,
+        "flashcards": DEFAULT_FALLBACK_CARDS[:num_cards],
+        "quiz": DEFAULT_FALLBACK_QUIZ[:num_quiz],
         "is_fallback": True,
     }
 
@@ -1149,6 +1171,59 @@ def _sanitize_diagram_graph(
     }
 
 
+_DOC_CONTEXT_RE = re.compile(
+    r"\b(?:this|the|my|uploaded)\s+(?:doc|document|file|pdf|paper|book|novel|story|article|text|chapter|section|slides?|notes?)\b"
+    r"|\b(?:based\s+on|from\s+the\s+text|above|chapter\s+\d+|section\s+\d+|author|protagonist|characters?|summarize|summary\s+of)\b",
+    re.IGNORECASE,
+)
+_FILENAME_STOPWORDS = {
+    "document",
+    "slides",
+    "lecture",
+    "notes",
+    "chapter",
+    "paper",
+    "article",
+    "study",
+    "guide",
+    "intro",
+    "introduction",
+    "overview",
+    "draft",
+    "final",
+    "version",
+}
+
+
+def should_use_document_context(
+    prompt: str,
+    has_doc: bool,
+    explicit: bool | None = None,
+    filename: str = "",
+) -> bool:
+    """Decide whether Diagram Studio should inject document text into the prompt."""
+    if not has_doc:
+        return False
+    if explicit is not None:
+        return bool(explicit)
+    cleaned = (prompt or "").strip()
+    if not cleaned:
+        return True
+    if _DOC_CONTEXT_RE.search(cleaned):
+        return True
+    stem = Path(filename).stem.lower() if filename else ""
+    if stem:
+        stem_tokens = {
+            tok
+            for tok in re.findall(r"[a-z0-9]{5,}", stem)
+            if tok not in _FILENAME_STOPWORDS
+        }
+        prompt_tokens = set(re.findall(r"[a-z0-9]{4,}", cleaned.lower()))
+        if stem_tokens & prompt_tokens:
+            return True
+    return False
+
+
 def generate_structured_diagram(
     doc_text: str,
     *,
@@ -1158,6 +1233,7 @@ def generate_structured_diagram(
     tier: Tier = Tier.A,
 ) -> dict[str, Any]:
     """Generate a rich structured node-and-edge diagram graph using local AI."""
+    t0 = time.perf_counter()
     dir_norm = direction if direction in _VALID_DIAGRAM_DIRECTIONS else "TB"
     has_doc = bool(doc_text and doc_text.strip())
     has_prompt = bool(custom_prompt and custom_prompt.strip())
@@ -1166,107 +1242,94 @@ def generate_structured_diagram(
 
     type_guidance = {
         "auto": (
-            'Automatically choose the best diagram paradigm ("architecture", "flowchart", "class", '
-            '"concept", or "sequence") for the request and return it in "diagram_type". '
-            'Select appropriate semantic `shape_id` values (`db.cylinder`, `c4.database`, `flowchart.decision`, '
-            '`flowchart.terminator`, `uml.class`, `uml.interface`, `erd.table`, `bpmn.task_user`, `core.frame`).'
+            'Pick best "diagram_type" ("architecture", "flowchart", "class", "concept", or "sequence") '
+            'and semantic shape_id values (e.g. db.cylinder, c4.database, flowchart.decision, '
+            'flowchart.terminator, uml.class, uml.interface, erd.table, bpmn.task_user, core.frame).'
         ),
         "flowchart": (
-            'Create a control/process flowchart. Use "terminal" for Start/End nodes, '
-            '"decision" for branching checks (with "Yes"/"No" edge labels), and "process" for steps.'
+            'Process flowchart: "terminal" for Start/End, "decision" with "Yes"/"No" edges, "process" for steps.'
         ),
         "architecture": (
-            'Create a clean system architecture diagram. Use "process" for services/components, '
-            '"database" for data stores/caches, "terminal" for external clients/entry points, and "note" for key annotations.'
+            'System architecture: "process" for services, "database" for stores/caches, "terminal" for clients, "note" for callouts.'
         ),
         "class": (
-            'Create a UML class/object structure diagram. Use shape "class" for classes/interfaces '
-            'and put concise attributes/methods in `subtitle` separated by ` | ` (e.g. "+getCost() | +getDescription()"). '
-            'Use "dashed" edge style for implements/depends and "solid" for extends/wraps.'
+            'UML class diagram: shape "class", concise members in subtitle separated by " | ", "dashed" for implements/depends, "solid" for extends/wraps.'
         ),
         "concept": (
-            'Create a conceptual topic map. Use "terminal" for the central topic, "process" for major sub-concepts, '
-            'and "note" for concrete examples or formulas.'
+            'Concept map: "terminal" for core topic, "process" for sub-concepts, "note" for examples/formulas.'
         ),
         "sequence": (
-            'Create an ordered workflow/interaction flow showing chronological handoffs with numbered edge labels '
-            'like "1. Request", "2. Validate", "3. Respond".'
+            'Interaction sequence flow with numbered edge labels ("1. Request", "2. Validate", "3. Respond").'
         ),
-    }.get(diagram_type, "Create a clear structured system/concept diagram.")
+    }.get(diagram_type, "Create a clear structured diagram.")
 
     prof = get_active_profile(tier)
     max_chars = prof.diagram_chars if prof.diagram_chars > 0 else (24000 if tier == Tier.A else 14000)
     truncated_text = doc_text[:max_chars] if has_doc else ""
+    trimmed_request = custom_prompt.strip()[:1200] if has_prompt else ""
     if has_prompt and has_doc:
         focus_clause = (
             "\nUSER REQUEST & DOCUMENT GROUNDING POLICY:\n"
-            f'User Request: "{custom_prompt.strip()[:1000]}"\n'
-            "- Prioritize the User Request strictly (obey exact layers, frames, domains, and requested components).\n"
-            "- If the User Request asks about the document/file or concepts inside it, ground details accurately in DOCUMENT TEXT below.\n"
-            "- If the User Request specifies an independent system/topic unrelated to DOCUMENT TEXT (for example e-commerce, banking, auth flow, or custom architecture), design ONLY what the user requested without importing unrelated facts from DOCUMENT TEXT.\n"
+            f'User Request: "{trimmed_request}"\n'
+            "- Obey exact layers, frames, and components from User Request; ground in DOCUMENT TEXT when relevant, ignore unrelated document facts.\n"
         )
     elif has_prompt:
-        focus_clause = (
-            f"\nUSER SPECIFIC REQUEST (design strictly from this specification):\n{custom_prompt.strip()[:1000]}\n"
-        )
+        focus_clause = f"\nUSER REQUEST:\n{trimmed_request}\n"
     else:
         focus_clause = ""
 
     doc_section = (
-        f'\nDOCUMENT TEXT (optional reference context when relevant):\n"""\n{truncated_text}\n"""\n'
+        f'\nDOCUMENT TEXT:\n"""\n{truncated_text}\n"""\n'
         if has_doc
         else ""
     )
 
-    prompt = f"""You are a senior software architect and visual diagram designer.
-Design a clear, accurate node-and-edge diagram as STRICT JSON.
+    prompt = f"""Senior visual diagram designer: output ONLY one strict JSON object matching the schema below.
 
-STYLE GUIDANCE:
-{type_guidance}
+STYLE: {type_guidance}
 {focus_clause}
-JSON SCHEMA & RULES:
-- Return ONLY a single valid JSON object (no markdown fences, no prose before or after).
-- Format:
-  {{
-    "title": "Short Diagram Title",
-    "diagram_type": "architecture | flowchart | class | concept | sequence",
-    "nodes": [
-      {{
-        "id": "n1",
-        "label": "Short Node Title (2-5 words)",
-        "subtitle": "Concise detail, members (`a | b`), or role",
-        "shape": "process | decision | database | terminal | class | note",
-        "shape_id": "core.frame | flowchart.process | flowchart.decision | flowchart.terminator | flowchart.document | db.cylinder | erd.table | erd.entity | bpmn.start | bpmn.task_user | bpmn.gateway_xor | c4.person | c4.system | c4.container | c4.database | uml.class | uml.interface | uml.actor | uml.component | net.router | net.load_balancer | sysml.block",
-        "parent_id": "optional frame node id when nested inside a core.frame container",
-        "color": "blue | mint | amber | coral | purple | slate"
-      }}
-    ],
-    "edges": [
-      {{
-        "source": "n1",
-        "target": "n2",
-        "label": "short relationship verb",
-        "style": "solid | dashed"
-      }}
-    ]
-  }}
-- FRAMES / LAYER CONTAINERS: Whenever the user asks for frames, groups, boundaries, or architectural layers (for example "3 large frames: Front End, Core Architecture, Storage"):
-  1. Create a parent node for EACH requested layer with `"shape_id": "core.frame"` and `"shape": "process"` (e.g. `f_frontend`, `f_core`, `f_storage`) listed FIRST in `"nodes"`.
-  2. Set `"parent_id": "<frame_id>"` on every component belonging inside that layer.
-  3. Connect edges between the component nodes inside the frames (NOT directly to/from `core.frame` nodes).
-- For system architectures: use `"db.cylinder"` (or `"c4.database"`) for databases, caches, and object/blob storage — use `"dfd.datastore_gs"` only for Data Flow Diagrams.
-- Aim for 6 to 16 well-connected components (plus any requested frames).
-- Group related components cleanly by color (`blue`, `mint`, `amber`, `coral`, `purple`, `slate`).
-- Every edge `source` and `target` MUST match an `id` from `nodes`.
+JSON SCHEMA:
+{{
+  "title": "Short Title",
+  "diagram_type": "architecture | flowchart | class | concept | sequence",
+  "nodes": [
+    {{
+      "id": "n1",
+      "label": "Short Label (2-5 words)",
+      "subtitle": "Detail or `a | b`",
+      "shape": "process | decision | database | terminal | class | note",
+      "shape_id": "core.frame | flowchart.process | flowchart.decision | flowchart.terminator | flowchart.document | db.cylinder | erd.table | erd.entity | bpmn.start | bpmn.task_user | bpmn.gateway_xor | c4.person | c4.system | c4.container | c4.database | uml.class | uml.interface | uml.actor | uml.component | net.router | net.load_balancer | sysml.block",
+      "parent_id": "optional core.frame node id",
+      "color": "blue | mint | amber | coral | purple | slate"
+    }}
+  ],
+  "edges": [{{"source": "n1", "target": "n2", "label": "relationship", "style": "solid | dashed"}}]
+}}
+RULES:
+- If layers/frames/containers are requested, list parent nodes first with shape_id="core.frame", shape="process", set child parent_id="<frame_id>", and connect component edges only between child nodes.
+- Use db.cylinder/c4.database for databases/caches (dfd.datastore_gs only for DFDs).
+- Include 6-16 connected nodes (plus frames), group by color, and ensure every edge source/target matches a node id.
 {doc_section}
 JSON:"""
 
-    raw = _call_llm(prompt, tier=tier, temperature=0.25)
+    try:
+        raw = _call_llm(prompt, tier=tier, temperature=0.25, format="json")
+    except TypeError:
+        raw = _call_llm(prompt, tier=tier, temperature=0.25)
     result = _sanitize_diagram_graph(
         raw,
         doc_text=doc_text if has_doc else custom_prompt,
         diagram_type=diagram_type,
         direction=dir_norm,
+    )
+    record_perf(
+        "diagram",
+        tier=getattr(tier, "value", str(tier)),
+        use_doc_context=has_doc,
+        prompt_chars=len(trimmed_request),
+        doc_chars=len(truncated_text),
+        is_fallback=bool(result.get("is_fallback")),
+        wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
     )
     return result
 
@@ -1374,11 +1437,19 @@ def recognize_diagram_sketch(
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
             tf.write(img_bytes)
             tmp_path = Path(tf.name)
-        raw_resp = ollama_client.generate_with_image(
-            spec.model,
-            _SKETCH_RECOGNIZE_PROMPT,
-            tmp_path,
-        ).strip()
+        try:
+            raw_resp = ollama_client.generate_with_image(
+                spec.model,
+                _SKETCH_RECOGNIZE_PROMPT,
+                tmp_path,
+                temperature=0.25,
+            ).strip()
+        except TypeError:
+            raw_resp = ollama_client.generate_with_image(
+                spec.model,
+                _SKETCH_RECOGNIZE_PROMPT,
+                tmp_path,
+            ).strip()
     finally:
         if tmp_path is not None:
             try:

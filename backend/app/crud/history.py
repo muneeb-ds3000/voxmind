@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from sqlalchemy import Select, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.models.enums import ProcessingStatus
 from app.models.generated_audio import GeneratedAudio
@@ -43,6 +43,9 @@ class HistoryAggregate:
     uploaded_file: UploadedFile
     processed_content: ProcessedContent | None
     generated_audio: GeneratedAudio | None
+    has_extracted_text: bool | None = None
+    has_summary: bool | None = None
+    has_explanation: bool | None = None
 
 
 def _base_query() -> Select:
@@ -113,13 +116,35 @@ def get_user_history(
     """
     items_stmt = (
         _apply_filters(_base_query(), status=status, query=query)
+        .add_columns(
+            func.length(func.coalesce(func.trim(ProcessedContent.extracted_text), "")) > 0,
+            func.length(func.coalesce(func.trim(ProcessedContent.summary), "")) > 0,
+            func.length(func.coalesce(func.trim(ProcessedContent.explanation), "")) > 0,
+        )
+        .options(
+            load_only(
+                ProcessedContent.id,
+                ProcessedContent.uploaded_file_id,
+                ProcessedContent.status,
+            )
+        )
         .where(UploadedFile.user_id == user_id)
         .order_by(UploadedFile.created_at.desc(), UploadedFile.id.desc())
         .limit(limit)
         .offset(offset)
     )
     rows = db.execute(items_stmt).all()
-    items = [HistoryAggregate(uf, pc, audio) for uf, pc, audio in rows]
+    items = [
+        HistoryAggregate(
+            uf,
+            pc,
+            audio,
+            has_extracted_text=bool(has_ext) if pc is not None else False,
+            has_summary=bool(has_sum) if pc is not None else False,
+            has_explanation=bool(has_exp) if pc is not None else False,
+        )
+        for uf, pc, audio, has_ext, has_sum, has_exp in rows
+    ]
 
     # Count over the same filter. The audio LEFT join can't fan out (1:1), so
     # counting distinct files == counting rows; COUNT(uploaded_files.id) is exact.

@@ -117,6 +117,8 @@ class Settings(BaseSettings):
     OLLAMA_KEEP_ALIVE_OVERRIDE: str | None = None
     OLLAMA_KV_CACHE_QUANTIZED: bool | None = None
     OLLAMA_DYNAMIC_NUM_CTX: bool = False
+    VISION_MAX_IMAGE_EDGE: int = 1280
+    OLLAMA_MODELS_CACHE_TTL_SECONDS: float = 10.0
 
     # How long Ollama keeps the model resident after a call. A cold load costs
     # 15-26 s, which was being paid again on every operation; holding the model
@@ -127,7 +129,7 @@ class Settings(BaseSettings):
     # A) coexist with Chatterbox (~3.1 GB) inside 16 GB, but a machine that is
     # tighter than its tier assumes can set this to "0" to restore strict
     # one-model-at-a-time behavior.
-    OLLAMA_KEEP_ALIVE: str = "5m"
+    OLLAMA_KEEP_ALIVE: str = "12m"
 
     # Kokoro TTS execution device ("auto", "cpu", or "cuda").
     # "auto" selects CUDA when a usable GPU is present and automatically evicts

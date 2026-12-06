@@ -27,6 +27,9 @@ contextBridge.exposeInMainWorld(
     openLogsFolder: () => ipcRenderer.invoke('desktop:openLogsFolder'),
     openFile: (filePath) => ipcRenderer.invoke('desktop:openFile', filePath),
     showInFolder: (filePath) => ipcRenderer.invoke('desktop:showInFolder', filePath),
+    getOllamaAccelState: () => ipcRenderer.invoke('desktop:getOllamaAccelState'),
+    setIgpuAcceleration: (enabled) =>
+      ipcRenderer.invoke('desktop:setIgpuAcceleration', Boolean(enabled)),
     onDownloadComplete: (callback) => {
       if (typeof callback !== 'function') return () => {};
       const listener = (_event, payload) => callback(payload);

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.collection import DocumentCollection
 from app.models.uploaded_file import UploadedFile
@@ -122,6 +122,7 @@ def list_collection_files(
             UploadedFile.user_id == user_id,
             UploadedFile.collection_id == collection_id,
         )
+        .options(selectinload(UploadedFile.processed_content))
         .order_by(UploadedFile.created_at.desc(), UploadedFile.id.desc())
     )
     return list(db.execute(stmt).scalars().all())

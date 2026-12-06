@@ -34,13 +34,13 @@ import {
   type DiagramSummary,
   type DiagramWhiteboardState,
   diagramsApi,
-  filesApi,
   studyApi,
 } from '@/lib/api/endpoints';
 import {
   downloadVoxDiagramFile,
   parseVoxDiagramFile,
 } from '@/lib/diagram/diagramFileFormat';
+import { useModalJobProgress } from '@/lib/hooks/useModalJobProgress';
 import { useNotificationsStore } from '@/lib/stores/notifications';
 import { DARK_THEMES, resolveThemeName, usePrefs } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
@@ -49,7 +49,6 @@ import {
   layoutFlowGraph,
 } from '@/lib/utils/diagramLayout';
 import { formatRelative } from '@/lib/utils/format';
-import type { JobProgress } from '@/types/api';
 
 interface DiagramStudioModalProps {
   isOpen: boolean;
@@ -77,6 +76,49 @@ const EMPTY_WHITEBOARD: DiagramWhiteboardState = {
   app_state: {},
 };
 
+const DOC_CONTEXT_RE =
+  /\b(?:this|the|my|uploaded)\s+(?:doc|document|file|pdf|paper|book|novel|story|article|text|chapter|section|slides?|notes?)\b|\b(?:based\s+on|from\s+the\s+text|above|chapter\s+\d+|section\s+\d+|author|protagonist|characters?|summarize|summary\s+of)\b/i;
+
+const FILENAME_STOPWORDS = new Set([
+  'document',
+  'slides',
+  'lecture',
+  'notes',
+  'chapter',
+  'paper',
+  'article',
+  'study',
+  'guide',
+  'intro',
+  'introduction',
+  'overview',
+  'draft',
+  'final',
+  'version',
+]);
+
+function detectDocReference(prompt: string, filename?: string): boolean {
+  const cleaned = prompt.trim();
+  if (!cleaned) return true;
+  if (DOC_CONTEXT_RE.test(cleaned)) return true;
+  if (filename) {
+    const stem = filename.replace(/\.[^/.]+$/, '').toLowerCase();
+    const stemTokens = stem
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 5 && !FILENAME_STOPWORDS.has(t));
+    const promptTokens = new Set(
+      cleaned
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 4),
+    );
+    if (stemTokens.some((tok) => promptTokens.has(tok))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function DiagramStudioModal({
   isOpen,
   onClose,
@@ -98,7 +140,8 @@ export function DiagramStudioModal({
   const [generating, setGenerating] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [showTips, setShowTips] = useState(true);
-  const [liveProgress, setLiveProgress] = useState<JobProgress | null>(null);
+  const [useDocContext, setUseDocContext] = useState(typeof fileId === 'number');
+  const [docContextManual, setDocContextManual] = useState(false);
 
   const [activeDiagramId, setActiveDiagramId] = useState<number | null>(null);
   const [diagramType, setDiagramType] =
@@ -353,27 +396,23 @@ export function DiagramStudioModal({
   }, [drawerOpen, drawerScope, isOpen, refreshSavedDiagrams]);
 
   // Poll live /status job_progress during local AI generation
+  const liveProgress = useModalJobProgress({
+    fileId,
+    active: generating && typeof fileId === 'number',
+  });
+
   useEffect(() => {
-    if (!generating || typeof fileId !== 'number') return;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const st = await filesApi.status(fileId);
-        const prog = st.progress;
-        if (!cancelled && prog && !prog.done) {
-          setLiveProgress(prog);
-        }
-      } catch {
-        /* ignore transient polling errors */
-      }
-    };
-    void poll();
-    const id = window.setInterval(() => void poll(), 900);
+    if (!isOpen) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setDocContextManual(false);
+      setUseDocContext(typeof fileId === 'number');
+    });
     return () => {
-      cancelled = true;
-      window.clearInterval(id);
+      active = false;
     };
-  }, [fileId, generating]);
+  }, [isOpen, fileId]);
 
   // Ctrl+S inside modal
   useEffect(() => {
@@ -501,7 +540,7 @@ export function DiagramStudioModal({
 
   const handleGenerateAi = async () => {
     const promptText = customPrompt.trim();
-    if (typeof fileId !== 'number' && !promptText) {
+    if ((typeof fileId !== 'number' || !useDocContext) && !promptText) {
       toast.info('Describe what diagram you want AI to build (e.g. E-commerce architecture with 3 frames).');
       return;
     }
@@ -510,7 +549,6 @@ export function DiagramStudioModal({
       return;
     }
     setGenerating(true);
-    setLiveProgress(null);
     try {
       const res =
         typeof fileId === 'number'
@@ -518,6 +556,7 @@ export function DiagramStudioModal({
               diagram_type: 'auto',
               prompt: promptText,
               direction,
+              use_document_context: useDocContext,
             })
           : await diagramsApi.generate({
               diagram_type: 'auto',
@@ -602,7 +641,6 @@ export function DiagramStudioModal({
       );
     } finally {
       setGenerating(false);
-      setLiveProgress(null);
     }
   };
 
@@ -848,7 +886,13 @@ export function DiagramStudioModal({
           <input
             type="text"
             value={customPrompt}
-            onChange={(e) => setCustomPrompt(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setCustomPrompt(val);
+              if (typeof fileId === 'number' && !docContextManual) {
+                setUseDocContext(detectDocReference(val, filename));
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !generating && canGenerate) {
                 e.preventDefault();
@@ -862,6 +906,38 @@ export function DiagramStudioModal({
             }
             className="min-w-[240px] flex-1 rounded-lg border border-line bg-card px-3 py-1.5 text-caption text-ink placeholder:text-muted focus:border-blue focus:outline-none"
           />
+
+          {typeof fileId === 'number' && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={useDocContext}
+              onClick={() => {
+                setDocContextManual(true);
+                setUseDocContext((prev) => !prev);
+              }}
+              title="Include document text as context for this diagram (auto-detected from prompt unless toggled manually)"
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-caption font-medium transition-colors',
+                useDocContext
+                  ? 'border-blue/40 bg-blue-wash/80 text-blue-ink'
+                  : 'border-line bg-card text-muted hover:text-ink',
+              )}
+            >
+              <span
+                className={cn(
+                  'size-2 rounded-full',
+                  useDocContext ? 'bg-blue' : 'bg-muted/40',
+                )}
+              />
+              <span>Use document context</span>
+              {!docContextManual && (
+                <span className="rounded bg-paper-alt px-1 py-0.2 text-[10px] font-semibold text-muted">
+                  Auto
+                </span>
+              )}
+            </button>
+          )}
 
           <Button
             size="sm"

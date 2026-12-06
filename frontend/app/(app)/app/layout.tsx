@@ -1,8 +1,9 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { AudioDock, useAudioKeyboard } from '@/components/audio/AudioDock';
 import { BootSplash } from '@/components/layout/BootSplash';
@@ -15,10 +16,12 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { WorkspaceLockOverlay } from '@/components/layout/WorkspaceLockOverlay';
 import { WorkspaceIconBackdrop } from '@/components/visuals/WorkspaceIconBackdrop';
+import { authApi } from '@/lib/api/endpoints';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
 import { usePrefs } from '@/lib/stores/prefs';
+import type { FileDetail, FileStatus } from '@/types/api';
 
 /**
  * App shell: guard + sidebar + navbar + the persistent audio dock (brief §4.2).
@@ -37,11 +40,13 @@ import { usePrefs } from '@/lib/stores/prefs';
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
   const { user, ready, isAuthenticated } = useAuthStore();
   const locked = useLockStore((s) => s.locked);
   const lockWorkspace = useLockStore((s) => s.lock);
-  const { autoLockMinutes } = usePrefs();
+  const { autoLockMinutes, autoSignOutHours } = usePrefs();
+  const lastActivityRef = useRef<number>(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   useAudioKeyboard();
@@ -103,6 +108,96 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
     };
   }, [isAuthenticated, locked, autoLockMinutes, lockWorkspace]);
+
+  // Sliding session refresh + idle auto sign-out (never kicks mid-job).
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    lastActivityRef.current = Date.now();
+    let lastTouchWrite = 0;
+
+    const hasActiveJob = (): boolean => {
+      if (useAudioStore.getState().isPlaying) return true;
+      const busyStatuses = new Set([
+        'UPLOADED',
+        'EXTRACTING',
+        'PENDING_OCR',
+        'SUMMARIZING',
+        'GENERATING_AUDIO',
+      ]);
+      const cachedFiles = queryClient.getQueriesData<FileDetail | FileStatus>({
+        queryKey: ['files'],
+      });
+      for (const [, data] of cachedFiles) {
+        if (!data || typeof data !== 'object') continue;
+        if ('status' in data && busyStatuses.has(String(data.status))) {
+          return true;
+        }
+        if ('progress' in data && data.progress && !data.progress.done) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastTouchWrite >= 5000) {
+        lastTouchWrite = now;
+        lastActivityRef.current = now;
+      }
+    };
+
+    const events = ['pointerdown', 'keydown', 'scroll', 'wheel'] as const;
+    events.forEach((ev) => window.addEventListener(ev, recordActivity, { passive: true }));
+
+    // Sliding token refresh every 20 minutes when active or running a job.
+    const refreshId = window.setInterval(() => {
+      const idleMs = Date.now() - lastActivityRef.current;
+      if (idleMs <= 30 * 60_000 || hasActiveJob()) {
+        void authApi
+          .refresh()
+          .then((tok) => {
+            useAuthStore.getState().refreshToken(tok.access_token);
+          })
+          .catch(() => undefined);
+      }
+    }, 20 * 60_000);
+
+    // Optional Auto Sign-Out timer (defers by 60s if any AI/audio job is active).
+    let signOutTimer: number | null = null;
+    const scheduleAutoSignOut = (delayMs: number) => {
+      if (signOutTimer !== null) window.clearTimeout(signOutTimer);
+      signOutTimer = window.setTimeout(() => {
+        if (hasActiveJob()) {
+          scheduleAutoSignOut(60_000);
+          return;
+        }
+        const idleMs = Date.now() - lastActivityRef.current;
+        const limitMs = autoSignOutHours * 3_600_000;
+        if (idleMs >= limitMs) {
+          void useAuthStore
+            .getState()
+            .signOut({ notifyServer: true })
+            .finally(() => {
+              queryClient.clear();
+              router.replace('/login?expired=1');
+            });
+        } else {
+          scheduleAutoSignOut(Math.max(10_000, limitMs - idleMs));
+        }
+      }, delayMs);
+    };
+
+    if (autoSignOutHours > 0) {
+      scheduleAutoSignOut(autoSignOutHours * 3_600_000);
+    }
+
+    return () => {
+      window.clearInterval(refreshId);
+      if (signOutTimer !== null) window.clearTimeout(signOutTimer);
+      events.forEach((ev) => window.removeEventListener(ev, recordActivity));
+    };
+  }, [isAuthenticated, autoSignOutHours, queryClient, router]);
 
   useEffect(() => {
     if (!ready) return;

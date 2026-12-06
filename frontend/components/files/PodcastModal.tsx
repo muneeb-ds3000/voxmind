@@ -20,15 +20,14 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
 import { ApiError, tokenStore } from '@/lib/api/client';
 import {
-  filesApi,
   studyApi,
   type PodcastDialogueItem,
   type PodcastRequest,
   type PodcastResponse,
 } from '@/lib/api/endpoints';
+import { useModalJobProgress } from '@/lib/hooks/useModalJobProgress';
 import { useNotificationsStore } from '@/lib/stores/notifications';
 import { cn } from '@/lib/utils/cn';
-import type { JobProgress } from '@/types/api';
 
 interface PodcastModalProps {
   fileId: number;
@@ -111,7 +110,6 @@ export function PodcastModal({
   // Generation and response state
   const [data, setData] = useState<PodcastResponse | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [liveProgress, setLiveProgress] = useState<JobProgress | null>(null);
 
   // Studio Audio Player states
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -122,32 +120,14 @@ export function PodcastModal({
   const turnsContainerRef = useRef<HTMLDivElement>(null);
 
   // Poll backend /status for live job_progress while podcast synthesizes
-  useEffect(() => {
-    if (!isGenerating) return;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const st = await filesApi.status(fileId);
-        const prog = st.progress;
-        if (
-          !cancelled &&
-          prog &&
-          !prog.done &&
-          (prog.stage.toLowerCase().includes('podcast') || prog.stage.toLowerCase().includes('synthesiz'))
-        ) {
-          setLiveProgress(prog);
-        }
-      } catch {
-        /* ignore transient poll error */
-      }
-    };
-    void poll();
-    const id = window.setInterval(() => void poll(), 900);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [fileId, isGenerating]);
+  const liveProgress = useModalJobProgress({
+    fileId,
+    active: isGenerating,
+    stageFilter: (stage) => {
+      const lower = stage.toLowerCase();
+      return lower.includes('podcast') || lower.includes('synthesiz');
+    },
+  });
 
   // Pre-seed custom topics if launched from Quiz Weak-Spot Loop
   useEffect(() => {
@@ -284,9 +264,10 @@ export function PodcastModal({
         setDuration(res.duration_seconds);
       }
 
-      // If backend synthesized audio, connect audio element
+      // If backend synthesized audio, connect audio element (cache-busted on regeneration)
       if (res.has_audio) {
-        const audioUrl = studyApi.podcastAudioUrl(fileId, token);
+        const rawUrl = studyApi.podcastAudioUrl(fileId, token);
+        const audioUrl = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}v=${Date.now()}`;
         if (audioRef.current) {
           audioRef.current.src = audioUrl;
           audioRef.current.load();

@@ -19,6 +19,7 @@ Responsibilities:
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import wave
@@ -213,10 +214,71 @@ def render_with_timings(
     out_path: str | Path,
     progress_id: int | None = None,
 ) -> tuple[str, float, list[dict[str, object]]]:
-    """Synthesize ``text``, write WAV, and return ``(engine_name, duration, timings)``."""
-    audio, timings = synthesize_with_timings(engine, text, progress_id)
-    out_path = write_wav(audio, out_path)
-    return engine.name, wav_duration_seconds(out_path), timings
+    """Synthesize ``text`` streaming PCM frames directly to disk, return ``(engine_name, duration, timings)``."""
+    segments = segment_text(text)
+    if not segments:
+        raise ValueError("No text to synthesize.")
+
+    if progress_id is not None:
+        job_progress.configure(progress_id, "Generating audio", total=len(segments))
+
+    dest = Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest.with_name(f".{dest.stem}.{os.getpid()}.tmp{dest.suffix}")
+
+    timings: list[dict[str, object]] = []
+    cursor = 0.0
+    wav_handle: wave.Wave_write | None = None
+    try:
+        for segment in segments:
+            block = engine.synthesize(segment)
+            if wav_handle is None:
+                wav_handle = wave.open(str(tmp_path), "wb")
+                wav_handle.setnchannels(block.channels)
+                wav_handle.setsampwidth(block.sample_width)
+                wav_handle.setframerate(block.sample_rate)
+            if block.pcm:
+                wav_handle.writeframes(block.pcm)
+
+            chunk_timings = getattr(block, "timings", ()) or ()
+            if chunk_timings:
+                for span in chunk_timings:
+                    timings.append(
+                        {
+                            "text": span.text,
+                            "start": round(cursor + span.start_time, 3),
+                            "end": round(cursor + span.end_time, 3),
+                        }
+                    )
+            else:
+                timings.append(
+                    {
+                        "text": segment,
+                        "start": round(cursor, 3),
+                        "end": round(cursor + block.duration_seconds, 3),
+                    }
+                )
+            cursor += block.duration_seconds
+            if progress_id is not None:
+                job_progress.advance(progress_id)
+
+        if wav_handle is not None:
+            wav_handle.close()
+            wav_handle = None
+        os.replace(tmp_path, dest)
+    except Exception:
+        if wav_handle is not None:
+            try:
+                wav_handle.close()
+            except Exception:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    return engine.name, wav_duration_seconds(dest), timings
 
 
 def render(

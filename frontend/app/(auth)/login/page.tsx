@@ -38,6 +38,7 @@ function LoginWorkspaceEntry() {
   const params = useSearchParams();
   const signIn = useAuthStore((s) => s.signIn);
   const [formError, setFormError] = useState<string | null>(null);
+  const [dismissedExpired, setDismissedExpired] = useState(false);
   const [profiles, setProfiles] = useState<LocalProfile[]>([]);
   const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
 
@@ -96,6 +97,7 @@ function LoginWorkspaceEntry() {
 
   const onSubmit = async (values: LoginValues) => {
     setFormError(null);
+    setDismissedExpired(true);
     try {
       const token = await authApi.login(values.email, values.password);
       await signIn(token.access_token);
@@ -202,7 +204,7 @@ function LoginWorkspaceEntry() {
           </div>
         )}
 
-        {sessionExpired && (
+        {sessionExpired && !dismissedExpired && !formError && (
           <p
             role="status"
             className="mt-5 rounded-md border-[1.5px] border-sunny/45 bg-sunny-wash px-3.5 py-2.5 text-caption font-medium text-amber-ink"

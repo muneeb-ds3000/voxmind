@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from app.crud import audio as audio_crud
 from app.models.enums import ExtractionMethod, FileCategory, ProcessingStatus
@@ -56,12 +56,26 @@ def create_file_record(
     return uf
 
 
-def get_user_files(db: Session, user_id: int) -> list[UploadedFile]:
+def get_user_files(
+    db: Session, user_id: int, *, include_text: bool = False
+) -> list[UploadedFile]:
     """All of one user's files, newest first, with processed_content loaded."""
+    if include_text:
+        pc_opt = selectinload(UploadedFile.processed_content)
+    else:
+        pc_opt = selectinload(UploadedFile.processed_content).load_only(
+            ProcessedContent.id,
+            ProcessedContent.uploaded_file_id,
+            ProcessedContent.status,
+            ProcessedContent.page_count,
+            ProcessedContent.embedded_image_count,
+            ProcessedContent.error_message,
+            ProcessedContent.updated_at,
+        )
     stmt = (
         select(UploadedFile)
         .where(UploadedFile.user_id == user_id)
-        .options(selectinload(UploadedFile.processed_content))
+        .options(pc_opt)
         .order_by(UploadedFile.created_at.desc(), UploadedFile.id.desc())
     )
     return list(db.scalars(stmt).all())

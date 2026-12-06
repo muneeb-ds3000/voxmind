@@ -68,7 +68,21 @@ def chunk_text(text: str) -> list[str]:
     n = len(text)
     while start < n:
         end = min(start + max_chars, n)
-        cut = end if end >= n else _best_cut(text, start, end)
+        if end >= n:
+            cut = n
+        else:
+            cut = _best_cut(text, start, end)
+            # Rebalance if cut leaves a tiny trailing slice (without exceeding max_chars).
+            remaining_after_cut = n - cut
+            remaining_total = n - start
+            if (
+                max_chars >= 200
+                and 0 < remaining_after_cut < max(1, int(max_chars * 0.15))
+                and remaining_total > max_chars
+                and remaining_total - overlap > max_chars
+            ):
+                mid_end = start + max(max_chars // 2, remaining_total // 2 + overlap)
+                cut = _best_cut(text, start, min(end, mid_end))
 
         chunk = text[start:cut].strip()
         if chunk:
@@ -87,26 +101,32 @@ def _best_cut(text: str, start: int, end: int) -> int:
     """Return the best boundary index in ``(start, end]`` to cut at.
 
     Preference order: paragraph break → sentence end → whitespace → hard cut at
-    ``end``. Always returns a value ``> start`` so progress is guaranteed.
+    ``end`` (preferring the last 30% of the window, falling back to the last 50%
+    so early isolated breaks never emit tiny chunks). Always returns a value
+    ``> start`` so progress is guaranteed.
     """
     window = text[start:end]
+    wlen = len(window)
+    for ratio in (0.70, 0.50, 0.0):
+        floor = int(wlen * ratio)
+        tail = window[floor:]
 
-    para = window.rfind("\n\n")
-    if para > 0:
-        return start + para + 2
+        para = tail.rfind("\n\n")
+        if para != -1 and (floor + para) > 0:
+            return start + floor + para + 2
 
-    last_sentence = None
-    for match in _SENTENCE_END.finditer(window):
-        last_sentence = match.end()
-    if last_sentence and last_sentence > 0:
-        return start + last_sentence
+        last_sentence = None
+        for match in _SENTENCE_END.finditer(tail):
+            last_sentence = match.end()
+        if last_sentence and (floor + last_sentence) > 0:
+            return start + floor + last_sentence
 
-    space = window.rfind(" ")
-    if space > 0:
-        return start + space + 1
+        space = tail.rfind(" ")
+        if space != -1 and (floor + space) > 0:
+            return start + floor + space + 1
 
-    newline = window.rfind("\n")
-    if newline > 0:
-        return start + newline + 1
+        newline = tail.rfind("\n")
+        if newline != -1 and (floor + newline) > 0:
+            return start + floor + newline + 1
 
     return end

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import sys
+import threading
 from typing import Any, Iterator
 import weakref
 
@@ -30,6 +31,7 @@ MODEL_REPO = "hexgrad/Kokoro-82M"
 VOICE = voices.DEFAULT_VOICE
 
 _SAMPLE_RATE = 24000
+_KOKORO_LOCK = threading.RLock()
 _PIPELINE_CACHE: dict[str, Any] = {}
 _LIVE_ENGINES: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
@@ -84,103 +86,80 @@ class KokoroEngine:
         self._lang_code = lang_code or voices.lang_code_for(self._voice)
         self._device = device
         self._pipeline: Any = None
-        _LIVE_ENGINES.add(self)
+        with _KOKORO_LOCK:
+            _LIVE_ENGINES.add(self)
 
     def synthesize(self, text: str) -> AudioData:
-        pipeline = self._load()
-        # Kokoro yields Result objects whose __iter__ deliberately unpacks as
-        # (graphemes, phonemes, audio) — confirmed against kokoro 0.9.4. A chunk's
-        # audio is None when a segment produced no speech, so those are dropped.
-        try:
-            with _hf_offline_scope(True):
-                chunks, timings = _collect_kokoro_chunks(
-                    pipeline, text, self._voice, self.sample_rate
-                )
-        except Exception:
-            # Allow fetching a single missing voice tensor if not yet cached.
-            with _hf_offline_scope(False):
-                chunks, timings = _collect_kokoro_chunks(
-                    pipeline, text, self._voice, self.sample_rate
-                )
+        with _KOKORO_LOCK:
+            pipeline = self._load()
+            # Kokoro yields Result objects whose __iter__ deliberately unpacks as
+            # (graphemes, phonemes, audio) — confirmed against kokoro 0.9.4. A chunk's
+            # audio is None when a segment produced no speech, so those are dropped.
+            try:
+                with _hf_offline_scope(True):
+                    chunks, timings = _collect_kokoro_chunks(
+                        pipeline, text, self._voice, self.sample_rate
+                    )
+            except Exception:
+                # Allow fetching a single missing voice tensor if not yet cached.
+                with _hf_offline_scope(False):
+                    chunks, timings = _collect_kokoro_chunks(
+                        pipeline, text, self._voice, self.sample_rate
+                    )
         pcm = _concat_float_to_pcm(chunks)
         return AudioData(pcm=pcm, sample_rate=self.sample_rate, timings=tuple(timings))
 
     def set_voice(self, voice: str | None) -> None:
-        """Switch voice without rebuilding the pipeline.
-
-        Kokoro takes the voice per call, not at construction, so one loaded
-        pipeline serves every voice of the same accent. That matters for the
-        Settings previews: building a fresh engine per voice made each new
-        preview pay the model load again (measured at ~80s), when only the first
-        one needs to.
-
-        Returns silently for a voice from the other accent — the caller checks
-        ``lang_code`` when that matters.
-        """
-        self._voice = voices.resolve(voice)
+        """Switch voice (and reload pipeline automatically if accent switches a <-> b)."""
+        resolved = voices.resolve(voice)
+        new_lang = voices.lang_code_for(resolved)
+        with _KOKORO_LOCK:
+            self._voice = resolved
+            if new_lang != self._lang_code:
+                self._lang_code = new_lang
+                self._pipeline = None
 
     @property
     def lang_code(self) -> str:
         return self._lang_code
 
     def close(self) -> None:
-        self._pipeline = None
-        try:
-            from app.core.tiers import get_active_profile
-            from app.services.models.runtime import should_keep_resident
+        with _KOKORO_LOCK:
+            self._pipeline = None
+            try:
+                from app.core.tiers import get_active_profile
+                from app.services.models.runtime import should_keep_resident
 
-            if not should_keep_resident() or get_active_profile().strict_sequential:
-                effective_device = _resolve_effective_device(self._device)
-                cache_key = f"{self._lang_code}:{effective_device}"
-                still_in_use = any(
-                    eng is not self
-                    and getattr(eng, "_pipeline", None) is not None
-                    and getattr(eng, "_lang_code", None) == self._lang_code
-                    and _resolve_effective_device(getattr(eng, "_device", None))
-                    == effective_device
-                    for eng in list(_LIVE_ENGINES)
-                )
-                if not still_in_use:
-                    _PIPELINE_CACHE.pop(cache_key, None)
-                    import gc
+                if not should_keep_resident() or get_active_profile().strict_sequential:
+                    effective_device = _resolve_effective_device(self._device)
+                    cache_key = f"{self._lang_code}:{effective_device}"
+                    still_in_use = any(
+                        eng is not self
+                        and getattr(eng, "_pipeline", None) is not None
+                        and getattr(eng, "_lang_code", None) == self._lang_code
+                        and _resolve_effective_device(getattr(eng, "_device", None))
+                        == effective_device
+                        for eng in list(_LIVE_ENGINES)
+                    )
+                    if not still_in_use:
+                        _PIPELINE_CACHE.pop(cache_key, None)
+                        import gc
 
-                    gc.collect()
-        except Exception:
-            pass
+                        gc.collect()
+            except Exception:
+                pass
 
     def _load(self) -> Any:
-        if self._pipeline is not None:
-            return self._pipeline
-        effective_device = _resolve_effective_device(self._device)
-        cache_key = f"{self._lang_code}:{effective_device}"
-        if cache_key in _PIPELINE_CACHE:
-            self._pipeline = _PIPELINE_CACHE[cache_key]
-            return self._pipeline
-        try:
-            with _hf_offline_scope(True):
-                from kokoro import KPipeline
-
-                self._pipeline = KPipeline(
-                    lang_code=self._lang_code,
-                    repo_id=MODEL_REPO,
-                    device=effective_device,
-                )
-                _PIPELINE_CACHE[cache_key] = self._pipeline
-        except ImportError as exc:
-            raise ModelUnavailableError(
-                "This tier's voice requires Kokoro-82M — run `pip install kokoro "
-                f"soundfile` (model {MODEL_REPO}, downloaded once at setup)."
-            ) from exc
-        except Exception as offline_exc:
-            msg_lower = str(offline_exc).lower()
-            if isinstance(offline_exc, MemoryError) or "not enough memory" in msg_lower or "out of memory" in msg_lower:
-                raise ModelUnavailableError(
-                    f"Not enough system RAM or GPU VRAM right now to load Kokoro-82M ({MODEL_REPO}). "
-                    "Close unused apps or wait for heavy models to release memory and retry."
-                ) from offline_exc
-            # Fall back to online mode if weights need initial retrieval
+        with _KOKORO_LOCK:
+            if self._pipeline is not None:
+                return self._pipeline
+            effective_device = _resolve_effective_device(self._device)
+            cache_key = f"{self._lang_code}:{effective_device}"
+            if cache_key in _PIPELINE_CACHE:
+                self._pipeline = _PIPELINE_CACHE[cache_key]
+                return self._pipeline
             try:
-                with _hf_offline_scope(False):
+                with _hf_offline_scope(True):
                     from kokoro import KPipeline
 
                     self._pipeline = KPipeline(
@@ -189,12 +168,35 @@ class KokoroEngine:
                         device=effective_device,
                     )
                     _PIPELINE_CACHE[cache_key] = self._pipeline
-            except Exception as exc:  # noqa: BLE001 - missing/corrupt model weights
+            except ImportError as exc:
                 raise ModelUnavailableError(
-                    f"The Kokoro model ({MODEL_REPO}) could not be loaded. Download it "
-                    "once at setup into the local models directory."
+                    "This tier's voice requires Kokoro-82M — run `pip install kokoro "
+                    f"soundfile` (model {MODEL_REPO}, downloaded once at setup)."
                 ) from exc
-        return self._pipeline
+            except Exception as offline_exc:
+                msg_lower = str(offline_exc).lower()
+                if isinstance(offline_exc, MemoryError) or "not enough memory" in msg_lower or "out of memory" in msg_lower:
+                    raise ModelUnavailableError(
+                        f"Not enough system RAM or GPU VRAM right now to load Kokoro-82M ({MODEL_REPO}). "
+                        "Close unused apps or wait for heavy models to release memory and retry."
+                    ) from offline_exc
+                # Fall back to online mode if weights need initial retrieval
+                try:
+                    with _hf_offline_scope(False):
+                        from kokoro import KPipeline
+
+                        self._pipeline = KPipeline(
+                            lang_code=self._lang_code,
+                            repo_id=MODEL_REPO,
+                            device=effective_device,
+                        )
+                        _PIPELINE_CACHE[cache_key] = self._pipeline
+                except Exception as exc:  # noqa: BLE001 - missing/corrupt model weights
+                    raise ModelUnavailableError(
+                        f"The Kokoro model ({MODEL_REPO}) could not be loaded. Download it "
+                        "once at setup into the local models directory."
+                    ) from exc
+            return self._pipeline
 
 
 def _resolve_effective_device(requested_device: str | None) -> str | None:
@@ -299,24 +301,25 @@ def evict_all_pipelines() -> int:
     """Free all cached Kokoro ``KPipeline`` instances (CPU and CUDA) to reclaim RAM/VRAM."""
     import gc
 
-    keys = list(_PIPELINE_CACHE.keys())
-    for key in keys:
-        _PIPELINE_CACHE.pop(key, None)
-    evicted_refs = 0
-    for eng in list(_LIVE_ENGINES):
-        if getattr(eng, "_pipeline", None) is not None:
-            eng._pipeline = None
-            evicted_refs += 1
-    if keys or evicted_refs:
-        gc.collect()
-        try:
-            import torch
+    with _KOKORO_LOCK:
+        keys = list(_PIPELINE_CACHE.keys())
+        for key in keys:
+            _PIPELINE_CACHE.pop(key, None)
+        evicted_refs = 0
+        for eng in list(_LIVE_ENGINES):
+            if getattr(eng, "_pipeline", None) is not None:
+                eng._pipeline = None
+                evicted_refs += 1
+        if keys or evicted_refs:
+            gc.collect()
+            try:
+                import torch
 
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
-    return len(keys) + evicted_refs
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+        return len(keys) + evicted_refs
 
 
 def evict_cuda_pipelines() -> int:
@@ -328,24 +331,25 @@ def evict_cuda_pipelines() -> int:
     """
     import gc
 
-    cuda_keys = [k for k in list(_PIPELINE_CACHE.keys()) if k.endswith(":cuda")]
-    for key in cuda_keys:
-        _PIPELINE_CACHE.pop(key, None)
-    evicted_refs = 0
-    for eng in list(_LIVE_ENGINES):
-        if getattr(eng, "_device", None) == "cuda" and getattr(eng, "_pipeline", None) is not None:
-            eng._pipeline = None
-            evicted_refs += 1
-    if cuda_keys or evicted_refs:
-        gc.collect()
-        try:
-            import torch
+    with _KOKORO_LOCK:
+        cuda_keys = [k for k in list(_PIPELINE_CACHE.keys()) if k.endswith(":cuda")]
+        for key in cuda_keys:
+            _PIPELINE_CACHE.pop(key, None)
+        evicted_refs = 0
+        for eng in list(_LIVE_ENGINES):
+            if getattr(eng, "_device", None) == "cuda" and getattr(eng, "_pipeline", None) is not None:
+                eng._pipeline = None
+                evicted_refs += 1
+        if cuda_keys or evicted_refs:
+            gc.collect()
+            try:
+                import torch
 
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
-    return len(cuda_keys) + evicted_refs
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+        return len(cuda_keys) + evicted_refs
 
 
 def active_device_summary() -> dict[str, Any]:

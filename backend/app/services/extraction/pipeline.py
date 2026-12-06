@@ -21,12 +21,14 @@ surfaced to the user only as a short, sanitized message (FR-21).
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.perf import record_perf
 from app.crud import file as file_crud
 from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
@@ -146,7 +148,17 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         if file_type in _EMBEDS_IMAGES
         else None
     )
+    t0 = time.perf_counter()
     result: ExtractionResult = extractor.extract(file_path, embedded_dir)
+    record_perf(
+        "extract",
+        file_id=uf.id,
+        file_type=file_type.value,
+        pages=result.page_count,
+        chars=len(result.text),
+        images=result.embedded_image_count,
+        wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+    )
 
     # A PDF that yields too little text is a scanned/image PDF -> OCR.
     if uf.file_type is FileType.PDF and _is_scanned(result):

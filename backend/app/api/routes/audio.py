@@ -32,6 +32,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import FileResponse, StreamingResponse
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.tiers import Tier, get_active_tier, has_llm
@@ -310,15 +311,22 @@ def _load_owned_audio(db, user_id: int, file_id: int, mode: OutputMode | None = 
     return uf, pc, audio
 
 
+def _iter_file_range(path: Path, start: int, length: int, chunk_size: int = 65536):
+    remaining = length
+    with path.open("rb") as fh:
+        fh.seek(start)
+        while remaining > 0:
+            data = fh.read(min(chunk_size, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            yield data
+
+
 def _serve_wav(
     request: Request, path: Path, *, download_name: str | None = None
 ) -> Response:
-    """Serve a WAV file, honoring a single HTTP Range for seeking (FR-16).
-
-    Returns ``200`` with the whole file (plus ``Accept-Ranges: bytes``), ``206``
-    for a satisfiable Range, or ``416`` for an unsatisfiable one. WAV files are
-    modest in size for v1, so the (possibly partial) content is read into memory.
-    """
+    """Serve a WAV file via streaming FileResponse / ranged chunk stream (FR-16)."""
     file_size = path.stat().st_size
     headers = {"Accept-Ranges": "bytes"}
     if download_name is not None:
@@ -332,26 +340,22 @@ def _serve_wav(
                 status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
                 headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"},
             )
-        with path.open("rb") as fh:
-            fh.seek(start)
-            chunk = fh.read(end - start + 1)
+        length = end - start + 1
         headers.update(
             {
                 "Content-Range": f"bytes {start}-{end}/{file_size}",
-                "Content-Length": str(len(chunk)),
+                "Content-Length": str(length),
             }
         )
-        return Response(
-            content=chunk,
+        return StreamingResponse(
+            _iter_file_range(path, start, length),
             status_code=status.HTTP_206_PARTIAL_CONTENT,
             media_type=_AUDIO_MEDIA_TYPE,
             headers=headers,
         )
 
     headers["Content-Length"] = str(file_size)
-    return Response(
-        content=path.read_bytes(), media_type=_AUDIO_MEDIA_TYPE, headers=headers
-    )
+    return FileResponse(path, media_type=_AUDIO_MEDIA_TYPE, headers=headers)
 
 
 def _parse_range(range_header: str | None, file_size: int) -> tuple[int, int] | None:

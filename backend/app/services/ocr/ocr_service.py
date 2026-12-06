@@ -136,7 +136,12 @@ def _gemma_ocr_fallback(spec: ModelSpec, paths: Sequence[Path]) -> str:
     ollama_client.require_ready(spec.model)
     parts: list[str] = []
     for path in paths:
-        out = ollama_client.generate_with_image(spec.model, _OCR_FALLBACK_PROMPT, path)
+        try:
+            out = ollama_client.generate_with_image(
+                spec.model, _OCR_FALLBACK_PROMPT, path, temperature=0.2
+            )
+        except TypeError:
+            out = ollama_client.generate_with_image(spec.model, _OCR_FALLBACK_PROMPT, path)
         if out:
             parts.append(out)
     return "\n".join(parts).strip()

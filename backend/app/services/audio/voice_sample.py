@@ -20,8 +20,10 @@ import threading
 from pathlib import Path
 
 from app.core.config import settings
+from app.core.tiers import get_active_tier
 from app.services.audio import audio_file
 from app.services.audio.tts import voices
+from app.services.audio.tts.factory import resolve_kokoro_device
 from app.services.audio.tts.kokoro import KokoroEngine
 
 logger = logging.getLogger(__name__)
@@ -45,10 +47,16 @@ _engines: dict[str, KokoroEngine] = {}
 
 def _engine_for(voice_id: str) -> KokoroEngine:
     lang = voices.lang_code_for(voice_id)
-    engine = _engines.get(lang)
+    try:
+        gpu_usable = bool(get_active_tier().usable_gpu)
+    except Exception:
+        gpu_usable = False
+    device = resolve_kokoro_device(gpu_usable)
+    cache_key = f"{lang}:{device}"
+    engine = _engines.get(cache_key)
     if engine is None:
-        engine = KokoroEngine(voice=voice_id)
-        _engines[lang] = engine
+        engine = KokoroEngine(voice=voice_id, device=device)
+        _engines[cache_key] = engine
     engine.set_voice(voice_id)
     return engine
 

@@ -8,7 +8,9 @@ import { Toaster } from 'sonner';
 
 import { ApiError, setUnauthorizedHandler } from '@/lib/api/client';
 import { OverlayScrollbar } from '@/components/layout/OverlayScrollbar';
+import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
+import { useLockStore } from '@/lib/stores/lock';
 import { initPrefs, usePrefs } from '@/lib/stores/prefs';
 
 /**
@@ -53,6 +55,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // One place owns "the session ended": clear state, bounce to login, say so.
     setUnauthorizedHandler(() => {
+      useLockStore.getState().unlock();
+      useAudioStore.getState().clear();
       useAuthStore.setState({ user: null, isAuthenticated: false, ready: true });
       queryClient.clear();
       router.replace('/login?expired=1');

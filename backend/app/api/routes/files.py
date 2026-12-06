@@ -13,8 +13,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import os
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from pydantic import BaseModel
@@ -114,6 +116,8 @@ from app.services.text_understanding.pipeline import (
     run_refine,
     run_summarize,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -278,7 +282,7 @@ def search_user_files(
     if not query_str:
         return []
 
-    files = file_crud.get_user_files(db, current_user.id)
+    files = file_crud.get_user_files(db, current_user.id, include_text=True)
     results: list[FileSearchResult] = []
 
     for f in files:
@@ -915,6 +919,7 @@ def process_file_endpoint(
         selected_images = valid_selected or selected_images
 
     is_document_pass = pc.status is not ProcessingStatus.PENDING_OCR
+    file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
     job_progress.start(
         pc.id,
         "Analyzing images" if is_document_pass else "Reading pages",
@@ -979,7 +984,9 @@ def summarize_file_endpoint(
     pc = uf.processed_content
     _ensure_text_job_allowed(pc)
 
-    options = request_body.model_dump() if request_body is not None else None
+    options = (
+        request_body.model_dump(exclude_unset=True) if request_body is not None else None
+    )
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
     job_progress.start(pc.id, "Summarizing")
     background_tasks.add_task(run_summarize, db.get_bind(), pc.id, options)
@@ -1018,7 +1025,9 @@ def explain_file_endpoint(
     pc = uf.processed_content
     _ensure_text_job_allowed(pc)
 
-    options = request_body.model_dump() if request_body is not None else None
+    options = (
+        request_body.model_dump(exclude_unset=True) if request_body is not None else None
+    )
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
     job_progress.start(pc.id, "Explaining")
     background_tasks.add_task(run_explain, db.get_bind(), pc.id, options)
@@ -1079,6 +1088,8 @@ def delete_file(
     storage.delete_file_dir(user_id, file_id)
     if pc_id is not None:
         audio_file.delete_audio_dir(user_id, pc_id)
+        token_stream.clear(pc_id)
+        job_progress.clear(pc_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -2192,18 +2203,36 @@ def generate_diagram_studio_endpoint(
         raise _not_found()
 
     pc = uf.processed_content
-    doc_text = pc.summary or pc.extracted_text or ""
+    raw_doc = pc.summary or pc.extracted_text or ""
+    use_doc = study_intelligence.should_use_document_context(
+        payload.prompt,
+        bool(raw_doc.strip()),
+        explicit=payload.use_document_context,
+        filename=uf.original_filename or "",
+    )
+    if not use_doc and not (payload.prompt or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter a prompt when document context is disabled.",
+        )
+
     tracking = _can_track_study_progress(pc)
     if tracking:
         job_progress.start(pc.id, "Designing structured diagram with local AI", total=2)
     try:
-        generated = study_intelligence.generate_structured_diagram(
-            doc_text,
-            diagram_type=payload.diagram_type,
-            custom_prompt=payload.prompt,
-            direction=payload.direction,
-            tier=tier,
-        )
+        try:
+            generated = study_intelligence.generate_structured_diagram(
+                raw_doc if use_doc else "",
+                diagram_type=payload.diagram_type,
+                custom_prompt=payload.prompt,
+                direction=payload.direction,
+                tier=tier,
+            )
+        except ModelUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
         if tracking:
             job_progress.advance(pc.id)
             job_progress.set_stage(pc.id, "Saving diagram")
@@ -2224,7 +2253,7 @@ def generate_diagram_studio_endpoint(
             flow=generated["flow"],
             whiteboard=existing_state.get("whiteboard") or {},
             updated_at=datetime.now(timezone.utc).isoformat(),
-            ai_generated=True,
+            ai_generated=not bool(generated.get("is_fallback")),
         )
         labels_dict["diagram_studio"] = merged_state.model_dump()
         pc.narration_labels = json.dumps(labels_dict)

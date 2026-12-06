@@ -7,6 +7,10 @@ const path = require('node:path');
 
 const { findFreePort, isHttpReachable, waitForHttp } = require('./ports');
 const { resolveRuntimePaths, syncStandaloneAssets } = require('./runtimePaths');
+const { updateDesktopPrefs } = require('./desktopPrefs');
+
+const _VULKAN_FATAL_RE =
+  /VK_ERROR_DEVICE_LOST|device lost|ggml_vulkan.*(?:error|failed)|llama runner process has terminated|exit status 0xc0000005/i;
 
 function resolveDataDir(overrideDir = null) {
   if (overrideDir && String(overrideDir).trim()) {
@@ -103,13 +107,23 @@ function buildBackendEnv(baseEnv = process.env, paths = {}) {
 
 function buildOllamaEnv(
   baseEnv = process.env,
-  { ollamaHost, ollamaBundled = false, ollamaBin = null, dataDir = null } = {},
+  {
+    ollamaHost,
+    ollamaBundled = false,
+    ollamaBin = null,
+    dataDir = null,
+    igpuAcceleration = true,
+  } = {},
 ) {
   const env = {
     ...baseEnv,
     OLLAMA_HOST: ollamaHost,
     OLLAMA_FLASH_ATTENTION: baseEnv.OLLAMA_FLASH_ATTENTION || '1',
     OLLAMA_KV_CACHE_TYPE: baseEnv.OLLAMA_KV_CACHE_TYPE || 'q8_0',
+    OLLAMA_MAX_LOADED_MODELS: baseEnv.OLLAMA_MAX_LOADED_MODELS || '1',
+    OLLAMA_NO_CLOUD: baseEnv.OLLAMA_NO_CLOUD || '1',
+    LLAMA_ARG_CACHE_RAM:
+      baseEnv.LLAMA_ARG_CACHE_RAM !== undefined ? baseEnv.LLAMA_ARG_CACHE_RAM : '0',
   };
 
   if (ollamaBundled && dataDir) {
@@ -129,6 +143,15 @@ function buildOllamaEnv(
     }
   }
 
+  if (env.OLLAMA_VULKAN === '1') {
+    env.OLLAMA_IGPU_ENABLE =
+      baseEnv.OLLAMA_IGPU_ENABLE !== undefined
+        ? baseEnv.OLLAMA_IGPU_ENABLE
+        : igpuAcceleration === false
+          ? '0'
+          : '1';
+  }
+
   return env;
 }
 
@@ -137,17 +160,40 @@ class ProcessManager {
     this.options = options;
     this.dataDir = resolveDataDir(options.dataDir || null);
     this.logsDir = path.join(this.dataDir, 'logs');
+    this.desktopPrefsPath = options.desktopPrefsPath || null;
     this.managed = [];
     this.logStreams = [];
     this.stopped = false;
     this.apiOrigin = null;
     this.uiOrigin = null;
     this.ollamaOrigin = null;
+    this.ollamaPort = 11434;
     this.ollamaManaged = false;
+    this.ollamaBundled = false;
     this.ollamaKvQuantized = false;
+    this.ollamaVulkanEnabled = false;
+    this.ollamaEntry = null;
+    this.ollamaPaths = null;
+    this.igpuAcceleration = options.igpuAcceleration !== false;
+    this.igpuFallbackActive = Boolean(options.igpuFallbackActive);
+    this.igpuFallbackReason = options.igpuFallbackReason || null;
+    this._igpuFallbackTriggered = false;
+    this._vulkanErrorTimestamps = [];
+    this._restartingOllama = false;
   }
 
-  _spawnLogged({ name, command, args = [], cwd, env }) {
+  getOllamaAccelState() {
+    return {
+      managed: this.ollamaManaged,
+      vulkanEnabled: this.ollamaVulkanEnabled,
+      igpuAcceleration: this.igpuAcceleration,
+      igpuFallbackActive: this.igpuFallbackActive,
+      igpuFallbackReason: this.igpuFallbackReason,
+      cacheRamDisabled: true,
+    };
+  }
+
+  _spawnLogged({ name, command, args = [], cwd, env, onLine = null, onExit = null }) {
     fs.mkdirSync(this.logsDir, { recursive: true });
     const logPath = path.join(this.logsDir, `${name}.log`);
     const stream = fs.createWriteStream(logPath, { flags: 'a' });
@@ -180,6 +226,13 @@ class ProcessManager {
         if (!trimmed) continue;
         recentLines.push(trimmed);
         if (recentLines.length > 25) recentLines.shift();
+        if (onLine) {
+          try {
+            onLine(trimmed, entry);
+          } catch {
+            /* ignore watcher errors */
+          }
+        }
       }
     };
 
@@ -190,10 +243,172 @@ class ProcessManager {
       entry.exitCode = code;
       entry.signal = signal;
       stream.write(`\n--- [${new Date().toISOString()}] ${name} exited (code=${code}, signal=${signal}) ---\n`);
+      if (onExit) {
+        try {
+          onExit(code, signal, entry);
+        } catch {
+          /* ignore watcher errors */
+        }
+      }
     });
 
     this.managed.push(entry);
     return entry;
+  }
+
+  _spawnManagedOllama(paths, ollamaPort, igpuAccel) {
+    const ollamaHost = `127.0.0.1:${ollamaPort}`;
+    const origin = `http://${ollamaHost}`;
+    const env = buildOllamaEnv(process.env, {
+      ollamaHost,
+      ollamaBundled: Boolean(paths.ollamaBundled),
+      ollamaBin: paths.ollamaBin,
+      dataDir: this.dataDir,
+      igpuAcceleration: igpuAccel,
+    });
+    this.ollamaVulkanEnabled = env.OLLAMA_VULKAN === '1';
+    this.ollamaKvQuantized = String(env.OLLAMA_KV_CACHE_TYPE || '')
+      .trim()
+      .toLowerCase()
+      .startsWith('q');
+
+    const entry = this._spawnLogged({
+      name: 'ollama',
+      command: paths.ollamaBin,
+      args: ['serve'],
+      cwd: path.dirname(paths.ollamaBin),
+      env,
+      onLine: (line, curEntry) => {
+        if (
+          curEntry !== this.ollamaEntry ||
+          this.stopped ||
+          this._restartingOllama ||
+          this._igpuFallbackTriggered ||
+          !this.ollamaManaged ||
+          !this.ollamaVulkanEnabled ||
+          !this.igpuAcceleration
+        ) {
+          return;
+        }
+        if (_VULKAN_FATAL_RE.test(line)) {
+          const now = Date.now();
+          this._vulkanErrorTimestamps = this._vulkanErrorTimestamps.filter(
+            (t) => now - t <= 60000,
+          );
+          this._vulkanErrorTimestamps.push(now);
+          if (this._vulkanErrorTimestamps.length >= 2) {
+            void this._triggerIgpuFallback(`Vulkan iGPU error (${line.slice(0, 120)})`);
+          }
+        }
+      },
+      onExit: (code, _signal, curEntry) => {
+        if (
+          curEntry !== this.ollamaEntry ||
+          this.stopped ||
+          this._restartingOllama ||
+          this._igpuFallbackTriggered ||
+          !this.ollamaManaged ||
+          !this.ollamaVulkanEnabled ||
+          !this.igpuAcceleration
+        ) {
+          return;
+        }
+        if (code !== 0) {
+          void this._triggerIgpuFallback(`Ollama iGPU process exited (code ${code})`);
+        }
+      },
+    });
+    this.ollamaEntry = entry;
+    return { entry, origin, env };
+  }
+
+  async _restartOllamaOnPort({ igpuAcceleration } = {}) {
+    if (!this.ollamaPaths?.ollamaBin || !this.ollamaManaged || this.stopped) {
+      return this.getOllamaAccelState();
+    }
+    if (typeof igpuAcceleration === 'boolean') {
+      this.igpuAcceleration = igpuAcceleration;
+    }
+    this._restartingOllama = true;
+    try {
+      const prevEntry = this.ollamaEntry;
+      if (prevEntry && prevEntry.child && !prevEntry.exited) {
+        killProcessTree(prevEntry.child);
+        for (let i = 0; i < 6; i += 1) {
+          if (prevEntry.exited) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      const port = this.ollamaPort || 11434;
+      const { origin } = this._spawnManagedOllama(
+        this.ollamaPaths,
+        port,
+        this.igpuAcceleration,
+      );
+      this.ollamaOrigin = origin;
+      try {
+        await waitForHttp(`${origin}/api/tags`, { timeoutMs: 12000, pollMs: 250 });
+      } catch {
+        /* continues initializing asynchronously */
+      }
+      return this.getOllamaAccelState();
+    } finally {
+      this._restartingOllama = false;
+    }
+  }
+
+  async _triggerIgpuFallback(reason) {
+    if (
+      this._igpuFallbackTriggered ||
+      this._restartingOllama ||
+      this.stopped ||
+      !this.ollamaManaged ||
+      !this.ollamaVulkanEnabled ||
+      !this.igpuAcceleration
+    ) {
+      return;
+    }
+    this._igpuFallbackTriggered = true;
+    this.igpuAcceleration = false;
+    this.igpuFallbackActive = true;
+    this.igpuFallbackReason = reason || 'Integrated GPU acceleration error';
+    if (this.desktopPrefsPath) {
+      updateDesktopPrefs(this.desktopPrefsPath, {
+        igpuAcceleration: false,
+        igpuFallbackActive: true,
+        igpuFallbackReason: this.igpuFallbackReason,
+      });
+    }
+    try {
+      fs.mkdirSync(this.logsDir, { recursive: true });
+      fs.appendFileSync(
+        path.join(this.logsDir, 'ollama.log'),
+        `\n--- [${new Date().toISOString()}] Auto-falling back Ollama from iGPU Vulkan to CPU: ${this.igpuFallbackReason} ---\n`,
+      );
+    } catch {
+      /* ignore log failure */
+    }
+    await this._restartOllamaOnPort({ igpuAcceleration: false });
+  }
+
+  async setIgpuAcceleration(enabled) {
+    const next = Boolean(enabled);
+    this._igpuFallbackTriggered = false;
+    this._vulkanErrorTimestamps = [];
+    this.igpuAcceleration = next;
+    this.igpuFallbackActive = false;
+    this.igpuFallbackReason = null;
+    if (this.desktopPrefsPath) {
+      updateDesktopPrefs(this.desktopPrefsPath, {
+        igpuAcceleration: next,
+        igpuFallbackActive: false,
+        igpuFallbackReason: null,
+      });
+    }
+    if (this.ollamaManaged && this.ollamaPaths) {
+      return this._restartOllamaOnPort({ igpuAcceleration: next });
+    }
+    return this.getOllamaAccelState();
   }
 
   async _ensureOllama(paths, onProgress, usedPorts) {
@@ -211,23 +426,16 @@ class ProcessManager {
       onProgress?.('Verifying bundled Ollama engine…');
       const ollamaPort = await findFreePort(0, '127.0.0.1', usedPorts);
       usedPorts.add(ollamaPort);
-      const ollamaHost = `127.0.0.1:${ollamaPort}`;
-      const origin = `http://${ollamaHost}`;
+      this.ollamaPort = ollamaPort;
+      this.ollamaPaths = paths;
+      this.ollamaBundled = Boolean(paths.ollamaBundled);
+      this.ollamaManaged = true;
 
-      const env = buildOllamaEnv(process.env, {
-        ollamaHost,
-        ollamaBundled: Boolean(paths.ollamaBundled),
-        ollamaBin: paths.ollamaBin,
-        dataDir: this.dataDir,
-      });
-
-      const ollamaEntry = this._spawnLogged({
-        name: 'ollama',
-        command: paths.ollamaBin,
-        args: ['serve'],
-        cwd: path.dirname(paths.ollamaBin),
-        env,
-      });
+      const { entry: ollamaEntry, origin } = this._spawnManagedOllama(
+        paths,
+        ollamaPort,
+        this.igpuAcceleration,
+      );
 
       await waitForHttp(`${origin}/api/tags`, {
         timeoutMs: 25000,
@@ -238,12 +446,6 @@ class ProcessManager {
           return `Ollama process exited (code ${ollamaEntry.exitCode}).\n${tail}`;
         },
       });
-      this.ollamaBundled = Boolean(paths.ollamaBundled);
-      this.ollamaManaged = true;
-      this.ollamaKvQuantized = String(env.OLLAMA_KV_CACHE_TYPE || '')
-        .trim()
-        .toLowerCase()
-        .startsWith('q');
       return origin;
     }
 
@@ -251,6 +453,7 @@ class ProcessManager {
     if (await isHttpReachable(`${defaultOrigin}/api/tags`, 1200)) {
       this.ollamaManaged = false;
       this.ollamaKvQuantized = false;
+      this.ollamaVulkanEnabled = false;
       return defaultOrigin;
     }
 
@@ -258,41 +461,42 @@ class ProcessManager {
       // App still boots (Document reading, OCR, Tier D summarize, TTS all work).
       this.ollamaManaged = false;
       this.ollamaKvQuantized = false;
+      this.ollamaVulkanEnabled = false;
       return defaultOrigin;
     }
 
     onProgress?.('Starting local Ollama engine…');
     const ollamaPort = await findFreePort(11434, '127.0.0.1', usedPorts);
     usedPorts.add(ollamaPort);
-    const ollamaHost = `127.0.0.1:${ollamaPort}`;
-    const origin = `http://${ollamaHost}`;
-
-    const env = buildOllamaEnv(process.env, {
-      ollamaHost,
-      ollamaBundled: Boolean(paths.ollamaBundled),
-      ollamaBin: paths.ollamaBin,
-      dataDir: this.dataDir,
-    });
-
-    this._spawnLogged({
-      name: 'ollama',
-      command: paths.ollamaBin,
-      args: ['serve'],
-      cwd: path.dirname(paths.ollamaBin),
-      env,
-    });
-
-    try {
-      await waitForHttp(`${origin}/api/tags`, { timeoutMs: 12000, pollMs: 250 });
-    } catch {
-      /* Ollama continues initializing asynchronously; backend handles unreachable gracefully */
-    }
+    this.ollamaPort = ollamaPort;
+    this.ollamaPaths = paths;
     this.ollamaBundled = Boolean(paths.ollamaBundled);
     this.ollamaManaged = true;
-    this.ollamaKvQuantized = String(env.OLLAMA_KV_CACHE_TYPE || '')
-      .trim()
-      .toLowerCase()
-      .startsWith('q');
+
+    const { entry: initialEntry, origin } = this._spawnManagedOllama(
+      paths,
+      ollamaPort,
+      this.igpuAcceleration,
+    );
+
+    try {
+      await waitForHttp(`${origin}/api/tags`, {
+        timeoutMs: 12000,
+        pollMs: 250,
+        abortCheck: () => {
+          if (!initialEntry.exited) return null;
+          return `Ollama exited early with code ${initialEntry.exitCode}`;
+        },
+      });
+    } catch {
+      if (initialEntry.exited && this.ollamaVulkanEnabled && this.igpuAcceleration) {
+        await this._triggerIgpuFallback(
+          `Ollama iGPU exited during startup (code ${initialEntry.exitCode})`,
+        );
+        return this.ollamaOrigin || origin;
+      }
+      /* Ollama continues initializing asynchronously; backend handles unreachable gracefully */
+    }
     return origin;
   }
 

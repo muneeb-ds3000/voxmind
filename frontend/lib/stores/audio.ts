@@ -77,6 +77,7 @@ function writeJsonMap(storageKey: string, map: Record<string, unknown>): void {
 }
 
 let lastResumePersistAt = 0;
+let loadSeq = 0;
 
 interface AudioState {
   track: AudioTrack | null;
@@ -101,6 +102,7 @@ interface AudioState {
     durationSeconds?: number | null;
     autoPlay?: boolean;
     ignoreSavedResume?: boolean;
+    forceReload?: boolean;
   }) => Promise<void>;
   clear: () => void;
   setPlaying: (playing: boolean) => void;
@@ -142,15 +144,25 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     durationSeconds = null,
     autoPlay = true,
     ignoreSavedResume = false,
+    forceReload = false,
   }) {
     const previous = get().track;
-    if (previous?.fileId === fileId && previous.mode === mode) {
+    if (!forceReload && previous?.fileId === fileId && previous.mode === mode) {
       set({ isPlaying: autoPlay });
       return;
     }
 
-    // Save outgoing track position immediately before switching.
-    if (previous) {
+    const seq = ++loadSeq;
+    const key = trackKey(fileId, mode);
+    if (forceReload) {
+      const nextResume = { ...get().resumePositions };
+      delete nextResume[key];
+      set({ resumePositions: nextResume });
+      writeJsonMap(RESUME_KEY, nextResume);
+    }
+
+    // Save outgoing track position immediately before switching (skip when overwriting same track).
+    if (previous && (!forceReload || previous.fileId !== fileId || previous.mode !== mode)) {
       const curTime = get().currentTime;
       const prevKey = trackKey(previous.fileId, previous.mode);
       if (curTime > 2) {
@@ -163,9 +175,12 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const objectUrl = await audioApi.streamUrl(fileId, mode);
+      if (seq !== loadSeq) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
       if (previous) URL.revokeObjectURL(previous.objectUrl);
-      const key = trackKey(fileId, mode);
-      const savedPos = !ignoreSavedResume ? get().resumePositions[key] : undefined;
+      const savedPos = !ignoreSavedResume && !forceReload ? get().resumePositions[key] : undefined;
       const shouldResume =
         typeof savedPos === 'number' &&
         savedPos > 2 &&
@@ -182,6 +197,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
         jumpRequest: null,
       });
     } catch {
+      if (seq !== loadSeq) return;
       set({
         isLoading: false,
         error: 'Couldn’t load the audio. Try generating it again.',

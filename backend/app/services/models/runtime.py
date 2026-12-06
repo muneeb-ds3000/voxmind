@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
@@ -36,6 +37,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = logging.getLogger(__name__)
 
 # Resident models kept across calls (only ever populated when resident-eligible).
+_CACHE_LOCK = threading.RLock()
 _resident_cache: dict[tuple[Any, Any], Any] = {}
 
 
@@ -69,9 +71,11 @@ def load_model(
     key = (getattr(spec, "engine", None), getattr(spec, "model", None))
     resident = (not force_free) and should_keep_resident()
 
-    if resident and key in _resident_cache:
+    with _CACHE_LOCK:
+        cached = _resident_cache.get(key) if resident else None
+    if resident and cached is not None:
         logger.debug("Reusing resident model %s", key)
-        yield _resident_cache[key]
+        yield cached
         return
 
     logger.debug("Loading model %s (resident=%s)", key, resident)
@@ -80,7 +84,8 @@ def load_model(
         yield model
     finally:
         if resident:
-            _resident_cache[key] = model
+            with _CACHE_LOCK:
+                _resident_cache[key] = model
             logger.debug("Kept model resident: %s", key)
         else:
             _free(model)
@@ -89,14 +94,17 @@ def load_model(
 
 def reset_runtime() -> None:
     """Free every resident model and clear the cache (tests / hardware change)."""
-    for model in list(_resident_cache.values()):
+    with _CACHE_LOCK:
+        models = list(_resident_cache.values())
+        _resident_cache.clear()
+    for model in models:
         _free(model)
-    _resident_cache.clear()
 
 
 def cached_engine_names() -> list[str]:
     """Return human-readable identifiers of currently resident runtime models."""
-    return [f"{role}:{name}" for role, name in sorted(_resident_cache.keys())]
+    with _CACHE_LOCK:
+        return [f"{role}:{name}" for role, name in sorted(_resident_cache.keys())]
 
 
 def _free(model: Any) -> None:

@@ -26,11 +26,12 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
-import { filesApi, studyApi, type StudyPackResponse } from '@/lib/api/endpoints';
+import { studyApi, type StudyPackResponse } from '@/lib/api/endpoints';
+import { useModalJobProgress } from '@/lib/hooks/useModalJobProgress';
 import { useNotificationsStore } from '@/lib/stores/notifications';
 import { cn } from '@/lib/utils/cn';
 import { copyFormattedForWord } from '@/lib/utils/wordClipboard';
-import type { JobProgress, StudyPackProgress } from '@/types/api';
+import type { StudyPackProgress } from '@/types/api';
 
 interface StudyPackModalProps {
   fileId: number;
@@ -51,9 +52,9 @@ export function StudyPackModal({
 }: StudyPackModalProps) {
   const [activeTab, setActiveTab] = useState<'flashcards' | 'quiz'>('flashcards');
   const [loading, setLoading] = useState(false);
+  const [isGeneratingPack, setIsGeneratingPack] = useState(false);
   const [data, setData] = useState<StudyPackResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [liveProgress, setLiveProgress] = useState<JobProgress | null>(null);
 
   // Generation count selectors
   const [numCards, setNumCards] = useState<number>(5);
@@ -72,39 +73,21 @@ export function StudyPackModal({
   const [exporting, setExporting] = useState<'docx' | null>(null);
   const [copiedPack, setCopiedPack] = useState(false);
 
-  // Live backend progress polling while generating / loading study pack
-  useEffect(() => {
-    if (!loading) return;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const st = await filesApi.status(fileId);
-        const prog = st.progress;
-        if (
-          !cancelled &&
-          prog &&
-          !prog.done &&
-          (prog.stage.toLowerCase().includes('study') || prog.stage.toLowerCase().includes('flashcard'))
-        ) {
-          setLiveProgress(prog);
-        }
-      } catch {
-        /* ignore transient poll error */
-      }
-    };
-    void poll();
-    const id = window.setInterval(() => void poll(), 900);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [fileId, loading]);
+  // Live backend progress polling only while actively generating a study pack
+  const liveProgress = useModalJobProgress({
+    fileId,
+    active: loading && isGeneratingPack,
+    stageFilter: (stage) => {
+      const lower = stage.toLowerCase();
+      return lower.includes('study') || lower.includes('flashcard');
+    },
+  });
 
   const fetchStudyPack = useCallback(
     async (forceRegenerate = false) => {
       setLoading(true);
+      setIsGeneratingPack(forceRegenerate);
       setErrorMsg(null);
-      setLiveProgress(null);
       try {
         const res = forceRegenerate
           ? await studyApi.generateStudyPack(fileId, { num_cards: numCards, num_quiz: numQuiz })
@@ -142,7 +125,7 @@ export function StudyPackModal({
         setErrorMsg(msg);
       } finally {
         setLoading(false);
-        setLiveProgress(null);
+        setIsGeneratingPack(false);
       }
     },
     [fileId, filename, numCards, numQuiz],

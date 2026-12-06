@@ -46,6 +46,15 @@ export interface DesktopFileActionResult {
   error?: string;
 }
 
+export interface OllamaAccelState {
+  managed: boolean;
+  vulkanEnabled: boolean;
+  igpuAcceleration: boolean;
+  igpuFallbackActive: boolean;
+  igpuFallbackReason: string | null;
+  cacheRamDisabled: boolean;
+}
+
 export interface VoxMindDesktopBridge {
   isDesktop: boolean;
   apiBaseUrl: string;
@@ -53,6 +62,8 @@ export interface VoxMindDesktopBridge {
   platform?: string;
   systemRamGb?: number | null;
   setTheme?: (theme: string) => Promise<boolean> | void;
+  getOllamaAccelState?: () => Promise<OllamaAccelState | null>;
+  setIgpuAcceleration?: (enabled: boolean) => Promise<OllamaAccelState | null>;
   writeClipboard?: (payload: {
     text?: string;
     html?: string;

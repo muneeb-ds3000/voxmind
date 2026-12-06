@@ -164,7 +164,7 @@ def summarize_code_block(
             summary = _deterministic_summary(code, lang, tier_c=False)
     except Exception:
         logger.info("Ollama code summarization unavailable; falling back to deterministic cue.", exc_info=True)
-        summary = _deterministic_summary(code, lang, tier_c=False)
+        return _deterministic_summary(code, lang, tier_c=False)
 
     cached[code_hash] = summary
     return summary
@@ -280,8 +280,11 @@ def prepare_code_for_speech(
         nonlocal cache_dirty
         lang = match.group("lang").strip().lower()
         code = match.group("code")
+        code_hash = hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
+        before_val = cached.get(code_hash)
         summary = summarize_code_block(code, lang, tier, cached)
-        cache_dirty = True
+        if cached.get(code_hash) != before_val:
+            cache_dirty = True
 
         if not has_llm(tier):
             for line in code.splitlines():

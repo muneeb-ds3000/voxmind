@@ -89,13 +89,20 @@ function readDesktopPrefs(prefsPath) {
 
 function updateDesktopPrefs(prefsPath, patch) {
   if (!prefsPath) return {};
+  const tmpPath = `${prefsPath}.${process.pid}.tmp`;
   try {
     fs.mkdirSync(path.dirname(prefsPath), { recursive: true });
     const existing = readDesktopPrefs(prefsPath);
     const merged = { ...existing, ...(patch && typeof patch === 'object' ? patch : {}) };
-    fs.writeFileSync(prefsPath, JSON.stringify(merged, null, 2), 'utf8');
+    fs.writeFileSync(tmpPath, JSON.stringify(merged, null, 2), 'utf8');
+    fs.renameSync(tmpPath, prefsPath);
     return merged;
   } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      /* ignore */
+    }
     return {};
   }
 }

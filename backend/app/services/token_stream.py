@@ -35,9 +35,12 @@ class _Stream:
     chunks: list[str] = field(default_factory=list)
     done: bool = False
     error: str | None = None
+    finished_at: float | None = None
 
 
 _streams: dict[int, _Stream] = {}
+_FINISHED_TTL_SECONDS = 300.0
+_MAX_STREAMS = 128
 
 # A reader that has caught up waits this long before rechecking. Only reached if
 # the producer stops notifying (a crashed worker), so it bounds how long a dead
@@ -45,9 +48,28 @@ _streams: dict[int, _Stream] = {}
 _WAIT_SECONDS = 5.0
 
 
+def _prune_locked(now: float | None = None) -> None:
+    """Caller must hold ``_lock``."""
+    ts = time.monotonic() if now is None else now
+    expired = [
+        k
+        for k, s in _streams.items()
+        if s.finished_at is not None and (ts - s.finished_at) > _FINISHED_TTL_SECONDS
+    ]
+    for k in expired:
+        _streams.pop(k, None)
+    if len(_streams) > _MAX_STREAMS:
+        finished = sorted(
+            ((s.finished_at or 0.0, k) for k, s in _streams.items() if s.finished_at is not None)
+        )
+        for _, k in finished[: max(0, len(_streams) - _MAX_STREAMS)]:
+            _streams.pop(k, None)
+
+
 def start(processed_content_id: int) -> None:
     """Begin a stream, discarding any previous one for this record."""
     with _lock:
+        _prune_locked()
         _streams[processed_content_id] = _Stream()
         _lock.notify_all()
 
@@ -70,8 +92,11 @@ def finish(processed_content_id: int, error: str | None = None) -> None:
         stream = _streams.get(processed_content_id)
         if stream is None:
             return
+        now = time.monotonic()
         stream.done = True
         stream.error = error
+        stream.finished_at = now
+        _prune_locked(now)
         _lock.notify_all()
 
 

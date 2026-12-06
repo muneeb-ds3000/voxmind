@@ -9,6 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.tiers import Tier, get_active_tier
@@ -180,6 +181,13 @@ def sync_legacy_diagrams_for_user(
     stmt = (
         select(UploadedFile, ProcessedContent)
         .join(ProcessedContent, ProcessedContent.uploaded_file_id == UploadedFile.id)
+        .options(
+            load_only(
+                ProcessedContent.id,
+                ProcessedContent.uploaded_file_id,
+                ProcessedContent.narration_labels,
+            )
+        )
         .where(UploadedFile.user_id == user_id)
     )
     if file_id is not None:

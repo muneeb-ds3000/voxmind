@@ -133,17 +133,23 @@ def test_runtime_profile_adapts_across_devices():
 
     p_a12_safe = compute_runtime_profile(sig_12, Tier.A, kv_quantized=False)
     assert p_a12_safe.num_ctx == 12288
-    assert p_a12_safe.keep_alive == "3m"
+    assert p_a12_safe.keep_alive == "6m"
     assert "safe fallback" in p_a12_safe.mode_label
 
-    # i5-1145G7 (4C, 16 GB, CPU-only) on Tier B -> 8192 ctx, 12K chunk, 4 threads, strict unload
+    # i5-1145G7 (4C, 16 GB, CPU-only) on Tier B -> 16384 ctx, 12K chunk, 4 threads, 4m keep_alive, strict unload
     sig_i5 = _signals(ram_gb=15.8, cores=4, has_avx2=True, usable_gpu=False)
     p_i5 = compute_runtime_profile(sig_i5, Tier.B)
-    assert p_i5.num_ctx == 8192
+    assert p_i5.num_ctx == 16384
     assert p_i5.chunk_chars == 12000
     assert p_i5.num_thread == 4
-    assert p_i5.keep_alive == "1m"
+    assert p_i5.keep_alive == "4m"
     assert p_i5.strict_sequential is True
+
+    # 12 GB CPU-only on Tier B stays at 8192 ctx
+    sig_12b = _signals(ram_gb=12.0, cores=4, has_avx2=True, usable_gpu=False)
+    p_12b = compute_runtime_profile(sig_12b, Tier.B)
+    assert p_12b.num_ctx == 8192
+    assert p_12b.keep_alive == "4m"
 
     # Manual override to Tier A on i5-1145G7 -> clamped to 4096 ctx + immediate unload
     p_i5_a = compute_runtime_profile(sig_i5, Tier.A)

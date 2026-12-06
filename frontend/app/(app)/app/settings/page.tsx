@@ -30,9 +30,14 @@ import {
   setPref,
   usePrefs,
   type AutoLockMinutes,
+  type AutoSignOutHours,
 } from '@/lib/stores/prefs';
 import { getDesktopBridge } from '@/lib/utils/apiBaseUrl';
-import type { DesktopUpdateState, VoxMindDesktopBridge } from '@/lib/utils/apiBaseUrl';
+import type {
+  DesktopUpdateState,
+  OllamaAccelState,
+  VoxMindDesktopBridge,
+} from '@/lib/utils/apiBaseUrl';
 import { cn } from '@/lib/utils/cn';
 import { formatBytes } from '@/lib/utils/format';
 
@@ -353,6 +358,27 @@ function SecurityTab() {
                 { value: '5', label: '5m' },
                 { value: '15', label: '15m' },
                 { value: '30', label: '30m' },
+              ]}
+            />
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line/70 pt-4">
+            <div>
+              <p className="text-body font-semibold text-ink">Auto sign-out</p>
+              <p className="text-caption text-muted">
+                Signs out after extended inactivity. Never signs out while an AI or audio job is running.
+              </p>
+            </div>
+            <Segmented<'0' | '1' | '8' | '24' | '168'>
+              label="Auto sign-out inactivity timeout"
+              value={String(prefs.autoSignOutHours) as '0' | '1' | '8' | '24' | '168'}
+              onChange={(v) => setPref('autoSignOutHours', Number(v) as AutoSignOutHours)}
+              options={[
+                { value: '0', label: 'Never' },
+                { value: '1', label: '1h' },
+                { value: '8', label: '8h' },
+                { value: '24', label: '24h' },
+                { value: '168', label: '7d' },
               ]}
             />
           </div>
@@ -892,12 +918,17 @@ function DataTab() {
 function AboutTab() {
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
+  const [accelState, setAccelState] = useState<OllamaAccelState | null>(null);
+  const [togglingAccel, setTogglingAccel] = useState(false);
 
   useEffect(() => {
     const bridge = (window as Window & { voxmindDesktop?: VoxMindDesktopBridge }).voxmindDesktop;
     if (!bridge?.isDesktop) return;
 
     let active = true;
+    void bridge.getOllamaAccelState?.().then((state) => {
+      if (active && state) setAccelState(state);
+    });
     const updater = bridge.updater;
     if (!updater) {
       Promise.resolve(bridge.version ?? '1.0.0').then((ver) => {
@@ -1021,6 +1052,49 @@ function AboutTab() {
                   });
                 }}
               />
+            </div>
+          )}
+
+          {accelState?.managed && accelState.vulkanEnabled && bridge?.setIgpuAcceleration && (
+            <div
+              className={cn(
+                'mt-4 border-t border-line/70 pt-4',
+                togglingAccel && 'pointer-events-none opacity-60',
+              )}
+            >
+              <Toggle
+                label="Hardware acceleration (integrated GPU)"
+                description={
+                  togglingAccel
+                    ? 'Restarting local AI runtime…'
+                    : 'Uses Intel Iris Xe / AMD integrated GPU via Vulkan for faster local AI inference with automatic CPU fallback.'
+                }
+                checked={accelState.igpuAcceleration}
+                onChange={(next) => {
+                  if (togglingAccel) return;
+                  setTogglingAccel(true);
+                  void bridge
+                    .setIgpuAcceleration?.(next)
+                    .then((updated) => {
+                      if (updated) setAccelState(updated);
+                      toast.success(
+                        updated?.igpuAcceleration
+                          ? 'Integrated GPU acceleration enabled.'
+                          : 'Switched local AI runtime to CPU mode.',
+                      );
+                    })
+                    .catch(() => {
+                      toast.error('Could not update integrated GPU acceleration setting.');
+                    })
+                    .finally(() => setTogglingAccel(false));
+                }}
+              />
+              {accelState.igpuFallbackActive && (
+                <p className="mt-2 rounded-md border border-sunny/45 bg-sunny-wash px-3 py-2 text-caption text-amber-ink">
+                  Switched back to CPU mode automatically after an integrated GPU error
+                  {accelState.igpuFallbackReason ? ` (${accelState.igpuFallbackReason})` : ''}. You can re-enable it above after updating graphics drivers.
+                </p>
+              )}
             </div>
           )}
 

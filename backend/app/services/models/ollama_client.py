@@ -20,24 +20,65 @@ lazy: importing this module never requires the package to be installed.
 from __future__ import annotations
 
 import base64
+import io
 import logging
+import sys
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
+from app.core.perf import ollama_timing_fields, record_perf
 from app.services.models.errors import ModelUnavailableError
 
 logger = logging.getLogger(__name__)
 
+_CLIENT_LOCK = threading.Lock()
+_CLIENTS: dict[tuple[str, bool], Any] = {}
+_CACHED_CLIENT_CLS: Any = None
+_MODELS_CACHE_LOCK = threading.Lock()
+_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
 
-def _get_client(host: str | None = None) -> Any:
-    """Return an Ollama client bound to ``host`` (default: configured local host).
+
+def reset_client_cache() -> None:
+    """Clear pooled Ollama clients and the short-lived ``/api/tags`` cache."""
+    global _CACHED_CLIENT_CLS
+    with _CLIENT_LOCK:
+        _CLIENTS.clear()
+        _CACHED_CLIENT_CLS = None
+    invalidate_models_cache()
+
+
+def invalidate_models_cache(host: str | None = None) -> None:
+    """Drop cached installed model names (called after pull/delete)."""
+    with _MODELS_CACHE_LOCK:
+        if host is None:
+            _MODELS_CACHE.clear()
+        else:
+            _MODELS_CACHE.pop(host, None)
+
+
+def _client_timeout(short_timeout: bool) -> Any:
+    try:
+        import httpx
+
+        if short_timeout:
+            return httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0)
+        return httpx.Timeout(connect=10.0, read=1200.0, write=30.0, pool=10.0)
+    except Exception:
+        return 15.0 if short_timeout else 1200.0
+
+
+def _get_client(host: str | None = None, *, short_timeout: bool = False) -> Any:
+    """Return a pooled Ollama client bound to ``host`` (default: configured local host).
 
     Lazy-imports ``ollama`` so this module loads even where the package is
     absent; a missing package becomes an actionable ``ModelUnavailableError``.
-    Tests monkeypatch this function to inject a fake client.
+    Tests monkeypatch this function (or ``ollama.Client``) to inject a fake client.
     """
+    global _CACHED_CLIENT_CLS
     host = host or settings.OLLAMA_HOST
     try:
         import ollama
@@ -47,13 +88,75 @@ def _get_client(host: str | None = None) -> Any:
             "Run `pip install ollama` (and install Ollama itself, then "
             "`ollama serve`)."
         ) from exc
-    return ollama.Client(host=host)
+
+    client_cls = ollama.Client
+    timeout = _client_timeout(short_timeout)
+
+    def _build() -> Any:
+        try:
+            return client_cls(host=host, timeout=timeout)
+        except TypeError:
+            return client_cls(host=host)
+
+    with _CLIENT_LOCK:
+        if _CACHED_CLIENT_CLS is not None and _CACHED_CLIENT_CLS is not client_cls:
+            _CLIENTS.clear()
+            _MODELS_CACHE.clear()
+        _CACHED_CLIENT_CLS = client_cls
+        key = (host, short_timeout)
+        cached = _CLIENTS.get(key)
+        if cached is None:
+            cached = _build()
+            _CLIENTS[key] = cached
+        return cached
+
+
+def _fetch_client(host: str | None = None, *, short_timeout: bool = False) -> Any:
+    """Call ``_get_client`` while supporting narrow 1-arg test monkeypatches."""
+    try:
+        return _get_client(host, short_timeout=short_timeout)
+    except TypeError:
+        return _get_client(host)
+
+
+def _fetch_models_with_retry(host: str | None = None) -> list[str]:
+    """Query ``GET /api/tags`` with brief retry for startup GPU-discovery HTTP 500s."""
+    resolved_host = host or settings.OLLAMA_HOST
+    ttl = float(getattr(settings, "OLLAMA_MODELS_CACHE_TTL_SECONDS", 10.0) or 0.0)
+    client = _fetch_client(resolved_host, short_timeout=True)
+    # Bypass TTL cache when tests inject custom clients/monkeypatches.
+    use_cache = ttl > 0 and getattr(client, "__class__", None).__module__.startswith("ollama")
+    if use_cache:
+        now = time.monotonic()
+        with _MODELS_CACHE_LOCK:
+            entry = _MODELS_CACHE.get(resolved_host)
+            if entry is not None and (now - entry[0]) < ttl:
+                return list(entry[1])
+
+    in_pytest = "pytest" in sys.modules
+    delays = (0.0, 0.0) if in_pytest else (0.3, 0.8)
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            names = _model_names(client.list())
+            if use_cache:
+                with _MODELS_CACHE_LOCK:
+                    _MODELS_CACHE[resolved_host] = (time.monotonic(), list(names))
+            return names
+        except ModelUnavailableError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - retry transient 500/connect during startup
+            last_exc = exc
+            if attempt < 2 and delays[attempt] > 0:
+                time.sleep(delays[attempt])
+    assert last_exc is not None
+    raise last_exc
 
 
 def is_server_reachable(host: str | None = None) -> bool:
     """True if the Ollama server answers a ``list`` call. Never raises."""
     try:
-        _get_client(host).list()
+        _fetch_client(host, short_timeout=True).list()
         return True
     except Exception:  # noqa: BLE001 - any failure means "not reachable"
         return False
@@ -66,7 +169,7 @@ def list_models(host: str | None = None) -> list[str]:
     is already pulled (§7.4 readiness) without triggering a download.
     """
     try:
-        return _model_names(_get_client(host).list())
+        return _fetch_models_with_retry(host)
     except Exception:  # noqa: BLE001 - unreachable / package missing → nothing present
         return []
 
@@ -74,7 +177,7 @@ def list_models(host: str | None = None) -> list[str]:
 def _installed_models(host: str) -> list[str]:
     """Model tags the local server has, or an actionable error if it is down."""
     try:
-        return _model_names(_get_client(host).list())
+        return _fetch_models_with_retry(host)
     except ModelUnavailableError:
         raise
     except Exception as exc:  # noqa: BLE001 - connection refused, timeout, etc.
@@ -153,6 +256,7 @@ def ensure_ready(
         client = _get_client(host)
         if on_progress is None:
             client.pull(model)
+            invalidate_models_cache(host)
             return
 
         layers: dict[str, tuple[int, int]] = {}
@@ -170,6 +274,7 @@ def ensure_ready(
             sum_total = sum(t for _, t in layers.values())
             detail = _friendly_pull_status(raw_status) if raw_status else None
             on_progress(sum_completed, sum_total, detail)
+        invalidate_models_cache(host)
     except Exception as exc:  # noqa: BLE001
         raise ModelUnavailableError(
             f"The model '{model}' is not available and could not be pulled. "
@@ -252,7 +357,9 @@ def unload_model(model: str | None = None, host: str | None = None) -> bool:
     if not target:
         return False
     try:
-        _get_client(host).generate(model=target, prompt="", keep_alive=0)
+        _fetch_client(host, short_timeout=True).generate(
+            model=target, prompt="", keep_alive=0
+        )
         return True
     except Exception:
         return False
@@ -328,6 +435,7 @@ def _runtime_options(
     model: str | None = None,
     num_ctx: int | None = None,
     num_thread: int | None = None,
+    num_predict: int | None = None,
 ) -> dict[str, Any]:
     """Per-request Ollama options."""
     ctx, _, resolved_threads = _resolve_runtime_defaults(
@@ -336,6 +444,8 @@ def _runtime_options(
     options: dict[str, Any] = {"num_ctx": ctx}
     if temperature is not None:
         options["temperature"] = temperature
+    if num_predict is not None:
+        options["num_predict"] = int(num_predict)
     if resolved_threads is not None and resolved_threads > 0:
         options["num_thread"] = int(resolved_threads)
     return options
@@ -350,20 +460,39 @@ def generate_text(
     num_ctx: int | None = None,
     keep_alive: str | None = None,
     num_thread: int | None = None,
+    format: str | dict[str, Any] | None = None,
+    num_predict: int | None = None,
 ) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
     _prepare_memory_for_llm(model)
     ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
         model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
     )
-    resp = _get_client(host).generate(
-        model=model,
-        prompt=prompt,
-        options=_runtime_options(
-            temperature, model=model, num_ctx=ctx, num_thread=resolved_threads
+    t0 = time.perf_counter()
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "prompt": prompt,
+        "options": _runtime_options(
+            temperature,
+            model=model,
+            num_ctx=ctx,
+            num_thread=resolved_threads,
+            num_predict=num_predict,
         ),
-        keep_alive=resolved_keep,
-        think=think,
+        "keep_alive": resolved_keep,
+        "think": think,
+    }
+    if format is not None:
+        kwargs["format"] = format
+    resp = _fetch_client(host, short_timeout=False).generate(**kwargs)
+    wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    record_perf(
+        "llm_generate",
+        model=model,
+        num_ctx=ctx,
+        temperature=temperature,
+        wall_ms=wall_ms,
+        **ollama_timing_fields(resp),
     )
     return _extract_text(resp)
 
@@ -373,21 +502,28 @@ def generate_text_streamed(
     prompt: str,
     on_delta: Callable[[str], None],
     host: str | None = None,
+    temperature: float | None = None,
     think: bool = False,
     num_ctx: int | None = None,
     keep_alive: str | None = None,
     num_thread: int | None = None,
+    num_predict: int | None = None,
 ) -> str:
     """Generate text, reporting each piece as it arrives, and return the whole."""
     _prepare_memory_for_llm(model)
     ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
         model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
     )
-    resp = _get_client(host).generate(
+    t0 = time.perf_counter()
+    resp = _fetch_client(host, short_timeout=False).generate(
         model=model,
         prompt=prompt,
         options=_runtime_options(
-            model=model, num_ctx=ctx, num_thread=resolved_threads
+            temperature,
+            model=model,
+            num_ctx=ctx,
+            num_thread=resolved_threads,
+            num_predict=num_predict,
         ),
         keep_alive=resolved_keep,
         stream=True,
@@ -395,7 +531,12 @@ def generate_text_streamed(
     )
 
     parts: list[str] = []
+    final_chunk: Any = None
+    last_piece: Any = None
     for piece in resp:
+        last_piece = piece
+        if _chunk_field(piece, "done"):
+            final_chunk = piece
         delta = _delta_of(piece)
         if not delta:
             continue
@@ -404,6 +545,15 @@ def generate_text_streamed(
             on_delta(delta)
         except Exception:  # noqa: BLE001 - a broken observer is not a failed job
             logger.debug("Stream observer raised; continuing generation.", exc_info=True)
+    wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    record_perf(
+        "llm_stream",
+        model=model,
+        num_ctx=ctx,
+        temperature=temperature,
+        wall_ms=wall_ms,
+        **ollama_timing_fields(final_chunk if final_chunk is not None else last_piece),
+    )
     return "".join(parts).strip()
 
 
@@ -414,22 +564,68 @@ def _delta_of(piece: Any) -> str:
     return getattr(piece, "response", "") or ""
 
 
-def _read_vision_bytes(image_path: str | Path) -> bytes:
-    """Read image bytes, normalizing GIF/non-standard formats to PNG in memory."""
+def prepare_vision_image(
+    image_path: str | Path,
+    max_edge: int | None = None,
+) -> tuple[bytes, bool, tuple[int, int] | None, tuple[int, int] | None]:
+    """Prepare image bytes in memory for Ollama vision input.
+
+    Downscales only when ``max(width, height) > cap`` (never mutates disk files).
+    Returns ``(bytes, downscaled, orig_size, sent_size)``.
+    """
     path = Path(image_path)
     raw = path.read_bytes()
-    if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-        return raw
-    try:
-        import io
-        from PIL import Image
+    cap = settings.VISION_MAX_IMAGE_EDGE if max_edge is None else int(max_edge)
+    ext = path.suffix.lower()
+    passthrough_exts = {".png", ".jpg", ".jpeg", ".webp"}
 
-        with Image.open(io.BytesIO(raw)) as img:
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(raw)) as opened:
+            img = ImageOps.exif_transpose(opened)
+            orig_w, orig_h = img.size
+            orig_size: tuple[int, int] | None = (orig_w, orig_h)
+            if cap > 0 and max(orig_w, orig_h) > cap:
+                scale = cap / float(max(orig_w, orig_h))
+                new_w = max(1, int(round(orig_w * scale)))
+                new_h = max(1, int(round(orig_h * scale)))
+                resample = (
+                    Image.Resampling.LANCZOS
+                    if hasattr(Image, "Resampling")
+                    else Image.LANCZOS
+                )
+                resized = img.resize((new_w, new_h), resample=resample)
+                out = io.BytesIO()
+                has_alpha = resized.mode in ("RGBA", "LA") or (
+                    resized.mode == "P" and "transparency" in resized.info
+                )
+                if ext in {".jpg", ".jpeg"} and not has_alpha:
+                    resized.convert("RGB").save(out, format="JPEG", quality=92, optimize=True)
+                else:
+                    if has_alpha:
+                        rgba = resized.convert("RGBA")
+                        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                        bg.paste(rgba, mask=rgba.split()[-1])
+                        rgb = bg
+                    else:
+                        rgb = resized.convert("RGB")
+                    rgb.save(out, format="PNG", optimize=True)
+                return out.getvalue(), True, orig_size, (new_w, new_h)
+
+            if ext in passthrough_exts:
+                return raw, False, orig_size, orig_size
             out = io.BytesIO()
             img.convert("RGB").save(out, format="PNG")
-            return out.getvalue()
+            return out.getvalue(), False, orig_size, orig_size
     except Exception:
-        return raw
+        return raw, False, None, None
+
+
+def _read_vision_bytes(image_path: str | Path) -> bytes:
+    """Read and optionally downscale image bytes for Ollama vision input."""
+    data, _, _, _ = prepare_vision_image(image_path)
+    return data
 
 
 def generate_with_image(
@@ -437,6 +633,7 @@ def generate_with_image(
     prompt: str,
     image_path: str | Path,
     host: str | None = None,
+    temperature: float | None = None,
     think: bool = False,
     num_ctx: int | None = None,
     keep_alive: str | None = None,
@@ -450,17 +647,30 @@ def generate_with_image(
     ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
         model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
     )
-    data = _read_vision_bytes(image_path)
+    t0 = time.perf_counter()
+    data, downscaled, orig_size, sent_size = prepare_vision_image(image_path)
     encoded = base64.b64encode(data).decode("ascii")
-    resp = _get_client(host).generate(
+    resp = _fetch_client(host, short_timeout=False).generate(
         model=model,
         prompt=prompt,
         images=[encoded],
         options=_runtime_options(
-            model=model, num_ctx=ctx, num_thread=resolved_threads
+            temperature, model=model, num_ctx=ctx, num_thread=resolved_threads
         ),
         keep_alive=resolved_keep,
         think=think,
+    )
+    wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    record_perf(
+        "vision",
+        model=model,
+        num_ctx=ctx,
+        temperature=temperature,
+        orig_size=list(orig_size) if orig_size else None,
+        sent_size=list(sent_size) if sent_size else None,
+        downscaled=downscaled,
+        wall_ms=wall_ms,
+        **ollama_timing_fields(resp),
     )
     return _extract_text(resp)
 
@@ -468,7 +678,7 @@ def generate_with_image(
 def list_running_models(host: str | None = None) -> list[dict[str, Any]]:
     """Return models currently resident in Ollama VRAM/RAM via ``ollama ps``."""
     try:
-        resp = _get_client(host).ps()
+        resp = _fetch_client(host, short_timeout=True).ps()
     except Exception:
         return []
     raw_models = getattr(resp, "models", None)

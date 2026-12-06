@@ -7,9 +7,9 @@ import { toast } from 'sonner';
 
 import { MermaidDiagram } from '@/components/files/MermaidDiagram';
 import { Button } from '@/components/ui/Button';
-import { filesApi, studyApi } from '@/lib/api/endpoints';
+import { studyApi } from '@/lib/api/endpoints';
 import { ApiError } from '@/lib/api/client';
-import type { JobProgress } from '@/types/api';
+import { useModalJobProgress } from '@/lib/hooks/useModalJobProgress';
 
 interface ConceptMapModalProps {
   isOpen: boolean;
@@ -30,7 +30,6 @@ export function ConceptMapModal({
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [liveProgress, setLiveProgress] = useState<JobProgress | null>(null);
 
   const handleGenerate = useCallback(
     async (force = false) => {
@@ -40,7 +39,6 @@ export function ConceptMapModal({
       }
       setIsGenerating(true);
       setErrorMsg(null);
-      setLiveProgress(null);
       try {
         const res = await studyApi.generateConceptMap(fileId, force);
         setMermaidCode(res.mermaid);
@@ -51,39 +49,20 @@ export function ConceptMapModal({
         setErrorMsg(msg);
       } finally {
         setIsGenerating(false);
-        setLiveProgress(null);
       }
     },
     [canGenerate, fileId],
   );
 
   // Poll backend /status for live job_progress while Concept Map is generating.
-  useEffect(() => {
-    if (!isGenerating) return;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const st = await filesApi.status(fileId);
-        const prog = st.progress;
-        if (
-          !cancelled &&
-          prog &&
-          !prog.done &&
-          (prog.stage.toLowerCase().includes('concept') || prog.stage.toLowerCase().includes('mermaid'))
-        ) {
-          setLiveProgress(prog);
-        }
-      } catch {
-        /* ignore transient polling errors */
-      }
-    };
-    void poll();
-    const id = window.setInterval(() => void poll(), 900);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [fileId, isGenerating]);
+  const liveProgress = useModalJobProgress({
+    fileId,
+    active: isGenerating,
+    stageFilter: (stage) => {
+      const lower = stage.toLowerCase();
+      return lower.includes('concept') || lower.includes('mermaid');
+    },
+  });
 
   // Try loading cached Concept Map when opened; generate on cache miss when allowed.
   useEffect(() => {

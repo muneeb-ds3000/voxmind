@@ -232,6 +232,7 @@ export default function FileDetailPage({
     defaultMode === 'explain' && !canExplain(tier) ? 'full_text' : defaultMode,
   );
   const [busyMode, setBusyMode] = useState<OutputMode | null>(null);
+  const pendingAudioModeRef = useRef<OutputMode | null>(null);
   const [activeSummarizeOpts, setActiveSummarizeOpts] = useState<SummarizeOptions>({
     profile: 'structured_clean',
     detail_level: 'balanced',
@@ -476,6 +477,11 @@ export default function FileDetailPage({
       });
     }
 
+    if (becameFailed) {
+      pendingAudioModeRef.current = null;
+      setBusyMode(null);
+    }
+
     if (!finishedAudio && !finishedText) return;
 
     setBusyMode(null);
@@ -493,19 +499,23 @@ export default function FileDetailPage({
     }
 
     if (!finishedAudio) return;
+    const completedAudioMode = pendingAudioModeRef.current ?? mode;
+    pendingAudioModeRef.current = null;
     void (async () => {
       // Now the file exists, so this answer is real — unlike asking straight
       // after the POST, which is what left the page with no player and a
       // button still offering to generate what it had just generated.
-      const info = await audioApi.info(fileId, mode).catch(() => null);
+      const info = await audioApi.info(fileId, completedAudioMode).catch(() => null);
       if (!info) return;
       queryClient.setQueryData(queryKeys.audioInfo(fileId), info);
       if (info.available) {
         await loadAudio({
           fileId,
           filename: file.original_filename,
-          mode,
+          mode: completedAudioMode,
           durationSeconds: info.duration_seconds,
+          forceReload: true,
+          ignoreSavedResume: true,
         });
       }
     })();
@@ -832,6 +842,7 @@ export default function FileDetailPage({
   /** Rebuild this mode's audio, e.g. after changing voice. */
   const handleRegenerate = async () => {
     if (!file) return;
+    pendingAudioModeRef.current = mode;
     setBusyMode(mode);
     try {
       // POST returns as soon as the job is SCHEDULED — generation happens in a
@@ -843,6 +854,7 @@ export default function FileDetailPage({
       await audioApi.generate(fileId, mode);
       await refresh();
     } catch (err) {
+      pendingAudioModeRef.current = null;
       setBusyMode(null);
       toast.error(
         err instanceof ApiError ? err.message : 'Couldn’t make the audio. Try again.',
@@ -1789,6 +1801,8 @@ export default function FileDetailPage({
                         variant="secondary"
                         size="sm"
                         leadingIcon={<Headphones className="size-4" aria-hidden="true" />}
+                        loading={busyMode === mode}
+                        disabled={busyMode === mode}
                         onClick={handleListen}
                         title="Regenerate narration or create AI study podcast"
                       >

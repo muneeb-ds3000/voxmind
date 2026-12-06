@@ -27,10 +27,13 @@ same honest message rather than given something that silently does nothing.
 from __future__ import annotations
 
 import logging
+import time
 
 from app.core.config import settings
+from app.core.perf import record_perf
 from app.core.tiers import Tier, get_active_profile, has_llm
 from app.models.enums import OutputMode
+from app.services import token_stream
 from app.services.models import ollama_client, registry
 from app.services.models.errors import ModelUnavailableError
 from app.services.models.registry import Task
@@ -67,6 +70,7 @@ def refine_text(
     prior_instructions: list[str],
     tier: Tier,
     mode: OutputMode,
+    progress_id: int | None = None,
 ) -> str:
     """Apply ``instruction`` to ``current``, grounded in ``source``.
 
@@ -105,18 +109,61 @@ def refine_text(
     # Ollama manages its own model residency, so this follows summarize/explain:
     # verify the model is there, then generate. No sequential loader — that is for
     # in-process engines (OCR, TTS), not the local Ollama server.
+    t0 = time.perf_counter()
     ollama_client.require_ready(spec.model)
     prof_kwargs = ollama_client.profile_kwargs_for(tier)
-    result = ollama_client.generate_text(
-        spec.model,
-        prompt,
-        num_ctx=prof_kwargs.get(
-            "num_ctx",
-            ollama_client.recommended_num_ctx(spec.model, len(prompt), tier=tier),
-        ),
-        keep_alive=prof_kwargs.get("keep_alive"),
-        num_thread=prof_kwargs.get("num_thread"),
-    ).strip()
+    ctx = prof_kwargs.get(
+        "num_ctx",
+        ollama_client.recommended_num_ctx(spec.model, len(prompt), tier=tier),
+    )
+    if progress_id is not None and token_stream.is_active(progress_id):
+        try:
+            result = ollama_client.generate_text_streamed(
+                spec.model,
+                prompt,
+                lambda delta: token_stream.publish(progress_id, delta),
+                temperature=0.3,
+                num_ctx=ctx,
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
+            ).strip()
+        except TypeError:
+            result = ollama_client.generate_text_streamed(
+                spec.model,
+                prompt,
+                lambda delta: token_stream.publish(progress_id, delta),
+                num_ctx=ctx,
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
+            ).strip()
+    else:
+        try:
+            result = ollama_client.generate_text(
+                spec.model,
+                prompt,
+                temperature=0.3,
+                num_ctx=ctx,
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
+            ).strip()
+        except TypeError:
+            result = ollama_client.generate_text(
+                spec.model,
+                prompt,
+                num_ctx=ctx,
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
+            ).strip()
+
+    record_perf(
+        "refine",
+        model=spec.model,
+        tier=tier.value,
+        num_ctx=ctx,
+        mode=mode.value,
+        chars=len(prompt),
+        wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+    )
 
     if not result:
         raise ModelUnavailableError(

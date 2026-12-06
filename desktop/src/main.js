@@ -406,6 +406,12 @@ function registerIpc() {
   ipcMain.handle('desktop:installUpdate', () =>
     updater ? updater.installUpdate() : false,
   );
+  ipcMain.handle('desktop:getOllamaAccelState', () =>
+    manager ? manager.getOllamaAccelState() : null,
+  );
+  ipcMain.handle('desktop:setIgpuAcceleration', async (_event, enabled) =>
+    manager ? manager.setIgpuAcceleration(Boolean(enabled)) : null,
+  );
   ipcMain.on('desktop:quit', () => {
     app.quit();
   });
@@ -520,9 +526,9 @@ app.whenReady().then(async () => {
   });
   registerIpc();
 
+  const initialPrefs = readDesktopPrefs(desktopPrefsPath);
   if (!cli.smokeTest) {
     attachDownloadTracking(session.defaultSession, () => mainWindow);
-    const initialPrefs = readDesktopPrefs(desktopPrefsPath);
     const splashPalette = resolveThemeSplashPalette(
       initialPrefs.theme,
       nativeTheme.shouldUseDarkColors,
@@ -537,6 +543,10 @@ app.whenReady().then(async () => {
     resourcesPath: process.resourcesPath,
     repoRoot,
     dataDir: cli.dataDir || smokeDir,
+    desktopPrefsPath,
+    igpuAcceleration: initialPrefs.igpuAcceleration !== false,
+    igpuFallbackActive: Boolean(initialPrefs.igpuFallbackActive),
+    igpuFallbackReason: initialPrefs.igpuFallbackReason || null,
     tier: cli.tier,
     cpu: cli.cpu,
     devMode: cli.devMode,

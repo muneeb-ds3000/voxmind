@@ -68,8 +68,8 @@ import type {
   VoiceOption,
 } from '@/types/api';
 
-/** Public endpoints must not send a stale bearer token. */
-const PUBLIC: RequestOptions = { skipAuth: true };
+/** Public endpoints must not send a stale bearer token or trigger global session-ended logout on 401. */
+const PUBLIC: RequestOptions = { skipAuth: true, skipUnauthorizedHandler: true };
 
 /* ==========================================================================
    Auth
@@ -119,6 +119,12 @@ export const authApi = {
 
   /** Server-side no-op; the client discarding its token is what logs you out. */
   logout: () => api.post<{ detail: string }>('/api/auth/logout'),
+
+  /** Sliding session renewal while active / running jobs. */
+  refresh: () =>
+    api.post<Token>('/api/auth/refresh', undefined, {
+      skipUnauthorizedHandler: true,
+    }),
 
   /**
    * Also the session probe on cold load, which is why it takes options: an
@@ -198,16 +204,24 @@ export const userApi = {
     code: string | null | undefined,
     newPassword: string,
   ) =>
-    api.post<{ detail: string }>('/api/users/me/change-password', {
-      current_password: currentPassword,
-      ...(code ? { code } : {}),
-      new_password: newPassword,
-    }),
+    api.post<{ detail: string }>(
+      '/api/users/me/change-password',
+      {
+        current_password: currentPassword,
+        ...(code ? { code } : {}),
+        new_password: newPassword,
+      },
+      { skipUnauthorizedHandler: true },
+    ),
 
   rotateRecoveryKey: (currentPassword: string) =>
-    api.post<RecoveryKeyResponse>('/api/users/me/recovery-key', {
-      current_password: currentPassword,
-    }),
+    api.post<RecoveryKeyResponse>(
+      '/api/users/me/recovery-key',
+      {
+        current_password: currentPassword,
+      },
+      { skipUnauthorizedHandler: true },
+    ),
 };
 
 /* ==========================================================================
@@ -820,6 +834,7 @@ export interface DiagramGenerateRequest {
   diagram_type?: 'auto' | 'flowchart' | 'architecture' | 'class' | 'concept' | 'sequence';
   prompt?: string;
   direction?: 'TB' | 'LR';
+  use_document_context?: boolean;
 }
 
 export interface DiagramGenerateResponse {

@@ -342,6 +342,20 @@ def login(
     return Token(access_token=token)
 
 
+@router.post(
+    "/refresh",
+    response_model=Token,
+    summary="Issue a fresh access token for an active authenticated session",
+)
+def refresh_token(current_user: CurrentUser) -> Token:
+    """Sliding session renewal while the desktop user is active or running jobs."""
+    token = create_access_token(
+        subject=current_user.id,
+        token_version=current_user.token_version,
+    )
+    return Token(access_token=token)
+
+
 @router.post("/logout", summary="Log out (no-op; client discards the token)")
 def logout(current_user: CurrentUser) -> dict[str, str]:
     """Stateless JWT logout.

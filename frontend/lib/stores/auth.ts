@@ -14,6 +14,7 @@ import { create } from 'zustand';
 import { authApi } from '@/lib/api/endpoints';
 import { tokenStore } from '@/lib/api/client';
 import { saveLocalProfile } from '@/lib/stores/localProfiles';
+import { useLockStore } from '@/lib/stores/lock';
 import type { UserRead } from '@/types/api';
 
 interface AuthState {
@@ -24,6 +25,8 @@ interface AuthState {
 
   /** Store a token and load the user it belongs to. */
   signIn: (token: string) => Promise<UserRead>;
+  /** Replace the bearer token quietly without resetting UI or queries. */
+  refreshToken: (token: string) => void;
   /** Discard the token locally; the server has no session to destroy. */
   signOut: (options?: { notifyServer?: boolean }) => Promise<void>;
   /** Restore a session from localStorage on first paint. */
@@ -38,13 +41,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   async signIn(token) {
     tokenStore.set(token);
+    useLockStore.getState().unlock();
     const user = await authApi.me();
     saveLocalProfile(user);
     set({ user, isAuthenticated: true, ready: true });
     return user;
   },
 
+  refreshToken(token) {
+    tokenStore.set(token);
+  },
+
   async signOut({ notifyServer = true } = {}) {
+    useLockStore.getState().unlock();
     if (notifyServer && tokenStore.get()) {
       // Courtesy call only — a stateless JWT has nothing to revoke, so a
       // failure here changes nothing and must not block signing out.

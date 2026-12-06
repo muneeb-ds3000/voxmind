@@ -102,9 +102,21 @@ class HistoryEntry(BaseModel):
             status=pc.status if pc is not None else ProcessingStatus.UPLOADED,
             file_type=uf.file_type,
             category=uf.category,
-            has_extracted_text=_has_text(pc.extracted_text) if pc is not None else False,
-            has_summary=_has_text(pc.summary) if pc is not None else False,
-            has_explanation=_has_text(pc.explanation) if pc is not None else False,
+            has_extracted_text=(
+                agg.has_extracted_text
+                if agg.has_extracted_text is not None
+                else (_has_text(pc.extracted_text) if pc is not None else False)
+            ),
+            has_summary=(
+                agg.has_summary
+                if agg.has_summary is not None
+                else (_has_text(pc.summary) if pc is not None else False)
+            ),
+            has_explanation=(
+                agg.has_explanation
+                if agg.has_explanation is not None
+                else (_has_text(pc.explanation) if pc is not None else False)
+            ),
             audio=(
                 None
                 if audio is None

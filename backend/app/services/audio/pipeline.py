@@ -28,10 +28,12 @@ pipeline end-to-end with a fake engine — no real TTS model, GPU, or Ollama.
 from __future__ import annotations
 
 import logging
+import time
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from app.core.perf import record_perf
 from app.core.tiers import Tier, get_active_profile, get_active_tier, has_llm
 from app.crud import audio as audio_crud
 from app.crud import file as file_crud
@@ -106,6 +108,7 @@ def run_audio_generation(
             # The narration voice is the owner's saved preference, read here
             # rather than passed in by the caller so every entry point into
             # audio generation honours it without having to remember to.
+            t_tts = time.perf_counter()
             voice = uf.user.tts_voice
             spec = registry.resolve_tts(tier, decision.usable_gpu)
             with runtime.load_model(
@@ -114,9 +117,22 @@ def run_audio_generation(
                     tier, decision.usable_gpu, voice=voice
                 ),
             ) as tts_engine:
+                if hasattr(tts_engine, "set_voice"):
+                    tts_engine.set_voice(voice)
                 engine_name, duration, timings = audio_file.render_with_timings(
                     tts_engine, text, out_path, progress_id=pc.id
                 )
+            record_perf(
+                "tts",
+                file_id=uf.id,
+                mode=mode.value,
+                tier=tier.value,
+                engine=engine_name,
+                segments=len(timings),
+                chars=len(text),
+                duration_s=round(duration, 2),
+                wall_ms=round((time.perf_counter() - t_tts) * 1000.0, 1),
+            )
 
             # Per-mode upsert. Only THIS mode's previous file is replaced — the
             # other modes' recordings are left alone, which is the whole point

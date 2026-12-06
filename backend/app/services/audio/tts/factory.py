@@ -33,6 +33,14 @@ _ENGINE_CLASSES: dict[Engine, type] = {
 }
 
 
+def resolve_kokoro_device(gpu_usable: bool) -> str:
+    """Resolve the effective Kokoro execution device ('cpu' or 'cuda')."""
+    pref = (settings.KOKORO_DEVICE or "auto").strip().lower()
+    if pref == "cpu":
+        return "cpu"
+    return "cuda" if gpu_usable else "cpu"
+
+
 def get_tts_engine(
     tier: Tier, gpu_usable: bool, voice: str | None = None
 ) -> TTSEngine:
@@ -48,12 +56,5 @@ def get_tts_engine(
     if engine_cls is None:  # pragma: no cover - resolve_tts only yields the three
         raise ValueError(f"No TTS engine wrapper for {engine!r}")
     if engine is Engine.KOKORO:
-        pref = (settings.KOKORO_DEVICE or "auto").strip().lower()
-        if pref == "cpu":
-            device = "cpu"
-        elif pref == "cuda":
-            device = "cuda" if gpu_usable else "cpu"
-        else:
-            device = "cuda" if gpu_usable else "cpu"
-        return engine_cls(voice=voice, device=device)
+        return engine_cls(voice=voice, device=resolve_kokoro_device(gpu_usable))
     return engine_cls()

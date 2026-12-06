@@ -42,13 +42,18 @@ def _enforce_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
     if isinstance(dbapi_connection, sqlite3.Connection):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=15000")
+        db_row = cursor.execute("PRAGMA database_list").fetchone()
+        if db_row and len(db_row) >= 3 and db_row[2]:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
 
 _is_sqlite = settings.DATABASE_URL.startswith("sqlite")
 
 # SQLite needs check_same_thread=False so the connection can be used across
 # FastAPI's threadpool. This arg is invalid on other backends, so it is gated.
-_connect_args = {"check_same_thread": False} if _is_sqlite else {}
+_connect_args = {"check_same_thread": False, "timeout": 15} if _is_sqlite else {}
 
 engine = create_engine(
     settings.DATABASE_URL,

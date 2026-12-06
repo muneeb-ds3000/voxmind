@@ -445,7 +445,7 @@ def run_download() -> None:
             finally:
                 _active_progress = None
         if (
-            state.tier == Tier.C.value
+            state.tier == Tier.D.value
             and not nltk_punkt_present()
             and "pytest" not in sys.modules
         ):
@@ -722,9 +722,8 @@ def cleanup_other_tiers(keep: Tier) -> list[str]:
 def _remove_ollama(tag: str) -> bool:
     """Best-effort ``ollama rm <tag>``; returns True if a removal was attempted."""
     try:
-        import ollama
-
-        ollama.Client(host=settings.OLLAMA_HOST).delete(tag)
+        ollama_client._fetch_client(settings.OLLAMA_HOST, short_timeout=True).delete(tag)
+        ollama_client.invalidate_models_cache(settings.OLLAMA_HOST)
         return True
     except Exception:  # noqa: BLE001 - server down / model absent / old client
         logger.debug("Could not remove Ollama model %s", tag, exc_info=True)

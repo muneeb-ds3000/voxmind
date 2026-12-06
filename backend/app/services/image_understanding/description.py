@@ -28,11 +28,13 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
+from app.core.config import settings
+from app.core.perf import record_perf
 from app.core.tiers import Tier, has_llm
 from app.models.enums import FileCategory
 from app.services import job_progress
 from app.services.extraction import image_positions
-from app.services.models import ollama_client, registry
+from app.services.models import ollama_client, registry, runtime
 from app.services.models.registry import Engine, Task
 
 logger = logging.getLogger(__name__)
@@ -60,16 +62,79 @@ def _strip_preamble(text: str) -> str:
     return cleaned or text.strip()
 
 
-def describe_image(image_path: str | Path, tier: Tier) -> str:
-    """Describe a single image. Tier A/B use Gemma; Tier C returns the sentinel."""
+def _full_res_ocr_hint(image_path: Path, tier: Tier) -> str:
+    """Extract small/dense text via RapidOCR on the full-resolution image when downscaled."""
+    cap = int(getattr(settings, "VISION_MAX_IMAGE_EDGE", 1280) or 0)
+    if cap <= 0:
+        return ""
+    try:
+        from PIL import Image
+
+        with Image.open(image_path) as im:
+            w, h = im.size
+        if max(w, h) <= cap:
+            return ""
+    except Exception:
+        return ""
+
+    try:
+        from app.services.ocr import engines
+
+        ocr_spec = registry.resolve(tier, Task.OCR)
+        if ocr_spec.engine is not Engine.RAPIDOCR:
+            return ""
+        with runtime.load_model(
+            ocr_spec, lambda: engines.get_engine(Engine.RAPIDOCR)
+        ) as engine:
+            result = engine.recognize([image_path])
+        text = (getattr(result, "text", "") or "").strip()
+        if len(text) < 15:
+            return ""
+        return text[:2000]
+    except Exception:
+        return ""
+
+
+def _call_vision_model(model: str, prompt: str, image_path: str | Path) -> str:
+    try:
+        return ollama_client.generate_with_image(
+            model, prompt, image_path, temperature=0.3
+        ).strip()
+    except TypeError:
+        return ollama_client.generate_with_image(model, prompt, image_path).strip()
+
+
+def describe_image(
+    image_path: str | Path,
+    tier: Tier,
+    *,
+    skip_ready_check: bool = False,
+) -> str:
+    """Describe a single image. Tier A/B use Gemma; Tier D returns the sentinel."""
     spec = registry.resolve(tier, Task.IMAGE_DESCRIPTION)
     if spec.engine is not Engine.OLLAMA or not spec.model:
         return TIER_C_IMAGE_SENTINEL
 
-    ollama_client.require_ready(spec.model)
-    raw = ollama_client.generate_with_image(
-        spec.model, _IMAGE_PROMPT, image_path
-    ).strip()
+    if not skip_ready_check:
+        ollama_client.require_ready(spec.model)
+
+    path = Path(image_path)
+    prompt = _IMAGE_PROMPT
+    hint = _full_res_ocr_hint(path, tier)
+    if hint:
+        prompt = (
+            f"{_IMAGE_PROMPT}\n\n"
+            "Verbatim text detected by full-resolution OCR "
+            "(use this to preserve exact labels, numbers, and small text):\n"
+            f'"""\n{hint}\n"""'
+        )
+        record_perf(
+            "vision_ocr_hint",
+            tier=tier.value,
+            ocr_hint_chars=len(hint),
+        )
+
+    raw = _call_vision_model(spec.model, prompt, image_path)
     if not raw:
         return TIER_C_IMAGE_SENTINEL
     return _strip_preamble(raw)
@@ -183,12 +248,17 @@ def describe_embedded_images(
     if progress_id is not None and target_count > 0:
         job_progress.configure(progress_id, "Analyzing images", total=target_count)
 
+    ready_checked = False
     results: list[str] = []
     for path in paths:
         if selected_set is not None and _image_index(path) not in selected_set:
             results.append("")
             continue
-        results.append(describe_image(path, tier))
+        try:
+            results.append(describe_image(path, tier, skip_ready_check=ready_checked))
+        except TypeError:
+            results.append(describe_image(path, tier))
+        ready_checked = True
         if progress_id is not None and target_count > 0:
             job_progress.advance(progress_id)
     return results

@@ -17,6 +17,7 @@ export type MotionPref = 'system' | 'reduced';
 export type ReadingMode = 'standard' | 'bionic' | 'dyslexic';
 export type AppTheme = 'paper' | 'sepia' | 'sage' | 'dark' | 'midnight' | 'nord' | 'system';
 export type AutoLockMinutes = 0 | 5 | 15 | 30;
+export type AutoSignOutHours = 0 | 1 | 8 | 24 | 168;
 
 export interface CuratedThemeMeta {
   id: AppTheme;
@@ -118,6 +119,7 @@ export interface Prefs {
   readingMode: ReadingMode;
   theme: AppTheme;
   autoLockMinutes: AutoLockMinutes;
+  autoSignOutHours: AutoSignOutHours;
 }
 
 const DEFAULTS: Prefs = {
@@ -134,6 +136,7 @@ const DEFAULTS: Prefs = {
   readingMode: 'standard',
   theme: 'paper',
   autoLockMinutes: 0,
+  autoSignOutHours: 0,
 };
 
 const READING_SIZE_REM: Record<ReadingSize, string> = {
@@ -146,6 +149,10 @@ const READING_SIZE_REM: Record<ReadingSize, string> = {
 let cache: Prefs = DEFAULTS;
 let hydrated = false;
 let osThemeListenerBound = false;
+let unloadListenerBound = false;
+let lastSentTheme: string | null = null;
+let themeIpcTimer: ReturnType<typeof setTimeout> | null = null;
+let storageWriteTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
 
 function getClientSnapshot(): Prefs {
@@ -201,15 +208,42 @@ function applyToDom(prefs: Prefs): void {
     root.classList.remove('font-dyslexic-active');
   }
 
-  try {
-    const bridge = (
-      window as Window & {
-        voxmindDesktop?: { setTheme?: (theme: string) => Promise<boolean> | void };
+  if (prefs.theme !== lastSentTheme) {
+    const themeToSend = prefs.theme;
+    if (themeIpcTimer !== null) clearTimeout(themeIpcTimer);
+    themeIpcTimer = setTimeout(() => {
+      themeIpcTimer = null;
+      if (lastSentTheme === themeToSend) return;
+      lastSentTheme = themeToSend;
+      try {
+        const bridge = (
+          window as Window & {
+            voxmindDesktop?: { setTheme?: (theme: string) => Promise<boolean> | void };
+          }
+        ).voxmindDesktop;
+        void bridge?.setTheme?.(themeToSend);
+      } catch {
+        /* ignore IPC notification errors outside Electron */
       }
-    ).voxmindDesktop;
-    void bridge?.setTheme?.(prefs.theme);
+    }, 200);
+  }
+}
+
+function writePrefsToStorage(next: Prefs): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    /* ignore IPC notification errors outside Electron */
+    /* storage full or blocked — the in-memory cache still holds this session */
+  }
+}
+
+function flushPendingStorageWrite(): void {
+  if (storageWriteTimer !== null) {
+    clearTimeout(storageWriteTimer);
+    storageWriteTimer = null;
+    if (typeof window !== 'undefined') {
+      writePrefsToStorage(cache);
+    }
   }
 }
 
@@ -219,6 +253,11 @@ export function initPrefs(): void {
   cache = read();
   applyToDom(cache);
   listeners.forEach((fn) => fn());
+
+  if (!unloadListenerBound && typeof window !== 'undefined') {
+    unloadListenerBound = true;
+    window.addEventListener('beforeunload', flushPendingStorageWrite);
+  }
 
   if (!osThemeListenerBound && typeof window !== 'undefined' && window.matchMedia) {
     osThemeListenerBound = true;
@@ -232,20 +271,28 @@ export function initPrefs(): void {
   }
 }
 
-function persist(next: Prefs): void {
+function persist(next: Prefs, { debounced = false }: { debounced?: boolean } = {}): void {
   hydrated = true;
   cache = next;
   applyToDom(next);
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    /* storage full or blocked — the in-memory cache still holds this session */
+  if (debounced) {
+    if (storageWriteTimer !== null) clearTimeout(storageWriteTimer);
+    storageWriteTimer = setTimeout(() => {
+      storageWriteTimer = null;
+      writePrefsToStorage(cache);
+    }, 150);
+  } else {
+    if (storageWriteTimer !== null) {
+      clearTimeout(storageWriteTimer);
+      storageWriteTimer = null;
+    }
+    writePrefsToStorage(next);
   }
   listeners.forEach((fn) => fn());
 }
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
-  persist({ ...getClientSnapshot(), [key]: value });
+  persist({ ...getClientSnapshot(), [key]: value }, { debounced: key === 'audioVolume' });
 }
 
 function subscribe(fn: () => void): () => void {

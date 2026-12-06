@@ -15,6 +15,8 @@ for the Text Understanding flow).
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -102,6 +104,7 @@ def delete(db: Session, audio: GeneratedAudio) -> None:
 def save_summary(db: Session, pc: ProcessedContent, summary: str) -> ProcessedContent:
     """Persist a generated summary WITHOUT changing status (status stays as-is)."""
     pc.summary = summary
+    pc.summary_generated_at = datetime.now(timezone.utc)
     db.add(pc)
     db.commit()
     db.refresh(pc)
@@ -113,6 +116,7 @@ def save_explanation(
 ) -> ProcessedContent:
     """Persist a generated explanation WITHOUT changing status (stays as-is)."""
     pc.explanation = explanation
+    pc.explanation_generated_at = datetime.now(timezone.utc)
     db.add(pc)
     db.commit()
     db.refresh(pc)

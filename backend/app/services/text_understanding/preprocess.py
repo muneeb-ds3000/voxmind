@@ -51,14 +51,8 @@ def clean_text(raw: str) -> str:
 
     text = _strip_control_chars(text)
 
-    # De-hyphenate words split across a line break: "inter-\nnational" →
-    # "international" (allow indentation on the continued line).
-    text = re.sub(r"(\w)-\n[ \t]*(\w)", r"\1\2", text)
-
-    lines = _drop_noise_lines(text.split("\n"))
-
-    # Collapse intra-line whitespace runs (incl. non-breaking spaces) and trim.
-    lines = [re.sub(r"\s+", " ", line).strip() for line in lines]
+    # Preserve fenced code blocks from de-hyphenation, noise stripping, and space collapsing.
+    lines = _clean_lines_preserving_fences(text.split("\n"))
     text = "\n".join(lines)
 
     # Collapse runs of blank lines to a single paragraph break; trim overall.
@@ -75,13 +69,87 @@ def _strip_control_chars(text: str) -> str:
     )
 
 
-def _drop_noise_lines(lines: list[str]) -> list[str]:
-    """Drop bare page numbers and short lines repeated across the document."""
-    stripped = [line.strip() for line in lines]
-    counts = Counter(s for s in stripped if s)
+def _fence_delimiter(stripped: str) -> str | None:
+    if stripped.startswith("```"):
+        return "```"
+    if stripped.startswith("~~~"):
+        return "~~~"
+    return None
 
-    kept: list[str] = []
-    for original, s in zip(lines, stripped):
+
+def _clean_lines_preserving_fences(lines: list[str]) -> list[str]:
+    """De-hyphenate prose, drop header/footer noise, and collapse prose spacing while preserving code fences."""
+    fence_flags: list[bool] = []
+    open_fence: str | None = None
+    for line in lines:
+        s = line.strip()
+        delim = _fence_delimiter(s)
+        if open_fence is None:
+            if delim is not None:
+                open_fence = delim
+                fence_flags.append(True)
+            else:
+                fence_flags.append(False)
+        else:
+            fence_flags.append(True)
+            if s == open_fence or (delim == open_fence and len(s.strip(open_fence[0])) == 0):
+                open_fence = None
+
+    # De-hyphenate adjacent prose lines only (skip fenced code blocks).
+    merged_lines: list[str] = []
+    merged_fenced: list[bool] = []
+    i = 0
+    while i < len(lines):
+        cur = lines[i]
+        cur_fenced = fence_flags[i]
+        if (
+            not cur_fenced
+            and i + 1 < len(lines)
+            and not fence_flags[i + 1]
+            and re.search(r"\w-$", cur.rstrip())
+            and re.match(r"^[ \t]*(\w+)", lines[i + 1])
+        ):
+            cur = cur.rstrip()[:-1] + lines[i + 1].lstrip()
+            i += 2
+            # Handle chained hyphenated line breaks across consecutive prose lines.
+            while (
+                i < len(lines)
+                and not fence_flags[i]
+                and re.search(r"\w-$", cur)
+                and re.match(r"^[ \t]*(\w+)", lines[i])
+            ):
+                cur = cur[:-1] + lines[i].lstrip()
+                i += 1
+            merged_lines.append(cur)
+            merged_fenced.append(False)
+            continue
+        merged_lines.append(cur)
+        merged_fenced.append(cur_fenced)
+        i += 1
+
+    kept = _drop_noise_lines(merged_lines, merged_fenced)
+    out: list[str] = []
+    for line, is_fenced in kept:
+        if is_fenced:
+            out.append(line.rstrip())
+        else:
+            out.append(re.sub(r"\s+", " ", line).strip())
+    return out
+
+
+def _drop_noise_lines(
+    lines: list[str], fenced: list[bool] | None = None
+) -> list[tuple[str, bool]] | list[str]:
+    """Drop bare page numbers and short prose lines repeated across the document."""
+    flags = fenced if fenced is not None else [False] * len(lines)
+    stripped = [line.strip() for line in lines]
+    counts = Counter(s for s, is_f in zip(stripped, flags) if s and not is_f)
+
+    kept_pairs: list[tuple[str, bool]] = []
+    for original, s, is_f in zip(lines, stripped, flags):
+        if is_f:
+            kept_pairs.append((original, True))
+            continue
         if s and _is_page_number(s):
             continue
         if (
@@ -90,8 +158,11 @@ def _drop_noise_lines(lines: list[str]) -> list[str]:
             and len(s.split()) <= _NOISE_MAX_WORDS
         ):
             continue
-        kept.append(original)
-    return kept
+        kept_pairs.append((original, False))
+
+    if fenced is None:
+        return [line for line, _ in kept_pairs]
+    return kept_pairs
 
 
 def _is_page_number(stripped_line: str) -> bool:

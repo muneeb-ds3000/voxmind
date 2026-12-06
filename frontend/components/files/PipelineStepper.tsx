@@ -111,6 +111,28 @@ export function PipelineStepper({
     file.status === 'GENERATING_AUDIO' ||
     (jobProgress !== null && jobProgress !== undefined && !jobProgress.done);
 
+  const serverElapsed = jobProgress?.elapsed_seconds ?? 0;
+  const [extraSeconds, setExtraSeconds] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) setExtraSeconds(0);
+    });
+    if (!isRunning) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const id = window.setInterval(() => {
+      setExtraSeconds((s) => s + 1);
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [isRunning, serverElapsed, file.id]);
+
   // --------------------------------------------------------------------------
   // STATE 1: LIVE GENERATION / LOCAL AI WORKING
   // --------------------------------------------------------------------------
@@ -146,10 +168,24 @@ export function PipelineStepper({
           Math.max(0, Math.round((jobProgress!.current / jobProgress!.total) * 100)),
         )
       : null;
+    const stageLower = (jobProgress?.stage ?? '').toLowerCase();
+    const unitLabel =
+      stageLower.includes('page') || stageLower.includes('ocr') || stageLower.includes('reading')
+        ? 'page'
+        : stageLower.includes('image') || stageLower.includes('vision')
+          ? 'image'
+          : stageLower.includes('combin')
+            ? 'pass'
+            : stageLower.includes('summar') ||
+                stageLower.includes('explain') ||
+                stageLower.includes('refin')
+              ? 'chunk'
+              : 'segment';
     const progressDetail =
       isDeterminate && jobProgress
-        ? ` (segment ${Math.min(jobProgress.current + 1, jobProgress.total)} of ${jobProgress.total})`
+        ? ` (${unitLabel} ${Math.min(jobProgress.current + 1, jobProgress.total)} of ${jobProgress.total})`
         : '';
+    const liveElapsed = serverElapsed + extraSeconds;
     const stageLabel =
       (jobProgress?.stage ?? STATUS_LABEL[file.status] ?? modelSub) + progressDetail;
     const barWidthPercent = percent !== null ? Math.max(percent, isDeterminate && percent === 0 ? 4 : 0) : null;
@@ -182,7 +218,7 @@ export function PipelineStepper({
             )}
             <div className="flex items-center gap-1.5 rounded-md border border-line bg-card/90 px-2 py-0.5 text-[11px] font-mono font-medium text-ink shadow-2xs">
               <span className="size-1.5 rounded-full bg-mint animate-ping" />
-              <span>{formatElapsed(jobProgress?.elapsed_seconds)}</span>
+              <span>{formatElapsed(liveElapsed)}</span>
             </div>
           </div>
         </div>

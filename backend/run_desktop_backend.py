@@ -78,6 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     seed_bundled_nltk_data(BACKEND_ROOT, Path(os.environ["NLTK_DATA_DIR"]))
     run_database_migrations(BACKEND_ROOT)
 
+    from app.core.logging_config import configure_logging  # noqa: E402
+
+    configure_logging()
+
     import uvicorn  # noqa: E402
     from app.main import app  # noqa: E402
 

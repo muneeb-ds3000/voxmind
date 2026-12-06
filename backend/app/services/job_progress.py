@@ -26,10 +26,30 @@ from dataclasses import dataclass
 # One entry per in-flight job. A dict rather than a cache: entries are removed
 # when the job ends, so it cannot grow without bound.
 _jobs: dict[int, "JobProgress"] = {}
+_FINISHED_TTL_SECONDS = 300.0
+_MAX_JOBS = 256
 
 # BackgroundTasks may run on a worker thread, so mutation is guarded. The
 # critical sections are a few field writes — contention is not a concern.
 _lock = threading.Lock()
+
+
+def _prune_locked(now: float | None = None) -> None:
+    """Caller must hold ``_lock``."""
+    ts = time.monotonic() if now is None else now
+    expired = [
+        k
+        for k, job in _jobs.items()
+        if job.finished_at is not None and (ts - job.finished_at) > _FINISHED_TTL_SECONDS
+    ]
+    for k in expired:
+        _jobs.pop(k, None)
+    if len(_jobs) > _MAX_JOBS:
+        finished = sorted(
+            ((job.finished_at or 0.0, k) for k, job in _jobs.items() if job.finished_at is not None)
+        )
+        for _, k in finished[: max(0, len(_jobs) - _MAX_JOBS)]:
+            _jobs.pop(k, None)
 
 
 @dataclass
@@ -43,6 +63,7 @@ class JobProgress:
     # Set once by ``finish``: how long the job took, frozen. ``None`` while it
     # is still running, which is also how the UI tells the two apart.
     finished_seconds: float | None = None
+    finished_at: float | None = None
 
     @property
     def elapsed_seconds(self) -> float:
@@ -68,6 +89,7 @@ class JobProgress:
 def start(processed_content_id: int, stage: str, total: int = 1) -> None:
     """Begin tracking a job, replacing any previous entry for this record."""
     with _lock:
+        _prune_locked()
         _jobs[processed_content_id] = JobProgress(
             stage=stage, current=0, total=max(1, total), started_at=time.monotonic()
         )
@@ -81,6 +103,7 @@ def ensure_started(processed_content_id: int, stage: str, total: int = 1) -> Non
     already initialized the entry moments before the background task started.
     """
     with _lock:
+        _prune_locked()
         job = _jobs.get(processed_content_id)
         if job is None or job.finished_seconds is not None:
             _jobs[processed_content_id] = JobProgress(
@@ -97,6 +120,7 @@ def configure(processed_content_id: int, stage: str, total: int = 1) -> None:
     """
     norm_total = max(1, total)
     with _lock:
+        _prune_locked()
         job = _jobs.get(processed_content_id)
         if job is None or job.finished_seconds is not None:
             _jobs[processed_content_id] = JobProgress(
@@ -164,5 +188,8 @@ def finish(processed_content_id: int) -> None:
         job = _jobs.get(processed_content_id)
         if job is None:
             return
+        now = time.monotonic()
         job.finished_seconds = job.elapsed_seconds
+        job.finished_at = now
         job.current = job.total
+        _prune_locked(now)

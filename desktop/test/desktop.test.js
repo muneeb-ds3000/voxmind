@@ -228,10 +228,25 @@ describe('ProcessManager', () => {
       assert.equal(vulkanEnv.OLLAMA_FLASH_ATTENTION, '1');
       assert.equal(vulkanEnv.OLLAMA_KV_CACHE_TYPE, 'q8_0');
       assert.equal(vulkanEnv.OLLAMA_VULKAN, '1');
+      assert.equal(vulkanEnv.OLLAMA_IGPU_ENABLE, '1');
+      assert.equal(vulkanEnv.LLAMA_ARG_CACHE_RAM, '0');
+      assert.equal(vulkanEnv.OLLAMA_MAX_LOADED_MODELS, '1');
+      assert.equal(vulkanEnv.OLLAMA_NO_CLOUD, '1');
       assert.ok(fs.existsSync(vulkanEnv.OLLAMA_MODELS));
 
+      const vulkanDisabledEnv = buildOllamaEnv({}, {
+        ollamaHost: '127.0.0.1:11503',
+        ollamaBundled: true,
+        ollamaBin,
+        dataDir,
+        igpuAcceleration: false,
+      });
+      assert.equal(vulkanDisabledEnv.OLLAMA_VULKAN, '1');
+      assert.equal(vulkanDisabledEnv.OLLAMA_IGPU_ENABLE, '0');
+      assert.equal(vulkanDisabledEnv.LLAMA_ARG_CACHE_RAM, '0');
+
       const customEnv = buildOllamaEnv(
-        { OLLAMA_KV_CACHE_TYPE: 'f16', OLLAMA_FLASH_ATTENTION: '0' },
+        { OLLAMA_KV_CACHE_TYPE: 'f16', OLLAMA_FLASH_ATTENTION: '0', LLAMA_ARG_CACHE_RAM: '512' },
         {
           ollamaHost: '127.0.0.1:11502',
           ollamaBundled: true,
@@ -241,6 +256,7 @@ describe('ProcessManager', () => {
       );
       assert.equal(customEnv.OLLAMA_KV_CACHE_TYPE, 'f16');
       assert.equal(customEnv.OLLAMA_FLASH_ATTENTION, '0');
+      assert.equal(customEnv.LLAMA_ARG_CACHE_RAM, '512');
 
       fs.mkdirSync(path.join(ollamaDir, 'lib', 'ollama', 'cuda_v12'), { recursive: true });
       const cudaEnv = buildOllamaEnv({}, {
@@ -250,6 +266,8 @@ describe('ProcessManager', () => {
         dataDir,
       });
       assert.equal(cudaEnv.OLLAMA_VULKAN, undefined);
+      assert.equal(cudaEnv.OLLAMA_IGPU_ENABLE, undefined);
+      assert.equal(cudaEnv.LLAMA_ARG_CACHE_RAM, '0');
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

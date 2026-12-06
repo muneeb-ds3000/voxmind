@@ -17,7 +17,9 @@ also guards it as defense-in-depth. The LLM seam (``ollama_client``) is mockable
 from __future__ import annotations
 
 import logging
+import time
 
+from app.core.perf import record_perf
 from app.core.tiers.tier import Tier
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
@@ -70,18 +72,28 @@ def _explain_llm(
     *,
     tier: Tier | None = None,
 ) -> str:
+    t0 = time.perf_counter()
     chunks = chunker.chunk_text(text)
     ollama_client.require_ready(model)
+    prof_kwargs = ollama_client.profile_kwargs_for(tier)
+    resolved_ctx = prof_kwargs.get("num_ctx") or ollama_client.num_ctx_for_model(model)
 
     # One chunk keeps total=1 (indeterminate UI bar) while recording real
     # elapsed/finished timing so the completion badge displays cleanly.
     if progress_id is not None:
         job_progress.configure(progress_id, "Explaining", total=max(1, len(chunks)))
 
-    parts = []
+    parts: list[str] = []
     total_chunks = len(chunks)
     for chunk_idx, chunk in enumerate(chunks, start=1):
         # Every chunk's output ends up in the result, so all of it streams.
+        if (
+            chunk_idx > 1
+            and progress_id is not None
+            and any(parts)
+            and token_stream.is_active(progress_id)
+        ):
+            token_stream.publish(progress_id, "\n\n")
         parts.append(
             _generate(
                 model,
@@ -99,6 +111,15 @@ def _explain_llm(
         if progress_id is not None:
             job_progress.advance(progress_id)
 
+    record_perf(
+        "explain",
+        model=model,
+        tier=tier.value if tier else None,
+        num_ctx=resolved_ctx,
+        chunks=total_chunks,
+        chars=len(text),
+        wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+    )
     return "\n\n".join(part for part in parts if part).strip()
 
 
@@ -111,18 +132,39 @@ def _generate(model: str, prompt: str, stream_id: int | None, *, tier: Tier | No
     prof_kwargs = ollama_client.profile_kwargs_for(tier)
     ctx = prof_kwargs.get("num_ctx", ollama_client.recommended_num_ctx(model, len(prompt), tier=tier))
     if stream_id is None or not token_stream.is_active(stream_id):
-        return ollama_client.generate_text(
+        try:
+            return ollama_client.generate_text(
+                model,
+                prompt,
+                temperature=0.4,
+                num_ctx=ctx,
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
+            ).strip()
+        except TypeError:
+            return ollama_client.generate_text(
+                model,
+                prompt,
+                num_ctx=ctx,
+                keep_alive=prof_kwargs.get("keep_alive"),
+                num_thread=prof_kwargs.get("num_thread"),
+            ).strip()
+    try:
+        return ollama_client.generate_text_streamed(
             model,
             prompt,
+            lambda delta: token_stream.publish(stream_id, delta),
+            temperature=0.4,
             num_ctx=ctx,
             keep_alive=prof_kwargs.get("keep_alive"),
             num_thread=prof_kwargs.get("num_thread"),
-        ).strip()
-    return ollama_client.generate_text_streamed(
-        model,
-        prompt,
-        lambda delta: token_stream.publish(stream_id, delta),
-        num_ctx=ctx,
-        keep_alive=prof_kwargs.get("keep_alive"),
-        num_thread=prof_kwargs.get("num_thread"),
-    )
+        )
+    except TypeError:
+        return ollama_client.generate_text_streamed(
+            model,
+            prompt,
+            lambda delta: token_stream.publish(stream_id, delta),
+            num_ctx=ctx,
+            keep_alive=prof_kwargs.get("keep_alive"),
+            num_thread=prof_kwargs.get("num_thread"),
+        )
