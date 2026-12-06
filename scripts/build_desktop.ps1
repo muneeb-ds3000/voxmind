@@ -245,6 +245,10 @@ if (-not $SkipPythonStage) {
     Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "install", "--cache-dir", $PipCacheDir, "-r", $ReqsFile) -StepName "Install backend desktop requirements"
     Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "spacy", "download", "en_core_web_sm") -StepName "Install spaCy en_core_web_sm"
 
+    # Swap CPU-only onnxruntime for onnxruntime-directml so DirectML GPU TTS works without DLL collisions.
+    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "uninstall", "-y", "onnxruntime") -StepName "Remove CPU-only onnxruntime"
+    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "install", "--cache-dir", $PipCacheDir, "--force-reinstall", "--no-deps", "onnxruntime-directml") -StepName "Install onnxruntime-directml"
+
     # Trim stdlib/test/header bloat safely to stay well below NSIS's 2 GB ceiling
     foreach ($relTrim in @(
         "Lib\test",
@@ -294,11 +298,12 @@ import fitz, pdfplumber, docx, pptx, ebooklib, bs4, markdown, striprtf
 import PIL, pillow_heif, filetype
 import psutil, cpuinfo, pynvml, huggingface_hub
 import rapidocr_onnxruntime, sumy, nltk, numpy, faster_whisper
-import ollama, kokoro, soundfile, spacy, en_core_web_sm, torch
+import ollama, kokoro, kokoro_onnx, onnxruntime as ort, soundfile, spacy, en_core_web_sm, torch
 assert torch.cuda.is_available() is False, 'Expected CPU-only PyTorch in portable bundle'
+assert 'DmlExecutionProvider' in ort.get_available_providers(), f'Missing DmlExecutionProvider: {ort.get_available_providers()}'
 nlp = en_core_web_sm.load()
 assert nlp is not None
-print('HERMETIC_PYTHON_SANITY_OK', torch.__version__, spacy.__version__)
+print('HERMETIC_PYTHON_SANITY_OK', torch.__version__, spacy.__version__, ort.__version__, ort.get_available_providers())
 "@
 Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-c", $SanityCode) -StepName "Hermetic Python import sanity check"
 

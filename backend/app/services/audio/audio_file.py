@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import wave
+from collections.abc import Callable
 from pathlib import Path
 
 from app.core.config import settings
@@ -214,6 +215,8 @@ def render_with_timings(
     text: str,
     out_path: str | Path,
     progress_id: int | None = None,
+    *,
+    on_segment: Callable[[AudioData, list[dict[str, object]], int, int], None] | None = None,
 ) -> tuple[str, float, list[dict[str, object]]]:
     """Synthesize ``text`` streaming PCM frames directly to disk, return ``(engine_name, duration, timings)``."""
     segments = segment_text(text)
@@ -230,8 +233,9 @@ def render_with_timings(
     timings: list[dict[str, object]] = []
     cursor = 0.0
     wav_handle: wave.Wave_write | None = None
+    total_segments = len(segments)
     try:
-        for segment in segments:
+        for idx, segment in enumerate(segments, start=1):
             job_progress.raise_if_cancelled(progress_id)
             block = engine.synthesize(segment)
             if wav_handle is None:
@@ -243,9 +247,10 @@ def render_with_timings(
                 wav_handle.writeframes(block.pcm)
 
             chunk_timings = getattr(block, "timings", ()) or ()
+            added_timings: list[dict[str, object]] = []
             if chunk_timings:
                 for span in chunk_timings:
-                    timings.append(
+                    added_timings.append(
                         {
                             "text": span.text,
                             "start": round(cursor + span.start_time, 3),
@@ -253,16 +258,19 @@ def render_with_timings(
                         }
                     )
             else:
-                timings.append(
+                added_timings.append(
                     {
                         "text": segment,
                         "start": round(cursor, 3),
                         "end": round(cursor + block.duration_seconds, 3),
                     }
                 )
+            timings.extend(added_timings)
             cursor += block.duration_seconds
             if progress_id is not None:
                 job_progress.advance(progress_id)
+            if on_segment is not None:
+                on_segment(block, added_timings, idx, total_segments)
 
         if wav_handle is not None:
             wav_handle.close()

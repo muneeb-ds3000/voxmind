@@ -126,6 +126,7 @@ import {
   type StudyNote,
   isTextJobRunning,
   summaryStaleReason,
+  type AudioLiveStatus,
 } from '@/types/api';
 
 // Loaded only when someone actually edits. The editor carries ProseMirror and
@@ -174,6 +175,10 @@ export default function FileDetailPage({
   const jumpRequest = useAudioStore((s) => s.jumpRequest);
   const loadAudio = useAudioStore((s) => s.load);
   const enqueueAudio = useAudioStore((s) => s.enqueue);
+  const startLiveAudio = useAudioStore((s) => s.startLive);
+  const syncLiveAudio = useAudioStore((s) => s.syncLiveStatus);
+  const upgradeLiveAudio = useAudioStore((s) => s.upgradeLiveToFinal);
+  const clearAudio = useAudioStore((s) => s.clear);
 
   const { data: file, isPending, error } = useFileDetail(fileId);
   const { data: embeddedImagesData } = useEmbeddedImages(
@@ -234,6 +239,9 @@ export default function FileDetailPage({
   const [busyMode, setBusyMode] = useState<OutputMode | null>(null);
   const [cancellingJob, setCancellingJob] = useState(false);
   const pendingAudioModeRef = useRef<OutputMode | null>(null);
+  const liveStartedJobRef = useRef<string | null>(null);
+  const userInitiatedLiveRef = useRef(false);
+  const [liveStatus, setLiveStatus] = useState<AudioLiveStatus | null>(null);
   const [activeSummarizeOpts, setActiveSummarizeOpts] = useState<SummarizeOptions>({
     profile: 'structured_clean',
     detail_level: 'balanced',
@@ -496,6 +504,12 @@ export default function FileDetailPage({
 
     if (becameFailed) {
       pendingAudioModeRef.current = null;
+      liveStartedJobRef.current = null;
+      userInitiatedLiveRef.current = false;
+      setLiveStatus(null);
+      if (track?.fileId === fileId && track?.live) {
+        clearAudio();
+      }
       setBusyMode(null);
     }
 
@@ -518,6 +532,9 @@ export default function FileDetailPage({
     if (!finishedAudio) return;
     const completedAudioMode = pendingAudioModeRef.current ?? mode;
     pendingAudioModeRef.current = null;
+    liveStartedJobRef.current = null;
+    userInitiatedLiveRef.current = false;
+    setLiveStatus(null);
     void (async () => {
       // Now the file exists, so this answer is real — unlike asking straight
       // after the POST, which is what left the page with no player and a
@@ -526,13 +543,11 @@ export default function FileDetailPage({
       if (!info) return;
       queryClient.setQueryData(queryKeys.audioInfo(fileId), info);
       if (info.available) {
-        await loadAudio({
+        await upgradeLiveAudio({
           fileId,
           filename: file.original_filename,
           mode: completedAudioMode,
           durationSeconds: info.duration_seconds,
-          forceReload: true,
-          ignoreSavedResume: true,
         });
       }
     })();
@@ -540,6 +555,60 @@ export default function FileDetailPage({
     // alone, or switching tabs would replay a completion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file?.status]);
+
+  const activeLiveMode =
+    file?.status === 'GENERATING_AUDIO'
+      ? (busyMode ?? mode)
+      : null;
+  const liveFileStatus = file?.status ?? null;
+  const liveFileOriginalName = file?.original_filename ?? '';
+
+  useEffect(() => {
+    if (liveFileStatus !== 'GENERATING_AUDIO' || !activeLiveMode || !liveFileOriginalName) {
+      return;
+    }
+    let cancelled = false;
+    const pollLive = async () => {
+      try {
+        const res = await audioApi.liveStatus(fileId, activeLiveMode);
+        if (cancelled) return;
+        setLiveStatus(res);
+        if (res.chunks.length > 0) {
+          syncLiveAudio(fileId, activeLiveMode, res);
+          const jobKey = res.job_id ?? 'active';
+          if (userInitiatedLiveRef.current && liveStartedJobRef.current !== jobKey) {
+            liveStartedJobRef.current = jobKey;
+            await startLiveAudio({
+              fileId,
+              filename: liveFileOriginalName,
+              mode: activeLiveMode,
+              status: res,
+              autoPlay: true,
+            });
+          }
+        }
+      } catch {
+        /* ignore transient poll error while audio job spins up */
+      }
+    };
+    void pollLive();
+    const timer = window.setInterval(() => {
+      void pollLive();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [
+    liveFileStatus,
+    liveFileOriginalName,
+    fileId,
+    activeLiveMode,
+    startLiveAudio,
+    syncLiveAudio,
+  ]);
+
+  const visibleLiveStatus = file?.status === 'GENERATING_AUDIO' ? liveStatus : null;
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.file(fileId) });
@@ -550,6 +619,12 @@ export default function FileDetailPage({
     try {
       const updated = await filesApi.cancelJob(fileId);
       pendingAudioModeRef.current = null;
+      liveStartedJobRef.current = null;
+      userInitiatedLiveRef.current = false;
+      setLiveStatus(null);
+      if (track?.fileId === fileId && track?.live) {
+        clearAudio();
+      }
       setBusyMode(null);
       const settled = updated.status === 'COMPLETED' || updated.status === 'EXTRACTED';
       toast(settled ? 'Task cancelled.' : 'Stopping active task…');
@@ -878,6 +953,8 @@ export default function FileDetailPage({
   const handleRegenerate = async () => {
     if (!file) return;
     pendingAudioModeRef.current = mode;
+    liveStartedJobRef.current = null;
+    userInitiatedLiveRef.current = true;
     setBusyMode(mode);
     try {
       // POST returns as soon as the job is SCHEDULED — generation happens in a
@@ -890,6 +967,7 @@ export default function FileDetailPage({
       await refresh();
     } catch (err) {
       pendingAudioModeRef.current = null;
+      userInitiatedLiveRef.current = false;
       setBusyMode(null);
       toast.error(
         err instanceof ApiError ? err.message : 'Couldn’t make the audio. Try again.',
@@ -1500,6 +1578,18 @@ export default function FileDetailPage({
             isAudioStale={isAudioStale}
             onCancel={handleCancelJob}
             isCancelling={cancellingJob}
+            liveReadyChunks={visibleLiveStatus?.chunks.length ?? 0}
+            onListenLive={() => {
+              if (!visibleLiveStatus || visibleLiveStatus.chunks.length === 0) return;
+              liveStartedJobRef.current = visibleLiveStatus.job_id ?? 'active';
+              void startLiveAudio({
+                fileId,
+                filename: file.original_filename,
+                mode: visibleLiveStatus.mode,
+                status: visibleLiveStatus,
+                autoPlay: true,
+              });
+            }}
             onJumpToImages={() => {
               if (!includesImageContent(file) && canEnrichWithImages(file, tier)) {
                 handleOpenImagePicker();

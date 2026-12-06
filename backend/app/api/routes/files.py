@@ -101,7 +101,7 @@ from app.services import (
     storage,
     token_stream,
 )
-from app.services.audio import audio_file, narration_prefs
+from app.services.audio import audio_file, live_stream, narration_prefs
 from app.services.extraction import detector
 from app.services.extraction.detector import (
     InvalidFileError,
@@ -1199,6 +1199,7 @@ def delete_file(
     file_crud.delete_file(db, uf)
     storage.delete_file_dir(user_id, file_id)
     if pc_id is not None:
+        live_stream.cleanup_for_file(user_id, pc_id)
         audio_file.delete_audio_dir(user_id, pc_id)
         token_stream.clear(pc_id)
         job_progress.clear(pc_id)

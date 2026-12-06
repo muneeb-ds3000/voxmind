@@ -8,9 +8,16 @@ const path = require('node:path');
 const { findFreePort, isHttpReachable, waitForHttp } = require('./ports');
 const { resolveRuntimePaths, syncStandaloneAssets } = require('./runtimePaths');
 const { updateDesktopPrefs } = require('./desktopPrefs');
+const {
+  CudaRunnerInstaller,
+  detectBundledOllamaVersion,
+  readInstalledCudaRunner,
+} = require('./cudaRunner');
 
 const _VULKAN_FATAL_RE =
   /VK_ERROR_DEVICE_LOST|device lost|ggml_vulkan.*(?:error|failed)|llama runner process has terminated|exit status 0xc0000005/i;
+const _CUDA_FATAL_RE =
+  /CUDA error|no CUDA-capable device|cublas.*(?:error|failed)|cudaGetDeviceCount.*failed|exit status 0xc0000005/i;
 
 function resolveDataDir(overrideDir = null) {
   if (overrideDir && String(overrideDir).trim()) {
@@ -172,6 +179,10 @@ class ProcessManager {
     this.ollamaBundled = false;
     this.ollamaKvQuantized = false;
     this.ollamaVulkanEnabled = false;
+    this.ollamaUsingCuda = false;
+    this.ollamaCudaBackend = null;
+    this.bundledOllamaVersion = null;
+    this.effectiveOllamaBin = null;
     this.ollamaEntry = null;
     this.ollamaPaths = null;
     this.igpuAcceleration = options.igpuAcceleration !== false;
@@ -179,17 +190,68 @@ class ProcessManager {
     this.igpuFallbackReason = options.igpuFallbackReason || null;
     this._igpuFallbackTriggered = false;
     this._vulkanErrorTimestamps = [];
+    this.preferCudaRunner = options.preferCudaRunner !== false;
+    this.cudaFallbackActive = Boolean(options.cudaFallbackActive);
+    this.cudaFallbackReason = options.cudaFallbackReason || null;
+    this._cudaFallbackTriggered = false;
+    this._cudaErrorTimestamps = [];
     this._restartingOllama = false;
+    this.cudaInstaller = new CudaRunnerInstaller({
+      dataDir: this.dataDir,
+      onProgress: options.onCudaRunnerProgress || null,
+    });
+  }
+
+  _resolveEffectiveOllamaBin(paths) {
+    if (!paths?.ollamaBin) {
+      return { ollamaBin: null, isCuda: false, cudaBackend: null };
+    }
+    if (!this.bundledOllamaVersion && paths.ollamaBundled) {
+      this.bundledOllamaVersion = detectBundledOllamaVersion(paths.ollamaBin);
+    }
+    if (paths.ollamaBundled && !this.options.verifyOllama && this.preferCudaRunner) {
+      const cudaInfo = readInstalledCudaRunner(this.dataDir, this.bundledOllamaVersion);
+      if (cudaInfo.installed && cudaInfo.versionMatches && cudaInfo.ollamaBin) {
+        return {
+          ollamaBin: cudaInfo.ollamaBin,
+          isCuda: true,
+          cudaBackend: cudaInfo.backend,
+        };
+      }
+    }
+    return { ollamaBin: paths.ollamaBin, isCuda: false, cudaBackend: null };
   }
 
   getOllamaAccelState() {
+    const cudaInfo = readInstalledCudaRunner(this.dataDir, this.bundledOllamaVersion);
+    let activeBackend = 'external';
+    if (this.ollamaManaged) {
+      if (this.ollamaUsingCuda) {
+        activeBackend = 'cuda';
+      } else if (this.ollamaVulkanEnabled) {
+        activeBackend = 'vulkan';
+      } else {
+        activeBackend = 'cpu';
+      }
+    }
     return {
       managed: this.ollamaManaged,
+      activeBackend,
       vulkanEnabled: this.ollamaVulkanEnabled,
       igpuAcceleration: this.igpuAcceleration,
       igpuFallbackActive: this.igpuFallbackActive,
       igpuFallbackReason: this.igpuFallbackReason,
       cacheRamDisabled: true,
+      cudaInstalled: cudaInfo.installed,
+      cudaEnabled: this.preferCudaRunner,
+      cudaBackend: cudaInfo.backend,
+      cudaVersion: cudaInfo.version,
+      cudaVersionMatches: cudaInfo.versionMatches,
+      cudaSizeBytes: cudaInfo.sizeBytes,
+      cudaFallbackActive: this.cudaFallbackActive,
+      cudaFallbackReason: this.cudaFallbackReason,
+      bundledOllamaVersion: this.bundledOllamaVersion,
+      cudaDownload: this.cudaInstaller.getState(),
     };
   }
 
@@ -256,13 +318,32 @@ class ProcessManager {
     return entry;
   }
 
+  async _stopOllamaProcess() {
+    const prevEntry = this.ollamaEntry;
+    if (prevEntry && prevEntry.child && !prevEntry.exited) {
+      killProcessTree(prevEntry.child);
+      for (let i = 0; i < 12; i += 1) {
+        if (prevEntry.exited) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    this.ollamaEntry = null;
+  }
+
   _spawnManagedOllama(paths, ollamaPort, igpuAccel) {
     const ollamaHost = `127.0.0.1:${ollamaPort}`;
     const origin = `http://${ollamaHost}`;
+    const resolved = this._resolveEffectiveOllamaBin(paths);
+    const activeBin = resolved.ollamaBin || paths.ollamaBin;
+    const isCuda = resolved.isCuda;
+    this.effectiveOllamaBin = activeBin;
+    this.ollamaUsingCuda = isCuda;
+    this.ollamaCudaBackend = resolved.cudaBackend;
+
     const env = buildOllamaEnv(process.env, {
       ollamaHost,
       ollamaBundled: Boolean(paths.ollamaBundled),
-      ollamaBin: paths.ollamaBin,
+      ollamaBin: activeBin,
       dataDir: this.dataDir,
       igpuAcceleration: igpuAccel,
     });
@@ -274,17 +355,29 @@ class ProcessManager {
 
     const entry = this._spawnLogged({
       name: 'ollama',
-      command: paths.ollamaBin,
+      command: activeBin,
       args: ['serve'],
-      cwd: path.dirname(paths.ollamaBin),
+      cwd: path.dirname(activeBin),
       env,
       onLine: (line, curEntry) => {
+        if (curEntry !== this.ollamaEntry || this.stopped || this._restartingOllama || !this.ollamaManaged) {
+          return;
+        }
+        if (this.ollamaUsingCuda && !this._cudaFallbackTriggered) {
+          if (_CUDA_FATAL_RE.test(line)) {
+            const now = Date.now();
+            this._cudaErrorTimestamps = this._cudaErrorTimestamps.filter(
+              (t) => now - t <= 60000,
+            );
+            this._cudaErrorTimestamps.push(now);
+            if (this._cudaErrorTimestamps.length >= 2) {
+              void this._triggerCudaFallback(`CUDA error (${line.slice(0, 120)})`);
+            }
+          }
+          return;
+        }
         if (
-          curEntry !== this.ollamaEntry ||
-          this.stopped ||
-          this._restartingOllama ||
           this._igpuFallbackTriggered ||
-          !this.ollamaManaged ||
           !this.ollamaVulkanEnabled ||
           !this.igpuAcceleration
         ) {
@@ -302,12 +395,17 @@ class ProcessManager {
         }
       },
       onExit: (code, _signal, curEntry) => {
+        if (curEntry !== this.ollamaEntry || this.stopped || this._restartingOllama || !this.ollamaManaged) {
+          return;
+        }
+        if (this.ollamaUsingCuda && !this._cudaFallbackTriggered) {
+          if (code !== 0) {
+            void this._triggerCudaFallback(`Ollama CUDA process exited (code ${code})`);
+          }
+          return;
+        }
         if (
-          curEntry !== this.ollamaEntry ||
-          this.stopped ||
-          this._restartingOllama ||
           this._igpuFallbackTriggered ||
-          !this.ollamaManaged ||
           !this.ollamaVulkanEnabled ||
           !this.igpuAcceleration
         ) {
@@ -322,23 +420,19 @@ class ProcessManager {
     return { entry, origin, env };
   }
 
-  async _restartOllamaOnPort({ igpuAcceleration } = {}) {
+  async _restartOllamaOnPort({ igpuAcceleration, preferCudaRunner } = {}) {
     if (!this.ollamaPaths?.ollamaBin || !this.ollamaManaged || this.stopped) {
       return this.getOllamaAccelState();
     }
     if (typeof igpuAcceleration === 'boolean') {
       this.igpuAcceleration = igpuAcceleration;
     }
+    if (typeof preferCudaRunner === 'boolean') {
+      this.preferCudaRunner = preferCudaRunner;
+    }
     this._restartingOllama = true;
     try {
-      const prevEntry = this.ollamaEntry;
-      if (prevEntry && prevEntry.child && !prevEntry.exited) {
-        killProcessTree(prevEntry.child);
-        for (let i = 0; i < 6; i += 1) {
-          if (prevEntry.exited) break;
-          await new Promise((r) => setTimeout(r, 250));
-        }
-      }
+      await this._stopOllamaProcess();
       const port = this.ollamaPort || 11434;
       const { origin } = this._spawnManagedOllama(
         this.ollamaPaths,
@@ -355,6 +449,39 @@ class ProcessManager {
     } finally {
       this._restartingOllama = false;
     }
+  }
+
+  async _triggerCudaFallback(reason) {
+    if (
+      this._cudaFallbackTriggered ||
+      this._restartingOllama ||
+      this.stopped ||
+      !this.ollamaManaged ||
+      !this.ollamaUsingCuda
+    ) {
+      return;
+    }
+    this._cudaFallbackTriggered = true;
+    this.preferCudaRunner = false;
+    this.cudaFallbackActive = true;
+    this.cudaFallbackReason = reason || 'NVIDIA CUDA runner error';
+    if (this.desktopPrefsPath) {
+      updateDesktopPrefs(this.desktopPrefsPath, {
+        preferCudaRunner: false,
+        cudaFallbackActive: true,
+        cudaFallbackReason: this.cudaFallbackReason,
+      });
+    }
+    try {
+      fs.mkdirSync(this.logsDir, { recursive: true });
+      fs.appendFileSync(
+        path.join(this.logsDir, 'ollama.log'),
+        `\n--- [${new Date().toISOString()}] Auto-falling back Ollama from CUDA to Vulkan: ${this.cudaFallbackReason} ---\n`,
+      );
+    } catch {
+      /* ignore log failure */
+    }
+    await this._restartOllamaOnPort({ preferCudaRunner: false });
   }
 
   async _triggerIgpuFallback(reason) {
@@ -389,6 +516,93 @@ class ProcessManager {
       /* ignore log failure */
     }
     await this._restartOllamaOnPort({ igpuAcceleration: false });
+  }
+
+  async setCudaRunnerEnabled(enabled) {
+    const next = Boolean(enabled);
+    this._cudaFallbackTriggered = false;
+    this._cudaErrorTimestamps = [];
+    this.preferCudaRunner = next;
+    this.cudaFallbackActive = false;
+    this.cudaFallbackReason = null;
+    if (this.desktopPrefsPath) {
+      updateDesktopPrefs(this.desktopPrefsPath, {
+        preferCudaRunner: next,
+        cudaFallbackActive: false,
+        cudaFallbackReason: null,
+      });
+    }
+    if (this.ollamaManaged && this.ollamaPaths) {
+      return this._restartOllamaOnPort({ preferCudaRunner: next });
+    }
+    return this.getOllamaAccelState();
+  }
+
+  async startCudaRunnerDownload({ backend = 'cuda_v13' } = {}) {
+    if (!this.ollamaPaths?.ollamaBin) {
+      throw new Error('Bundled Ollama binary unavailable.');
+    }
+    const version =
+      this.bundledOllamaVersion || detectBundledOllamaVersion(this.ollamaPaths.ollamaBin);
+    this.bundledOllamaVersion = version;
+
+    const resultState = await this.cudaInstaller.downloadAndInstall({
+      bundledOllamaBin: this.ollamaPaths.ollamaBin,
+      backend,
+      version,
+      beforeSwap: async () => {
+        if (this.ollamaManaged && this.ollamaUsingCuda) {
+          this._restartingOllama = true;
+          await this._stopOllamaProcess();
+        }
+      },
+    });
+
+    this._cudaFallbackTriggered = false;
+    this._cudaErrorTimestamps = [];
+    this.preferCudaRunner = true;
+    this.cudaFallbackActive = false;
+    this.cudaFallbackReason = null;
+    if (this.desktopPrefsPath) {
+      updateDesktopPrefs(this.desktopPrefsPath, {
+        preferCudaRunner: true,
+        cudaFallbackActive: false,
+        cudaFallbackReason: null,
+      });
+    }
+    if (this.ollamaManaged && this.ollamaPaths) {
+      try {
+        await this._restartOllamaOnPort({ preferCudaRunner: true });
+      } finally {
+        this._restartingOllama = false;
+      }
+    }
+    return { state: resultState, accel: this.getOllamaAccelState() };
+  }
+
+  cancelCudaRunnerDownload() {
+    return this.cudaInstaller.cancel();
+  }
+
+  async removeCudaRunner() {
+    await this.cudaInstaller.remove({
+      beforeSwap: async () => {
+        if (this.ollamaManaged && this.ollamaUsingCuda) {
+          await this._restartOllamaOnPort({ preferCudaRunner: false });
+        }
+      },
+    });
+    this.preferCudaRunner = false;
+    this.cudaFallbackActive = false;
+    this.cudaFallbackReason = null;
+    if (this.desktopPrefsPath) {
+      updateDesktopPrefs(this.desktopPrefsPath, {
+        preferCudaRunner: false,
+        cudaFallbackActive: false,
+        cudaFallbackReason: null,
+      });
+    }
+    return this.getOllamaAccelState();
   }
 
   async setIgpuAcceleration(enabled) {
@@ -549,7 +763,7 @@ class ProcessManager {
       this.ollamaOrigin,
     ];
     if (paths.ollamaBin) {
-      backendArgs.push('--ollama-bin', paths.ollamaBin);
+      backendArgs.push('--ollama-bin', this.effectiveOllamaBin || paths.ollamaBin);
     }
     if (this.options.tier) {
       backendArgs.push('--tier', String(this.options.tier));

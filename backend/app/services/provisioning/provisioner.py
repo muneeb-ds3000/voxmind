@@ -354,6 +354,14 @@ def is_running() -> bool:
     return _state is not None and _state.running
 
 
+def is_running_for(names: set[str] | frozenset[str]) -> bool:
+    """True when an active download includes any artifact name in ``names``."""
+    st = _state
+    if st is None or not st.running:
+        return False
+    return any(prog.name in names for prog in st.artifacts)
+
+
 def begin_download(tier: Tier) -> DownloadState:
     """Synchronously stake out the job (present weights → ``skipped``, the rest
     → ``pending``) and mark it running, so a concurrent request 409s race-free.
@@ -443,6 +451,74 @@ def begin_fast_mode_download() -> DownloadState:
         )
     _state = DownloadState(
         tier=Tier.C.value,
+        artifacts=progresses,
+        running=True,
+        started_at=datetime.now(timezone.utc).isoformat(),
+        _by_name=by_name,
+    )
+    return _state
+
+
+def begin_tts_accel_download(precision: str = "fp32") -> DownloadState:
+    """Start a background download of Kokoro ONNX voice & model weights (FP32 or FP16)."""
+    global _state
+    normalized = (precision or "fp32").strip().lower()
+    if normalized not in ("fp32", "fp16"):
+        raise ValueError(f"Unsupported Kokoro ONNX precision: {precision!r}")
+    if is_running():
+        raise DownloadInProgressError("A model download is already in progress.")
+
+    model_art = (
+        Artifact(
+            name="kokoro-onnx-fp16",
+            label="Kokoro v1.0 ONNX (FP16 Compact)",
+            task="TTS",
+            kind=ArtifactKind.URL,
+            identifier=settings.KOKORO_ONNX_FP16_URL,
+            approx_size_mb=169,
+        )
+        if normalized == "fp16"
+        else Artifact(
+            name="kokoro-onnx-fp32",
+            label="Kokoro v1.0 ONNX (FP32 Studio)",
+            task="TTS",
+            kind=ArtifactKind.URL,
+            identifier=settings.KOKORO_ONNX_FP32_URL,
+            approx_size_mb=311,
+        )
+    )
+    voices_art = Artifact(
+        name="kokoro-onnx-voices",
+        label="Kokoro ONNX Voices Bundle (v1.0)",
+        task="TTS",
+        kind=ArtifactKind.URL,
+        identifier=settings.KOKORO_ONNX_VOICES_URL,
+        approx_size_mb=27,
+    )
+
+    progresses: list[ArtifactProgress] = []
+    by_name: dict[str, Artifact] = {}
+    for art in (voices_art, model_art):
+        by_name[art.name] = art
+        present = _artifact_present(art)
+        approx_b = _approx_bytes(art.approx_size_mb)
+        progresses.append(
+            ArtifactProgress(
+                name=art.name,
+                label=art.label,
+                kind=art.kind.value,
+                total_mb=art.approx_size_mb,
+                status="skipped" if present else "pending",
+                downloaded_bytes=approx_b if present else 0,
+                total_bytes=approx_b,
+                percent=100.0 if present else 0.0,
+                bytes_per_second=0.0,
+                eta_seconds=0 if present else None,
+                detail="Already installed" if present else "Waiting…",
+            )
+        )
+    _state = DownloadState(
+        tier=Tier.B.value,
         artifacts=progresses,
         running=True,
         started_at=datetime.now(timezone.utc).isoformat(),
@@ -720,28 +796,47 @@ def _download_url(
     part = final.with_suffix(final.suffix + ".part")
 
     resume_from = part.stat().st_size if part.exists() else 0
-    req = urllib.request.Request(art.identifier)
+    req = urllib.request.Request(
+        art.identifier,
+        headers={"User-Agent": "VoxMind/1.0"},
+    )
     if resume_from:
         req.add_header("Range", f"bytes={resume_from}-")
 
-    mode = "ab" if resume_from else "wb"
-    downloaded = resume_from
-    with urllib.request.urlopen(req) as resp, open(part, mode) as fh:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
+        resp_status = getattr(resp, "status", None)
+        if resume_from and resp_status == 200:
+            # Origin ignored Range and returned the full body from offset 0.
+            resume_from = 0
+        mode = "ab" if resume_from else "wb"
+        downloaded = resume_from
         content_len = resp.headers.get("Content-Length")
-        total = (resume_from + int(content_len)) if content_len and content_len.isdigit() else 0
-        if on_progress is not None:
-            on_progress(downloaded, total, "Downloading…")
-        while True:
-            block = resp.read(chunk_size)
-            if not block:
-                break
-            fh.write(block)
-            downloaded += len(block)
+        total = (
+            (resume_from + int(content_len))
+            if content_len and content_len.isdigit()
+            else 0
+        )
+        with open(part, mode) as fh:
             if on_progress is not None:
                 on_progress(downloaded, total, "Downloading…")
+            while True:
+                block = resp.read(chunk_size)
+                if not block:
+                    break
+                fh.write(block)
+                downloaded += len(block)
+                if on_progress is not None:
+                    on_progress(downloaded, total, "Downloading…")
 
     if art.sha256:
-        digest = hashlib.sha256(part.read_bytes()).hexdigest()
+        hasher = hashlib.sha256()
+        with open(part, "rb") as fh:
+            while True:
+                buf = fh.read(chunk_size)
+                if not buf:
+                    break
+                hasher.update(buf)
+        digest = hasher.hexdigest()
         if digest.lower() != art.sha256.lower():
             part.unlink(missing_ok=True)
             raise ValueError(f"Checksum mismatch for {art.name} (expected {art.sha256}).")

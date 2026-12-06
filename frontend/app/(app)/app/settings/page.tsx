@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { Check, Copy, Download, KeyRound, Lock } from 'lucide-react';
+import { Check, Copy, Download, KeyRound, Lock, Trash2 } from 'lucide-react';
 import { AvatarPanel } from '@/components/settings/AvatarPanel';
 import { ChangePasswordPanel } from '@/components/settings/ChangePasswordPanel';
 import { PronunciationPanel } from '@/components/settings/PronunciationPanel';
@@ -21,7 +21,13 @@ import { Toggle } from '@/components/ui/Toggle';
 
 import { ApiError } from '@/lib/api/client';
 import { authApi, filesApi, systemApi, userApi } from '@/lib/api/endpoints';
-import { queryKeys, useDownloadProgress, useFiles, useVoices } from '@/lib/hooks/queries';
+import {
+  queryKeys,
+  useDownloadProgress,
+  useFiles,
+  useTier,
+  useVoices,
+} from '@/lib/hooks/queries';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
@@ -34,6 +40,7 @@ import {
 } from '@/lib/stores/prefs';
 import { getDesktopBridge } from '@/lib/utils/apiBaseUrl';
 import type {
+  CudaDownloadState,
   DesktopUpdateState,
   OllamaAccelState,
   VoxMindDesktopBridge,
@@ -650,6 +657,8 @@ function ReadingTab() {
         </Card>
 
         <FastModeCard />
+
+        <TtsAccelCard />
       </div>
     </div>
   );
@@ -842,6 +851,262 @@ function FastModeCard() {
         >
           Download Qwen 3.5 2B (~{Math.round(status.approx_size_mb)} MB)
         </Button>
+      )}
+    </Card>
+  );
+}
+
+function TtsAccelCard() {
+  const queryClient = useQueryClient();
+  const [precisionChoice, setPrecisionChoice] = useState<'fp32' | 'fp16' | null>(null);
+  const [startingDownload, setStartingDownload] = useState(false);
+  const [downloadRequested, setDownloadRequested] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const handledOutcomeRef = useRef<string | null>(null);
+
+  const ttsQuery = useQuery({
+    queryKey: ['system', 'tts-accel'],
+    queryFn: systemApi.ttsAccelStatus,
+  });
+
+  const status = ttsQuery.data;
+  const activeDownload = Boolean(status?.downloading || downloadRequested);
+  const progress = useDownloadProgress(activeDownload);
+
+  useEffect(() => {
+    if (!activeDownload || !progress.data) return;
+    const outcomeKey = `${progress.data.started_at ?? 'active'}:${progress.data.finished ? 'done' : progress.data.failed ? 'failed' : ''}`;
+    if (progress.data.finished) {
+      if (handledOutcomeRef.current === outcomeKey) return;
+      handledOutcomeRef.current = outcomeKey;
+      setDownloadRequested(false);
+      void queryClient.invalidateQueries({ queryKey: ['system', 'tts-accel'] });
+      toast.success('Kokoro ONNX voice acceleration weights are ready.');
+    } else if (progress.data.failed) {
+      if (handledOutcomeRef.current === outcomeKey) return;
+      handledOutcomeRef.current = outcomeKey;
+      setDownloadRequested(false);
+      void queryClient.invalidateQueries({ queryKey: ['system', 'tts-accel'] });
+      toast.error('TTS accelerator download failed. Check your connection and try again.');
+    }
+  }, [activeDownload, progress.data, queryClient]);
+
+  if (!status) return null;
+
+  const selectedPrecision: 'fp32' | 'fp16' = precisionChoice ?? status.precision ?? 'fp32';
+  const selectedInstalled = Boolean(
+    status.voices_installed &&
+      (selectedPrecision === 'fp16' ? status.fp16_installed : status.fp32_installed),
+  );
+  const anyInstalled = Boolean(
+    status.voices_installed && (status.fp32_installed || status.fp16_installed),
+  );
+  const selectedSizeMb =
+    selectedPrecision === 'fp16'
+      ? (status.fp16_size_mb ?? 196)
+      : (status.fp32_size_mb ?? 338);
+
+  const handlePrecisionChange = async (next: 'fp32' | 'fp16') => {
+    setPrecisionChoice(next);
+    const nextInstalled = Boolean(
+      status.voices_installed &&
+        (next === 'fp16' ? status.fp16_installed : status.fp32_installed),
+    );
+    if (!nextInstalled || busy) return;
+    setBusy(true);
+    try {
+      const updated = await systemApi.configureTtsAccel({ precision: next });
+      queryClient.setQueryData(['system', 'tts-accel'], updated);
+      toast.success(`Switched ONNX TTS precision to ${next.toUpperCase()}.`);
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? error.message : 'Could not switch TTS precision.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    setStartingDownload(true);
+    try {
+      const initial = await systemApi.downloadTtsAccel(selectedPrecision);
+      queryClient.setQueryData(queryKeys.setupProgress, initial);
+      handledOutcomeRef.current = null;
+      setDownloadRequested(true);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        handledOutcomeRef.current = null;
+        setDownloadRequested(true);
+      } else {
+        toast.error(
+          error instanceof ApiError
+            ? error.message
+            : 'Couldn’t start Kokoro ONNX download.',
+        );
+      }
+    } finally {
+      setStartingDownload(false);
+    }
+  };
+
+  const handleConfigure = async (
+    payload: { enabled?: boolean; use_gpu?: boolean },
+    successMessage: string,
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const updated = await systemApi.configureTtsAccel(payload);
+      queryClient.setQueryData(['system', 'tts-accel'], updated);
+      toast.success(successMessage);
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? error.message : 'Could not update TTS acceleration setting.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    if (busy || activeDownload) return;
+    setBusy(true);
+    try {
+      const updated = await systemApi.removeTtsAccel();
+      queryClient.setQueryData(['system', 'tts-accel'], updated);
+      toast.success('Removed Kokoro ONNX voice weights.');
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? error.message : 'Could not remove Kokoro ONNX weights.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pct = Math.round(progress.data?.overall_percent ?? 0);
+  const transferred = formatTransferSize(progress.data?.downloaded_bytes ?? 0);
+  const total = formatTransferSize(progress.data?.total_bytes ?? 0);
+  const speed = formatTransferSpeed(progress.data?.bytes_per_second ?? 0);
+  const eta = formatEta(progress.data?.eta_seconds);
+
+  return (
+    <Card className="space-y-4 p-6">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-body font-medium text-ink">
+            GPU Speech Acceleration (Kokoro ONNX + DirectML)
+          </p>
+          <p className="mt-0.5 text-caption text-muted">
+            Synthesizes narration faster using DirectML GPU acceleration when available, with automatic CPU and standard Kokoro fallbacks.
+          </p>
+        </div>
+        <span className="shrink-0 rounded-full border border-line bg-paper-alt px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+          Active: {status.active_backend}
+        </span>
+      </div>
+
+      {!status.package_installed && (
+        <p className="rounded-md border border-line bg-paper-alt/70 px-3 py-2 text-caption text-muted">
+          <code>kokoro-onnx</code> is bundled in VoxMind desktop releases and is not active in this environment.
+        </p>
+      )}
+
+      <Row label="ONNX model precision">
+        <Segmented<'fp32' | 'fp16'>
+          label="Kokoro ONNX precision"
+          value={selectedPrecision}
+          onChange={(v) => void handlePrecisionChange(v)}
+          options={[
+            {
+              value: 'fp32',
+              label: `FP32 (~${status.fp32_size_mb ?? 338} MB, default)`,
+            },
+            {
+              value: 'fp16',
+              label: `FP16 (~${status.fp16_size_mb ?? 196} MB, compact)`,
+            },
+          ]}
+        />
+      </Row>
+
+      {activeDownload ? (
+        <div className="space-y-2 rounded-lg border border-line bg-paper-alt/60 p-3.5">
+          <div className="flex items-center justify-between text-caption font-medium text-ink">
+            <span>Downloading Kokoro ONNX ({selectedPrecision.toUpperCase()})…</span>
+            <span className="font-mono tabular">{pct}%</span>
+          </div>
+          <ProgressBar value={pct} />
+          <p className="text-[11px] text-muted">
+            {[
+              progress.data?.total_bytes ? `${transferred} / ${total}` : null,
+              speed || null,
+              eta,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+      ) : !selectedInstalled ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          loading={startingDownload}
+          leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
+          onClick={() => void handleDownload()}
+        >
+          Download {selectedPrecision.toUpperCase()} ONNX model (~{selectedSizeMb} MB)
+        </Button>
+      ) : null}
+
+      {anyInstalled && (
+        <div className={cn('space-y-3 border-t border-line/70 pt-3', busy && 'pointer-events-none opacity-60')}>
+          <Toggle
+            label="Use accelerated Kokoro ONNX"
+            description="Uses downloaded ONNX voice weights for lower-latency speech generation."
+            checked={status.enabled}
+            onChange={(next) =>
+              void handleConfigure(
+                { enabled: next },
+                next ? 'Kokoro ONNX acceleration enabled.' : 'Using standard Kokoro speech synthesis.',
+              )
+            }
+          />
+          {status.directml_available && (
+            <Toggle
+              label="Use GPU (DirectML)"
+              description="Runs ONNX speech synthesis on your GPU via DirectML when possible."
+              checked={status.use_gpu}
+              onChange={(next) =>
+                void handleConfigure(
+                  { use_gpu: next },
+                  next ? 'DirectML GPU enabled for ONNX speech.' : 'ONNX speech set to CPU execution.',
+                )
+              }
+            />
+          )}
+          <div className="pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={busy || activeDownload}
+              leadingIcon={<Trash2 className="size-3.5" aria-hidden="true" />}
+              onClick={() => void handleRemove()}
+            >
+              Remove ONNX weights
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {status.dml_fallback_active && (
+        <p className="rounded-md border border-sunny/45 bg-sunny-wash px-3 py-2 text-caption text-amber-ink">
+          Switched back to ONNX CPU mode automatically after a DirectML GPU error
+          {status.dml_fallback_reason ? ` (${status.dml_fallback_reason})` : ''}.
+        </p>
       )}
     </Card>
   );
@@ -1116,10 +1381,13 @@ function DataTab() {
 
 /* -------------------------------------------------------------------- About */
 function AboutTab() {
+  const { data: tierData } = useTier();
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
   const [accelState, setAccelState] = useState<OllamaAccelState | null>(null);
+  const [cudaDownload, setCudaDownload] = useState<CudaDownloadState | null>(null);
   const [togglingAccel, setTogglingAccel] = useState(false);
+  const [cudaBusy, setCudaBusy] = useState(false);
 
   useEffect(() => {
     const bridge = (window as Window & { voxmindDesktop?: VoxMindDesktopBridge }).voxmindDesktop;
@@ -1127,7 +1395,22 @@ function AboutTab() {
 
     let active = true;
     void bridge.getOllamaAccelState?.().then((state) => {
-      if (active && state) setAccelState(state);
+      if (!active || !state) return;
+      setAccelState(state);
+      if (state.cudaDownload) setCudaDownload(state.cudaDownload);
+    });
+    const unsubCuda = bridge.onCudaRunnerProgress?.((dlState) => {
+      if (!active) return;
+      setCudaDownload(dlState);
+      if (
+        dlState.status === 'installed' ||
+        dlState.status === 'error' ||
+        dlState.status === 'cancelled'
+      ) {
+        void bridge.getOllamaAccelState?.().then((state) => {
+          if (active && state) setAccelState(state);
+        });
+      }
     });
     const updater = bridge.updater;
     if (!updater) {
@@ -1136,6 +1419,7 @@ function AboutTab() {
       });
       return () => {
         active = false;
+        unsubCuda?.();
       };
     }
 
@@ -1150,6 +1434,7 @@ function AboutTab() {
     return () => {
       active = false;
       unsubscribe();
+      unsubCuda?.();
     };
   }, []);
 
@@ -1174,6 +1459,26 @@ function AboutTab() {
 
   const isNeutralNotice =
     updateState?.error === 'No published updates found yet.';
+
+  const signals = tierData?.signals;
+  const isNvidiaGpu = signals?.gpu_vendor?.toLowerCase() === 'nvidia';
+  const cudaDriverMajor = signals?.cuda_driver_major ?? null;
+  const cudaDriverSupported = cudaDriverMajor === null || cudaDriverMajor >= 12;
+  const recommendedCudaBackend: 'cuda_v13' | 'cuda_v12' =
+    cudaDriverMajor !== null && cudaDriverMajor < 13 ? 'cuda_v12' : 'cuda_v13';
+  const cudaDownloadLabel =
+    recommendedCudaBackend === 'cuda_v13' ? 'CUDA 13 (~610 MB)' : 'CUDA 12 (~894 MB)';
+  const activeDl = cudaDownload ?? accelState?.cudaDownload ?? null;
+  const isCudaDownloading =
+    activeDl?.status === 'downloading' || activeDl?.status === 'extracting';
+  const activeBackendLabel =
+    accelState?.activeBackend === 'cuda'
+      ? 'NVIDIA CUDA'
+      : accelState?.activeBackend === 'vulkan'
+        ? 'Vulkan'
+        : accelState?.activeBackend === 'cpu'
+          ? 'CPU'
+          : null;
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -1205,11 +1510,18 @@ function AboutTab() {
                   : ''}
               </p>
             </div>
-            {badgeLabel && (
-              <span className="rounded-full border border-line bg-paper-alt px-3 py-1 text-caption font-semibold text-ink">
-                {badgeLabel}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {accelState?.managed && activeBackendLabel && (
+                <span className="rounded-full border border-blue/30 bg-blue-wash px-3 py-1 text-caption font-semibold text-blue-ink">
+                  AI Runtime: {activeBackendLabel}
+                </span>
+              )}
+              {badgeLabel && (
+                <span className="rounded-full border border-line bg-paper-alt px-3 py-1 text-caption font-semibold text-ink">
+                  {badgeLabel}
+                </span>
+              )}
+            </div>
           </div>
 
           {updateState?.status === 'downloading' && (
@@ -1255,7 +1567,212 @@ function AboutTab() {
             </div>
           )}
 
-          {accelState?.managed && accelState.vulkanEnabled && bridge?.setIgpuAcceleration && (
+          {accelState?.managed &&
+            (isNvidiaGpu || accelState.cudaInstalled) &&
+            bridge?.downloadCudaRunner && (
+              <div
+                className={cn(
+                  'mt-4 space-y-3 border-t border-line/70 pt-4',
+                  cudaBusy && 'pointer-events-none opacity-60',
+                )}
+              >
+                <div>
+                  <p className="text-body font-medium text-ink">
+                    NVIDIA CUDA Ollama Accelerator
+                  </p>
+                  <p className="mt-0.5 text-caption text-muted">
+                    Downloads native NVIDIA CUDA libraries into your local app data for maximum LLM &amp; Vision throughput alongside the bundled Vulkan runtime.
+                  </p>
+                </div>
+
+                {isCudaDownloading && activeDl ? (
+                  <div className="space-y-2 rounded-lg border border-line bg-paper-alt/60 p-3.5">
+                    <div className="flex items-center justify-between gap-2 text-caption font-medium text-ink">
+                      <span className="truncate">
+                        {activeDl.currentFile ?? 'Downloading NVIDIA CUDA runner…'}
+                      </span>
+                      <span className="shrink-0 font-mono tabular">
+                        {Math.round(activeDl.percent)}%
+                      </span>
+                    </div>
+                    <ProgressBar value={Math.round(activeDl.percent)} />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] text-muted">
+                        {[
+                          activeDl.totalBytes
+                            ? `${formatTransferSize(activeDl.downloadedBytes)} / ${formatTransferSize(activeDl.totalBytes)}`
+                            : null,
+                          activeDl.bytesPerSecond > 0
+                            ? formatTransferSpeed(activeDl.bytesPerSecond)
+                            : null,
+                          formatEta(activeDl.etaSeconds),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                      {bridge.cancelCudaRunnerDownload && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void bridge.cancelCudaRunnerDownload?.()}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ) : accelState.cudaInstalled && accelState.cudaVersionMatches !== false ? (
+                  <div className="space-y-2.5">
+                    <Toggle
+                      label="Use NVIDIA CUDA runner"
+                      description={
+                        cudaBusy
+                          ? 'Restarting local AI runtime…'
+                          : 'Routes local Ollama LLM & Vision calls through your NVIDIA CUDA accelerator with automatic Vulkan fallback.'
+                      }
+                      checked={Boolean(accelState.cudaEnabled)}
+                      onChange={(next) => {
+                        if (cudaBusy) return;
+                        setCudaBusy(true);
+                        void bridge
+                          .setCudaRunnerEnabled?.(next)
+                          .then((updated) => {
+                            if (updated) setAccelState(updated);
+                            toast.success(
+                              updated?.cudaEnabled
+                                ? 'NVIDIA CUDA runner enabled.'
+                                : 'Switched local AI runtime back to Vulkan.',
+                            );
+                          })
+                          .catch(() => {
+                            toast.error('Could not update NVIDIA CUDA runner setting.');
+                          })
+                          .finally(() => setCudaBusy(false));
+                      }}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                      <span>
+                        {[
+                          accelState.cudaBackend === 'cuda_v12' ? 'CUDA 12' : 'CUDA 13',
+                          accelState.cudaVersion ? `Ollama v${accelState.cudaVersion}` : null,
+                          accelState.cudaSizeBytes ? formatBytes(accelState.cudaSizeBytes) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                      {bridge.removeCudaRunner && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          leadingIcon={<Trash2 className="size-3.5" aria-hidden="true" />}
+                          onClick={() => {
+                            if (cudaBusy) return;
+                            setCudaBusy(true);
+                            void bridge
+                              .removeCudaRunner?.()
+                              .then((updated) => {
+                                if (updated) {
+                                  setAccelState(updated);
+                                  if (updated.cudaDownload) setCudaDownload(updated.cudaDownload);
+                                }
+                                toast.success('Removed NVIDIA CUDA runner.');
+                              })
+                              .catch(() => {
+                                toast.error('Could not remove NVIDIA CUDA runner.');
+                              })
+                              .finally(() => setCudaBusy(false));
+                          }}
+                        >
+                          Remove CUDA runner
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {accelState.cudaInstalled && accelState.cudaVersionMatches === false && (
+                      <p className="rounded-md border border-sunny/45 bg-sunny-wash px-3 py-2 text-caption text-amber-ink">
+                        Installed CUDA runner (v{accelState.cudaVersion}) does not match bundled Ollama (v{accelState.bundledOllamaVersion}). Update or remove it to re-enable CUDA.
+                      </p>
+                    )}
+                    {!cudaDriverSupported ? (
+                      <p className="rounded-md border border-line bg-paper-alt/70 px-3 py-2 text-caption text-muted">
+                        NVIDIA GPU detected, but driver CUDA {cudaDriverMajor}.x is older than CUDA 12. Update your NVIDIA driver to enable the optional CUDA runner.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
+                          onClick={() => {
+                            if (cudaBusy) return;
+                            setCudaBusy(true);
+                            void bridge
+                              .downloadCudaRunner?.({ backend: recommendedCudaBackend })
+                              .then((res) => {
+                                if (res?.state) setCudaDownload(res.state);
+                                if (res?.accel) setAccelState(res.accel);
+                                toast.success('NVIDIA CUDA Ollama accelerator installed.');
+                              })
+                              .catch(() => {
+                                toast.error('NVIDIA CUDA download failed.');
+                              })
+                              .finally(() => setCudaBusy(false));
+                          }}
+                        >
+                          {accelState.cudaInstalled && accelState.cudaVersionMatches === false
+                            ? `Update CUDA runner (${cudaDownloadLabel})`
+                            : `Download NVIDIA CUDA accelerator (${cudaDownloadLabel})`}
+                        </Button>
+                        {accelState.cudaInstalled && bridge.removeCudaRunner && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            leadingIcon={<Trash2 className="size-3.5" aria-hidden="true" />}
+                            onClick={() => {
+                              if (cudaBusy) return;
+                              setCudaBusy(true);
+                              void bridge
+                                .removeCudaRunner?.()
+                                .then((updated) => {
+                                  if (updated) setAccelState(updated);
+                                  toast.success('Removed outdated CUDA runner.');
+                                })
+                                .finally(() => setCudaBusy(false));
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {activeDl?.status === 'error' && activeDl.error && (
+                  <p className="rounded-md border border-coral/30 bg-coral-wash/60 px-3 py-2 text-caption text-coral-ink">
+                    {activeDl.error}
+                  </p>
+                )}
+
+                {accelState.cudaFallbackActive && (
+                  <p className="rounded-md border border-sunny/45 bg-sunny-wash px-3 py-2 text-caption text-amber-ink">
+                    Switched back to Vulkan automatically after an NVIDIA CUDA error
+                    {accelState.cudaFallbackReason ? ` (${accelState.cudaFallbackReason})` : ''}.
+                  </p>
+                )}
+              </div>
+            )}
+
+          {accelState?.managed &&
+            accelState.vulkanEnabled &&
+            accelState.activeBackend !== 'cuda' &&
+            bridge?.setIgpuAcceleration && (
             <div
               className={cn(
                 'mt-4 border-t border-line/70 pt-4',

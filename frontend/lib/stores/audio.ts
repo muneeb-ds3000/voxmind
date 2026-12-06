@@ -8,10 +8,26 @@
 import { create } from 'zustand';
 
 import { audioApi } from '@/lib/api/endpoints';
-import type { OutputMode } from '@/types/api';
+import type {
+  AudioLiveStatus,
+  AudioTimingSpan,
+  LiveAudioChunkMeta,
+  OutputMode,
+} from '@/types/api';
 
 const RESUME_KEY = 'voxmind.audio.resume.v1';
 const BOOKMARKS_KEY = 'voxmind.audio.bookmarks.v1';
+
+export interface LivePlaybackState {
+  activeChunkIndex: number;
+  chunkStartOffset: number;
+  chunks: LiveAudioChunkMeta[];
+  totalSegments: number;
+  completedSegments: number;
+  done: boolean;
+  waitingForChunk: boolean;
+  timings: AudioTimingSpan[];
+}
 
 export interface AudioTrack {
   fileId: number;
@@ -19,6 +35,7 @@ export interface AudioTrack {
   mode: OutputMode;
   objectUrl: string;
   durationSeconds: number | null;
+  live?: LivePlaybackState | null;
 }
 
 export interface QueuedAudioTrack {
@@ -89,6 +106,22 @@ function writeJsonMap(storageKey: string, map: Record<string, unknown>): void {
 let lastResumePersistAt = 0;
 let loadSeq = 0;
 
+function pickLiveChunkForTime(
+  chunks: LiveAudioChunkMeta[],
+  time: number,
+): LiveAudioChunkMeta | null {
+  if (chunks.length === 0) return null;
+  let chosen = chunks[0] ?? null;
+  for (const chunk of chunks) {
+    if (chunk.start_offset <= time) {
+      chosen = chunk;
+    } else {
+      break;
+    }
+  }
+  return chosen;
+}
+
 interface AudioState {
   track: AudioTrack | null;
   isPlaying: boolean;
@@ -122,6 +155,25 @@ interface AudioState {
   clearSeekTarget: () => void;
   setError: (message: string | null) => void;
   updateTrackUrl: (fileId: number, mode: OutputMode, objectUrl: string) => void;
+  startLive: (args: {
+    fileId: number;
+    filename: string;
+    mode: OutputMode;
+    status: AudioLiveStatus;
+    autoPlay?: boolean;
+  }) => Promise<boolean>;
+  syncLiveStatus: (
+    fileId: number,
+    mode: OutputMode,
+    status: AudioLiveStatus,
+  ) => void;
+  advanceLiveChunk: () => Promise<'advanced' | 'waiting' | 'finished' | 'not_live'>;
+  upgradeLiveToFinal: (args: {
+    fileId: number;
+    filename: string;
+    mode: OutputMode;
+    durationSeconds?: number | null;
+  }) => Promise<void>;
   setActiveSentence: (sentence: ActiveSentenceSnapshot | null) => void;
   requestJumpToActive: () => void;
   clearJumpRequest: () => void;
@@ -158,7 +210,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     forceReload = false,
   }) {
     const previous = get().track;
-    if (!forceReload && previous?.fileId === fileId && previous.mode === mode) {
+    if (!forceReload && !previous?.live && previous?.fileId === fileId && previous.mode === mode) {
       set({ isPlaying: autoPlay });
       return;
     }
@@ -256,6 +308,10 @@ export const useAudioStore = create<AudioState>((set, get) => ({
 
   setProgress: (currentTime, duration) => {
     const { track, resumePositions } = get();
+    if (track?.live) {
+      set({ currentTime, duration: Math.max(duration, get().duration) });
+      return;
+    }
     const now = Date.now();
     if (track && now - lastResumePersistAt >= 3000) {
       lastResumePersistAt = now;
@@ -281,7 +337,52 @@ export const useAudioStore = create<AudioState>((set, get) => ({
 
   seekTo: (time) => {
     const { track } = get();
-    set({ seekTarget: time, isPlaying: track !== null });
+    if (!track) return;
+    const clamped = Math.max(0, time);
+    if (!track.live) {
+      set({ seekTarget: clamped, isPlaying: true });
+      return;
+    }
+    const live = track.live;
+    const targetChunk = pickLiveChunkForTime(live.chunks, clamped);
+    if (!targetChunk || targetChunk.index === live.activeChunkIndex) {
+      set({ currentTime: clamped, seekTarget: clamped, isPlaying: true });
+      return;
+    }
+    const seq = ++loadSeq;
+    void audioApi
+      .liveChunkUrl(track.fileId, targetChunk.index, track.mode)
+      .then((nextUrl) => {
+        if (seq !== loadSeq) {
+          revokeUrlIfBlob(nextUrl);
+          return;
+        }
+        const cur = get().track;
+        if (!cur || !cur.live || cur.fileId !== track.fileId || cur.mode !== track.mode) {
+          revokeUrlIfBlob(nextUrl);
+          return;
+        }
+        if (cur.objectUrl !== nextUrl) revokeUrlIfBlob(cur.objectUrl);
+        set({
+          track: {
+            ...cur,
+            objectUrl: nextUrl,
+            live: {
+              ...cur.live,
+              activeChunkIndex: targetChunk.index,
+              chunkStartOffset: targetChunk.start_offset,
+              waitingForChunk: false,
+            },
+          },
+          currentTime: clamped,
+          seekTarget: clamped,
+          isPlaying: true,
+          error: null,
+        });
+      })
+      .catch(() => {
+        /* ignore failed chunk seek */
+      });
   },
 
   clearSeekTarget: () => set({ seekTarget: null }),
@@ -291,6 +392,198 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     if (!cur || cur.fileId !== fileId || cur.mode !== mode) return;
     if (cur.objectUrl !== objectUrl) revokeUrlIfBlob(cur.objectUrl);
     set({ track: { ...cur, objectUrl }, error: null });
+  },
+  async startLive({ fileId, filename, mode, status, autoPlay = true }) {
+    const firstChunk = status.chunks[0];
+    if (!firstChunk) return false;
+    const previous = get().track;
+    const seq = ++loadSeq;
+    try {
+      const objectUrl = await audioApi.liveChunkUrl(fileId, firstChunk.index, mode);
+      if (seq !== loadSeq) {
+        revokeUrlIfBlob(objectUrl);
+        return false;
+      }
+      if (previous && previous.objectUrl !== objectUrl) {
+        revokeUrlIfBlob(previous.objectUrl);
+      }
+      set({
+        track: {
+          fileId,
+          filename,
+          mode,
+          objectUrl,
+          durationSeconds: status.ready_duration_seconds,
+          live: {
+            activeChunkIndex: firstChunk.index,
+            chunkStartOffset: firstChunk.start_offset,
+            chunks: status.chunks,
+            totalSegments: status.total_segments,
+            completedSegments: status.completed_segments,
+            done: status.done,
+            waitingForChunk: false,
+            timings: status.timings,
+          },
+        },
+        isLoading: false,
+        isPlaying: autoPlay,
+        currentTime: firstChunk.start_offset,
+        duration: status.ready_duration_seconds,
+        seekTarget: null,
+        error: null,
+        activeSentence: null,
+        jumpRequest: null,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  syncLiveStatus: (fileId, mode, status) => {
+    const cur = get().track;
+    if (!cur || !cur.live || cur.fileId !== fileId || cur.mode !== mode) return;
+    const wasWaiting = cur.live.waitingForChunk;
+    const activeChunkIndex = cur.live.activeChunkIndex;
+    const nextDur = Math.max(get().duration, status.ready_duration_seconds);
+    set({
+      track: {
+        ...cur,
+        durationSeconds: status.ready_duration_seconds,
+        live: {
+          ...cur.live,
+          chunks: status.chunks,
+          totalSegments: status.total_segments,
+          completedSegments: status.completed_segments,
+          done: status.done,
+          timings: status.timings,
+        },
+      },
+      duration: nextDur,
+    });
+    if (
+      wasWaiting &&
+      status.chunks.some((c) => c.index === activeChunkIndex + 1)
+    ) {
+      void get().advanceLiveChunk();
+    }
+  },
+  async advanceLiveChunk() {
+    const cur = get().track;
+    if (!cur || !cur.live) return 'not_live';
+    const nextChunk = cur.live.chunks.find(
+      (c) => c.index === cur.live!.activeChunkIndex + 1,
+    );
+    if (!nextChunk) {
+      if (cur.live.done) {
+        set({
+          track: { ...cur, live: { ...cur.live, waitingForChunk: false } },
+          isPlaying: false,
+        });
+        return 'finished';
+      }
+      set({
+        track: { ...cur, live: { ...cur.live, waitingForChunk: true } },
+        isPlaying: false,
+      });
+      return 'waiting';
+    }
+    const seq = ++loadSeq;
+    try {
+      const nextUrl = await audioApi.liveChunkUrl(
+        cur.fileId,
+        nextChunk.index,
+        cur.mode,
+      );
+      if (seq !== loadSeq) {
+        revokeUrlIfBlob(nextUrl);
+        return 'waiting';
+      }
+      const latest = get().track;
+      if (
+        !latest ||
+        !latest.live ||
+        latest.fileId !== cur.fileId ||
+        latest.mode !== cur.mode
+      ) {
+        revokeUrlIfBlob(nextUrl);
+        return 'not_live';
+      }
+      if (latest.objectUrl !== nextUrl) revokeUrlIfBlob(latest.objectUrl);
+      set({
+        track: {
+          ...latest,
+          objectUrl: nextUrl,
+          live: {
+            ...latest.live,
+            activeChunkIndex: nextChunk.index,
+            chunkStartOffset: nextChunk.start_offset,
+            waitingForChunk: false,
+          },
+        },
+        currentTime: nextChunk.start_offset,
+        seekTarget: nextChunk.start_offset,
+        isPlaying: true,
+        error: null,
+      });
+      return 'advanced';
+    } catch {
+      return 'waiting';
+    }
+  },
+  async upgradeLiveToFinal({ fileId, filename, mode, durationSeconds = null }) {
+    const cur = get().track;
+    if (!cur || cur.fileId !== fileId || cur.mode !== mode || !cur.live) {
+      await get().load({
+        fileId,
+        filename,
+        mode,
+        durationSeconds,
+        forceReload: true,
+        ignoreSavedResume: true,
+      });
+      return;
+    }
+    const resumeAt = Math.max(0, get().currentTime);
+    const wasWaitingAtEnd = Boolean(cur.live.waitingForChunk);
+    const seq = ++loadSeq;
+    try {
+      const finalUrl = await audioApi.streamUrl(fileId, mode);
+      if (seq !== loadSeq) {
+        revokeUrlIfBlob(finalUrl);
+        return;
+      }
+      const latest = get().track;
+      if (!latest || latest.fileId !== fileId || latest.mode !== mode) {
+        revokeUrlIfBlob(finalUrl);
+        return;
+      }
+      if (latest.objectUrl !== finalUrl) revokeUrlIfBlob(latest.objectUrl);
+      const resolvedDuration = durationSeconds ?? latest.durationSeconds ?? get().duration;
+      const keepTimestamp =
+        resumeAt > 0.5 &&
+        (resolvedDuration === null || resumeAt < Math.max(0, resolvedDuration - 0.75));
+      const shouldResumePlay = keepTimestamp
+        ? get().isPlaying || wasWaitingAtEnd
+        : get().isPlaying;
+      set({
+        track: {
+          fileId,
+          filename: latest.filename || filename,
+          mode,
+          objectUrl: finalUrl,
+          durationSeconds: resolvedDuration,
+          live: null,
+        },
+        isLoading: false,
+        isPlaying: shouldResumePlay,
+        currentTime: keepTimestamp ? resumeAt : 0,
+        duration: resolvedDuration ?? 0,
+        seekTarget: keepTimestamp ? resumeAt : null,
+        error: null,
+      });
+    } catch {
+      /* leave existing state if final URL resolution fails */
+    }
   },
   setActiveSentence: (sentence) => {
     const cur = get().activeSentence;

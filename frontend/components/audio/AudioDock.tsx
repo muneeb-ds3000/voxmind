@@ -78,8 +78,10 @@ export function AudioDock() {
     setPlaying,
     setProgress,
     setPlaybackRate,
+    seekTo,
     clearSeekTarget,
     setError,
+    advanceLiveChunk,
     requestJumpToActive,
     removeFromQueue,
     clearQueue,
@@ -92,16 +94,54 @@ export function AudioDock() {
   const [downloading, setDownloading] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const retriedStreamKeyRef = useRef<string | null>(null);
+  const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
+  const preloadedChunkKeyRef = useRef<string | null>(null);
   const [timingState, setTimingState] = useState<{
     key: string;
     timings: AudioTimingSpan[];
   } | null>(null);
 
   const trackKey = track ? `${track.fileId}:${track.mode}` : null;
+  const isLiveTrack = Boolean(track?.live);
+  const nextLiveChunkIndex = useMemo(() => {
+    if (!track?.live) return null;
+    const next = track.live.chunks.find(
+      (c) => c.index === track.live!.activeChunkIndex + 1,
+    );
+    return next ? next.index : null;
+  }, [track]);
+
+  // Preload the next sequential chunk while the active live chunk is playing.
+  useEffect(() => {
+    if (!track?.live) {
+      preloadedChunkKeyRef.current = null;
+      return;
+    }
+    if (nextLiveChunkIndex === null || typeof window === 'undefined') return;
+    const key = `${track.fileId}:${track.mode}:${nextLiveChunkIndex}`;
+    if (preloadedChunkKeyRef.current === key) return;
+    preloadedChunkKeyRef.current = key;
+    let active = true;
+    void audioApi
+      .liveChunkUrl(track.fileId, nextLiveChunkIndex, track.mode)
+      .then((url) => {
+        if (!active || !url || url.startsWith('blob:')) return;
+        const preloader = preloadAudioRef.current ?? new Audio();
+        preloadAudioRef.current = preloader;
+        preloader.preload = 'auto';
+        if (preloader.src !== url) preloader.src = url;
+      })
+      .catch(() => {
+        /* non-fatal preload failure */
+      });
+    return () => {
+      active = false;
+    };
+  }, [track?.fileId, track?.mode, track?.live, nextLiveChunkIndex]);
 
   // Load sentence timings so the live ticker works on any screen, not only inside the reader.
   useEffect(() => {
-    if (!track || !trackKey) return;
+    if (!track || !trackKey || isLiveTrack) return;
     let active = true;
     audioApi
       .timings(track.fileId, track.mode)
@@ -119,12 +159,14 @@ export function AudioDock() {
     return () => {
       active = false;
     };
-  }, [track, trackKey]);
+  }, [track, trackKey, isLiveTrack]);
 
   const dockTimings =
-    timingState && trackKey && timingState.key === trackKey
-      ? timingState.timings
-      : null;
+    track?.live?.timings && track.live.timings.length > 0
+      ? track.live.timings
+      : timingState && trackKey && timingState.key === trackKey
+        ? timingState.timings
+        : null;
 
   const liveSentence = useMemo(() => {
     if (!track) return null;
@@ -204,7 +246,10 @@ export function AudioDock() {
     if (!el || seekTarget === null || !track) return;
     const applySeek = () => {
       if (Number.isFinite(seekTarget)) {
-        el.currentTime = Math.max(0, seekTarget);
+        const localTime = track.live
+          ? Math.max(0, seekTarget - track.live.chunkStartOffset)
+          : Math.max(0, seekTarget);
+        el.currentTime = localTime;
       }
       clearSeekTarget();
       if (isPlaying && el.paused) {
@@ -225,11 +270,9 @@ export function AudioDock() {
   const pct = totalDuration > 0 ? Math.min(100, (currentTime / totalDuration) * 100) : 0;
 
   const seekBy = (deltaSeconds: number) => {
-    const el = audioRef.current;
-    if (!el) return;
-    const nextTime = Math.max(0, Math.min(el.duration || totalDuration || 0, el.currentTime + deltaSeconds));
-    el.currentTime = nextTime;
-    setProgress(nextTime, el.duration || totalDuration);
+    const cap = totalDuration > 0 ? totalDuration : currentTime + Math.max(0, deltaSeconds);
+    const nextTime = Math.max(0, Math.min(cap, currentTime + deltaSeconds));
+    seekTo(nextTime);
   };
 
   const handleSpeedCycle = () => {
@@ -275,30 +318,60 @@ export function AudioDock() {
           onPause={(e) => notifyAudioPlaybackState(e.currentTarget, false)}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
-            setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
+            const live = track?.live;
+            const globalTime = (live?.chunkStartOffset ?? 0) + el.currentTime;
+            const reportedDur = live
+              ? Math.max(
+                  track?.durationSeconds ?? 0,
+                  live.chunkStartOffset + (Number.isFinite(el.duration) ? el.duration : 0),
+                )
+              : Number.isFinite(el.duration)
+                ? el.duration
+                : totalDuration;
+            setProgress(globalTime, reportedDur);
           }}
           onLoadedMetadata={(e) => {
             retriedStreamKeyRef.current = null;
             const el = e.currentTarget;
-            setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
+            const live = track?.live;
+            const globalTime = (live?.chunkStartOffset ?? 0) + el.currentTime;
+            const reportedDur = live
+              ? Math.max(
+                  track?.durationSeconds ?? 0,
+                  live.chunkStartOffset + (Number.isFinite(el.duration) ? el.duration : 0),
+                )
+              : Number.isFinite(el.duration)
+                ? el.duration
+                : totalDuration;
+            setProgress(globalTime, reportedDur);
           }}
           onEnded={(e) => {
             notifyAudioPlaybackState(e.currentTarget, false);
+            if (track?.live) {
+              void advanceLiveChunk();
+              return;
+            }
             void playNext();
           }}
           onError={async (e) => {
             const el = e.currentTarget;
             if (track && !track.objectUrl.startsWith('blob:')) {
-              const attemptKey = `${track.fileId}:${track.mode}`;
+              const live = track.live;
+              const attemptKey = live
+                ? `${track.fileId}:${track.mode}:live:${live.activeChunkIndex}`
+                : `${track.fileId}:${track.mode}`;
               if (retriedStreamKeyRef.current !== attemptKey) {
                 retriedStreamKeyRef.current = attemptKey;
-                const savedTime = Number.isFinite(el.currentTime) ? el.currentTime : currentTime;
+                const savedLocalTime = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+                const savedGlobalTime = (live?.chunkStartOffset ?? 0) + savedLocalTime;
                 const wasPlaying = isPlaying;
                 try {
                   await mediaTokenStore.ensure(true);
-                  const freshUrl = await audioApi.streamUrl(track.fileId, track.mode);
+                  const freshUrl = live
+                    ? await audioApi.liveChunkUrl(track.fileId, live.activeChunkIndex, track.mode)
+                    : await audioApi.streamUrl(track.fileId, track.mode);
                   useAudioStore.getState().updateTrackUrl(track.fileId, track.mode, freshUrl);
-                  if (savedTime > 0) useAudioStore.getState().seekTo(savedTime);
+                  if (savedGlobalTime > 0) useAudioStore.getState().seekTo(savedGlobalTime);
                   useAudioStore.getState().setPlaying(wasPlaying);
                   return;
                 } catch {
@@ -383,12 +456,7 @@ export function AudioDock() {
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    if (audioRef.current) {
-                      audioRef.current.currentTime = bm.time;
-                      setProgress(bm.time, totalDuration);
-                    }
-                  }}
+                  onClick={() => seekTo(bm.time)}
                   className="font-medium hover:text-blue transition-colors"
                   title={`Jump to ${formatTime(bm.time)}`}
                 >
@@ -536,6 +604,22 @@ export function AudioDock() {
                     <span className="shrink-0 rounded-full bg-paper-alt px-2 py-0.5 text-[10px] font-medium text-muted border border-line/70">
                       {MODE_LABELS[track.mode]}
                     </span>
+                    {track.live && (
+                      <span
+                        className={cn(
+                          'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold border',
+                          track.live.waitingForChunk
+                            ? 'border-sunny/45 bg-sunny-wash text-amber-ink'
+                            : 'border-blue/35 bg-blue-wash text-blue-ink',
+                        )}
+                      >
+                        {track.live.waitingForChunk
+                          ? 'Buffering next…'
+                          : track.live.totalSegments > 0
+                            ? `Live · ${track.live.completedSegments}/${track.live.totalSegments}`
+                            : 'Live'}
+                      </span>
+                    )}
                   </div>
                   <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
                     {formatTime(currentTime)} / {formatTime(totalDuration)}
@@ -551,8 +635,7 @@ export function AudioDock() {
                   aria-label="Audio timeline"
                   onChange={(e) => {
                     const val = Number.parseFloat(e.target.value);
-                    if (audioRef.current) audioRef.current.currentTime = val;
-                    setProgress(val, totalDuration);
+                    seekTo(val);
                   }}
                   style={{
                     background: `linear-gradient(to right, var(--blue) ${pct}%, var(--line) ${pct}%)`,
@@ -634,8 +717,12 @@ export function AudioDock() {
                 <button
                   type="button"
                   onClick={() => void handleDownload()}
-                  disabled={downloading}
-                  title="Download WAV audio"
+                  disabled={downloading || Boolean(track.live && !track.live.done)}
+                  title={
+                    track.live && !track.live.done
+                      ? 'Full WAV download unlocks when audio generation finishes'
+                      : 'Download WAV audio'
+                  }
                   aria-label="Download WAV"
                   className="hidden sm:flex size-8 items-center justify-center rounded-lg border border-line bg-card text-muted hover:text-ink disabled:opacity-50"
                 >

@@ -26,6 +26,7 @@ import { buildPodcastAudioUrl } from '@/lib/utils/apiBaseUrl';
 import type {
   AudioInfo,
   AudioJobResponse,
+  AudioLiveStatus,
   AudioTimingsResponse,
   AuthConfigResponse,
   CodeStudyResponse,
@@ -40,6 +41,7 @@ import type {
   FileRead,
   FileStatus,
   FastModeStatus,
+  TtsAccelStatus,
   HistoryDetail,
   HistoryList,
   MediaToken,
@@ -461,6 +463,22 @@ export const audioApi = {
 
   timings: (id: number, mode: OutputMode) =>
     api.get<AudioTimingsResponse>(`/api/files/${id}/audio/timings?mode=${mode}`),
+
+  liveStatus: (id: number, mode: OutputMode) =>
+    api.get<AudioLiveStatus>(`/api/files/${id}/audio/live?mode=${mode}`),
+
+  liveChunkUrl: async (id: number, chunkIndex: number, mode: OutputMode) => {
+    const mt = await mediaTokenStore.ensure();
+    if (!mt) {
+      return api.blobUrl(
+        `/api/files/${id}/audio/live/${chunkIndex}?mode=${mode}`,
+      );
+    }
+    const params = new URLSearchParams();
+    params.set('mode', mode);
+    params.set('mt', mt);
+    return api.url(`/api/files/${id}/audio/live/${chunkIndex}?${params.toString()}`);
+  },
 };
 
 /* ==========================================================================
@@ -506,6 +524,19 @@ export const systemApi = {
   fastModeStatus: () => api.get<FastModeStatus>('/api/system/fast-mode/status'),
 
   downloadFastMode: () => api.post<DownloadProgress>('/api/system/fast-mode/download'),
+
+  ttsAccelStatus: () => api.get<TtsAccelStatus>('/api/system/tts-accel/status'),
+
+  downloadTtsAccel: (precision: 'fp32' | 'fp16' = 'fp32') =>
+    api.post<DownloadProgress>('/api/system/tts-accel/download', { precision }),
+
+  configureTtsAccel: (payload: {
+    enabled?: boolean;
+    precision?: 'fp32' | 'fp16';
+    use_gpu?: boolean;
+  }) => api.patch<TtsAccelStatus>('/api/system/tts-accel/config', payload),
+
+  removeTtsAccel: () => api.delete<TtsAccelStatus>('/api/system/tts-accel'),
 
   /** 400 if no tier is selected, 409 if a download is already running. */
   startDownload: () => api.post<DownloadProgress>('/api/system/setup/download'),

@@ -90,6 +90,30 @@ class KokoroEngine:
             _LIVE_ENGINES.add(self)
 
     def synthesize(self, text: str) -> AudioData:
+        from app.services.audio.tts import kokoro_onnx_backend
+
+        if kokoro_onnx_backend.should_use_onnx(requested_device=self._device):
+            try:
+                use_gpu = None if self._device is None else (self._device != "cpu")
+                pcm, timings, engine_label = kokoro_onnx_backend.synthesize_sentences(
+                    text,
+                    self._voice,
+                    self._lang_code,
+                    use_gpu=use_gpu,
+                )
+                self.name = engine_label
+                return AudioData(
+                    pcm=pcm, sample_rate=self.sample_rate, timings=timings
+                )
+            except Exception as exc:  # noqa: BLE001 - safe PyTorch fallback
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "Kokoro ONNX synthesis failed (%s); falling back to PyTorch pipeline.",
+                    exc,
+                )
+                self.name = "kokoro"
+
         with _KOKORO_LOCK:
             pipeline = self._load()
             # Kokoro yields Result objects whose __iter__ deliberately unpacks as
@@ -143,6 +167,12 @@ class KokoroEngine:
                     )
                     if not still_in_use:
                         _PIPELINE_CACHE.pop(cache_key, None)
+                        try:
+                            from app.services.audio.tts import kokoro_onnx_backend
+
+                            kokoro_onnx_backend.evict_onnx_sessions(gpu_only=False)
+                        except Exception:
+                            pass
                         import gc
 
                         gc.collect()
@@ -302,6 +332,13 @@ def evict_all_pipelines() -> int:
     import gc
 
     with _KOKORO_LOCK:
+        onnx_evicted = 0
+        try:
+            from app.services.audio.tts import kokoro_onnx_backend
+
+            onnx_evicted = kokoro_onnx_backend.evict_onnx_sessions(gpu_only=False)
+        except Exception:
+            onnx_evicted = 0
         keys = list(_PIPELINE_CACHE.keys())
         for key in keys:
             _PIPELINE_CACHE.pop(key, None)
@@ -310,7 +347,7 @@ def evict_all_pipelines() -> int:
             if getattr(eng, "_pipeline", None) is not None:
                 eng._pipeline = None
                 evicted_refs += 1
-        if keys or evicted_refs:
+        if keys or evicted_refs or onnx_evicted:
             gc.collect()
             try:
                 import torch
@@ -319,7 +356,7 @@ def evict_all_pipelines() -> int:
                     torch.cuda.empty_cache()
             except Exception:
                 pass
-        return len(keys) + evicted_refs
+        return len(keys) + evicted_refs + onnx_evicted
 
 
 def evict_cuda_pipelines() -> int:
@@ -332,6 +369,13 @@ def evict_cuda_pipelines() -> int:
     import gc
 
     with _KOKORO_LOCK:
+        onnx_evicted = 0
+        try:
+            from app.services.audio.tts import kokoro_onnx_backend
+
+            onnx_evicted = kokoro_onnx_backend.evict_onnx_sessions(gpu_only=True)
+        except Exception:
+            onnx_evicted = 0
         cuda_keys = [k for k in list(_PIPELINE_CACHE.keys()) if k.endswith(":cuda")]
         for key in cuda_keys:
             _PIPELINE_CACHE.pop(key, None)
@@ -340,7 +384,7 @@ def evict_cuda_pipelines() -> int:
             if getattr(eng, "_device", None) == "cuda" and getattr(eng, "_pipeline", None) is not None:
                 eng._pipeline = None
                 evicted_refs += 1
-        if cuda_keys or evicted_refs:
+        if cuda_keys or evicted_refs or onnx_evicted:
             gc.collect()
             try:
                 import torch
@@ -349,14 +393,16 @@ def evict_cuda_pipelines() -> int:
                     torch.cuda.empty_cache()
             except Exception:
                 pass
-        return len(cuda_keys) + evicted_refs
+        return len(cuda_keys) + evicted_refs + onnx_evicted
 
 
 def active_device_summary() -> dict[str, Any]:
     """Return currently cached Kokoro pipeline devices for diagnostics."""
     from app.core.config import settings
+    from app.services.audio.tts import kokoro_onnx_backend
 
     return {
         "configured_device": settings.KOKORO_DEVICE,
         "cached_pipelines": sorted(_PIPELINE_CACHE.keys()),
+        "onnx_sessions": kokoro_onnx_backend.active_onnx_summary(),
     }

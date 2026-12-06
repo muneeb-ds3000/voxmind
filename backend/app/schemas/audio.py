@@ -87,3 +87,26 @@ class MutedLinesResponse(BaseModel):
 
     lines: list[str] = []
     phrases: list[str] = []
+
+
+class LiveAudioChunkInfo(BaseModel):
+    """Metadata for one playable progressive audio chunk."""
+
+    index: int
+    duration_seconds: float
+    start_offset: float
+
+
+class AudioLiveStatus(BaseModel):
+    """Live state & playable chunk list during background audio generation."""
+
+    active: bool
+    job_id: str | None = None
+    mode: OutputMode
+    total_segments: int = 0
+    completed_segments: int = 0
+    ready_duration_seconds: float = 0.0
+    chunks: list[LiveAudioChunkInfo] = []
+    timings: list[dict[str, object]] = []
+    done: bool = False
+    final_available: bool = False

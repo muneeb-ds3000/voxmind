@@ -46,13 +46,37 @@ export interface DesktopFileActionResult {
   error?: string;
 }
 
+export interface CudaDownloadState {
+  status: 'idle' | 'downloading' | 'extracting' | 'installed' | 'error' | 'cancelled';
+  backend: 'cuda_v12' | 'cuda_v13' | null;
+  version: string | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  bytesPerSecond: number;
+  percent: number;
+  etaSeconds: number | null;
+  currentFile: string | null;
+  error: string | null;
+}
+
 export interface OllamaAccelState {
   managed: boolean;
+  activeBackend?: 'cuda' | 'vulkan' | 'cpu' | 'external';
   vulkanEnabled: boolean;
   igpuAcceleration: boolean;
   igpuFallbackActive: boolean;
   igpuFallbackReason: string | null;
   cacheRamDisabled: boolean;
+  cudaInstalled?: boolean;
+  cudaEnabled?: boolean;
+  cudaBackend?: 'cuda_v12' | 'cuda_v13' | null;
+  cudaVersion?: string | null;
+  cudaVersionMatches?: boolean;
+  cudaSizeBytes?: number;
+  cudaFallbackActive?: boolean;
+  cudaFallbackReason?: string | null;
+  bundledOllamaVersion?: string | null;
+  cudaDownload?: CudaDownloadState;
 }
 
 export interface VoxMindDesktopBridge {
@@ -64,6 +88,15 @@ export interface VoxMindDesktopBridge {
   setTheme?: (theme: string) => Promise<boolean> | void;
   getOllamaAccelState?: () => Promise<OllamaAccelState | null>;
   setIgpuAcceleration?: (enabled: boolean) => Promise<OllamaAccelState | null>;
+  setCudaRunnerEnabled?: (enabled: boolean) => Promise<OllamaAccelState | null>;
+  downloadCudaRunner?: (
+    options?: { backend?: 'cuda_v12' | 'cuda_v13' },
+  ) => Promise<{ state: CudaDownloadState; accel: OllamaAccelState } | null>;
+  cancelCudaRunnerDownload?: () => Promise<boolean>;
+  removeCudaRunner?: () => Promise<OllamaAccelState | null>;
+  onCudaRunnerProgress?: (
+    callback: (state: CudaDownloadState) => void,
+  ) => () => void;
   writeClipboard?: (payload: {
     text?: string;
     html?: string;

@@ -30,6 +30,17 @@ contextBridge.exposeInMainWorld(
     getOllamaAccelState: () => ipcRenderer.invoke('desktop:getOllamaAccelState'),
     setIgpuAcceleration: (enabled) =>
       ipcRenderer.invoke('desktop:setIgpuAcceleration', Boolean(enabled)),
+    setCudaRunnerEnabled: (enabled) =>
+      ipcRenderer.invoke('desktop:setCudaRunnerEnabled', Boolean(enabled)),
+    downloadCudaRunner: (opts) => ipcRenderer.invoke('desktop:downloadCudaRunner', opts || {}),
+    cancelCudaRunnerDownload: () => ipcRenderer.invoke('desktop:cancelCudaRunnerDownload'),
+    removeCudaRunner: () => ipcRenderer.invoke('desktop:removeCudaRunner'),
+    onCudaRunnerProgress: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('desktop:cudaRunnerProgress', listener);
+      return () => ipcRenderer.removeListener('desktop:cudaRunnerProgress', listener);
+    },
     onDownloadComplete: (callback) => {
       if (typeof callback !== 'function') return () => {};
       const listener = (_event, payload) => callback(payload);

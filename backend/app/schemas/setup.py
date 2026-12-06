@@ -7,6 +7,8 @@ so the wire contract is explicit and the services stay framework-free.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.tiers.tier import Tier
@@ -116,6 +118,38 @@ class FastModeStatus(BaseModel):
     model: str
     approx_size_mb: int
     downloading: bool
+
+
+class TtsAccelStatus(BaseModel):
+    """Availability and configuration of Kokoro ONNX + DirectML TTS acceleration."""
+
+    package_installed: bool
+    directml_available: bool
+    providers: list[str]
+    fp32_installed: bool
+    fp16_installed: bool
+    voices_installed: bool
+    enabled: bool
+    precision: Literal["fp32", "fp16"]
+    use_gpu: bool
+    active_backend: str
+    downloading: bool
+    dml_fallback_active: bool = False
+    dml_fallback_reason: str | None = None
+    fp32_size_mb: int = 338
+    fp16_size_mb: int = 196
+
+
+class TtsAccelDownloadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    precision: Literal["fp32", "fp16"] = "fp32"
+
+
+class TtsAccelConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+    precision: Literal["fp32", "fp16"] | None = None
+    use_gpu: bool | None = None
 
 
 class SelectTierResponse(BaseModel):

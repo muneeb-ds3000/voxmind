@@ -298,6 +298,25 @@ export interface AudioInfo {
   by_mode: Partial<Record<OutputMode, AudioInfo>>;
 }
 
+export interface LiveAudioChunkMeta {
+  index: number;
+  duration_seconds: number;
+  start_offset: number;
+}
+
+export interface AudioLiveStatus {
+  active: boolean;
+  job_id: string | null;
+  mode: OutputMode;
+  total_segments: number;
+  completed_segments: number;
+  ready_duration_seconds: number;
+  chunks: LiveAudioChunkMeta[];
+  timings: AudioTimingSpan[];
+  done: boolean;
+  final_available: boolean;
+}
+
 export interface AudioJobResponse {
   status: ProcessingStatus;
   mode: OutputMode;
@@ -367,6 +386,8 @@ export interface TierSignals {
   gpu_name: string | null;
   gpu_vendor?: string | null;
   vram_gb: number | null;
+  cuda_driver_major?: number | null;
+  cuda_driver_minor?: number | null;
   is_apple_silicon: boolean;
   free_disk_gb: number | null;
 }
@@ -456,6 +477,24 @@ export interface FastModeStatus {
   model: string;
   approx_size_mb: number;
   downloading: boolean;
+}
+
+export interface TtsAccelStatus {
+  package_installed: boolean;
+  directml_available: boolean;
+  providers: string[];
+  fp32_installed: boolean;
+  fp16_installed: boolean;
+  voices_installed: boolean;
+  enabled: boolean;
+  precision: 'fp32' | 'fp16';
+  use_gpu: boolean;
+  active_backend: string;
+  downloading: boolean;
+  dml_fallback_active?: boolean;
+  dml_fallback_reason?: string | null;
+  fp32_size_mb?: number;
+  fp16_size_mb?: number;
 }
 
 export interface SetupOverview {

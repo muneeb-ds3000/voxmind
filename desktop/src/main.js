@@ -130,6 +130,12 @@ function sendUpdateStatus(state) {
   }
 }
 
+function sendCudaRunnerProgress(state) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('desktop:cudaRunnerProgress', state);
+  }
+}
+
 function createSplashWindow(palette = resolveThemeSplashPalette('paper', false)) {
   splashWindow = new BrowserWindow({
     width: 460,
@@ -412,6 +418,18 @@ function registerIpc() {
   ipcMain.handle('desktop:setIgpuAcceleration', async (_event, enabled) =>
     manager ? manager.setIgpuAcceleration(Boolean(enabled)) : null,
   );
+  ipcMain.handle('desktop:setCudaRunnerEnabled', async (_event, enabled) =>
+    manager ? manager.setCudaRunnerEnabled(Boolean(enabled)) : null,
+  );
+  ipcMain.handle('desktop:downloadCudaRunner', async (_event, opts) =>
+    manager ? manager.startCudaRunnerDownload(opts || {}) : null,
+  );
+  ipcMain.handle('desktop:cancelCudaRunnerDownload', () =>
+    manager ? manager.cancelCudaRunnerDownload() : false,
+  );
+  ipcMain.handle('desktop:removeCudaRunner', async () =>
+    manager ? manager.removeCudaRunner() : null,
+  );
   ipcMain.on('desktop:quit', () => {
     app.quit();
   });
@@ -547,6 +565,10 @@ app.whenReady().then(async () => {
     igpuAcceleration: initialPrefs.igpuAcceleration !== false,
     igpuFallbackActive: Boolean(initialPrefs.igpuFallbackActive),
     igpuFallbackReason: initialPrefs.igpuFallbackReason || null,
+    preferCudaRunner: initialPrefs.preferCudaRunner !== false,
+    cudaFallbackActive: Boolean(initialPrefs.cudaFallbackActive),
+    cudaFallbackReason: initialPrefs.cudaFallbackReason || null,
+    onCudaRunnerProgress: sendCudaRunnerProgress,
     tier: cli.tier,
     cpu: cli.cpu,
     devMode: cli.devMode,

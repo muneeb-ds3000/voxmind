@@ -25,6 +25,8 @@ class TierSignals(BaseModel):
     gpu_name: str | None
     gpu_vendor: str | None = None
     vram_gb: float | None
+    cuda_driver_major: int | None = None
+    cuda_driver_minor: int | None = None
     is_apple_silicon: bool
     free_disk_gb: float | None
 
@@ -107,6 +109,8 @@ class TierInfo(BaseModel):
                 gpu_name=s.gpu_name,
                 gpu_vendor=s.gpu_vendor,
                 vram_gb=s.vram_gb,
+                cuda_driver_major=s.cuda_driver_major,
+                cuda_driver_minor=s.cuda_driver_minor,
                 is_apple_silicon=s.is_apple_silicon,
                 free_disk_gb=s.free_disk_gb,
             ),

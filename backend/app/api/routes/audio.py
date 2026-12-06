@@ -41,12 +41,14 @@ from app.crud import file as file_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.services import job_progress
-from app.services.audio import audio_file, narration_prefs
+from app.services.audio import audio_file, live_stream, narration_prefs
 from app.services.audio.pipeline import run_audio_generation
 from app.schemas.audio import (
     AudioGenerateRequest,
     AudioInfo,
     AudioJobResponse,
+    AudioLiveStatus,
+    LiveAudioChunkInfo,
     MutedLinesRequest,
     MutedLinesResponse,
 )
@@ -286,6 +288,74 @@ def get_audio_timings(
         "mode": resolved_mode.value,
         "timings": spans,
     }
+
+
+@router.get(
+    "/{file_id}/audio/live",
+    response_model=AudioLiveStatus,
+    summary="Live progressive audio chunks while audio generation is running",
+)
+def get_live_audio_status(
+    file_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+    mode: OutputMode = OutputMode.FULL_TEXT,
+) -> AudioLiveStatus:
+    """Return currently playable WAV chunks and cumulative read-along timings."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _file_not_found()
+    pc = uf.processed_content
+    final_exists = audio_crud.get_by_processed_content(db, pc.id, mode) is not None
+    sess = live_stream.get_session(pc.id, mode)
+    if sess is None:
+        return AudioLiveStatus(
+            active=pc.status is ProcessingStatus.GENERATING_AUDIO,
+            job_id=None,
+            mode=mode,
+            final_available=final_exists,
+        )
+    return AudioLiveStatus(
+        active=not sess.done and not sess.cancelled and not sess.failed,
+        job_id=sess.job_id,
+        mode=mode,
+        total_segments=sess.total_segments,
+        completed_segments=sess.completed_segments,
+        ready_duration_seconds=round(sess.ready_duration, 3),
+        chunks=[
+            LiveAudioChunkInfo(
+                index=c.index,
+                duration_seconds=c.duration_seconds,
+                start_offset=c.start_offset,
+            )
+            for c in sess.chunks
+        ],
+        timings=list(sess.timings),
+        done=sess.done,
+        final_available=final_exists,
+    )
+
+
+@router.get(
+    "/{file_id}/audio/live/{chunk_index}",
+    summary="Stream one progressive WAV chunk (Range-capable)",
+)
+def stream_live_audio_chunk(
+    file_id: int,
+    chunk_index: int,
+    request: Request,
+    current_user: FlexibleUser,
+    db: DbSession,
+    mode: OutputMode = OutputMode.FULL_TEXT,
+) -> Response:
+    """Serve one completed live audio chunk via ``_serve_wav``."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _file_not_found()
+    chunk_path = live_stream.get_chunk_path(uf.processed_content.id, mode, chunk_index)
+    if chunk_path is None or not chunk_path.is_file():
+        raise _audio_not_found()
+    return _serve_wav(request, chunk_path)
 
 
 # --------------------------------------------------------------------------- #

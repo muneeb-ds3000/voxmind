@@ -57,6 +57,8 @@ class HardwareSignals:
     gpu_name: str | None = None
     gpu_vendor: str | None = None
     vram_bytes: int | None = None
+    cuda_driver_major: int | None = None
+    cuda_driver_minor: int | None = None
     is_apple_silicon: bool = False
     free_disk_bytes: int | None = None
 
@@ -276,6 +278,21 @@ def _probe_windows_dxgi_gpus() -> list[tuple[str, int, str, int]]:
     return candidates
 
 
+def _probe_nvidia_cuda_driver() -> tuple[int | None, int | None]:
+    """Return ``(major, minor)`` CUDA driver version supported by NVIDIA driver, or ``(None, None)``."""
+    try:
+        import pynvml
+
+        pynvml.nvmlInit()
+        try:
+            ver = int(pynvml.nvmlSystemGetCudaDriverVersion_v2())
+            if ver > 0:
+                return ver // 1000, (ver % 1000) // 10
+        finally:
+            pynvml.nvmlShutdown()
+    except Exception:  # noqa: BLE001 - no NVIDIA driver / older NVML
+        pass
+    return None, None
 def _detect_gpu(signals: HardwareSignals) -> None:
     # Apple Silicon: unified memory doubles as GPU memory -> usable GPU (§6.3).
     if platform.system() == "Darwin" and platform.machine() in ("arm64", "aarch64"):
@@ -300,6 +317,8 @@ def _detect_gpu(signals: HardwareSignals) -> None:
     signals.gpu_name = best_name
     signals.gpu_vendor = best_vendor
     signals.vram_bytes = best_vram
+    if best_vendor == "nvidia":
+        signals.cuda_driver_major, signals.cuda_driver_minor = _probe_nvidia_cuda_driver()
 
 
 def _detect_disk(signals: HardwareSignals) -> None:

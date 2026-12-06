@@ -50,6 +50,8 @@ interface PipelineStepperProps {
   jobProgress?: JobProgress | null;
   hasAudio?: boolean;
   isAudioStale?: boolean;
+  liveReadyChunks?: number;
+  onListenLive?: () => void;
 }
 
 const STATUS_LABEL: Partial<Record<ProcessingStatus, string>> = {
@@ -69,6 +71,8 @@ export function PipelineStepper({
   jobProgress,
   hasAudio = false,
   isAudioStale = false,
+  liveReadyChunks = 0,
+  onListenLive,
 }: PipelineStepperProps) {
   const [lastFinished, setLastFinished] = useState<{
     fileId: number;
@@ -217,6 +221,16 @@ export function PipelineStepper({
           </div>
 
           <div className="flex items-center gap-2">
+            {file.status === 'GENERATING_AUDIO' && liveReadyChunks > 0 && onListenLive && (
+              <button
+                type="button"
+                onClick={onListenLive}
+                className="inline-flex items-center gap-1 rounded-md border border-blue/40 bg-blue text-white px-2.5 py-0.5 text-[11px] font-semibold shadow-2xs transition-colors hover:brightness-110 cursor-pointer"
+              >
+                <Headphones className="size-3" aria-hidden="true" />
+                <span>Listen now</span>
+              </button>
+            )}
             {percent !== null && (
               <span className="font-mono text-xs font-bold text-blue-ink">
                 {percent}%

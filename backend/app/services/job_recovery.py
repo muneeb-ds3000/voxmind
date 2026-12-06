@@ -79,6 +79,13 @@ def _resolve(
 
 def recover_interrupted_jobs(db: Session) -> int:
     """Resolve every row left mid-job by a previous process. Returns the count."""
+    try:
+        from app.services.audio import live_stream
+
+        live_stream.cleanup_all_stale_dirs()
+    except Exception:  # noqa: BLE001 - best-effort temp dir cleanup
+        logger.debug("Live audio temp cleanup skipped", exc_info=True)
+
     rows = list(
         db.scalars(
             select(ProcessedContent).where(

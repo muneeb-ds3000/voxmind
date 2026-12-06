@@ -41,7 +41,8 @@ from app.crud import user as user_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.services import job_progress
-from app.services.audio import audio_file, narration_prefs
+from app.services.audio import audio_file, live_stream, narration_prefs
+from app.services.audio.tts.base import AudioData
 from app.services.audio.output_mode import (
     EXPLAIN_UNAVAILABLE_MESSAGE,
     ExplainNotAvailableError,
@@ -110,6 +111,61 @@ def run_audio_generation(
                 new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)
                 out_path = audio_file.absolute_audio_path(new_relpath)
 
+                planned_segments = audio_file.segment_text(text)
+                live_active = len(planned_segments) >= 1
+                pending_pcm: list[bytes] = []
+                pending_timings: list[dict[str, object]] = []
+                pending_dur = 0.0
+                audio_meta: dict[str, int] = {}
+
+                if live_active:
+                    live_stream.begin_session(
+                        uf.user_id, pc.id, mode, len(planned_segments)
+                    )
+
+                def _flush_live(completed_segments: int) -> None:
+                    nonlocal pending_dur
+                    if not pending_pcm or not audio_meta:
+                        return
+                    pcm_bytes = b"".join(pending_pcm)
+                    pending_pcm.clear()
+                    timings_batch = list(pending_timings)
+                    pending_timings.clear()
+                    dur_batch = pending_dur
+                    pending_dur = 0.0
+                    live_stream.publish_chunk(
+                        pc.id,
+                        mode,
+                        pcm=pcm_bytes,
+                        sample_rate=audio_meta["sample_rate"],
+                        sample_width=audio_meta["sample_width"],
+                        channels=audio_meta["channels"],
+                        duration_seconds=dur_batch,
+                        chunk_timings=timings_batch,
+                        completed_segments=completed_segments,
+                    )
+
+                def _on_segment(
+                    block: AudioData,
+                    added_timings: list[dict[str, object]],
+                    idx: int,
+                    total_segs: int,
+                ) -> None:
+                    nonlocal pending_dur
+                    if not live_active:
+                        return
+                    audio_meta.setdefault("sample_rate", block.sample_rate)
+                    audio_meta.setdefault("sample_width", block.sample_width)
+                    audio_meta.setdefault("channels", block.channels)
+                    if block.pcm:
+                        pending_pcm.append(block.pcm)
+                    pending_timings.extend(added_timings)
+                    pending_dur += block.duration_seconds
+                    # Publish chunk 0 immediately after segment 1 (~1-3s time-to-first-audio),
+                    # then batch every 3 segments cleanly through the tail.
+                    if idx == 1 or idx == total_segs or (idx - 1) % 3 == 0:
+                        _flush_live(idx)
+
                 # Sequential loader (§6.4): load the voice → synthesize → free it.
                 # The narration voice is the owner's saved preference, read here
                 # rather than passed in by the caller so every entry point into
@@ -126,8 +182,14 @@ def run_audio_generation(
                     if hasattr(tts_engine, "set_voice"):
                         tts_engine.set_voice(voice)
                     engine_name, duration, timings = audio_file.render_with_timings(
-                        tts_engine, text, out_path, progress_id=pc.id
+                        tts_engine,
+                        text,
+                        out_path,
+                        progress_id=pc.id,
+                        on_segment=_on_segment if live_active else None,
                     )
+                if live_active and pending_pcm:
+                    _flush_live(len(planned_segments))
                 record_perf(
                     "tts",
                     file_id=uf.id,
@@ -160,10 +222,13 @@ def run_audio_generation(
                 db.add(pc)
                 db.commit()
 
+                if live_active:
+                    live_stream.mark_done(pc.id, mode)
                 file_crud.update_status(db, pc, ProcessingStatus.COMPLETED)
                 job_progress.finish(pc.id)
 
         except job_progress.JobCancelledError:
+            live_stream.abort_session(pc.id, mode, cancelled=True)
             logger.info("Audio generation cancelled for pc_id=%s (mode=%s)", pc.id, mode)
             pc.status = (
                 ProcessingStatus.COMPLETED if had_audio else ProcessingStatus.EXTRACTED
@@ -172,13 +237,16 @@ def run_audio_generation(
             db.add(pc)
             db.commit()
         except ExplainNotAvailableError as exc:
+            live_stream.abort_session(pc.id, mode, cancelled=False)
             # A tier flip between the endpoint check and here — sanitized message.
             logger.info("Explain not available generating audio for pc_id=%s: %s", pc.id, exc)
             file_crud.mark_failed(db, pc, str(exc))
         except ModelUnavailableError as exc:
+            live_stream.abort_session(pc.id, mode, cancelled=False)
             logger.exception("TTS engine unavailable for pc_id=%s", pc.id)
             file_crud.mark_failed(db, pc, str(exc))  # already short + actionable
         except Exception:  # noqa: BLE001 - sanitize everything else, never re-raise
+            live_stream.abort_session(pc.id, mode, cancelled=False)
             logger.exception("Audio generation failed for pc_id=%s (mode=%s)", pc.id, mode)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
         finally:

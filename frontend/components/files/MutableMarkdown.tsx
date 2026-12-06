@@ -1104,10 +1104,13 @@ export function MutableMarkdown({
     key: string;
     timings: AudioTimingSpan[];
   } | null>(null);
-  const serverTimings = timingState && timingState.key === timingKey ? timingState.timings : null;
+  const liveTrackTimings = isCurrentTrack && track?.live?.timings?.length ? track.live.timings : null;
+  const serverTimings =
+    liveTrackTimings ??
+    (timingState && timingState.key === timingKey ? timingState.timings : null);
 
   useEffect(() => {
-    if (!timingKey || !fileId || !track?.mode) {
+    if (!timingKey || !fileId || !track?.mode || track?.live) {
       return;
     }
     let active = true;
@@ -1126,7 +1129,7 @@ export function MutableMarkdown({
     return () => {
       active = false;
     };
-  }, [timingKey, fileId, track?.mode]);
+  }, [timingKey, fileId, track?.mode, track?.live]);
 
   // High-precision sentence index aligned with Kokoro frame timings when available
   const spokenSentences = useMemo(() => {
