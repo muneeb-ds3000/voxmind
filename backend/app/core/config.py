@@ -102,8 +102,8 @@ class Settings(BaseSettings):
     # Multimodal local VLMs via Ollama: Gemma 4 12B on Tier A (text + image
     # description + OCR fallback), Qwen 3.5 4B on Tier B, and Qwen 3.5 2B
     # (Q4_K_M) on Tier C. Tier D has no VLM.
-    OLLAMA_MODEL_TIER_A: str = "gemma4:12b"
-    OLLAMA_MODEL_TIER_B: str = "qwen3.5:4b"
+    OLLAMA_MODEL_TIER_A: str = "gemma4:12b-it-q4_K_M"
+    OLLAMA_MODEL_TIER_B: str = "qwen3.5:4b-q4_K_M"
     OLLAMA_MODEL_TIER_C: str = "qwen3.5:2b-q4_K_M"
 
     # Context window per request. Leaving ``num_ctx`` unset lets Ollama allocate
@@ -119,6 +119,7 @@ class Settings(BaseSettings):
     OLLAMA_DYNAMIC_NUM_CTX: bool = False
     VISION_MAX_IMAGE_EDGE: int = 1280
     OLLAMA_MODELS_CACHE_TTL_SECONDS: float = 10.0
+    MEDIA_TOKEN_EXPIRE_SECONDS: int = 300
 
     # How long Ollama keeps the model resident after a call. A cold load costs
     # 15-26 s, which was being paid again on every operation; holding the model

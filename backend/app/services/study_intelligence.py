@@ -21,6 +21,7 @@ from typing import Any
 
 from app.core.perf import record_perf
 from app.core.tiers import Tier, get_active_profile, has_llm
+from app.services import rag
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
 
@@ -95,18 +96,19 @@ def _call_llm(
             return ""
 
         ollama_client.require_ready(model)
-        prof = get_active_profile(tier_enum)
-        ctx = (
-            prof.num_ctx
-            if prof.num_ctx > 0
-            else ollama_client.recommended_num_ctx(model, len(prompt), tier=tier_enum)
+        prof_kwargs = ollama_client.profile_kwargs_for(tier_enum)
+        ctx = prof_kwargs.get(
+            "num_ctx",
+            ollama_client.recommended_num_ctx(model, len(prompt), tier=tier_enum),
         )
+        if registry.is_fast_mode_active():
+            ctx = min(int(ctx), 16384)
         kwargs: dict[str, Any] = {
             "temperature": temperature,
             "think": think,
             "num_ctx": ctx,
-            "keep_alive": prof.keep_alive,
-            "num_thread": prof.num_thread,
+            "keep_alive": prof_kwargs.get("keep_alive"),
+            "num_thread": prof_kwargs.get("num_thread"),
         }
         if format is not None:
             kwargs["format"] = format
@@ -125,6 +127,11 @@ def answer_document_question(
     question: str,
     history: list[dict[str, str]] | None = None,
     tier: Tier = Tier.A,
+    *,
+    db: Any = None,
+    file_id: int | None = None,
+    user_id: int | None = None,
+    page_count: int | None = None,
 ) -> dict[str, Any]:
     """Answer a user question grounded strictly in document text with citations."""
     if not doc_text or not doc_text.strip():
@@ -133,10 +140,18 @@ def answer_document_question(
             "citations": [],
         }
 
-    # Scale document budget by active adaptive RuntimeProfile.
+    # Scale document budget by active adaptive RuntimeProfile, using BM25 RAG for long docs.
     prof = get_active_profile(tier)
     max_chars = prof.anchor_chars if prof.anchor_chars > 0 else (36000 if tier == Tier.A else 20000)
-    truncated_text = doc_text[:max_chars]
+    context_text, rag_used, rag_chunks = rag.retrieve_chunks_for_document(
+        db,
+        file_id=file_id,
+        user_id=user_id,
+        doc_text=doc_text,
+        question=question,
+        max_chars=max_chars,
+        page_count=page_count,
+    )
 
     conversation_context = ""
     if history:
@@ -150,12 +165,12 @@ def answer_document_question(
     prompt = f"""You are VoxMind Assistant, an intelligent, grounded document companion.
 Answer the user's question using ONLY the provided document context below.
 If the answer is found in the text, provide a concise, direct, helpful response.
-Include specific citations to section headers or slides where information was found (e.g. "[Slide 4]" or "[Heading: Title]").
-If the answer is not mentioned in the document, politely state that the document does not contain that information.
+Include specific citations to section headers, pages, or slides where information was found (e.g. "[Slide 4]", "[~Page 12]", or "[Heading: Title]").
+If the answer is not mentioned in the context excerpts, politely state that the document does not contain that information.
 
 DOCUMENT CONTEXT:
 \"\"\"
-{truncated_text}
+{context_text}
 \"\"\"
 {conversation_context}
 USER QUESTION: {question}
@@ -168,6 +183,8 @@ RESPONSE:"""
         "chat",
         tier=getattr(tier, "value", str(tier)),
         chars=len(prompt),
+        rag_used=rag_used,
+        rag_chunks=rag_chunks,
         wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
     )
     answer = (response or "").strip()
@@ -175,9 +192,9 @@ RESPONSE:"""
     if not answer:
         answer = "I could not find an answer to that question within the document text."
 
-    # Extract bracketed citations like [Slide 3] or [Section X]
+    # Extract bracketed citations like [Slide 3], [~Page 12], or [Section X]
     citations = re.findall(
-        r"\[(Slide \d+|Page \d+|Heading:\s*[^\]]+|Section:?\s*[^\]]+)\]",
+        r"\[(Slide \d+|~?Page \d+|Heading:\s*[^\]]+|Section:?\s*[^\]]+)\]",
         answer,
     )
     unique_citations = list(dict.fromkeys(citations))
@@ -639,8 +656,10 @@ def answer_collection_question(
     question: str,
     history: list[dict[str, str]] | None = None,
     tier: Tier = Tier.A,
+    db: Any = None,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
-    """Answer a question synthesized across multiple documents inside one folder."""
+    """Answer a question synthesized across documents inside one folder using BM25 RAG."""
     tier_enum = getattr(tier, "tier", tier) or Tier.A
     spec = registry.resolve(tier_enum, Task.EXPLAIN)
     model_name = spec.model or "local-llm"
@@ -651,30 +670,23 @@ def answer_collection_question(
         if prof.collection_chat_chars > 0
         else (28000 if tier_enum == Tier.A else 14000)
     )
-    per_doc_budget = max(2200, max_total_chars // max(1, min(len(documents), 8)))
-    chunks: list[str] = []
-    doc_lookup: dict[str, dict[str, Any]] = {}
-    used = 0
-    for doc in documents[:8]:
-        fname = str(doc.get("filename") or f"doc-{doc.get('file_id')}")
-        snippet_text = str(doc.get("text") or "")[:per_doc_budget]
-        if not snippet_text.strip():
-            continue
-        block = f"=== DOCUMENT [file_id={doc['file_id']}]: {fname} ===\n{snippet_text}"
-        if used + len(block) > max_total_chars and chunks:
-            break
-        chunks.append(block)
-        used += len(block)
-        doc_lookup[fname.lower()] = doc
-
-    combined_context = "\n\n".join(chunks)
-    if not combined_context.strip():
+    contexts, rag_used, rag_chunks = rag.retrieve_chunks_for_collection(
+        db,
+        user_id=user_id,
+        documents=documents,
+        question=question,
+        max_total_chars=max_total_chars,
+    )
+    if not contexts:
         return {
             "answer": "None of the documents in this folder contain readable text yet.",
             "citations": [],
             "model": model_name,
             "doc_count": 0,
         }
+
+    combined_context = "\n\n".join(c["block"] for c in contexts)
+    ctx_by_id = {int(c["file_id"]): c for c in contexts}
 
     conversation_context = ""
     if history:
@@ -698,7 +710,16 @@ USER QUESTION: {question}
 
 RESPONSE:"""
 
+    t0 = time.perf_counter()
     answer = (_call_llm(prompt, tier=tier) or "").strip()
+    record_perf(
+        "collection_chat",
+        tier=getattr(tier_enum, "value", str(tier_enum)),
+        chars=len(prompt),
+        rag_used=rag_used,
+        rag_chunks=rag_chunks,
+        wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+    )
     if not answer:
         answer = "Could not synthesize an answer from the documents in this folder."
 
@@ -714,12 +735,15 @@ RESPONSE:"""
                 answer,
                 re.IGNORECASE,
             )
+            matched_ctx = ctx_by_id.get(fid, {})
+            inferred_page = int(page_m.group(1)) if page_m else matched_ctx.get("page_number")
+            snippet = matched_ctx.get("snippet") or str(doc.get("text") or "")[:140].strip()
             citations.append(
                 {
                     "file_id": fid,
                     "filename": fname,
-                    "page_number": int(page_m.group(1)) if page_m else None,
-                    "snippet": str(doc.get("text") or "")[:140].strip(),
+                    "page_number": inferred_page,
+                    "snippet": snippet,
                 }
             )
 
@@ -727,7 +751,7 @@ RESPONSE:"""
         "answer": answer,
         "citations": citations,
         "model": model_name,
-        "doc_count": len(chunks),
+        "doc_count": len(contexts),
     }
 
 

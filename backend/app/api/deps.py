@@ -16,7 +16,12 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import TOKEN_VERSION_CLAIM, decode_access_token
+from app.core.security import (
+    SCOPE_MEDIA,
+    TOKEN_SCOPE_CLAIM,
+    TOKEN_VERSION_CLAIM,
+    decode_access_token,
+)
 from app.crud import user as user_crud
 from app.db.session import get_db
 from app.models.user import User
@@ -42,7 +47,7 @@ def get_current_user(
     )
 
     payload = decode_access_token(token)
-    if payload is None:
+    if payload is None or payload.get(TOKEN_SCOPE_CLAIM) == SCOPE_MEDIA:
         raise credentials_exception
 
     subject = payload.get("sub")
@@ -84,10 +89,16 @@ oauth2_scheme_optional = OAuth2PasswordBearer(
 def get_current_user_flexible(
     db: DbSession,
     header_token: Annotated[str | None, Depends(oauth2_scheme_optional)] = None,
+    mt: str | None = None,
     token: str | None = None,
 ) -> User:
-    """Authenticate from either Bearer header OR ?token= query parameter (for iframes & media)."""
-    raw_token = header_token or token
+    """Authenticate via Bearer access JWT OR ``?mt=`` / ``?token=`` media-scoped JWT.
+
+    Query-string auth strictly requires ``scope == "media"`` so full-session JWTs
+    can never appear in media URLs or logs.
+    """
+    using_query = header_token is None
+    raw_token = header_token or mt or token
     if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -99,6 +110,19 @@ def get_current_user_flexible(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    scope = payload.get(TOKEN_SCOPE_CLAIM)
+    if using_query and scope != SCOPE_MEDIA:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Query-string authentication requires a short-lived media token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not using_query and scope == SCOPE_MEDIA:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Media token cannot be used as a session bearer token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     subject = payload.get("sub")

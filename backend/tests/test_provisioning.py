@@ -542,10 +542,20 @@ def test_select_heavier_tier_blocked_400(client: TestClient, monkeypatch):
     monkeypatch.setattr(setup_route, "detect_hardware", lambda: sig)
     monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig)
     auth = _register(client, "sel2@x.com")
-    # 8 GB CPU laptop recommends C, allows B (with warning), and blocks A (400).
-    r_b = client.post("/api/system/setup/select", headers=auth, json={"tier": "B"})
+    # 8 GB CPU laptop recommends C, allows B (with warning ack), and blocks A (400).
+    r_b_no_ack = client.post("/api/system/setup/select", headers=auth, json={"tier": "B"})
+    assert r_b_no_ack.status_code == 400
+    r_b = client.post(
+        "/api/system/setup/select",
+        headers=auth,
+        json={"tier": "B", "acknowledge_warning": True},
+    )
     assert r_b.status_code == 200
-    r_a = client.post("/api/system/setup/select", headers=auth, json={"tier": "A"})
+    r_a = client.post(
+        "/api/system/setup/select",
+        headers=auth,
+        json={"tier": "A", "acknowledge_warning": True},
+    )
     assert r_a.status_code == 400
 
 

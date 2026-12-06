@@ -28,8 +28,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useDuplicateUpload } from '@/components/files/DuplicateFileModal';
 import { ApiError } from '@/lib/api/client';
-import { filesApi } from '@/lib/api/endpoints';
 import { queryKeys } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 
@@ -45,6 +45,9 @@ export function SidebarUpload({
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const { uploadFile, duplicateModal } = useDuplicateUpload({
+    onOpenExisting: () => onNavigate?.(),
+  });
 
   // The home page owns uploading; showing this there would be two buttons for
   // one job.
@@ -58,9 +61,17 @@ export function SidebarUpload({
 
     for (const file of files) {
       try {
-        const uploaded = await filesApi.upload(file);
-        lastId = uploaded.id;
-        successCount++;
+        const result = await uploadFile(file);
+        if (result.status === 'uploaded') {
+          lastId = result.file.id;
+          successCount++;
+        } else if (result.status === 'opened') {
+          if (successCount > 0) {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.files });
+          }
+          setBusy(false);
+          return;
+        }
       } catch (error) {
         toast.error(
           error instanceof ApiError ? error.message : `Failed to upload ${file.name}.`,
@@ -116,6 +127,7 @@ export function SidebarUpload({
         <Plus className="size-4" aria-hidden="true" />
         {!collapsed && (busy ? 'Uploading…' : 'Upload')}
       </button>
+      {duplicateModal}
     </>
   );
 }

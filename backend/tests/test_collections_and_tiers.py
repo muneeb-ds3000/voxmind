@@ -93,10 +93,10 @@ def _auth_headers(
 
 def _upload_sample_txt(tc: TestClient, headers: dict[str, str], name: str = "notes.txt") -> int:
     content = (
-        b"# Graph Traversal\n\n"
-        b"Breadth-first search explores vertices level by level.\n\n"
-        b"```python\ndef bfs(graph, start):\n    queue = [start]\n    return queue\n```\n"
-    )
+        f"# Graph Traversal ({name})\n\n"
+        "Breadth-first search explores vertices level by level.\n\n"
+        "```python\ndef bfs(graph, start):\n    queue = [start]\n    return queue\n```\n"
+    ).encode("utf-8")
     res = tc.post(
         "/api/files/upload",
         files={"file": (name, io.BytesIO(content), "text/plain")},

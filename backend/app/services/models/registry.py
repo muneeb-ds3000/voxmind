@@ -22,6 +22,8 @@ from __future__ import annotations
 import enum
 import logging
 import shutil
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from app.core.config import settings
@@ -141,7 +143,27 @@ _TTS_PRIMARY: dict[Tier, Engine] = {
 _TTS_FALLBACK: dict[Tier, Engine] = {}
 
 
+_FAST_MODE: ContextVar[bool] = ContextVar("voxmind_fast_mode", default=False)
+
+
+def is_fast_mode_active() -> bool:
+    """True when Fast Mode (Qwen 3.5 2B Q4_K_M on Tiers A/B) is active in this context."""
+    return bool(_FAST_MODE.get())
+
+
+@contextmanager
+def fast_mode_scope(enabled: bool):
+    """Enable/disable Fast Mode within the active request or background task."""
+    token = _FAST_MODE.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _FAST_MODE.reset(token)
+
+
 def _gemma_model_for_tier(tier: Tier) -> str | None:
+    if _FAST_MODE.get() and tier in (Tier.A, Tier.B):
+        return settings.OLLAMA_MODEL_TIER_C
     if tier is Tier.A:
         return settings.OLLAMA_MODEL_TIER_A
     if tier is Tier.B:

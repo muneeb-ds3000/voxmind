@@ -100,6 +100,44 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     )
 
 
+def extract_page_range(file_path: Path, page_start: int, page_end: int) -> str:
+    """Extract clean layout-aware Markdown from 1-based inclusive ``[page_start, page_end]``."""
+    import fitz  # PyMuPDF
+
+    file_path = Path(file_path)
+    table_pages = _pages_with_tables(file_path)
+
+    with fitz.open(file_path) as doc:
+        page_count = doc.page_count
+        if page_count <= 0:
+            raise ValueError("This PDF has no pages.")
+        if page_start < 1 or page_end < page_start or page_start > page_count:
+            raise ValueError(
+                f"Invalid page range {page_start}–{page_end} for a {page_count}-page document."
+            )
+        clamped_end = min(page_end, page_count)
+        furniture = layout.boilerplate(doc)
+        strip_page_numbers = layout.margin_page_number_bands(doc)
+        page_headings = headings.detect(doc, furniture=furniture)
+        bold_means_emphasis = headings.bold_is_meaningful(doc)
+
+        page_renders: list[layout.PageRender] = []
+        for index in range(page_start - 1, clamped_end):
+            page = doc[index]
+            rendered = _render_page_with_meta(
+                page,
+                page_headings.get(index, {}),
+                table_pages.get(index, []),
+                furniture,
+                bold_means_emphasis,
+                strip_page_numbers=strip_page_numbers,
+            )
+            if rendered.text:
+                page_renders.append(rendered)
+
+    return layout.join_pages(page_renders).strip()
+
+
 def _render_page(
     page,
     page_headings: dict[str, int],

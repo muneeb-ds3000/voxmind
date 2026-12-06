@@ -104,12 +104,28 @@ export interface UserRead {
    * every heading.
    */
   tts_skip_redundant_headings: boolean;
+  tts_code_narration_mode?: 'ai' | 'fast';
+  ai_fast_mode?: boolean;
   created_at: string;
 }
 
 export interface Token {
   access_token: string;
   token_type: string;
+}
+
+export interface MediaToken {
+  media_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface DuplicateFileExisting {
+  id: number;
+  original_filename: string;
+  size_bytes: number;
+  created_at: string;
+  status: ProcessingStatus;
 }
 
 /**
@@ -427,9 +443,19 @@ export interface TierOption {
   reason: string | null;
   /** Slowness warning when allowed above recommended tier. */
   warning?: string | null;
+  requires_acknowledgment?: boolean;
   model_label?: string;
   effective_num_ctx?: number | null;
   profile_mode?: string;
+}
+
+export interface FastModeStatus {
+  eligible: boolean;
+  enabled: boolean;
+  available: boolean;
+  model: string;
+  approx_size_mb: number;
+  downloading: boolean;
 }
 
 export interface SetupOverview {

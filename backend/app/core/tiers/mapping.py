@@ -195,8 +195,9 @@ def slowness_warning(
     if target_tier is Tier.A:
         if not usable_gpu:
             reasons.append(
-                "Gemma 4 12B (~7.5 GB) requires a 12 GB+ dedicated GPU to stay fast; "
-                "on CPU-only systems, summaries and diagrams can take several minutes."
+                "Gemma 4 12B (~7.4 GB) has no dedicated 12 GB+ GPU on this system; "
+                "on 16 GB CPU-only laptops it heavily uses RAM/swap and can take 10–30+ minutes per long document. "
+                "Tier B (Qwen 3.5 4B) is strongly recommended."
             )
         elif signals.is_apple_silicon:
             reasons.append(

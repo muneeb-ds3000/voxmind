@@ -17,6 +17,7 @@ import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { WorkspaceLockOverlay } from '@/components/layout/WorkspaceLockOverlay';
 import { WorkspaceIconBackdrop } from '@/components/visuals/WorkspaceIconBackdrop';
 import { authApi } from '@/lib/api/endpoints';
+import { mediaTokenStore } from '@/lib/api/mediaToken';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
@@ -108,6 +109,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
     };
   }, [isAuthenticated, locked, autoLockMinutes, lockWorkspace]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return mediaTokenStore.startAutoRefresh();
+  }, [isAuthenticated]);
 
   // Sliding session refresh + idle auto sign-out (never kicks mid-job).
   useEffect(() => {

@@ -90,9 +90,13 @@ def test_study_endpoints_and_search(client: TestClient):
     assert raw_res.status_code == 200
     assert b"Operating System Deadlocks" in raw_res.content
 
-    # 8. Test Raw File Retrieval with Query Param Auth (Iframe compatible)
+    # 8. Test Raw File Retrieval with Short-Lived Media Token Query Auth (raw session JWT rejected)
     token = headers["Authorization"].split()[1]
-    raw_query_res = client.get(f"/api/files/{file_id}/raw?token={token}")
+    assert client.get(f"/api/files/{file_id}/raw?token={token}").status_code == 401
+    mt_res = client.post("/api/auth/media-token", headers=headers)
+    assert mt_res.status_code == 200
+    media_token = mt_res.json()["media_token"]
+    raw_query_res = client.get(f"/api/files/{file_id}/raw?mt={media_token}")
     assert raw_query_res.status_code == 200
     assert b"Operating System Deadlocks" in raw_query_res.content
 

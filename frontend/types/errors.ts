@@ -15,6 +15,8 @@ export type ApiErrorCode =
   | 'OTP_EXPIRED'
   /** 429: attempt limit exhausted. Carries `retry_after` seconds. */
   | 'OTP_LOCKED'
+  /** 409 on upload: identical SHA-256 file already exists for this user. */
+  | 'DUPLICATE_FILE'
   /** 422 from FastAPI's request validation — synthesized by the client. */
   | 'VALIDATION_ERROR';
 

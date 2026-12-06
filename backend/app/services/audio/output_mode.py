@@ -55,6 +55,7 @@ class OutputModeController:
         *,
         skip_redundant_headings: bool = True,
         custom_lexicon: dict[str, str] | None = None,
+        code_narration_mode: str = "ai",
     ) -> str:
         """Return the source text for ``mode`` (generating summary/explanation on
         demand and persisting it). Raises ``ExplainNotAvailableError`` for Explain
@@ -66,7 +67,9 @@ class OutputModeController:
         extracted = (pc.extracted_text or "").strip()
 
         def speak(text: str | None) -> str:
-            spoken_text = prepare_code_for_speech(text, tier, pc)
+            spoken_text = prepare_code_for_speech(
+                text, tier, pc, mode=code_narration_mode
+            )
             if pc is not None and db is not None:
                 db.add(pc)
                 try:

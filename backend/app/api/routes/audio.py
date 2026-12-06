@@ -34,7 +34,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, StreamingResponse
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, FlexibleUser
 from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import audio as audio_crud
 from app.crud import file as file_crud
@@ -134,7 +134,7 @@ def _ensure_audio_job_allowed(pc: ProcessedContent | None) -> None:
 def stream_audio(
     file_id: int,
     request: Request,
-    current_user: CurrentUser,
+    current_user: FlexibleUser,
     db: DbSession,
     mode: OutputMode | None = None,
 ) -> Response:

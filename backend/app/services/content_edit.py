@@ -78,6 +78,22 @@ def edit_content(
     db.refresh(pc)
 
     if mode is OutputMode.FULL_TEXT:
+        try:
+            from app.services import rag
+
+            uf = getattr(pc, "uploaded_file", None)
+            if uf is not None:
+                rag.index_document(
+                    db,
+                    file_id=uf.id,
+                    user_id=uf.user_id,
+                    text=cleaned,
+                    page_count=pc.page_count,
+                    commit=True,
+                )
+        except Exception as exc:
+            logger.warning("RAG reindex skipped on content edit for pc=%s: %s", pc.id, exc)
+
         muted_after = len(narration_prefs.muted_lines(pc)) + len(
             narration_prefs.muted_phrases(pc)
         )

@@ -21,17 +21,26 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 # One entry per in-flight job. A dict rather than a cache: entries are removed
 # when the job ends, so it cannot grow without bound.
 _jobs: dict[int, "JobProgress"] = {}
+_abort_callbacks: dict[int, Callable[[], None]] = {}
 _FINISHED_TTL_SECONDS = 300.0
 _MAX_JOBS = 256
+_ACTIVE_JOB_ID: ContextVar[int | None] = ContextVar("voxmind_active_job_id", default=None)
 
 # BackgroundTasks may run on a worker thread, so mutation is guarded. The
 # critical sections are a few field writes — contention is not a concern.
 _lock = threading.Lock()
+
+
+class JobCancelledError(RuntimeError):
+    """Raised cooperatively inside a background worker when a user cancels a job."""
 
 
 def _prune_locked(now: float | None = None) -> None:
@@ -64,6 +73,7 @@ class JobProgress:
     # is still running, which is also how the UI tells the two apart.
     finished_seconds: float | None = None
     finished_at: float | None = None
+    cancelled: bool = False
 
     @property
     def elapsed_seconds(self) -> float:
@@ -90,6 +100,7 @@ def start(processed_content_id: int, stage: str, total: int = 1) -> None:
     """Begin tracking a job, replacing any previous entry for this record."""
     with _lock:
         _prune_locked()
+        _abort_callbacks.pop(processed_content_id, None)
         _jobs[processed_content_id] = JobProgress(
             stage=stage, current=0, total=max(1, total), started_at=time.monotonic()
         )
@@ -167,6 +178,7 @@ def get(processed_content_id: int) -> JobProgress | None:
 def clear(processed_content_id: int) -> None:
     """Stop tracking. Safe to call for a job that was never started."""
     with _lock:
+        _abort_callbacks.pop(processed_content_id, None)
         _jobs.pop(processed_content_id, None)
 
 
@@ -178,6 +190,7 @@ def discard_if_unfinished(processed_content_id: int) -> None:
     ``finally`` would erase both.
     """
     with _lock:
+        _abort_callbacks.pop(processed_content_id, None)
         job = _jobs.get(processed_content_id)
         if job is not None and job.finished_seconds is None:
             _jobs.pop(processed_content_id, None)
@@ -195,6 +208,7 @@ def finish(processed_content_id: int) -> None:
     just happened, not a record. A restart forgetting it is correct.
     """
     with _lock:
+        _abort_callbacks.pop(processed_content_id, None)
         job = _jobs.get(processed_content_id)
         if job is None:
             return
@@ -203,3 +217,80 @@ def finish(processed_content_id: int) -> None:
         job.finished_at = now
         job.current = job.total
         _prune_locked(now)
+
+
+def current_job_id() -> int | None:
+    """Return the active ``processed_content_id`` bound in the current worker context."""
+    return _ACTIVE_JOB_ID.get()
+
+
+@contextmanager
+def job_scope(processed_content_id: int):
+    """Bind ``processed_content_id`` to contextvar so inner helpers support cancellation."""
+    token = _ACTIVE_JOB_ID.set(int(processed_content_id))
+    try:
+        yield
+    finally:
+        clear_abort(processed_content_id)
+        _ACTIVE_JOB_ID.reset(token)
+
+
+def register_abort(processed_content_id: int | None, fn: Callable[[], None]) -> None:
+    """Register an active stream/socket close callback for immediate cancellation."""
+    if processed_content_id is None or not callable(fn):
+        return
+    trigger_now = False
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is not None and job.cancelled:
+            trigger_now = True
+        else:
+            _abort_callbacks[processed_content_id] = fn
+    if trigger_now:
+        try:
+            fn()
+        except Exception:
+            pass
+
+
+def clear_abort(processed_content_id: int | None) -> None:
+    """Remove any registered abort callback once an I/O stream exits."""
+    if processed_content_id is None:
+        return
+    with _lock:
+        _abort_callbacks.pop(processed_content_id, None)
+
+
+def request_cancel(processed_content_id: int) -> bool:
+    """Signal cancellation for ``processed_content_id`` and abort any open stream."""
+    cb: Callable[[], None] | None = None
+    active = False
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is not None and job.finished_seconds is None:
+            job.cancelled = True
+            job.stage = "Cancelling…"
+            active = True
+        cb = _abort_callbacks.pop(processed_content_id, None)
+    if cb is not None:
+        try:
+            cb()
+        except Exception:
+            pass
+    return active
+
+
+def is_cancelled(processed_content_id: int | None = None) -> bool:
+    """Return True if the specified (or context-scoped) job has been cancelled."""
+    pc_id = processed_content_id if processed_content_id is not None else _ACTIVE_JOB_ID.get()
+    if pc_id is None:
+        return False
+    with _lock:
+        job = _jobs.get(pc_id)
+        return bool(job is not None and job.cancelled)
+
+
+def raise_if_cancelled(processed_content_id: int | None = None) -> None:
+    """Raise ``JobCancelledError`` when the current job was cancelled."""
+    if is_cancelled(processed_content_id):
+        raise JobCancelledError("Cancelled by user.")

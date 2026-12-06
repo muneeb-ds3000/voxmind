@@ -39,7 +39,7 @@ describe('buildPodcastAudioUrl', () => {
     };
 
     expect(buildPodcastAudioUrl(42, 'tok a/b')).toBe(
-      'http://127.0.0.1:54321/api/files/42/podcast/audio?token=tok%20a%2Fb',
+      'http://127.0.0.1:54321/api/files/42/podcast/audio?mt=tok%20a%2Fb',
     );
     expect(buildPodcastAudioUrl(42)).toBe(
       'http://127.0.0.1:54321/api/files/42/podcast/audio',

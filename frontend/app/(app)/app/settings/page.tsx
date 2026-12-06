@@ -16,12 +16,12 @@ import { Input, PasswordField } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { useMotionDisabled } from '@/components/ui/Motion';
 import { Segmented } from '@/components/ui/Segmented';
-import { Skeleton } from '@/components/ui/States';
+import { ProgressBar, Skeleton } from '@/components/ui/States';
 import { Toggle } from '@/components/ui/Toggle';
 
 import { ApiError } from '@/lib/api/client';
-import { authApi, filesApi, userApi } from '@/lib/api/endpoints';
-import { queryKeys, useFiles, useVoices } from '@/lib/hooks/queries';
+import { authApi, filesApi, systemApi, userApi } from '@/lib/api/endpoints';
+import { queryKeys, useDownloadProgress, useFiles, useVoices } from '@/lib/hooks/queries';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
@@ -39,6 +39,11 @@ import type {
   VoxMindDesktopBridge,
 } from '@/lib/utils/apiBaseUrl';
 import { cn } from '@/lib/utils/cn';
+import {
+  formatEta,
+  formatTransferSize,
+  formatTransferSpeed,
+} from '@/lib/utils/downloadProgress';
 import { formatBytes } from '@/lib/utils/format';
 
 type TabId = 'profile' | 'security' | 'reading' | 'data' | 'about';
@@ -590,6 +595,7 @@ function ReadingTab() {
       <div className="space-y-6">
         <Card className="space-y-6 p-6">
           <VoiceRow />
+          <CodeNarrationRow />
 
           <Row label="Default playback speed">
             <Segmented
@@ -642,8 +648,202 @@ function ReadingTab() {
             <PronunciationPanel />
           </div>
         </Card>
+
+        <FastModeCard />
       </div>
     </div>
+  );
+}
+
+function CodeNarrationRow() {
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const [saving, setSaving] = useState(false);
+
+  if (!user) return null;
+
+  const current = (user.tts_code_narration_mode ?? 'ai') as 'ai' | 'fast';
+
+  const choose = async (nextMode: 'ai' | 'fast') => {
+    if (nextMode === current || saving) return;
+    setSaving(true);
+    const previous = user.tts_code_narration_mode;
+    setUser({ ...user, tts_code_narration_mode: nextMode });
+    try {
+      const updated = await userApi.updateCodeNarrationMode(user.name, nextMode);
+      setUser(updated);
+      toast.success(
+        nextMode === 'fast'
+          ? 'Code narration set to fast cue.'
+          : 'Code narration set to AI summary.',
+      );
+    } catch {
+      setUser({ ...user, tts_code_narration_mode: previous });
+      toast.error('Couldn’t update code narration mode. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Row label="Code block narration">
+      <Segmented<'ai' | 'fast'>
+        label="Code block narration"
+        value={current}
+        onChange={choose}
+        options={[
+          { value: 'ai', label: 'AI summary' },
+          { value: 'fast', label: 'Fast cue' },
+        ]}
+      />
+      <p className="mt-1.5 text-caption text-muted">
+        {current === 'fast'
+          ? 'Speaks a short structural cue immediately without calling local AI.'
+          : 'Describes fenced code blocks in plain spoken language using local AI.'}
+      </p>
+    </Row>
+  );
+}
+
+function FastModeCard() {
+  const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const [startingDownload, setStartingDownload] = useState(false);
+  const [downloadRequested, setDownloadRequested] = useState(false);
+  const [toggling, setToggling] = useState(false);
+  const handledOutcomeRef = useRef<string | null>(null);
+
+  const fastStatus = useQuery({
+    queryKey: ['system', 'fast-mode'],
+    queryFn: systemApi.fastModeStatus,
+  });
+
+  const status = fastStatus.data;
+  const activeDownload = Boolean(status?.downloading || downloadRequested);
+  const progress = useDownloadProgress(activeDownload);
+
+  useEffect(() => {
+    if (!activeDownload || !progress.data) return;
+    const outcomeKey = `${progress.data.started_at ?? 'active'}:${progress.data.finished ? 'done' : progress.data.failed ? 'failed' : ''}`;
+    if (progress.data.finished) {
+      if (handledOutcomeRef.current === outcomeKey) return;
+      handledOutcomeRef.current = outcomeKey;
+      setDownloadRequested(false);
+      void queryClient.invalidateQueries({ queryKey: ['system', 'fast-mode'] });
+      toast.success('Fast Mode model (Qwen 3.5 2B) is ready.');
+    } else if (progress.data.failed) {
+      if (handledOutcomeRef.current === outcomeKey) return;
+      handledOutcomeRef.current = outcomeKey;
+      setDownloadRequested(false);
+      void queryClient.invalidateQueries({ queryKey: ['system', 'fast-mode'] });
+      toast.error('Fast Mode download failed. Check your connection and try again.');
+    }
+  }, [activeDownload, progress.data, queryClient]);
+
+  if (!status?.eligible) return null;
+
+  const handleDownload = async () => {
+    setStartingDownload(true);
+    try {
+      const initial = await systemApi.downloadFastMode();
+      queryClient.setQueryData(queryKeys.setupProgress, initial);
+      handledOutcomeRef.current = null;
+      setDownloadRequested(true);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        handledOutcomeRef.current = null;
+        setDownloadRequested(true);
+      } else {
+        toast.error(
+          error instanceof ApiError
+            ? error.message
+            : 'Couldn’t start the Fast Mode model download.',
+        );
+      }
+    } finally {
+      setStartingDownload(false);
+    }
+  };
+
+  const handleToggle = async (nextEnabled: boolean) => {
+    if (!user || toggling) return;
+    setToggling(true);
+    const previous = user.ai_fast_mode;
+    setUser({ ...user, ai_fast_mode: nextEnabled });
+    try {
+      const updated = await userApi.updateFastMode(user.name, nextEnabled);
+      setUser(updated);
+      void queryClient.invalidateQueries({ queryKey: ['system', 'fast-mode'] });
+      toast.success(
+        nextEnabled
+          ? 'Fast Mode enabled for summaries, explanations, diagrams, and chat.'
+          : 'Fast Mode turned off. Using your full tier model.',
+      );
+    } catch (error) {
+      setUser({ ...user, ai_fast_mode: previous });
+      void queryClient.invalidateQueries({ queryKey: ['system', 'fast-mode'] });
+      toast.error(
+        error instanceof ApiError ? error.message : 'Couldn’t update Fast Mode setting.',
+      );
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const pct = Math.round(progress.data?.overall_percent ?? 0);
+  const transferred = formatTransferSize(progress.data?.downloaded_bytes ?? 0);
+  const total = formatTransferSize(progress.data?.total_bytes ?? 0);
+  const speed = formatTransferSpeed(progress.data?.bytes_per_second ?? 0);
+  const eta = formatEta(progress.data?.eta_seconds);
+
+  return (
+    <Card className="space-y-4 p-6">
+      <div>
+        <p className="text-body font-medium text-ink">Fast Mode (Qwen 3.5 2B)</p>
+        <p className="mt-0.5 text-caption text-muted">
+          Optional lightweight AI model for quicker summaries, explanations, diagrams, and chat.
+          Off by default — your full tier model stays untouched when you switch back.
+        </p>
+      </div>
+
+      {status.available ? (
+        <Toggle
+          label="Use Fast Mode (Qwen 3.5 2B)"
+          description="Generates much faster responses with simpler depth. Turn off anytime to restore your full tier model."
+          checked={Boolean(user?.ai_fast_mode ?? status.enabled)}
+          onChange={handleToggle}
+        />
+      ) : activeDownload ? (
+        <div className="space-y-2 rounded-lg border border-line bg-paper-alt/60 p-3.5">
+          <div className="flex items-center justify-between text-caption font-medium text-ink">
+            <span>Downloading Qwen 3.5 2B…</span>
+            <span className="font-mono tabular">{pct}%</span>
+          </div>
+          <ProgressBar value={pct} />
+          <p className="text-[11px] text-muted">
+            {[
+              progress.data?.total_bytes ? `${transferred} / ${total}` : null,
+              speed || null,
+              eta,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+      ) : (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          loading={startingDownload}
+          leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
+          onClick={handleDownload}
+        >
+          Download Qwen 3.5 2B (~{Math.round(status.approx_size_mb)} MB)
+        </Button>
+      )}
+    </Card>
   );
 }
 

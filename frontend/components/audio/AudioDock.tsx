@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 
 import { useMotionDisabled } from '@/components/ui/Motion';
 import { audioApi } from '@/lib/api/endpoints';
+import { mediaTokenStore } from '@/lib/api/mediaToken';
 import {
   ensureAudioAnalyser,
   notifyAudioPlaybackState,
@@ -90,6 +91,7 @@ export function AudioDock() {
   const prefs = usePrefs();
   const [downloading, setDownloading] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
+  const retriedStreamKeyRef = useRef<string | null>(null);
   const [timingState, setTimingState] = useState<{
     key: string;
     timings: AudioTimingSpan[];
@@ -266,13 +268,17 @@ export function AudioDock() {
       <div className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border-[1.5px] border-blue/20 bg-paper/85 backdrop-blur-xl shadow-[0_14px_40px_-10px_rgba(37,99,235,0.18)]">
         <audio
           ref={audioRef}
-          onPlay={(e) => notifyAudioPlaybackState(e.currentTarget, true)}
+          onPlay={(e) => {
+            retriedStreamKeyRef.current = null;
+            notifyAudioPlaybackState(e.currentTarget, true);
+          }}
           onPause={(e) => notifyAudioPlaybackState(e.currentTarget, false)}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
             setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
           }}
           onLoadedMetadata={(e) => {
+            retriedStreamKeyRef.current = null;
             const el = e.currentTarget;
             setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : totalDuration);
           }}
@@ -280,7 +286,26 @@ export function AudioDock() {
             notifyAudioPlaybackState(e.currentTarget, false);
             void playNext();
           }}
-          onError={() => {
+          onError={async (e) => {
+            const el = e.currentTarget;
+            if (track && !track.objectUrl.startsWith('blob:')) {
+              const attemptKey = `${track.fileId}:${track.mode}`;
+              if (retriedStreamKeyRef.current !== attemptKey) {
+                retriedStreamKeyRef.current = attemptKey;
+                const savedTime = Number.isFinite(el.currentTime) ? el.currentTime : currentTime;
+                const wasPlaying = isPlaying;
+                try {
+                  await mediaTokenStore.ensure(true);
+                  const freshUrl = await audioApi.streamUrl(track.fileId, track.mode);
+                  useAudioStore.getState().updateTrackUrl(track.fileId, track.mode, freshUrl);
+                  if (savedTime > 0) useAudioStore.getState().seekTo(savedTime);
+                  useAudioStore.getState().setPlaying(wasPlaying);
+                  return;
+                } catch {
+                  // Fall through to the user-facing error state below.
+                }
+              }
+            }
             setPlaying(false);
             setError('Audio stream interrupted. Try reloading playback.');
           }}

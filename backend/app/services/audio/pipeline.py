@@ -69,94 +69,108 @@ def run_audio_generation(
         if pc is None or not _has_extracted_text(pc):  # pragma: no cover - endpoint guards
             return
         uf = pc.uploaded_file
+        had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
+        fast_mode = bool(getattr(getattr(uf, "user", None), "ai_fast_mode", False))
 
         try:
-            decision = get_active_tier()
-            tier = decision.tier
+            with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
+                decision = get_active_tier()
+                tier = decision.tier
 
-            # Defense-in-depth: Explain on Tier D / BELOW_MIN is rejected at the
-            # endpoint (400) and never scheduled; guard again if tier flips.
-            if mode is OutputMode.EXPLAIN and not has_llm(tier):
-                file_crud.mark_failed(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
-                return
+                # Defense-in-depth: Explain on Tier D / BELOW_MIN is rejected at the
+                # endpoint (400) and never scheduled; guard again if tier flips.
+                if mode is OutputMode.EXPLAIN and not has_llm(tier):
+                    file_crud.mark_failed(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
+                    return
 
-            file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
-            job_progress.ensure_started(pc.id, "Generating audio")
+                file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
+                job_progress.ensure_started(pc.id, "Generating audio")
 
-            # Both narration preferences are read from the owner here rather
-            # than passed in, so every entry point — the endpoint, a regenerate,
-            # job recovery after a restart — honours them identically.
-            text = OutputModeController.resolve_source_text(
-                db,
-                pc,
-                mode,
-                tier,
-                skip_redundant_headings=uf.user.tts_skip_redundant_headings,
-                custom_lexicon=user_crud.get_custom_lexicon(uf.user),
-            )
-
-            # Release resident Ollama LLM on strict-sequential profiles before
-            # loading Kokoro into RAM/VRAM.
-            prof = get_active_profile(tier)
-            if prof.strict_sequential and has_llm(tier) and prof.model:
-                ollama_client.unload_model(prof.model)
-
-            new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)
-            out_path = audio_file.absolute_audio_path(new_relpath)
-
-            # Sequential loader (§6.4): load the voice → synthesize → free it.
-            # The narration voice is the owner's saved preference, read here
-            # rather than passed in by the caller so every entry point into
-            # audio generation honours it without having to remember to.
-            t_tts = time.perf_counter()
-            voice = uf.user.tts_voice
-            spec = registry.resolve_tts(tier, decision.usable_gpu)
-            with runtime.load_model(
-                spec,
-                loader=lambda: factory.get_tts_engine(
-                    tier, decision.usable_gpu, voice=voice
-                ),
-            ) as tts_engine:
-                if hasattr(tts_engine, "set_voice"):
-                    tts_engine.set_voice(voice)
-                engine_name, duration, timings = audio_file.render_with_timings(
-                    tts_engine, text, out_path, progress_id=pc.id
+                # Both narration preferences are read from the owner here rather
+                # than passed in, so every entry point — the endpoint, a regenerate,
+                # job recovery after a restart — honours them identically.
+                text = OutputModeController.resolve_source_text(
+                    db,
+                    pc,
+                    mode,
+                    tier,
+                    skip_redundant_headings=uf.user.tts_skip_redundant_headings,
+                    custom_lexicon=user_crud.get_custom_lexicon(uf.user),
+                    code_narration_mode=(
+                        getattr(uf.user, "tts_code_narration_mode", "ai") or "ai"
+                    ),
                 )
-            record_perf(
-                "tts",
-                file_id=uf.id,
-                mode=mode.value,
-                tier=tier.value,
-                engine=engine_name,
-                segments=len(timings),
-                chars=len(text),
-                duration_s=round(duration, 2),
-                wall_ms=round((time.perf_counter() - t_tts) * 1000.0, 1),
-            )
 
-            # Per-mode upsert. Only THIS mode's previous file is replaced — the
-            # other modes' recordings are left alone, which is the whole point
-            # of keying audio on (document, mode). Regenerating full text used
-            # to delete a summary reading that was already there.
-            existing = audio_crud.get_by_processed_content(db, pc.id, mode)
-            if existing is not None and existing.file_path != new_relpath:
-                audio_file.delete_audio_relpath(existing.file_path)
-            audio_crud.upsert(
-                db,
-                pc.id,
-                output_mode=mode,
-                file_path=new_relpath,
-                duration_seconds=duration,
-                engine=engine_name,
+                # Release resident Ollama LLM on strict-sequential profiles before
+                # loading Kokoro into RAM/VRAM.
+                prof = get_active_profile(tier)
+                if prof.strict_sequential and has_llm(tier) and prof.model:
+                    ollama_client.unload_model(prof.model)
+
+                new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)
+                out_path = audio_file.absolute_audio_path(new_relpath)
+
+                # Sequential loader (§6.4): load the voice → synthesize → free it.
+                # The narration voice is the owner's saved preference, read here
+                # rather than passed in by the caller so every entry point into
+                # audio generation honours it without having to remember to.
+                t_tts = time.perf_counter()
+                voice = uf.user.tts_voice
+                spec = registry.resolve_tts(tier, decision.usable_gpu)
+                with runtime.load_model(
+                    spec,
+                    loader=lambda: factory.get_tts_engine(
+                        tier, decision.usable_gpu, voice=voice
+                    ),
+                ) as tts_engine:
+                    if hasattr(tts_engine, "set_voice"):
+                        tts_engine.set_voice(voice)
+                    engine_name, duration, timings = audio_file.render_with_timings(
+                        tts_engine, text, out_path, progress_id=pc.id
+                    )
+                record_perf(
+                    "tts",
+                    file_id=uf.id,
+                    mode=mode.value,
+                    tier=tier.value,
+                    engine=engine_name,
+                    segments=len(timings),
+                    chars=len(text),
+                    duration_s=round(duration, 2),
+                    wall_ms=round((time.perf_counter() - t_tts) * 1000.0, 1),
+                )
+
+                # Per-mode upsert. Only THIS mode's previous file is replaced — the
+                # other modes' recordings are left alone, which is the whole point
+                # of keying audio on (document, mode). Regenerating full text used
+                # to delete a summary reading that was already there.
+                existing = audio_crud.get_by_processed_content(db, pc.id, mode)
+                if existing is not None and existing.file_path != new_relpath:
+                    audio_file.delete_audio_relpath(existing.file_path)
+                audio_crud.upsert(
+                    db,
+                    pc.id,
+                    output_mode=mode,
+                    file_path=new_relpath,
+                    duration_seconds=duration,
+                    engine=engine_name,
+                )
+                narration_prefs.record_audio_source_hash(pc, mode)
+                narration_prefs.set_audio_timings(pc, mode.value, timings)
+                db.add(pc)
+                db.commit()
+
+                file_crud.update_status(db, pc, ProcessingStatus.COMPLETED)
+                job_progress.finish(pc.id)
+
+        except job_progress.JobCancelledError:
+            logger.info("Audio generation cancelled for pc_id=%s (mode=%s)", pc.id, mode)
+            pc.status = (
+                ProcessingStatus.COMPLETED if had_audio else ProcessingStatus.EXTRACTED
             )
-            narration_prefs.record_audio_source_hash(pc, mode)
-            narration_prefs.set_audio_timings(pc, mode.value, timings)
+            pc.error_message = None
             db.add(pc)
             db.commit()
-
-            file_crud.update_status(db, pc, ProcessingStatus.COMPLETED)
-            job_progress.finish(pc.id)
-
         except ExplainNotAvailableError as exc:
             # A tier flip between the endpoint check and here — sanitized message.
             logger.info("Explain not available generating audio for pc_id=%s: %s", pc.id, exc)

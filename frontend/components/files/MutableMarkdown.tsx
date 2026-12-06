@@ -60,6 +60,7 @@ import { toast } from 'sonner';
 import { useAudioStore } from '@/lib/stores/audio';
 import { cn } from '@/lib/utils/cn';
 import { audioApi, filesApi } from '@/lib/api/endpoints';
+import { useMediaToken } from '@/lib/api/mediaToken';
 import {
   computeAnchoredHighlightIds,
   findHighlightSpans,
@@ -759,11 +760,12 @@ function InlineDiagramCard({
   fileId?: number;
   imageName?: string;
 }) {
+  const mediaToken = useMediaToken();
   const { prose, imageText } = splitImageText(image.description);
   const [collapsed, setCollapsed] = useState(false);
   const resolvedName = imageName || `img_${image.index}.png`;
   const primaryImageUrl = fileId
-    ? filesApi.embeddedImageUrl(fileId, resolvedName)
+    ? filesApi.embeddedImageUrl(fileId, resolvedName, mediaToken)
     : undefined;
 
   return (
@@ -819,10 +821,10 @@ function InlineDiagramCard({
                   const target = e.currentTarget;
                   if (!target.dataset.triedJpeg) {
                     target.dataset.triedJpeg = 'true';
-                    target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpeg`);
+                    target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpeg`, mediaToken);
                   } else if (!target.dataset.triedJpg) {
                     target.dataset.triedJpg = 'true';
-                    target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpg`);
+                    target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpg`, mediaToken);
                   }
                 }}
               />

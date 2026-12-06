@@ -55,6 +55,16 @@ function trackKey(fileId: number, mode: OutputMode): string {
   return `${fileId}:${mode}`;
 }
 
+function revokeUrlIfBlob(url: string | null | undefined): void {
+  if (url && url.startsWith('blob:')) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function readJsonMap<T>(storageKey: string): Record<string, T> {
   if (typeof window === 'undefined') return {};
   try {
@@ -111,6 +121,7 @@ interface AudioState {
   seekTo: (time: number) => void;
   clearSeekTarget: () => void;
   setError: (message: string | null) => void;
+  updateTrackUrl: (fileId: number, mode: OutputMode, objectUrl: string) => void;
   setActiveSentence: (sentence: ActiveSentenceSnapshot | null) => void;
   requestJumpToActive: () => void;
   clearJumpRequest: () => void;
@@ -176,10 +187,10 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     try {
       const objectUrl = await audioApi.streamUrl(fileId, mode);
       if (seq !== loadSeq) {
-        URL.revokeObjectURL(objectUrl);
+        revokeUrlIfBlob(objectUrl);
         return;
       }
-      if (previous) URL.revokeObjectURL(previous.objectUrl);
+      if (previous) revokeUrlIfBlob(previous.objectUrl);
       const savedPos = !ignoreSavedResume && !forceReload ? get().resumePositions[key] : undefined;
       const shouldResume =
         typeof savedPos === 'number' &&
@@ -216,7 +227,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
         writeJsonMap(RESUME_KEY, nextResume);
         set({ resumePositions: nextResume });
       }
-      URL.revokeObjectURL(track.objectUrl);
+      revokeUrlIfBlob(track.objectUrl);
     }
     set({
       track: null,
@@ -275,6 +286,12 @@ export const useAudioStore = create<AudioState>((set, get) => ({
 
   clearSeekTarget: () => set({ seekTarget: null }),
   setError: (error) => set({ error }),
+  updateTrackUrl: (fileId, mode, objectUrl) => {
+    const cur = get().track;
+    if (!cur || cur.fileId !== fileId || cur.mode !== mode) return;
+    if (cur.objectUrl !== objectUrl) revokeUrlIfBlob(cur.objectUrl);
+    set({ track: { ...cur, objectUrl }, error: null });
+  },
   setActiveSentence: (sentence) => {
     const cur = get().activeSentence;
     if (

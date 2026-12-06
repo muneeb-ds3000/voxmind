@@ -12,6 +12,7 @@ source of truth) so it stays correct in bytes rather than characters.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -56,6 +57,8 @@ class UserRead(UserBase):
     # Always a real boolean, never None — the column has a default, so there is
     # no "unset" state for the UI to represent.
     tts_skip_redundant_headings: bool = True
+    tts_code_narration_mode: Literal["ai", "fast"] = "ai"
+    ai_fast_mode: bool = False
     created_at: datetime
 
     @field_validator("created_at")
@@ -84,6 +87,8 @@ class UserUpdate(BaseModel):
     # express that on its own, so the absent case has to be modelled explicitly
     # or every name-only PATCH would silently reset the preference to False.
     tts_skip_redundant_headings: bool | None = None
+    tts_code_narration_mode: Literal["ai", "fast"] | None = None
+    ai_fast_mode: bool | None = None
 
     @field_validator("tts_voice")
     @classmethod

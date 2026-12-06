@@ -63,6 +63,20 @@ def explain_text(
         return _explain_llm(cleaned, spec.model, progress_id, profile, complexity, tier=tier)
 
 
+def _estimate_tokens(text: str) -> int:
+    if not text:
+        return 0
+    return max(len(text) // 4 + 1, int(len(text.split()) * 1.32))
+
+
+def _explain_num_predict(chunk: str, *, num_ctx: int, prompt: str) -> int:
+    """Safe bounded output token cap per Explain chunk (prevents runaway loops)."""
+    prompt_toks = _estimate_tokens(prompt)
+    avail = max(512, int(num_ctx or 8192) - prompt_toks - 128)
+    raw = max(1024, min(6144, round(len(chunk.split()) * 3.2)))
+    return min(raw, avail)
+
+
 def _explain_llm(
     text: str,
     model: str,
@@ -86,6 +100,7 @@ def _explain_llm(
     parts: list[str] = []
     total_chunks = len(chunks)
     for chunk_idx, chunk in enumerate(chunks, start=1):
+        job_progress.raise_if_cancelled(progress_id)
         # Every chunk's output ends up in the result, so all of it streams.
         if (
             chunk_idx > 1
@@ -94,18 +109,26 @@ def _explain_llm(
             and token_stream.is_active(progress_id)
         ):
             token_stream.publish(progress_id, "\n\n")
+        chunk_prompt = build_explain_prompt(
+            chunk,
+            profile=profile,
+            complexity=complexity,
+            chunk_index=chunk_idx if total_chunks > 1 else None,
+            total_chunks=total_chunks if total_chunks > 1 else None,
+        )
+        chunk_ctx = prof_kwargs.get(
+            "num_ctx",
+            ollama_client.recommended_num_ctx(model, len(chunk_prompt), tier=tier),
+        )
         parts.append(
             _generate(
                 model,
-                build_explain_prompt(
-                    chunk,
-                    profile=profile,
-                    complexity=complexity,
-                    chunk_index=chunk_idx if total_chunks > 1 else None,
-                    total_chunks=total_chunks if total_chunks > 1 else None,
-                ),
+                chunk_prompt,
                 progress_id,
                 tier=tier,
+                num_predict=_explain_num_predict(
+                    chunk, num_ctx=chunk_ctx, prompt=chunk_prompt
+                ),
             )
         )
         if progress_id is not None:
@@ -123,7 +146,14 @@ def _explain_llm(
     return "\n\n".join(part for part in parts if part).strip()
 
 
-def _generate(model: str, prompt: str, stream_id: int | None, *, tier: Tier | None = None) -> str:
+def _generate(
+    model: str,
+    prompt: str,
+    stream_id: int | None,
+    *,
+    tier: Tier | None = None,
+    num_predict: int | None = None,
+) -> str:
     """Generate, streaming to any watching client when there is one to watch.
 
     The returned text is what gets persisted either way; the stream is purely a
@@ -132,15 +162,16 @@ def _generate(model: str, prompt: str, stream_id: int | None, *, tier: Tier | No
     prof_kwargs = ollama_client.profile_kwargs_for(tier)
     ctx = prof_kwargs.get("num_ctx", ollama_client.recommended_num_ctx(model, len(prompt), tier=tier))
     if stream_id is None or not token_stream.is_active(stream_id):
+        kwargs: dict[str, object] = {
+            "temperature": 0.4,
+            "num_ctx": ctx,
+            "keep_alive": prof_kwargs.get("keep_alive"),
+            "num_thread": prof_kwargs.get("num_thread"),
+        }
+        if num_predict is not None:
+            kwargs["num_predict"] = num_predict
         try:
-            return ollama_client.generate_text(
-                model,
-                prompt,
-                temperature=0.4,
-                num_ctx=ctx,
-                keep_alive=prof_kwargs.get("keep_alive"),
-                num_thread=prof_kwargs.get("num_thread"),
-            ).strip()
+            return ollama_client.generate_text(model, prompt, **kwargs).strip()
         except TypeError:
             return ollama_client.generate_text(
                 model,
@@ -149,15 +180,20 @@ def _generate(model: str, prompt: str, stream_id: int | None, *, tier: Tier | No
                 keep_alive=prof_kwargs.get("keep_alive"),
                 num_thread=prof_kwargs.get("num_thread"),
             ).strip()
+    s_kwargs: dict[str, object] = {
+        "temperature": 0.4,
+        "num_ctx": ctx,
+        "keep_alive": prof_kwargs.get("keep_alive"),
+        "num_thread": prof_kwargs.get("num_thread"),
+    }
+    if num_predict is not None:
+        s_kwargs["num_predict"] = num_predict
     try:
         return ollama_client.generate_text_streamed(
             model,
             prompt,
             lambda delta: token_stream.publish(stream_id, delta),
-            temperature=0.4,
-            num_ctx=ctx,
-            keep_alive=prof_kwargs.get("keep_alive"),
-            num_thread=prof_kwargs.get("num_thread"),
+            **s_kwargs,
         )
     except TypeError:
         return ollama_client.generate_text_streamed(

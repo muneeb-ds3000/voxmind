@@ -18,6 +18,7 @@ from app.schemas.collection import (
     CollectionUpdate,
 )
 from app.services import study_intelligence
+from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
 
 router = APIRouter(prefix="/collections", tags=["collections"])
@@ -217,6 +218,7 @@ def chat_with_collection(
                 "file_id": uf.id,
                 "filename": uf.original_filename,
                 "text": text,
+                "page_count": pc.page_count,
             }
         )
 
@@ -226,14 +228,18 @@ def chat_with_collection(
             detail="No readable processed documents in this folder yet.",
         )
 
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        result = study_intelligence.answer_collection_question(
-            collection_name=col.name,
-            documents=docs_payload,
-            question=payload.question,
-            history=[m.model_dump() for m in payload.history],
-            tier=tier,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            result = study_intelligence.answer_collection_question(
+                collection_name=col.name,
+                documents=docs_payload,
+                question=payload.question,
+                history=[m.model_dump() for m in payload.history],
+                tier=tier,
+                db=db,
+                user_id=current_user.id,
+            )
     except ModelUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

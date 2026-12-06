@@ -117,12 +117,25 @@ def get_voice_sample(voice_id: str, current_user: CurrentUser) -> Response:
 def update_my_profile(
     data: UserUpdate, current_user: CurrentUser, db: DbSession
 ) -> UserRead:
+    if data.ai_fast_mode is True and not current_user.ai_fast_mode:
+        from app.services.models import ollama_client
+
+        if settings.OLLAMA_MODEL_TIER_C not in ollama_client.list_models():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Fast Mode model ({settings.OLLAMA_MODEL_TIER_C}) is not downloaded yet. "
+                    "Download it from Settings first."
+                ),
+            )
     user = user_crud.update_profile(
         db,
         current_user,
         data.name,
         data.tts_voice,
         data.tts_skip_redundant_headings,
+        tts_code_narration_mode=data.tts_code_narration_mode,
+        ai_fast_mode=data.ai_fast_mode,
     )
     return UserRead.model_validate(user)
 

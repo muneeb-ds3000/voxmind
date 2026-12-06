@@ -128,6 +128,7 @@ def synthesize_with_timings(
     timings: list[dict[str, object]] = []
     cursor = 0.0
     for segment in segments:
+        job_progress.raise_if_cancelled(progress_id)
         block = engine.synthesize(segment)
         parts.append(block)
         chunk_timings = getattr(block, "timings", ()) or ()
@@ -231,6 +232,7 @@ def render_with_timings(
     wav_handle: wave.Wave_write | None = None
     try:
         for segment in segments:
+            job_progress.raise_if_cancelled(progress_id)
             block = engine.synthesize(segment)
             if wav_handle is None:
                 wav_handle = wave.open(str(tmp_path), "wb")

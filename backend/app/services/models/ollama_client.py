@@ -31,6 +31,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.perf import ollama_timing_fields, record_perf
+from app.services import job_progress
 from app.services.models.errors import ModelUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,14 @@ _CLIENTS: dict[tuple[str, bool], Any] = {}
 _CACHED_CLIENT_CLS: Any = None
 _MODELS_CACHE_LOCK = threading.Lock()
 _MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
+
+# Pinned quantization tags map identically to unpinned library defaults in Ollama
+# (`registry.ollama.ai`), so existing installs can be aliased locally without
+# re-downloading multi-GB blobs.
+LEGACY_MODEL_ALIASES: dict[str, tuple[str, ...]] = {
+    "gemma4:12b-it-q4_K_M": ("gemma4:12b",),
+    "qwen3.5:4b-q4_K_M": ("qwen3.5:4b",),
+}
 
 
 def reset_client_cache() -> None:
@@ -187,6 +196,37 @@ def _installed_models(host: str) -> list[str]:
         ) from exc
 
 
+def alias_from_existing(
+    model: str,
+    host: str | None = None,
+    *,
+    installed: list[str] | None = None,
+) -> bool:
+    """Create a zero-copy alias from a legacy unpinned tag if already pulled."""
+    resolved_host = host or settings.OLLAMA_HOST
+    installed_list = installed if installed is not None else list_models(resolved_host)
+    if model in installed_list:
+        return True
+    candidates = LEGACY_MODEL_ALIASES.get(model, ())
+    if not candidates:
+        return False
+    for legacy in candidates:
+        if legacy not in installed_list:
+            continue
+        try:
+            client = _fetch_client(resolved_host, short_timeout=True)
+            if not hasattr(client, "copy"):
+                return False
+            client.copy(legacy, model)
+            invalidate_models_cache(resolved_host)
+            logger.info("Aliased existing Ollama model %s -> %s (zero-copy)", legacy, model)
+            return True
+        except Exception as exc:  # noqa: BLE001 - best-effort zero-copy optimization
+            logger.warning("Failed to alias Ollama model %s -> %s: %s", legacy, model, exc)
+            return False
+    return False
+
+
 def require_ready(model: str, host: str | None = None) -> None:
     """Verify the server is up and ``model`` is present. NEVER downloads.
 
@@ -205,7 +245,8 @@ def require_ready(model: str, host: str | None = None) -> None:
     Here, a missing model is an error with the command to fix it.
     """
     host = host or settings.OLLAMA_HOST
-    if model in _installed_models(host):
+    installed = _installed_models(host)
+    if model in installed or alias_from_existing(model, host, installed=installed):
         return
     raise ModelUnavailableError(
         f"The model '{model}' is not installed. Run `ollama pull {model}`, "
@@ -248,7 +289,8 @@ def ensure_ready(
     reaches the network.
     """
     host = host or settings.OLLAMA_HOST
-    if model in _installed_models(host):
+    installed = _installed_models(host)
+    if model in installed or alias_from_existing(model, host, installed=installed):
         return
 
     logger.info("Model %s not present in Ollama; pulling it.", model)
@@ -327,6 +369,15 @@ def recommended_num_ctx(
     return max_ctx
 
 
+def _fast_mode_active() -> bool:
+    try:
+        from app.services.models.registry import is_fast_mode_active
+
+        return is_fast_mode_active()
+    except Exception:
+        return False
+
+
 def profile_kwargs_for(tier: Any = None) -> dict[str, Any]:
     """Return ``num_ctx``, ``keep_alive``, and ``num_thread`` for ``tier``."""
     try:
@@ -334,8 +385,9 @@ def profile_kwargs_for(tier: Any = None) -> dict[str, Any]:
 
         prof = get_active_profile(tier)
         if prof.num_ctx > 0:
+            ctx = min(prof.num_ctx, 16384) if _fast_mode_active() else prof.num_ctx
             return {
-                "num_ctx": prof.num_ctx,
+                "num_ctx": ctx,
                 "keep_alive": prof.keep_alive,
                 "num_thread": prof.num_thread,
             }
@@ -405,8 +457,9 @@ def _resolve_runtime_defaults(
             from app.core.tiers import get_active_profile
 
             prof = get_active_profile()
-            if prof.model == model and prof.num_ctx > 0:
-                prof_ctx = prof.num_ctx
+            fast_match = _fast_mode_active() and model == settings.OLLAMA_MODEL_TIER_C
+            if (prof.model == model or fast_match) and prof.num_ctx > 0:
+                prof_ctx = min(prof.num_ctx, 16384) if fast_match else prof.num_ctx
                 prof_keep = prof.keep_alive
                 prof_threads = prof.num_thread
         except Exception:
@@ -464,6 +517,8 @@ def generate_text(
     num_predict: int | None = None,
 ) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
+    active_id = job_progress.current_job_id()
+    job_progress.raise_if_cancelled(active_id)
     _prepare_memory_for_llm(model)
     ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
         model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
@@ -485,6 +540,7 @@ def generate_text(
     if format is not None:
         kwargs["format"] = format
     resp = _fetch_client(host, short_timeout=False).generate(**kwargs)
+    job_progress.raise_if_cancelled(active_id)
     wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     record_perf(
         "llm_generate",
@@ -510,6 +566,8 @@ def generate_text_streamed(
     num_predict: int | None = None,
 ) -> str:
     """Generate text, reporting each piece as it arrives, and return the whole."""
+    active_id = job_progress.current_job_id()
+    job_progress.raise_if_cancelled(active_id)
     _prepare_memory_for_llm(model)
     ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
         model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
@@ -533,18 +591,39 @@ def generate_text_streamed(
     parts: list[str] = []
     final_chunk: Any = None
     last_piece: Any = None
-    for piece in resp:
-        last_piece = piece
-        if _chunk_field(piece, "done"):
-            final_chunk = piece
-        delta = _delta_of(piece)
-        if not delta:
-            continue
-        parts.append(delta)
+    close_fn = getattr(resp, "close", None)
+    if active_id is not None and callable(close_fn):
+        job_progress.register_abort(active_id, close_fn)
+    try:
         try:
-            on_delta(delta)
-        except Exception:  # noqa: BLE001 - a broken observer is not a failed job
-            logger.debug("Stream observer raised; continuing generation.", exc_info=True)
+            for piece in resp:
+                if job_progress.is_cancelled(active_id):
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except Exception:
+                            pass
+                    raise job_progress.JobCancelledError("Cancelled by user.")
+                last_piece = piece
+                if _chunk_field(piece, "done"):
+                    final_chunk = piece
+                delta = _delta_of(piece)
+                if not delta:
+                    continue
+                parts.append(delta)
+                try:
+                    on_delta(delta)
+                except Exception:  # noqa: BLE001 - a broken observer is not a failed job
+                    logger.debug("Stream observer raised; continuing generation.", exc_info=True)
+        except job_progress.JobCancelledError:
+            raise
+        except Exception:
+            if job_progress.is_cancelled(active_id):
+                raise job_progress.JobCancelledError("Cancelled by user.") from None
+            raise
+    finally:
+        job_progress.clear_abort(active_id)
+    job_progress.raise_if_cancelled(active_id)
     wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     record_perf(
         "llm_stream",

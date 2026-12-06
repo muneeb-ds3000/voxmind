@@ -64,3 +64,18 @@ class ExplainRequest(BaseModel):
         default=ComplexityLevel.BEGINNER.value,
         description="Target audience complexity level: beginner, intermediate, advanced",
     )
+    page_start: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional 1-based start page/slide to explain.",
+    )
+    page_end: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional 1-based inclusive end page/slide to explain.",
+    )
+    section_headings: list[str] | None = Field(
+        default=None,
+        max_length=50,
+        description="Optional Markdown section headings to explain instead of whole document.",
+    )

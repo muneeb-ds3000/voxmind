@@ -68,6 +68,7 @@ class TierOptionOut(BaseModel):
         default=None,
         description="Slowness warning when allowed above recommended tier.",
     )
+    requires_acknowledgment: bool = False
     model_label: str = ""
     effective_num_ctx: int | None = None
     profile_mode: str = ""
@@ -81,6 +82,7 @@ class TierOptionOut(BaseModel):
             total_download_mb=o.total_download_mb,
             reason=o.reason,
             warning=o.warning,
+            requires_acknowledgment=bool(o.allowed and o.warning),
             model_label=o.model_label,
             effective_num_ctx=o.effective_num_ctx,
             profile_mode=o.profile_mode,
@@ -102,6 +104,18 @@ class SetupOverview(BaseModel):
 class SelectTierRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tier: Tier
+    acknowledge_warning: bool = False
+
+
+class FastModeStatus(BaseModel):
+    """Availability and user state for opt-in Fast Mode (Qwen 3.5 2B Q4_K_M)."""
+
+    eligible: bool
+    enabled: bool
+    available: bool
+    model: str
+    approx_size_mb: int
+    downloading: bool
 
 
 class SelectTierResponse(BaseModel):

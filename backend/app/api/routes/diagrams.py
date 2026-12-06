@@ -33,6 +33,7 @@ from app.schemas.study_intelligence import (
     DiagramStudioState,
 )
 from app.services import study_intelligence
+from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
 
 router = APIRouter(prefix="/diagrams", tags=["diagrams"])
@@ -328,11 +329,13 @@ def recognize_standalone_sketch_endpoint(
 ) -> DiagramSketchRecognizeResponse:
     _ = current_user
     tier = _ensure_study_ai_available()
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        recognized = study_intelligence.recognize_diagram_sketch(
-            payload.image_base64,
-            tier=tier,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            recognized = study_intelligence.recognize_diagram_sketch(
+                payload.image_base64,
+                tier=tier,
+            )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -363,14 +366,16 @@ def generate_standalone_diagram_endpoint(
             detail="Describe the diagram you would like to generate.",
         )
     tier = _ensure_study_ai_available()
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        generated = study_intelligence.generate_structured_diagram(
-            "",
-            diagram_type=payload.diagram_type,
-            custom_prompt=payload.prompt,
-            direction=payload.direction,
-            tier=tier,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            generated = study_intelligence.generate_structured_diagram(
+                "",
+                diagram_type=payload.diagram_type,
+                custom_prompt=payload.prompt,
+                direction=payload.direction,
+                tier=tier,
+            )
     except ModelUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

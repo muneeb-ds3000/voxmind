@@ -16,17 +16,22 @@ from __future__ import annotations
 from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 
 from app.api.deps import CurrentUser
+from app.core.config import settings
+from app.core.tiers import Tier, get_active_tier
 from app.core.tiers.detection import detect_hardware
 from app.core.tiers.mapping import max_installable_tier, recommend_tier
 from app.schemas.setup import (
     DownloadProgress,
+    FastModeStatus,
     SelectTierRequest,
     SelectTierResponse,
     SetupOverview,
     TierOptionOut,
     TierReadinessOut,
 )
+from app.services.models import ollama_client
 from app.services.provisioning import provisioner, selection
+from app.services.provisioning.manifest import weights_for
 
 router = APIRouter(prefix="/system", tags=["setup"])
 
@@ -60,12 +65,17 @@ def get_setup_overview(current_user: CurrentUser) -> SetupOverview:
     summary="Choose an install tier (within hardware memory floor)",
 )
 def select_tier(body: SelectTierRequest, current_user: CurrentUser) -> SelectTierResponse:
-    """Persist the chosen tier. ``400`` if it exceeds the hardware memory floor."""
+    """Persist the chosen tier. ``400`` if it exceeds floor or needs warning confirmation."""
     signals = detect_hardware()
     detected = recommend_tier(signals)[0]
     ceiling = max_installable_tier(signals)
     try:
-        selection.set_selected_tier(body.tier, ceiling=ceiling, signals=signals)
+        selection.set_selected_tier(
+            body.tier,
+            ceiling=ceiling,
+            signals=signals,
+            acknowledge_warning=body.acknowledge_warning,
+        )
     except selection.SelectionNotAllowedError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
@@ -131,3 +141,46 @@ def cleanup(current_user: CurrentUser) -> dict:
         )
     removed = provisioner.cleanup_other_tiers(selected)
     return {"kept_tier": selected.value, "removed": removed}
+
+
+@router.get(
+    "/fast-mode/status",
+    response_model=FastModeStatus,
+    summary="Opt-in Fast Mode (Qwen 3.5 2B) availability and toggle state",
+)
+def get_fast_mode_status(current_user: CurrentUser) -> FastModeStatus:
+    active_tier = get_active_tier().tier
+    eligible = active_tier in (Tier.A, Tier.B)
+    model_tag = settings.OLLAMA_MODEL_TIER_C
+    available = model_tag in ollama_client.list_models()
+    approx_mb = next(
+        (a.approx_size_mb for a in weights_for(Tier.C) if a.identifier == model_tag),
+        1220,
+    )
+    return FastModeStatus(
+        eligible=eligible,
+        enabled=bool(getattr(current_user, "ai_fast_mode", False)) and eligible,
+        available=available,
+        model=model_tag,
+        approx_size_mb=approx_mb,
+        downloading=provisioner.is_running(),
+    )
+
+
+@router.post(
+    "/fast-mode/download",
+    response_model=DownloadProgress,
+    summary="Download compact Qwen 3.5 2B weights for Fast Mode (background)",
+)
+def download_fast_mode(
+    current_user: CurrentUser, background_tasks: BackgroundTasks
+) -> DownloadProgress:
+    _ = current_user
+    try:
+        state = provisioner.begin_fast_mode_download()
+    except provisioner.DownloadInProgressError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    background_tasks.add_task(provisioner.run_download)
+    return DownloadProgress.from_state(state)

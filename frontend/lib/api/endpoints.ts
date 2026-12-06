@@ -7,6 +7,9 @@ export interface SummarizeOptions {
 export interface ExplainOptions {
   profile?: 'intuitive_analogies' | 'step_by_step' | 'technical_deep_dive' | 'business_impact';
   complexity?: 'beginner' | 'intermediate' | 'advanced';
+  page_start?: number;
+  page_end?: number;
+  section_headings?: string[];
 }
 
 /**
@@ -17,7 +20,8 @@ export interface ExplainOptions {
  * against `types/api.ts` at the only point where a mistake is possible.
  */
 
-import { api, getApiBaseUrl, tokenStore, type RequestOptions } from '@/lib/api/client';
+import { api, getApiBaseUrl, type RequestOptions } from '@/lib/api/client';
+import { mediaTokenStore } from '@/lib/api/mediaToken';
 import { buildPodcastAudioUrl } from '@/lib/utils/apiBaseUrl';
 import type {
   AudioInfo,
@@ -35,8 +39,10 @@ import type {
   FileDetail,
   FileRead,
   FileStatus,
+  FastModeStatus,
   HistoryDetail,
   HistoryList,
+  MediaToken,
   OtpPurpose,
   OtpStatusResponse,
   OutputMode,
@@ -126,6 +132,12 @@ export const authApi = {
       skipUnauthorizedHandler: true,
     }),
 
+  /** Short-lived media-scoped token for direct `<img>` / `<iframe>` / `<audio>` URLs. */
+  mediaToken: () =>
+    api.post<MediaToken>('/api/auth/media-token', undefined, {
+      skipUnauthorizedHandler: true,
+    }),
+
   /**
    * Also the session probe on cold load, which is why it takes options: an
    * expired token there is an ordinary logged-out state, not a session that
@@ -162,6 +174,18 @@ export const userApi = {
     api.patch<UserRead>('/api/users/me', {
       name,
       tts_skip_redundant_headings: skip,
+    }),
+
+  updateCodeNarrationMode: (name: string, mode: 'ai' | 'fast') =>
+    api.patch<UserRead>('/api/users/me', {
+      name,
+      tts_code_narration_mode: mode,
+    }),
+
+  updateFastMode: (name: string, enabled: boolean) =>
+    api.patch<UserRead>('/api/users/me', {
+      name,
+      ai_fast_mode: enabled,
     }),
 
   /**
@@ -253,8 +277,22 @@ export const filesApi = {
   /** Lightweight poll. Status + error ONLY — no progress field exists. */
   status: (id: number) => api.get<FileStatus>(`/api/files/${id}/status`),
 
-  upload: (file: File, handlers?: { onProgress?: (p: number) => void; signal?: AbortSignal }) =>
-    api.upload<FileRead>('/api/files/upload', file, handlers ?? {}),
+  upload: (
+    file: File,
+    handlers?: {
+      onProgress?: (p: number) => void;
+      signal?: AbortSignal;
+      allowDuplicate?: boolean;
+    },
+  ) =>
+    api.upload<FileRead>(
+      `/api/files/upload${handlers?.allowDuplicate ? '?allow_duplicate=true' : ''}`,
+      file,
+      handlers ?? {},
+    ),
+
+  cancelJob: (id: number) =>
+    api.post<FileStatus>(`/api/files/${id}/cancel`),
 
   /** Seed a ready-to-explore sample showcase document for instant demo/testing. */
   createSample: () => api.post<FileRead>('/api/files/sample'),
@@ -329,10 +367,10 @@ export const filesApi = {
   /** Direct raw file URL (for download links or authenticated tokens) */
   rawUrl: (id: number) => api.url(`/api/files/${id}/raw`),
 
-  /** Direct URL to serve extracted embedded diagram / slide images */
+  /** Direct URL to serve extracted embedded diagram / slide images via short-lived media token */
   embeddedImageUrl: (fileId: number, imageName: string, token?: string | null) => {
-    const activeToken = token ?? tokenStore.get();
-    const query = activeToken ? `?token=${encodeURIComponent(activeToken)}` : '';
+    const activeToken = token ?? mediaTokenStore.getCached();
+    const query = activeToken ? `?mt=${encodeURIComponent(activeToken)}` : '';
     return api.url(`/api/files/${fileId}/embedded/${imageName}${query}`);
   },
 
@@ -344,9 +382,13 @@ export const filesApi = {
   pageBlobUrl: (id: number, pageNum: number) =>
     api.blobUrl(`/api/files/${id}/pages/${pageNum}`),
 
-  /** Direct URL to serve rendered document preview page (supports ?token=) */
-  pageImageUrl: (fileId: number, pageNum: number, token?: string | null) =>
-    api.url(`/api/files/${fileId}/pages/${pageNum}${token ? `?token=${encodeURIComponent(token)}` : ''}`),
+  /** Direct URL to serve rendered document preview page (supports ?mt=) */
+  pageImageUrl: (fileId: number, pageNum: number, token?: string | null) => {
+    const activeToken = token ?? mediaTokenStore.getCached();
+    return api.url(
+      `/api/files/${fileId}/pages/${pageNum}${activeToken ? `?mt=${encodeURIComponent(activeToken)}` : ''}`,
+    );
+  },
 
   /** Search within document pages and get matching pages with snippets */
   searchPages: (id: number, q: string) =>
@@ -397,8 +439,20 @@ export const audioApi = {
    * `mode` picks which reading to play; omitting it plays the most recent, so
    * older callers keep working.
    */
-  streamUrl: (id: number, mode?: OutputMode) =>
-    api.blobUrl(`/api/files/${id}/audio${mode ? `?mode=${mode}` : ''}`),
+  /**
+   * Direct HTTP Range streaming URL authorized via short-lived media token (`?mt=`).
+   * Lets `<audio>` seek and stream immediately without loading huge WAVs into RAM.
+   */
+  streamUrl: async (id: number, mode?: OutputMode) => {
+    const mt = await mediaTokenStore.ensure();
+    if (!mt) {
+      return api.blobUrl(`/api/files/${id}/audio${mode ? `?mode=${mode}` : ''}`);
+    }
+    const params = new URLSearchParams();
+    if (mode) params.set('mode', mode);
+    params.set('mt', mt);
+    return api.url(`/api/files/${id}/audio?${params.toString()}`);
+  },
 
   downloadUrl: (id: number, mode?: OutputMode) =>
     api.blobUrl(
@@ -442,9 +496,16 @@ export const systemApi = {
 
   setup: () => api.get<SetupOverview>('/api/system/setup'),
 
-  /** 400 if the tier is heavier than the hardware supports. */
-  selectTier: (tier: Tier) =>
-    api.post<SelectTierResponse>('/api/system/setup/select', { tier }),
+  /** 400 if the tier is heavier than the hardware supports or warning unacknowledged. */
+  selectTier: (tier: Tier, acknowledgeWarning = false) =>
+    api.post<SelectTierResponse>('/api/system/setup/select', {
+      tier,
+      acknowledge_warning: acknowledgeWarning,
+    }),
+
+  fastModeStatus: () => api.get<FastModeStatus>('/api/system/fast-mode/status'),
+
+  downloadFastMode: () => api.post<DownloadProgress>('/api/system/fast-mode/download'),
 
   /** 400 if no tier is selected, 409 if a download is already running. */
   startDownload: () => api.post<DownloadProgress>('/api/system/setup/download'),
@@ -919,11 +980,13 @@ export const studyApi = {
   generatePodcast: (fileId: number, options?: PodcastRequest) =>
     api.post<PodcastResponse>(`/api/files/${fileId}/podcast`, options ?? { depth: 'quick', duo: 'bella_michael' }),
 
-  getHeadings: (fileId: number) =>
-    api.get<{ headings: string[] }>(`/api/files/${fileId}/headings`),
+  getHeadings: (fileId: number, source: 'auto' | 'extracted' | 'summary' = 'auto') =>
+    api.get<{ headings: string[] }>(
+      `/api/files/${fileId}/headings${source !== 'auto' ? `?source=${source}` : ''}`,
+    ),
 
   podcastAudioUrl: (fileId: number, token?: string | null) =>
-    buildPodcastAudioUrl(fileId, token, getApiBaseUrl()),
+    buildPodcastAudioUrl(fileId, token ?? mediaTokenStore.getCached(), getApiBaseUrl()),
 
   getConceptMap: (fileId: number) =>
     api.get<ConceptMapResponse>(`/api/files/${fileId}/concept-map`),

@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
 import { DropZone } from '@/components/files/DropZone';
+import { useDuplicateUpload } from '@/components/files/DuplicateFileModal';
 import { FileTypeIcon } from '@/components/files/FileTypeIcon';
 import { StatusChip } from '@/components/files/StatusChip';
 import { MagneticWrap } from '@/components/marketing/MagneticWrap';
@@ -50,6 +51,7 @@ export default function AppHomePage() {
   const { data: tierInfo } = useTier();
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [loadingSample, setLoadingSample] = useState(false);
+  const { uploadFile, duplicateModal } = useDuplicateUpload();
 
   const recent = files?.slice(0, 6) ?? [];
   const latestDoc = recent[0] ?? null;
@@ -89,13 +91,20 @@ export default function AppHomePage() {
       setQueue((q) => [...q, { id, name: file.name, progress: 0, status: 'uploading' }]);
 
       try {
-        const uploaded = await filesApi.upload(file, {
+        const result = await uploadFile(file, {
           onProgress: (percent) =>
             setQueue((q) =>
               q.map((item) => (item.id === id ? { ...item, progress: percent } : item)),
             ),
         });
 
+        if (result.status !== 'uploaded') {
+          setQueue((q) => q.filter((item) => item.id !== id));
+          if (result.status === 'opened') return;
+          continue;
+        }
+
+        const uploaded = result.file;
         setQueue((q) =>
           q.map((item) =>
             item.id === id ? { ...item, progress: 100, status: 'done' } : item,
@@ -368,6 +377,7 @@ export default function AppHomePage() {
           </StaggerGroup>
         )}
       </section>
+      {duplicateModal}
     </div>
   );
 }

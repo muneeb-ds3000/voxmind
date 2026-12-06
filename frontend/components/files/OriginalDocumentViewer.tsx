@@ -23,8 +23,8 @@ import {
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
-import { tokenStore } from '@/lib/api/client';
 import { filesApi, type PageSearchResult } from '@/lib/api/endpoints';
+import { useMediaToken } from '@/lib/api/mediaToken';
 import { cn } from '@/lib/utils/cn';
 
 interface OriginalDocumentViewerProps {
@@ -59,8 +59,8 @@ export function OriginalDocumentViewer({
     filename.toLowerCase().endsWith('.doc') ||
     fileType?.toLowerCase().includes('word');
 
-  // Token for authenticated media streaming
-  const [token, setToken] = useState<string | null>(null);
+  // Short-lived media token for authenticated media streaming
+  const token = useMediaToken();
 
   // High-fidelity page preview state
   const [pageCount, setPageCount] = useState<number>(0);
@@ -119,8 +119,6 @@ export function OriginalDocumentViewer({
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      const activeToken = tokenStore.get();
-      setToken(activeToken);
       setLoadingPages(true);
 
       filesApi
@@ -972,12 +970,12 @@ export function OriginalDocumentViewer({
                         className="flex flex-col items-center rounded border border-line bg-paper-alt p-3 shadow-2xs"
                       >
                         <img
-                          src={filesApi.embeddedImageUrl(fileId, `img_${img.index}.png`)}
+                          src={filesApi.embeddedImageUrl(fileId, `img_${img.index}.png`, token)}
                           alt={`Diagram ${img.index}`}
                           onError={(e) => {
                             const target = e.currentTarget;
-                            if (!target.src.endsWith('.jpeg')) {
-                              target.src = filesApi.embeddedImageUrl(fileId, `img_${img.index}.jpeg`);
+                            if (!target.src.includes('.jpeg')) {
+                              target.src = filesApi.embeddedImageUrl(fileId, `img_${img.index}.jpeg`, token);
                             }
                           }}
                           className="max-h-52 w-auto object-contain rounded border border-line/70 bg-paper p-1"

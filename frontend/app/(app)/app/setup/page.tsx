@@ -86,9 +86,9 @@ function SetupWizardInner() {
     setStep(next);
   };
 
-  const confirmTier = async (chosen: Tier) => {
+  const confirmTier = async (chosen: Tier, acknowledgeWarning: boolean) => {
     try {
-      await systemApi.selectTier(chosen);
+      await systemApi.selectTier(chosen, acknowledgeWarning);
       setPickedTier(chosen);
       void queryClient.invalidateQueries({ queryKey: queryKeys.setup });
       void queryClient.invalidateQueries({ queryKey: queryKeys.tier });
@@ -183,6 +183,7 @@ function SetupWizardInner() {
               options={setup.data?.options ?? []}
               detected={setup.data?.detected_tier ?? null}
               selected={selectedTier}
+              usableGpu={Boolean(tier.data?.signals?.usable_gpu)}
               onSelect={setPickedTier}
               onBack={() => go(1)}
               onConfirm={confirmTier}
@@ -381,6 +382,7 @@ function ChooseStep({
   options,
   detected,
   selected,
+  usableGpu,
   onSelect,
   onBack,
   onConfirm,
@@ -389,13 +391,18 @@ function ChooseStep({
   options: TierOption[];
   detected: Tier | null;
   selected: Tier | null;
+  usableGpu: boolean;
   onSelect: (tier: Tier) => void;
   onBack: () => void;
-  onConfirm: (tier: Tier) => void;
+  onConfirm: (tier: Tier, acknowledgeWarning: boolean) => void;
 }) {
   const [acknowledgedWarning, setAcknowledgedWarning] = useState(false);
   const selectedOption = options.find((o) => o.tier === selected) ?? null;
-  const needsAck = Boolean(selectedOption?.allowed && selectedOption?.warning);
+  const needsAck = Boolean(
+    selectedOption?.allowed &&
+      (selectedOption?.requires_acknowledgment || selectedOption?.warning),
+  );
+  const isCpuTierA = selectedOption?.tier === 'A' && !usableGpu;
 
   return (
     <div>
@@ -425,10 +432,17 @@ function ChooseStep({
             ))}
       </div>
 
-      {needsAck && selectedOption?.warning && (
+      {needsAck && selectedOption && (
         <div className="mt-4 rounded-xl border border-amber/40 bg-amber-wash/60 p-3.5 text-caption text-ink">
-          <p className="font-semibold text-amber-ink">Performance warning for Tier {selectedOption.tier}</p>
-          <p className="mt-1">{selectedOption.warning}</p>
+          <p className="font-semibold text-amber-ink">
+            {isCpuTierA
+              ? 'Heavy CPU load warning for Tier A'
+              : `Performance warning for Tier ${selectedOption.tier}`}
+          </p>
+          <p className="mt-1">
+            {selectedOption.warning ??
+              'This setup exceeds the recommended model size for your hardware and may run slowly.'}
+          </p>
           <label className="mt-2.5 flex cursor-pointer items-center gap-2 font-medium text-ink">
             <input
               type="checkbox"
@@ -436,7 +450,11 @@ function ChooseStep({
               onChange={(e) => setAcknowledgedWarning(e.target.checked)}
               className="size-4 accent-amber"
             />
-            <span>I understand this setup may run slowly on this computer</span>
+            <span>
+              {isCpuTierA
+                ? 'I understand Tier A runs Gemma 12B without a dedicated 12 GB+ GPU and will be very slow on CPU'
+                : 'I understand this setup may run slowly on this computer'}
+            </span>
           </label>
         </div>
       )}
@@ -448,7 +466,7 @@ function ChooseStep({
         <Button
           disabled={!selected || (needsAck && !acknowledgedWarning)}
           trailingIcon={<ChevronRight className="size-4" aria-hidden="true" />}
-          onClick={() => selected && onConfirm(selected)}
+          onClick={() => selected && onConfirm(selected, acknowledgedWarning)}
         >
           {needsAck ? 'Use anyway' : 'Use this setup'}
         </Button>

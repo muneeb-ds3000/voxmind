@@ -28,6 +28,7 @@ def create_file_record(
     mime_type: str,
     size_bytes: int,
     stored_path: str = "",
+    content_sha256: str | None = None,
 ) -> UploadedFile:
     """Create the ``UploadedFile`` + its ``ProcessedContent`` (status UPLOADED).
 
@@ -43,6 +44,7 @@ def create_file_record(
         category=category,
         mime_type=mime_type,
         size_bytes=size_bytes,
+        content_sha256=content_sha256,
     )
     db.add(uf)
     db.flush()  # assigns uf.id
@@ -54,6 +56,25 @@ def create_file_record(
     db.add(pc)
     db.flush()
     return uf
+
+
+def find_duplicate_by_sha256(
+    db: Session, user_id: int, content_sha256: str
+) -> UploadedFile | None:
+    """Return the user's most recent uploaded file matching ``content_sha256``, if any."""
+    if not content_sha256:
+        return None
+    stmt = (
+        select(UploadedFile)
+        .where(
+            UploadedFile.user_id == user_id,
+            UploadedFile.content_sha256 == content_sha256,
+        )
+        .options(selectinload(UploadedFile.processed_content))
+        .order_by(UploadedFile.id.desc())
+        .limit(1)
+    )
+    return db.scalar(stmt)
 
 
 def get_user_files(

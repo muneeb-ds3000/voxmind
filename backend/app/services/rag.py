@@ -1,0 +1,643 @@
+"""Local RAG via SQLite FTS5 BM25 (with portable Python BM25 fallback).
+
+Replaces naive head-truncation (``doc_text[:max_chars]``) in single-document
+and multi-document folder Copilot Q&A so answers can retrieve evidence from any
+page of long documents while staying strictly within the model's context budget.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import text as sql_text
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+_CHUNK_TARGET_CHARS = 1200
+_CHUNK_OVERLAP_CHARS = 150
+_HEADING_LINE_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_PAGE_HINT_RE = re.compile(r"\b(?:Page|Slide)\s+(\d+)\b", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+
+_STOP_WORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can",
+        "could", "did", "do", "does", "for", "from", "had", "has", "have", "he",
+        "her", "here", "him", "his", "how", "i", "if", "in", "into", "is", "it",
+        "its", "may", "might", "more", "most", "must", "no", "not", "of", "on",
+        "or", "our", "out", "over", "said", "she", "should", "so", "some", "such",
+        "than", "that", "the", "their", "them", "then", "there", "these", "they",
+        "this", "those", "to", "too", "under", "up", "very", "was", "we", "were",
+        "what", "when", "where", "which", "who", "why", "will", "with", "would",
+        "you", "your",
+    }
+)
+
+
+@dataclass(frozen=True)
+class RagChunk:
+    chunk_index: int
+    page_hint: int | None
+    heading: str
+    content: str
+
+
+def _tokenize(text: str) -> list[str]:
+    tokens = [t.lower() for t in _TOKEN_RE.findall(text or "") if len(t) >= 2]
+    filtered = [t for t in tokens if t not in _STOP_WORDS]
+    return filtered or tokens
+
+
+def _build_fts_query(question: str) -> str:
+    """Escape arbitrary punctuation/operators into a safe FTS5 ``OR`` query."""
+    tokens = _tokenize(question)
+    unique: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if tok not in seen:
+            seen.add(tok)
+            unique.append(tok)
+        if len(unique) >= 18:
+            break
+    if not unique:
+        return ""
+    return " OR ".join('"' + tok.replace('"', '""') + '"' for tok in unique)
+
+
+def _split_long_paragraph(para: str, max_chars: int) -> list[str]:
+    if len(para) <= max_chars:
+        return [para]
+    parts: list[str] = []
+    start = 0
+    n = len(para)
+    while start < n:
+        end = min(start + max_chars, n)
+        if end < n:
+            cut = para.rfind(" ", start + max_chars // 2, end)
+            if cut > start:
+                end = cut
+        piece = para[start:end].strip()
+        if piece:
+            parts.append(piece)
+        if end >= n:
+            break
+        start = max(end - min(_CHUNK_OVERLAP_CHARS, max_chars // 3), start + 1)
+    return parts
+
+
+def chunk_for_rag(
+    text: str,
+    *,
+    target_chars: int = _CHUNK_TARGET_CHARS,
+    overlap_chars: int = _CHUNK_OVERLAP_CHARS,
+    page_count: int | None = None,
+) -> list[RagChunk]:
+    """Split document Markdown into overlapping paragraph-aligned chunks."""
+    if not text or not text.strip():
+        return []
+
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    units: list[tuple[str, int | None, str]] = []
+    current_heading = ""
+    explicit_page: int | None = None
+
+    for para in paragraphs:
+        first_line = para.splitlines()[0].strip() if para else ""
+        hm = _HEADING_LINE_RE.match(first_line)
+        if hm:
+            current_heading = hm.group(2).strip()[:160]
+        pm = _PAGE_HINT_RE.search(first_line)
+        if pm:
+            try:
+                explicit_page = max(1, int(pm.group(1)))
+            except ValueError:
+                pass
+        for sub in _split_long_paragraph(para, target_chars):
+            units.append((current_heading, explicit_page, sub))
+
+    if not units:
+        return []
+
+    chunks: list[RagChunk] = []
+    total_chars = max(1, sum(len(u[2]) for u in units))
+    consumed_chars = 0
+    i = 0
+    chunk_idx = 0
+
+    while i < len(units):
+        buf: list[str] = []
+        buf_len = 0
+        chunk_heading = units[i][0]
+        chunk_explicit_page = units[i][1]
+        chunk_start_char = consumed_chars
+        start_i = i
+
+        while i < len(units):
+            u_heading, u_page, u_text = units[i]
+            add_len = len(u_text) + (2 if buf else 0)
+            if buf and buf_len + add_len > target_chars:
+                break
+            if not chunk_heading and u_heading:
+                chunk_heading = u_heading
+            if chunk_explicit_page is None and u_page is not None:
+                chunk_explicit_page = u_page
+            buf.append(u_text)
+            buf_len += add_len
+            consumed_chars += len(u_text)
+            i += 1
+
+        content = "\n\n".join(buf).strip()
+        if chunk_explicit_page is not None:
+            page_hint = chunk_explicit_page
+        elif page_count and page_count > 1:
+            ratio = chunk_start_char / total_chars
+            page_hint = min(page_count, max(1, int(ratio * page_count) + 1))
+        else:
+            page_hint = None
+
+        chunks.append(
+            RagChunk(
+                chunk_index=chunk_idx,
+                page_hint=page_hint,
+                heading=chunk_heading,
+                content=content,
+            )
+        )
+        chunk_idx += 1
+
+        if i >= len(units):
+            break
+
+        # Step back up to ~overlap_chars so adjacent chunks share boundary context.
+        back = 0
+        next_i = i
+        while next_i - 1 > start_i and back + len(units[next_i - 1][2]) <= overlap_chars:
+            next_i -= 1
+            back += len(units[next_i][2])
+        if next_i == i and i - start_i > 1:
+            next_i = i - 1
+            back = len(units[next_i][2])
+        consumed_chars = max(0, consumed_chars - back)
+        i = next_i
+
+    return chunks
+
+
+def _is_sqlite(db: Session | None) -> bool:
+    if db is None:
+        return False
+    try:
+        return db.get_bind().dialect.name == "sqlite"
+    except Exception:
+        return False
+
+
+def ensure_fts_table(db: Session | None) -> bool:
+    """Create ``document_chunks_fts`` on SQLite if missing (safe for test DBs)."""
+    if not _is_sqlite(db):
+        return False
+    try:
+        assert db is not None
+        db.execute(
+            sql_text(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_fts USING fts5(
+                    file_id UNINDEXED,
+                    user_id UNINDEXED,
+                    chunk_index UNINDEXED,
+                    page_hint UNINDEXED,
+                    heading,
+                    content,
+                    tokenize = 'unicode61 remove_diacritics 2'
+                )
+                """
+            )
+        )
+        return True
+    except Exception as exc:  # pragma: no cover - e.g. FTS5 disabled build
+        logger.warning("SQLite FTS5 unavailable, using Python BM25 fallback: %s", exc)
+        return False
+
+
+def index_document(
+    db: Session | None,
+    *,
+    file_id: int,
+    user_id: int,
+    text: str | None,
+    page_count: int | None = None,
+    commit: bool = False,
+) -> int:
+    """Replace indexed FTS5 chunks for ``file_id``."""
+    if not ensure_fts_table(db):
+        return 0
+    assert db is not None
+    db.execute(
+        sql_text("DELETE FROM document_chunks_fts WHERE file_id = :fid"),
+        {"fid": int(file_id)},
+    )
+    chunks = chunk_for_rag(text or "", page_count=page_count)
+    if chunks:
+        db.execute(
+            sql_text(
+                """
+                INSERT INTO document_chunks_fts
+                    (file_id, user_id, chunk_index, page_hint, heading, content)
+                VALUES
+                    (:file_id, :user_id, :chunk_index, :page_hint, :heading, :content)
+                """
+            ),
+            [
+                {
+                    "file_id": int(file_id),
+                    "user_id": int(user_id),
+                    "chunk_index": c.chunk_index,
+                    "page_hint": c.page_hint,
+                    "heading": c.heading,
+                    "content": c.content,
+                }
+                for c in chunks
+            ],
+        )
+    if commit:
+        db.commit()
+    return len(chunks)
+
+
+def delete_document_index(
+    db: Session | None, file_id: int, *, commit: bool = False
+) -> None:
+    """Delete indexed FTS5 chunks belonging to ``file_id``."""
+    if not ensure_fts_table(db):
+        return
+    assert db is not None
+    db.execute(
+        sql_text("DELETE FROM document_chunks_fts WHERE file_id = :fid"),
+        {"fid": int(file_id)},
+    )
+    if commit:
+        db.commit()
+
+
+def _python_bm25_rank(
+    chunks: list[RagChunk], question: str, *, limit: int = 24
+) -> list[tuple[RagChunk, float]]:
+    """Lightweight BM25 scorer used for non-SQLite DBs or callers without ``db``."""
+    q_tokens = _tokenize(question)
+    if not chunks or not q_tokens:
+        return []
+
+    doc_tokens = [_tokenize(f"{c.heading} {c.content}") for c in chunks]
+    avg_dl = max(1.0, sum(len(d) for d in doc_tokens) / len(doc_tokens))
+    df: Counter[str] = Counter()
+    for toks in doc_tokens:
+        for t in set(toks):
+            df[t] += 1
+
+    n_docs = len(chunks)
+    k1 = 1.5
+    b = 0.75
+    scored: list[tuple[RagChunk, float]] = []
+
+    for chunk, toks in zip(chunks, doc_tokens):
+        if not toks:
+            continue
+        tf = Counter(toks)
+        dl = len(toks)
+        score = 0.0
+        for qt in q_tokens:
+            f = tf.get(qt, 0)
+            if not f:
+                continue
+            idf = math.log(1.0 + (n_docs - df[qt] + 0.5) / (df[qt] + 0.5))
+            denom = f + k1 * (1.0 - b + b * (dl / avg_dl))
+            score += idf * ((f * (k1 + 1.0)) / denom)
+        if score > 0:
+            scored.append((chunk, score))
+
+    scored.sort(key=lambda item: (-item[1], item[0].chunk_index))
+    return scored[:limit]
+
+
+def _evenly_spaced_indices(total: int, count: int) -> list[int]:
+    if total <= 0 or count <= 0:
+        return []
+    if count >= total:
+        return list(range(total))
+    if count == 1:
+        return [0]
+    step = (total - 1) / (count - 1)
+    seen: set[int] = set()
+    out: list[int] = []
+    for k in range(count):
+        idx = min(total - 1, round(k * step))
+        if idx not in seen:
+            seen.add(idx)
+            out.append(idx)
+    return out
+
+
+def _format_chunk(chunk: RagChunk) -> str:
+    tags: list[str] = []
+    if chunk.heading:
+        tags.append(f"Section: {chunk.heading}")
+    if chunk.page_hint is not None:
+        tags.append(f"~Page {chunk.page_hint}")
+    header = f"[{' | '.join(tags)}]\n" if tags else ""
+    return f"{header}{chunk.content}"
+
+
+def retrieve_chunks_for_document(
+    db: Session | None,
+    *,
+    file_id: int | None,
+    user_id: int | None,
+    doc_text: str,
+    question: str,
+    max_chars: int,
+    page_count: int | None = None,
+) -> tuple[str, bool, int]:
+    """Retrieve top BM25 chunks within ``max_chars``, or return full text if small.
+
+    Returns ``(context_text, rag_used, chunks_selected)``.
+    """
+    if len(doc_text) <= max_chars:
+        return doc_text, False, 1
+
+    fts_query = _build_fts_query(question)
+    ranked_rows: list[RagChunk] = []
+
+    if (
+        db is not None
+        and file_id is not None
+        and user_id is not None
+        and fts_query
+        and ensure_fts_table(db)
+    ):
+        try:
+            cnt = db.execute(
+                sql_text("SELECT COUNT(*) FROM document_chunks_fts WHERE file_id = :fid"),
+                {"fid": int(file_id)},
+            ).scalar()
+            if not cnt:
+                index_document(
+                    db,
+                    file_id=int(file_id),
+                    user_id=int(user_id),
+                    text=doc_text,
+                    page_count=page_count,
+                    commit=True,
+                )
+            rows = db.execute(
+                sql_text(
+                    """
+                    SELECT chunk_index, page_hint, heading, content
+                    FROM document_chunks_fts
+                    WHERE document_chunks_fts MATCH :q
+                      AND file_id = :fid
+                      AND user_id = :uid
+                    ORDER BY bm25(document_chunks_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0) ASC, chunk_index ASC
+                    LIMIT 24
+                    """
+                ),
+                {"q": fts_query, "fid": int(file_id), "uid": int(user_id)},
+            ).all()
+            ranked_rows = [
+                RagChunk(
+                    chunk_index=int(r[0]),
+                    page_hint=int(r[1]) if r[1] is not None else None,
+                    heading=str(r[2] or ""),
+                    content=str(r[3] or ""),
+                )
+                for r in rows
+            ]
+        except Exception as exc:
+            logger.debug("FTS5 lookup failed, falling back to Python BM25: %s", exc)
+            ranked_rows = []
+
+    all_chunks = chunk_for_rag(doc_text, page_count=page_count)
+    if not all_chunks:
+        return doc_text[:max_chars], False, 1
+
+    if not ranked_rows and fts_query:
+        ranked_rows = [c for c, _ in _python_bm25_rank(all_chunks, question, limit=24)]
+
+    # Broad thematic questions ("what happens overall?") may match zero non-stop terms;
+    # sample evenly across start, middle, and end so the whole book is represented.
+    if not ranked_rows:
+        sample_budget_count = max(3, max_chars // _CHUNK_TARGET_CHARS)
+        ranked_rows = [
+            all_chunks[idx] for idx in _evenly_spaced_indices(len(all_chunks), sample_budget_count)
+        ]
+
+    selected_map: dict[int, RagChunk] = {}
+    used_chars = 0
+
+    def _try_add(chunk: RagChunk) -> bool:
+        nonlocal used_chars
+        if chunk.chunk_index in selected_map:
+            return True
+        formatted_len = len(_format_chunk(chunk)) + (2 if selected_map else 0)
+        if selected_map and used_chars + formatted_len > max_chars:
+            return False
+        selected_map[chunk.chunk_index] = chunk
+        used_chars += formatted_len
+        return True
+
+    # Anchor with top hits first, also preserving intro chunk 0 when space allows.
+    for chunk in ranked_rows:
+        _try_add(chunk)
+    if all_chunks[0].chunk_index not in selected_map and used_chars + len(_format_chunk(all_chunks[0])) <= max_chars:
+        _try_add(all_chunks[0])
+
+    ordered = [selected_map[idx] for idx in sorted(selected_map)]
+    combined = "\n\n".join(_format_chunk(c) for c in ordered)
+    if len(combined) > max_chars:
+        combined = combined[:max_chars]
+    return combined, True, len(ordered)
+
+
+def retrieve_chunks_for_collection(
+    db: Session | None,
+    *,
+    user_id: int | None,
+    documents: list[dict[str, Any]],
+    question: str,
+    max_total_chars: int,
+) -> tuple[list[dict[str, Any]], bool, int]:
+    """Retrieve relevant chunks across ALL documents in a folder within ``max_total_chars``.
+
+    Returns ``(contexts, rag_used, total_chunks)`` where each context dict has:
+    ``file_id``, ``filename``, ``block``, ``snippet``, ``page_number``.
+    """
+    non_empty = [d for d in documents if str(d.get("text") or "").strip()]
+    if not non_empty:
+        return [], False, 0
+
+    total_raw = sum(len(str(d.get("text") or "")) for d in non_empty)
+    if total_raw <= max_total_chars and len(non_empty) <= 8:
+        contexts = []
+        for d in non_empty:
+            fname = str(d.get("filename") or f"doc-{d['file_id']}")
+            txt = str(d.get("text") or "")
+            contexts.append(
+                {
+                    "file_id": int(d["file_id"]),
+                    "filename": fname,
+                    "block": f"=== DOCUMENT [file_id={d['file_id']}]: {fname} ===\n{txt}",
+                    "snippet": txt[:140].strip(),
+                    "page_number": None,
+                }
+            )
+        return contexts, False, len(contexts)
+
+    fts_query = _build_fts_query(question)
+    doc_by_id: dict[int, dict[str, Any]] = {int(d["file_id"]): d for d in non_empty}
+    # Lower score = better rank when coming from SQLite BM25 (negative magnitude).
+    scored_hits: list[tuple[float, int, RagChunk]] = []
+
+    use_fts = bool(db is not None and user_id is not None and fts_query and ensure_fts_table(db))
+    if use_fts and db is not None:
+        try:
+            doc_ids = list(doc_by_id.keys())
+            placeholders = ", ".join(f":id_{k}" for k in range(len(doc_ids)))
+            id_params = {f"id_{k}": fid for k, fid in enumerate(doc_ids)}
+            indexed_rows = db.execute(
+                sql_text(
+                    f"SELECT DISTINCT file_id FROM document_chunks_fts WHERE file_id IN ({placeholders})"
+                ),
+                id_params,
+            ).all()
+            indexed_ids = {int(r[0]) for r in indexed_rows}
+            did_index = False
+            for fid, d in doc_by_id.items():
+                if fid not in indexed_ids:
+                    index_document(
+                        db,
+                        file_id=fid,
+                        user_id=int(user_id),  # type: ignore[arg-type]
+                        text=str(d.get("text") or ""),
+                        page_count=d.get("page_count"),
+                        commit=False,
+                    )
+                    did_index = True
+            if did_index:
+                db.commit()
+
+            rows = db.execute(
+                sql_text(
+                    f"""
+                    SELECT file_id, chunk_index, page_hint, heading, content,
+                           bm25(document_chunks_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0) AS score
+                    FROM document_chunks_fts
+                    WHERE document_chunks_fts MATCH :q
+                      AND user_id = :uid
+                      AND file_id IN ({placeholders})
+                    ORDER BY score ASC, chunk_index ASC
+                    LIMIT 40
+                    """
+                ),
+                {"q": fts_query, "uid": int(user_id), **id_params},  # type: ignore[arg-type]
+            ).all()
+            for r in rows:
+                scored_hits.append(
+                    (
+                        float(r[5]),
+                        int(r[0]),
+                        RagChunk(
+                            chunk_index=int(r[1]),
+                            page_hint=int(r[2]) if r[2] is not None else None,
+                            heading=str(r[3] or ""),
+                            content=str(r[4] or ""),
+                        ),
+                    )
+                )
+        except Exception as exc:
+            logger.debug("Collection FTS5 lookup failed, falling back to Python BM25: %s", exc)
+            scored_hits = []
+
+    if not scored_hits and fts_query:
+        for fid, d in doc_by_id.items():
+            chunks = chunk_for_rag(str(d.get("text") or ""), page_count=d.get("page_count"))
+            for ch, score in _python_bm25_rank(chunks, question, limit=6):
+                scored_hits.append((-score, fid, ch))
+        scored_hits.sort(key=lambda item: (item[0], item[2].chunk_index))
+
+    if not scored_hits:
+        # Fallback evenly across documents up to budget.
+        per_doc = max(1200, max_total_chars // max(1, len(non_empty)))
+        contexts = []
+        used = 0
+        for d in non_empty:
+            fname = str(d.get("filename") or f"doc-{d['file_id']}")
+            chunks = chunk_for_rag(str(d.get("text") or ""), page_count=d.get("page_count"))
+            ch = chunks[0] if chunks else RagChunk(0, None, "", str(d.get("text") or "")[:per_doc])
+            text_part = _format_chunk(ch)[:per_doc]
+            block = f"=== DOCUMENT [file_id={d['file_id']}]: {fname} ===\n{text_part}"
+            if used + len(block) > max_total_chars and contexts:
+                break
+            contexts.append(
+                {
+                    "file_id": int(d["file_id"]),
+                    "filename": fname,
+                    "block": block,
+                    "snippet": ch.content[:140].strip(),
+                    "page_number": ch.page_hint,
+                }
+            )
+            used += len(block)
+        return contexts, True, len(contexts)
+
+    # Diversity pass: 1 best chunk per matched file first, then fill by global relevance.
+    chosen_by_file: dict[int, list[RagChunk]] = {}
+    chosen_keys: set[tuple[int, int]] = set()
+    used_chars = 0
+
+    def _try_pick(fid: int, ch: RagChunk) -> bool:
+        nonlocal used_chars
+        key = (fid, ch.chunk_index)
+        if key in chosen_keys:
+            return True
+        fname = str(doc_by_id[fid].get("filename") or f"doc-{fid}")
+        overhead = 0 if fid in chosen_by_file else len(f"=== DOCUMENT [file_id={fid}]: {fname} ===\n") + 2
+        piece_len = overhead + len(_format_chunk(ch)) + 2
+        if chosen_keys and used_chars + piece_len > max_total_chars:
+            return False
+        chosen_by_file.setdefault(fid, []).append(ch)
+        chosen_keys.add(key)
+        used_chars += piece_len
+        return True
+
+    seen_files: set[int] = set()
+    for _, fid, ch in scored_hits:
+        if fid not in seen_files:
+            seen_files.add(fid)
+            _try_pick(fid, ch)
+    for _, fid, ch in scored_hits:
+        _try_pick(fid, ch)
+
+    contexts = []
+    total_chunks = 0
+    for fid, file_chunks in chosen_by_file.items():
+        fname = str(doc_by_id[fid].get("filename") or f"doc-{fid}")
+        ordered = sorted(file_chunks, key=lambda c: c.chunk_index)
+        body = "\n\n".join(_format_chunk(c) for c in ordered)
+        top = file_chunks[0]
+        contexts.append(
+            {
+                "file_id": fid,
+                "filename": fname,
+                "block": f"=== DOCUMENT [file_id={fid}]: {fname} ===\n{body}",
+                "snippet": top.content[:140].strip(),
+                "page_number": top.page_hint,
+            }
+        )
+        total_chunks += len(ordered)
+
+    return contexts, True, total_chunks

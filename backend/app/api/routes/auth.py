@@ -37,6 +37,7 @@ from app.api.otp_http import (
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
+    create_media_token,
     generate_recovery_key,
     hash_recovery_key,
     verify_recovery_key,
@@ -54,7 +55,7 @@ from app.schemas.otp import (
     SignupResponse,
     VerifyEmailRequest,
 )
-from app.schemas.token import Token
+from app.schemas.token import MediaToken, Token
 from app.schemas.user import UserCreate, UserRead
 from app.services.auth import otp_service
 
@@ -354,6 +355,21 @@ def refresh_token(current_user: CurrentUser) -> Token:
         token_version=current_user.token_version,
     )
     return Token(access_token=token)
+
+
+@router.post(
+    "/media-token",
+    response_model=MediaToken,
+    summary="Issue a short-lived media-scoped token for previews and streaming audio",
+)
+def issue_media_token(current_user: CurrentUser) -> MediaToken:
+    """Issue a short-lived JWT strictly scoped to read-only media/preview routes."""
+    ttl = max(30, int(settings.MEDIA_TOKEN_EXPIRE_SECONDS))
+    token = create_media_token(
+        subject=current_user.id,
+        token_version=current_user.token_version,
+    )
+    return MediaToken(media_token=token, expires_in=ttl)
 
 
 @router.post("/logout", summary="Log out (no-op; client discards the token)")

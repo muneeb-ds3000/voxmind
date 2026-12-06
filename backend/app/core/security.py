@@ -88,6 +88,9 @@ def verify_otp_code(code: str, code_hash: str) -> bool:
 # version no longer matches the user row are rejected, which is what lets a
 # password change sign every device out despite the tokens being stateless.
 TOKEN_VERSION_CLAIM = "tv"
+TOKEN_SCOPE_CLAIM = "scope"
+SCOPE_ACCESS = "access"
+SCOPE_MEDIA = "media"
 
 
 def create_access_token(
@@ -109,6 +112,29 @@ def create_access_token(
         "sub": str(subject),
         "exp": expire,
         "iat": datetime.now(timezone.utc),
+        TOKEN_SCOPE_CLAIM: SCOPE_ACCESS,
+    }
+    if token_version is not None:
+        payload[TOKEN_VERSION_CLAIM] = token_version
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def create_media_token(
+    subject: str | int,
+    expires_delta: timedelta | None = None,
+    token_version: int | None = None,
+) -> str:
+    """Create a short-lived JWT scoped strictly to read-only media URLs."""
+    expire = datetime.now(timezone.utc) + (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(seconds=max(30, int(settings.MEDIA_TOKEN_EXPIRE_SECONDS)))
+    )
+    payload: dict = {
+        "sub": str(subject),
+        "exp": expire,
+        "iat": datetime.now(timezone.utc),
+        TOKEN_SCOPE_CLAIM: SCOPE_MEDIA,
     }
     if token_version is not None:
         payload[TOKEN_VERSION_CLAIM] = token_version

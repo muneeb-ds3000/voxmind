@@ -17,8 +17,8 @@
 import {
   resolveApiBaseUrl,
   type VoxMindDesktopBridge,
-} from '@/lib/utils/apiBaseUrl';
-import type { ApiErrorCode } from '@/types/errors';
+} from '../utils/apiBaseUrl';
+import type { ApiErrorCode } from '../../types/errors';
 
 export function getApiBaseUrl(): string {
   const desktopBridge =
@@ -84,6 +84,8 @@ const NETWORK_MESSAGE =
    Token storage
    ========================================================================== */
 
+const tokenClearListeners = new Set<() => void>();
+
 export const tokenStore = {
   get(): string | null {
     if (typeof window === 'undefined') return null;
@@ -102,6 +104,16 @@ export const tokenStore = {
     if (typeof window === 'undefined') return;
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     document.cookie = `${TOKEN_COOKIE_NAME}=; path=/; Max-Age=0; SameSite=Lax`;
+    for (const listener of tokenClearListeners) {
+      listener();
+    }
+  },
+
+  onClear(listener: () => void): () => void {
+    tokenClearListeners.add(listener);
+    return () => {
+      tokenClearListeners.delete(listener);
+    };
   },
 };
 
@@ -313,13 +325,26 @@ export const api = {
           onUnauthorized?.();
         }
         let message = defaultMessage(xhr.status);
+        let code: ApiErrorCode | null = null;
+        let data: Record<string, unknown> = {};
         try {
           const parsed = JSON.parse(xhr.responseText) as { detail?: unknown };
-          if (typeof parsed.detail === 'string') message = parsed.detail;
+          if (typeof parsed.detail === 'string') {
+            message = parsed.detail;
+          } else if (
+            parsed.detail &&
+            typeof parsed.detail === 'object' &&
+            !Array.isArray(parsed.detail)
+          ) {
+            const obj = parsed.detail as Record<string, unknown>;
+            if (typeof obj.message === 'string') message = obj.message;
+            if (typeof obj.code === 'string') code = obj.code as ApiErrorCode;
+            data = obj;
+          }
         } catch {
           /* keep the default sentence */
         }
-        reject(new ApiError({ status: xhr.status, message }));
+        reject(new ApiError({ status: xhr.status, message, code, data }));
       };
 
       xhr.onerror = () =>

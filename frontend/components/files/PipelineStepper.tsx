@@ -22,6 +22,7 @@ import {
   Headphones,
   ImageIcon,
   Sparkles,
+  X,
   Zap,
 } from 'lucide-react';
 
@@ -44,6 +45,8 @@ interface PipelineStepperProps {
   tier: Tier | null;
   mode?: OutputMode;
   onJumpToImages?: () => void;
+  onCancel?: () => void;
+  isCancelling?: boolean;
   jobProgress?: JobProgress | null;
   hasAudio?: boolean;
   isAudioStale?: boolean;
@@ -61,6 +64,8 @@ export function PipelineStepper({
   tier,
   mode,
   onJumpToImages,
+  onCancel,
+  isCancelling = false,
   jobProgress,
   hasAudio = false,
   isAudioStale = false,
@@ -221,6 +226,21 @@ export function PipelineStepper({
               <span className="size-1.5 rounded-full bg-mint animate-ping" />
               <span>{formatElapsed(liveElapsed)}</span>
             </div>
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                disabled={isCancelling}
+                aria-label="Cancel active task"
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border border-line bg-card/90 px-2 py-0.5 text-[11px] font-semibold text-muted shadow-2xs transition-colors',
+                  'hover:border-coral/50 hover:text-coral-ink disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer',
+                )}
+              >
+                <X className="size-3" aria-hidden="true" />
+                <span>{isCancelling ? 'Stopping…' : 'Cancel'}</span>
+              </button>
+            )}
           </div>
         </div>
 

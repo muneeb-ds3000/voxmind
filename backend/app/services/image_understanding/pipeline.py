@@ -37,12 +37,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.tiers import Tier, get_active_tier, has_llm
+from app.crud import audio as audio_crud
 from app.crud import file as file_crud
 from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
-from app.services import job_progress, storage
+from app.services import job_progress, rag, storage
 from app.services.image_understanding import description
+from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
 from app.services.ocr import ocr_service, quality
 
@@ -72,6 +74,8 @@ def process_file(
         if pc is None:  # pragma: no cover - record vanished (e.g. deleted)
             return
         uf = pc.uploaded_file
+        had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
+        fast_mode = bool(getattr(getattr(uf, "user", None), "ai_fast_mode", False))
 
         file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
         job_progress.ensure_started(
@@ -81,16 +85,29 @@ def process_file(
             else "Reading pages",
         )
         try:
-            tier = get_active_tier().tier
-            _route(
-                db,
-                uf,
-                pc,
-                tier,
-                selected_images=selected_images,
-                reanalyze=reanalyze,
-            )
+            with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
+                tier = get_active_tier().tier
+                _route(
+                    db,
+                    uf,
+                    pc,
+                    tier,
+                    selected_images=selected_images,
+                    reanalyze=reanalyze,
+                )
             job_progress.finish(pc.id)
+        except job_progress.JobCancelledError:
+            logger.info("Processing cancelled for uploaded_file_id=%s", uf.id)
+            if pc.extracted_text and pc.extracted_text.strip():
+                pc.status = (
+                    ProcessingStatus.COMPLETED if had_audio else ProcessingStatus.EXTRACTED
+                )
+                pc.error_message = None
+                db.add(pc)
+                db.commit()
+            else:
+                file_crud.mark_failed(db, pc, "Extraction cancelled.")
+            job_progress.discard_if_unfinished(pc.id)
         except ModelUnavailableError as exc:
             # These messages are already short + actionable (what to install/start).
             logger.exception(
@@ -147,12 +164,14 @@ def _process_image(
 
     if useful:
         file_crud.set_ocr_result(db, pc, result.text)
+        _safe_index_rag(db, uf, pc, result.text)
         return
 
     logger.info("Image OCR not useful (%s); falling back by tier %s.", reason, tier)
     if has_llm(tier):
         desc = description.describe_image(image_path, tier)
         file_crud.set_description(db, pc, desc)
+        _safe_index_rag(db, uf, pc, desc)
     else:
         # Tier D has no image model → the honest sentinel (§8.5).
         file_crud.set_no_text(db, pc, description.TIER_D_IMAGE_SENTINEL)
@@ -178,6 +197,7 @@ def _process_scanned_pdf(
         # The rasterized page total is the only page count this path ever sees —
         # a scanned PDF never goes through a document extractor.
         file_crud.set_ocr_result(db, pc, result.text, page_count=page_count)
+        _safe_index_rag(db, uf, pc, result.text)
     else:
         logger.info("Scanned-PDF OCR not useful (%s); recording sentinel.", reason)
         file_crud.set_no_text(db, pc, _SCANNED_PDF_SENTINEL, page_count=page_count)
@@ -219,9 +239,24 @@ def _process_embedded_images(
         )
         new_text = description.append_embedded_descriptions(base_text, descriptions)
         file_crud.mark_embedded_done(db, pc, new_text)
+        _safe_index_rag(db, uf, pc, new_text)
     else:
         # Tier C (no image model) or nothing to describe: flip the guard only.
         file_crud.mark_embedded_done(db, pc)
+
+
+def _safe_index_rag(db: Session, uf: UploadedFile, pc: ProcessedContent, text: str | None) -> None:
+    try:
+        rag.index_document(
+            db,
+            file_id=uf.id,
+            user_id=uf.user_id,
+            text=text,
+            page_count=pc.page_count,
+            commit=True,
+        )
+    except Exception as exc:
+        logger.warning("RAG indexing skipped after image pass for file %s: %s", uf.id, exc)
 
 
 # --------------------------------------------------------------------------- #

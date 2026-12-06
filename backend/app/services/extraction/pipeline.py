@@ -76,25 +76,35 @@ def run_extraction(engine: Engine, processed_content_id: int) -> None:
     """BackgroundTask entrypoint: extract one file and record the outcome."""
     job_progress.start(processed_content_id, "Extracting document structure")
     try:
-        with Session(bind=engine, expire_on_commit=False) as db:
-            pc = file_crud.get_processed_content(db, processed_content_id)
-            if pc is None:  # pragma: no cover - record vanished (e.g. deleted)
-                return
-            uf = pc.uploaded_file
+        with job_progress.job_scope(processed_content_id):
+            with Session(bind=engine, expire_on_commit=False) as db:
+                pc = file_crud.get_processed_content(db, processed_content_id)
+                if pc is None:  # pragma: no cover - record vanished (e.g. deleted)
+                    return
+                uf = pc.uploaded_file
 
-            file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
-            try:
-                _route(db, uf, pc)
-            except Exception as exc:  # noqa: BLE001 - we sanitize and never re-raise
-                logger.exception(
-                    "Extraction failed for uploaded_file_id=%s (%s)",
-                    uf.id,
-                    uf.file_type,
-                )
-                file_crud.mark_failed(db, pc, _sanitize(exc))
-                return
+                file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
+                try:
+                    _route(db, uf, pc)
+                except job_progress.JobCancelledError:
+                    if pc.extracted_text and pc.extracted_text.strip():
+                        pc.status = ProcessingStatus.EXTRACTED
+                        pc.error_message = None
+                        db.add(pc)
+                        db.commit()
+                    else:
+                        file_crud.mark_failed(db, pc, "Extraction cancelled.")
+                    return
+                except Exception as exc:  # noqa: BLE001 - we sanitize and never re-raise
+                    logger.exception(
+                        "Extraction failed for uploaded_file_id=%s (%s)",
+                        uf.id,
+                        uf.file_type,
+                    )
+                    file_crud.mark_failed(db, pc, _sanitize(exc))
+                    return
 
-            needs_ocr = pc.status is ProcessingStatus.PENDING_OCR
+                needs_ocr = pc.status is ProcessingStatus.PENDING_OCR
     finally:
         job_progress.clear(processed_content_id)
 
@@ -173,6 +183,19 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         embedded_image_count=result.embedded_image_count,
         page_count=result.page_count,
     )
+    try:
+        from app.services import rag
+
+        rag.index_document(
+            db,
+            file_id=uf.id,
+            user_id=uf.user_id,
+            text=result.text,
+            page_count=result.page_count,
+            commit=True,
+        )
+    except Exception as exc:
+        logger.warning("RAG indexing skipped after extraction for file %s: %s", uf.id, exc)
 
 
 def _is_scanned(result: ExtractionResult) -> bool:

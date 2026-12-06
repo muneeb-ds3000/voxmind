@@ -232,6 +232,7 @@ export default function FileDetailPage({
     defaultMode === 'explain' && !canExplain(tier) ? 'full_text' : defaultMode,
   );
   const [busyMode, setBusyMode] = useState<OutputMode | null>(null);
+  const [cancellingJob, setCancellingJob] = useState(false);
   const pendingAudioModeRef = useRef<OutputMode | null>(null);
   const [activeSummarizeOpts, setActiveSummarizeOpts] = useState<SummarizeOptions>({
     profile: 'structured_clean',
@@ -246,6 +247,22 @@ export default function FileDetailPage({
   // Audio for the mode currently on screen — not "does this document have any
   // audio", which is what made all three modes look finished at once.
   const existingAudio = audioInfo?.by_mode?.[mode] ?? null;
+
+  const extractedHeadings = useMemo(() => {
+    const raw = file?.extracted_text;
+    if (!raw) return [];
+    const parsed = parseExtractedText(raw);
+    const body = parsed.parseOk ? parsed.body : raw;
+    const seen = new Set<string>();
+    const titles: string[] = [];
+    for (const region of sliceEditableRegions(body)) {
+      if (region.title && !seen.has(region.title)) {
+        seen.add(region.title);
+        titles.push(region.title);
+      }
+    }
+    return titles;
+  }, [file?.extracted_text]);
 
   // Only while a text job is in flight — outside that there is nothing to
   // follow, and an open connection would sit idle.
@@ -526,6 +543,24 @@ export default function FileDetailPage({
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.file(fileId) });
+
+  const handleCancelJob = async () => {
+    if (!file || cancellingJob) return;
+    setCancellingJob(true);
+    try {
+      const updated = await filesApi.cancelJob(fileId);
+      pendingAudioModeRef.current = null;
+      setBusyMode(null);
+      const settled = updated.status === 'COMPLETED' || updated.status === 'EXTRACTED';
+      toast(settled ? 'Task cancelled.' : 'Stopping active task…');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.fileStatus(fileId) });
+      void refresh();
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : 'Could not cancel task.');
+    } finally {
+      setCancellingJob(false);
+    }
+  };
 
   const handleOpenImagePicker = () => {
     if (!file) return;
@@ -1463,6 +1498,8 @@ export default function FileDetailPage({
             mode={mode}
             hasAudio={Boolean(existingAudio)}
             isAudioStale={isAudioStale}
+            onCancel={handleCancelJob}
+            isCancelling={cancellingJob}
             onJumpToImages={() => {
               if (!includesImageContent(file) && canEnrichWithImages(file, tier)) {
                 handleOpenImagePicker();
@@ -1997,9 +2034,12 @@ export default function FileDetailPage({
 
           {(mode === 'summarize' || mode === 'explain') && (
             <UnderstandingConfigPanel
+              key={`${file.id}:${mode}`}
               mode={mode}
               hasContent={content !== null}
               isLoading={busyMode === mode}
+              pageCount={file.page_count}
+              extractedHeadings={extractedHeadings}
               onGenerate={(opts) => handleGenerate(mode, opts)}
               onSummarizeOptionsChange={setActiveSummarizeOpts}
               onExplainOptionsChange={setActiveExplainOpts}

@@ -121,17 +121,23 @@ def update_profile(
     name: str,
     tts_voice: str | None,
     skip_redundant_headings: bool | None = None,
+    tts_code_narration_mode: str | None = None,
+    ai_fast_mode: bool | None = None,
 ) -> User:
-    """Update a user's display name and, when supplied, narration preferences.
+    """Update a user's display name and, when supplied, narration / AI preferences.
 
     A ``None`` preference means "not part of this request" rather than "clear
-    it", so a name-only update leaves existing narration settings untouched.
+    it", so a name-only update leaves existing preferences untouched.
     """
     user.name = name
     if tts_voice is not None:
         user.tts_voice = tts_voice
     if skip_redundant_headings is not None:
         user.tts_skip_redundant_headings = skip_redundant_headings
+    if tts_code_narration_mode is not None:
+        user.tts_code_narration_mode = tts_code_narration_mode
+    if ai_fast_mode is not None:
+        user.ai_fast_mode = ai_fast_mode
     db.add(user)
     db.commit()
     db.refresh(user)

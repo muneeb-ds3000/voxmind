@@ -10,11 +10,13 @@ import { Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 
 import { filesApi } from '@/lib/api/endpoints';
+import { useMediaToken } from '@/lib/api/mediaToken';
 
 function EmbeddedDiagramNodeView({
   node,
   updateAttributes,
 }: ReactNodeViewProps) {
+  const mediaToken = useMediaToken();
   const index = Number(node.attrs.index ?? 1);
   const description = String(node.attrs.description ?? '');
   const originalDescription = String(node.attrs.originalDescription ?? '');
@@ -80,17 +82,17 @@ function EmbeddedDiagramNodeView({
             <div className="flex min-h-[180px] max-h-[340px] items-center justify-center overflow-hidden rounded-lg border border-line bg-card p-3 shadow-2xs">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={filesApi.embeddedImageUrl(fileId, imageName)}
+                src={filesApi.embeddedImageUrl(fileId, imageName, mediaToken)}
                 alt={`Diagram ${index}`}
                 className="h-auto max-h-[310px] w-auto max-w-full rounded object-contain"
                 onError={(e) => {
                   const target = e.currentTarget;
                   if (!target.dataset.triedJpeg) {
                     target.dataset.triedJpeg = 'true';
-                    target.src = filesApi.embeddedImageUrl(fileId, `img_${index}.jpeg`);
+                    target.src = filesApi.embeddedImageUrl(fileId, `img_${index}.jpeg`, mediaToken);
                   } else if (!target.dataset.triedJpg) {
                     target.dataset.triedJpg = 'true';
-                    target.src = filesApi.embeddedImageUrl(fileId, `img_${index}.jpg`);
+                    target.src = filesApi.embeddedImageUrl(fileId, `img_${index}.jpg`, mediaToken);
                   }
                 }}
               />

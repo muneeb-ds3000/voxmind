@@ -25,6 +25,8 @@ export interface UnderstandingConfigPanelProps {
   mode: 'summarize' | 'explain';
   hasContent: boolean;
   isLoading: boolean;
+  pageCount?: number | null;
+  extractedHeadings?: string[];
   onGenerate: (options: SummarizeOptions | ExplainOptions) => void;
   onSummarizeOptionsChange?: (options: SummarizeOptions) => void;
   onExplainOptionsChange?: (options: ExplainOptions) => void;
@@ -119,6 +121,8 @@ export function UnderstandingConfigPanel({
   mode,
   hasContent,
   isLoading,
+  pageCount,
+  extractedHeadings = [],
   onGenerate,
   onSummarizeOptionsChange,
   onExplainOptionsChange,
@@ -138,6 +142,49 @@ export function UnderstandingConfigPanel({
     'intuitive_analogies' | 'step_by_step' | 'technical_deep_dive'
   >('intuitive_analogies');
   const [complexity, setComplexity] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
+  const [explainScope, setExplainScope] = useState<'full' | 'pages' | 'sections'>('full');
+  const [pageStartInput, setPageStartInput] = useState('1');
+  const [pageEndInput, setPageEndInput] = useState(() =>
+    pageCount && pageCount > 0 ? String(pageCount) : '1',
+  );
+  const [selectedHeadings, setSelectedHeadings] = useState<string[]>([]);
+
+  const hasPageScope = typeof pageCount === 'number' && pageCount > 0;
+  const hasHeadingScope = extractedHeadings.length > 0;
+  const parsedPageStart = Number.parseInt(pageStartInput, 10);
+  const parsedPageEnd = Number.parseInt(pageEndInput, 10);
+  const isPageRangeValid =
+    hasPageScope &&
+    Number.isInteger(parsedPageStart) &&
+    Number.isInteger(parsedPageEnd) &&
+    parsedPageStart >= 1 &&
+    parsedPageEnd >= parsedPageStart &&
+    parsedPageEnd <= (pageCount ?? 0);
+  const isExplainScopeValid =
+    mode !== 'explain' ||
+    explainScope === 'full' ||
+    (explainScope === 'pages' ? isPageRangeValid : selectedHeadings.length > 0);
+
+  const buildExplainOpts = (
+    nextProfile: typeof expProfile,
+    nextComplexity: typeof complexity,
+    nextScope: typeof explainScope = explainScope,
+    nextStart: number = parsedPageStart,
+    nextEnd: number = parsedPageEnd,
+    nextHeadings: string[] = selectedHeadings,
+  ): ExplainOptions => {
+    const opts: ExplainOptions = {
+      profile: nextProfile,
+      complexity: nextComplexity,
+    };
+    if (nextScope === 'pages' && hasPageScope && Number.isInteger(nextStart) && Number.isInteger(nextEnd)) {
+      opts.page_start = nextStart;
+      opts.page_end = nextEnd;
+    } else if (nextScope === 'sections' && nextHeadings.length > 0) {
+      opts.section_headings = nextHeadings;
+    }
+    return opts;
+  };
 
   const notifySummarize = (
     nextProfile: typeof sumProfile,
@@ -154,11 +201,14 @@ export function UnderstandingConfigPanel({
   const notifyExplain = (
     nextProfile: typeof expProfile,
     nextComplexity: typeof complexity,
+    nextScope: typeof explainScope = explainScope,
+    nextStart: number = parsedPageStart,
+    nextEnd: number = parsedPageEnd,
+    nextHeadings: string[] = selectedHeadings,
   ) => {
-    onExplainOptionsChange?.({
-      profile: nextProfile,
-      complexity: nextComplexity,
-    });
+    onExplainOptionsChange?.(
+      buildExplainOpts(nextProfile, nextComplexity, nextScope, nextStart, nextEnd, nextHeadings),
+    );
   };
 
   const handleSelectSumProfile = (p: (typeof SUMMARIZE_PROFILES)[number]) => {
@@ -191,6 +241,30 @@ export function UnderstandingConfigPanel({
     notifyExplain(expProfile, nextComplexity);
   };
 
+  const handleSelectScope = (nextScope: typeof explainScope) => {
+    setExplainScope(nextScope);
+    if (nextScope === 'pages' && hasPageScope) {
+      const safeStart = Number.isInteger(parsedPageStart) && parsedPageStart >= 1 ? parsedPageStart : 1;
+      const safeEnd =
+        Number.isInteger(parsedPageEnd) && parsedPageEnd >= safeStart && parsedPageEnd <= (pageCount ?? 1)
+          ? parsedPageEnd
+          : (pageCount ?? 1);
+      setPageStartInput(String(safeStart));
+      setPageEndInput(String(safeEnd));
+      notifyExplain(expProfile, complexity, nextScope, safeStart, safeEnd, selectedHeadings);
+      return;
+    }
+    notifyExplain(expProfile, complexity, nextScope, parsedPageStart, parsedPageEnd, selectedHeadings);
+  };
+
+  const handleToggleHeading = (heading: string) => {
+    const next = selectedHeadings.includes(heading)
+      ? selectedHeadings.filter((h) => h !== heading)
+      : [...selectedHeadings, heading];
+    setSelectedHeadings(next);
+    notifyExplain(expProfile, complexity, explainScope, parsedPageStart, parsedPageEnd, next);
+  };
+
   const handleSubmit = () => {
     if (mode === 'summarize') {
       const opts: SummarizeOptions = {
@@ -201,10 +275,8 @@ export function UnderstandingConfigPanel({
       onSummarizeOptionsChange?.(opts);
       onGenerate(opts);
     } else {
-      const opts: ExplainOptions = {
-        profile: expProfile,
-        complexity,
-      };
+      if (!isExplainScopeValid) return;
+      const opts = buildExplainOpts(expProfile, complexity);
       onExplainOptionsChange?.(opts);
       onGenerate(opts);
     }
@@ -223,10 +295,17 @@ export function UnderstandingConfigPanel({
   const activeComplexityLabel =
     EXPLAIN_LEVELS.find((c) => c.id === complexity)?.label ?? complexity;
 
+  const explainScopeBadge =
+    explainScope === 'pages' && isPageRangeValid
+      ? ` · Pp. ${parsedPageStart}–${parsedPageEnd}`
+      : explainScope === 'sections' && selectedHeadings.length > 0
+        ? ` · ${selectedHeadings.length} section${selectedHeadings.length === 1 ? '' : 's'}`
+        : '';
+
   const activeBadge =
     mode === 'summarize'
       ? `${activeSumMeta?.shortLabel ?? sumProfile} · ${activeLengthLabel} · ${activeFormatLabel}`
-      : `${activeExpMeta?.label ?? expProfile} · ${activeComplexityLabel}`;
+      : `${activeExpMeta?.label ?? expProfile} · ${activeComplexityLabel}${explainScopeBadge}`;
 
   const ownsFormat = Boolean(activeSumMeta?.fixedFormatLabel);
 
@@ -268,6 +347,7 @@ export function UnderstandingConfigPanel({
           <Button
             size="sm"
             loading={isLoading}
+            disabled={!isExplainScopeValid}
             onClick={handleSubmit}
             className="gap-1.5 shadow-2xs"
           >
@@ -410,27 +490,152 @@ export function UnderstandingConfigPanel({
               </div>
             </div>
           ) : (
-            <div className="pt-1">
-              <label className="text-caption font-semibold uppercase tracking-wider text-muted">
-                Reader Depth Level
-              </label>
-              <div className="mt-1.5 flex max-w-md rounded-lg border border-line bg-paper-alt/40 p-1">
-                {EXPLAIN_LEVELS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handleSelectComplexity(opt.id)}
-                    className={cn(
-                      'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
-                      complexity === opt.id
-                        ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
-                        : 'text-muted hover:text-ink',
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            <div className="space-y-4 pt-1">
+              <div>
+                <label className="text-caption font-semibold uppercase tracking-wider text-muted">
+                  Reader Depth Level
+                </label>
+                <div className="mt-1.5 flex max-w-md rounded-lg border border-line bg-paper-alt/40 p-1">
+                  {EXPLAIN_LEVELS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectComplexity(opt.id)}
+                      className={cn(
+                        'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
+                        complexity === opt.id
+                          ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                          : 'text-muted hover:text-ink',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {(hasPageScope || hasHeadingScope) && (
+                <div>
+                  <label className="text-caption font-semibold uppercase tracking-wider text-muted">
+                    Scope
+                  </label>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-lg border border-line bg-paper-alt/40 p-1 max-w-md">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectScope('full')}
+                      className={cn(
+                        'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
+                        explainScope === 'full'
+                          ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                          : 'text-muted hover:text-ink',
+                      )}
+                    >
+                      Full document
+                    </button>
+                    {hasPageScope && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectScope('pages')}
+                        className={cn(
+                          'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
+                          explainScope === 'pages'
+                            ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                            : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        Page range
+                      </button>
+                    )}
+                    {hasHeadingScope && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectScope('sections')}
+                        className={cn(
+                          'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
+                          explainScope === 'sections'
+                            ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                            : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        Sections
+                      </button>
+                    )}
+                  </div>
+
+                  {explainScope === 'pages' && hasPageScope && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-caption text-ink">
+                      <label className="flex items-center gap-1.5">
+                        <span className="text-muted">From page</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={pageCount ?? undefined}
+                          value={pageStartInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPageStartInput(val);
+                            const nextStart = Number.parseInt(val, 10);
+                            notifyExplain(expProfile, complexity, 'pages', nextStart, parsedPageEnd, selectedHeadings);
+                          }}
+                          className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-caption font-medium text-ink focus:border-blue focus:outline-none"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <span className="text-muted">to</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={pageCount ?? undefined}
+                          value={pageEndInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPageEndInput(val);
+                            const nextEnd = Number.parseInt(val, 10);
+                            notifyExplain(expProfile, complexity, 'pages', parsedPageStart, nextEnd, selectedHeadings);
+                          }}
+                          className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-caption font-medium text-ink focus:border-blue focus:outline-none"
+                        />
+                      </label>
+                      <span className="text-muted">of {pageCount}</span>
+                      {!isPageRangeValid && (
+                        <span className="text-coral-ink font-medium">
+                          Enter a range between 1 and {pageCount}.
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {explainScope === 'sections' && hasHeadingScope && (
+                    <div className="mt-2.5 space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {extractedHeadings.map((heading) => {
+                          const selected = selectedHeadings.includes(heading);
+                          return (
+                            <button
+                              key={heading}
+                              type="button"
+                              onClick={() => handleToggleHeading(heading)}
+                              className={cn(
+                                'rounded-full border px-2.5 py-1 text-caption font-medium transition-all cursor-pointer',
+                                selected
+                                  ? 'border-blue bg-blue-wash/50 text-blue-ink'
+                                  : 'border-line bg-paper text-muted hover:border-line-dark hover:text-ink',
+                              )}
+                            >
+                              {heading}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedHeadings.length === 0 && (
+                        <p className="text-caption text-muted">
+                          Select one or more sections to explain only that part.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -118,6 +118,6 @@ export function buildPodcastAudioUrl(
     baseUrl?.trim().replace(/\/+$/, '') ||
     resolveApiBaseUrl(desktopBridge, process.env.NEXT_PUBLIC_API_BASE_URL);
   return token
-    ? `${base}/api/files/${fileId}/podcast/audio?token=${encodeURIComponent(token)}`
+    ? `${base}/api/files/${fileId}/podcast/audio?mt=${encodeURIComponent(token)}`
     : `${base}/api/files/${fileId}/podcast/audio`;
 }

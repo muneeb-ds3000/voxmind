@@ -61,6 +61,10 @@ class SelectionNotAllowedError(ValueError):
     """Raised when a chosen tier exceeds the hardware memory floor."""
 
 
+class WarningAcknowledgmentRequiredError(SelectionNotAllowedError):
+    """Raised when choosing a warned tier above recommended without explicit confirmation."""
+
+
 @dataclass(frozen=True)
 class TierOption:
     """One selectable tier as shown on the setup screen."""
@@ -216,8 +220,9 @@ def set_selected_tier(
     ceiling: Tier | None = None,
     *,
     signals: HardwareSignals | None = None,
+    acknowledge_warning: bool = False,
 ) -> dict:
-    """Persist the chosen install tier after validating against the hard floor."""
+    """Persist the chosen install tier after validating against floor and warning ack."""
     if ceiling is None:
         signals = signals or detect_hardware()
         max_allowed = max_installable_tier(signals)
@@ -229,11 +234,28 @@ def set_selected_tier(
     if not is_installable(tier, max_allowed):
         raise SelectionNotAllowedError(_blocked_reason(tier, max_allowed))
 
+    warn = (
+        slowness_warning(
+            tier,
+            recommended,
+            signals,
+            usable_gpu=signals.usable_gpu,
+        )
+        if signals is not None
+        else None
+    )
+    if warn and not acknowledge_warning:
+        raise WarningAcknowledgmentRequiredError(
+            "This tier exceeds the recommended tier for your hardware. "
+            "Set acknowledge_warning=true to confirm."
+        )
+
     record = {
         "schema_version": _CURRENT_SCHEMA_VERSION,
         "selected_tier": tier.value,
         "detected_tier": recommended.value,
         "max_allowed_tier": max_allowed.value,
+        "warning_acknowledged": bool(warn and acknowledge_warning),
         "selected_at": datetime.now(timezone.utc).isoformat(),
     }
     path = _state_path()

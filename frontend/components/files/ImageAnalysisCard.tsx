@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { ProgressBar } from '@/components/ui/States';
 import { filesApi } from '@/lib/api/endpoints';
+import { useMediaToken } from '@/lib/api/mediaToken';
 import { useEmbeddedImages } from '@/lib/hooks/queries';
 import { cn } from '@/lib/utils/cn';
 import { formatBytes } from '@/lib/utils/format';
@@ -108,6 +109,7 @@ export function ImageAnalysisCard({
   /** Scroll to the descriptions. Only meaningful once they exist. */
   onJumpToImages?: () => void;
 }) {
+  const mediaToken = useMediaToken();
   const state = resolveState(file, tier, isRunning, reanalyzeOpen);
   const isReanalyzing = includesImageContent(file);
   const canPickImages =
@@ -431,7 +433,7 @@ export function ImageAnalysisCard({
                           <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-paper-alt p-2">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                              src={filesApi.embeddedImageUrl(file.id, img.name)}
+                              src={filesApi.embeddedImageUrl(file.id, img.name, mediaToken)}
                               alt={`Extracted image ${img.index}`}
                               loading="lazy"
                               className="max-h-full max-w-full rounded object-contain transition-transform group-hover:scale-[1.03]"
@@ -537,7 +539,7 @@ export function ImageAnalysisCard({
             <div className="flex max-h-[65vh] items-center justify-center overflow-auto rounded-lg border border-line bg-paper-alt p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={filesApi.embeddedImageUrl(file.id, previewImage.name)}
+                src={filesApi.embeddedImageUrl(file.id, previewImage.name, mediaToken)}
                 alt={`Full preview of extracted image ${previewImage.index}`}
                 className="max-h-[58vh] w-auto max-w-full rounded object-contain"
               />

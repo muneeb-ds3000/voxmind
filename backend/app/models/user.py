@@ -104,6 +104,16 @@ class User(Base):
     # JSON object mapping custom pronunciation terms -> spoken form (e.g. {"PyTorch": "pie torch"}).
     tts_custom_lexicon: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Code-block TTS narration mode: "ai" (default spoken explanation) or "fast" (deterministic cue).
+    tts_code_narration_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="ai", server_default="ai"
+    )
+
+    # Opt-in Fast Mode for Tiers A/B: routes LLM tasks to compact Qwen 3.5 2B (Q4_K_M).
+    ai_fast_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+
     # Bcrypt hash of the user's offline Local Recovery Key (never plaintext).
     recovery_key_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
 

@@ -391,6 +391,8 @@ def build_combine_summary_prompt(
         "Requirements:\n"
         "- Cover the whole document proportionally (beginning, middle, and end) so early sections never crowd out later ones.\n"
         "- Merge overlapping points and eliminate repetition.\n"
+        "- Synthesize and distill the partial summaries into a cohesive overview—do NOT copy every bullet or minor detail verbatim.\n"
+        "- Pace coverage across all sections so you finish cleanly within the word budget with a complete ending covering the final section (never trail off mid-sentence).\n"
         f"{specifics_rule}\n"
         f"{d_inst}\n"
         f"{f_inst}\n"

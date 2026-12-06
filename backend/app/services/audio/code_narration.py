@@ -123,8 +123,15 @@ def summarize_code_block(
     lang: str,
     tier: Tier,
     cached: dict[str, str],
+    *,
+    mode: str = "ai",
 ) -> str:
     """Return a spoken English sentence explaining what the code accomplishes."""
+    if mode == "fast":
+        # Never overwrite the raw `code_hash` AI cache with deterministic cues so
+        # toggling back to "ai" generates real spoken explanations.
+        return _deterministic_summary(code, lang, tier_c=False)
+
     code_hash = hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
     if code_hash in cached:
         return cached[code_hash]
@@ -256,11 +263,15 @@ def prepare_code_for_speech(
     text: str | None,
     tier: Tier,
     pc: ProcessedContent | None = None,
+    *,
+    mode: str = "ai",
 ) -> str:
     """Replace fenced code blocks with natural spoken descriptions for audio TTS.
 
-    For Tier C, also marks the raw lines of the code block in the muted set so
-    they render with the speaker-mute icon in the UI.
+    For Tier C (or Tier D), also marks the raw lines of the code block in the
+    muted set so they render with the speaker-mute icon in the UI. When
+    ``mode == "fast"``, returns deterministic cues immediately without LLM calls
+    and without modifying the cached AI summaries.
     """
     if not text or "```" not in text:
         return text or ""
@@ -270,7 +281,7 @@ def prepare_code_for_speech(
     tier_c_muted_lines: list[str] = []
 
     blocks = extract_code_blocks(text)
-    if len(blocks) >= 2:
+    if mode != "fast" and len(blocks) >= 2:
         before_count = len(cached)
         _batch_summarize_uncached(blocks, tier, cached)
         if len(cached) > before_count:
@@ -282,8 +293,8 @@ def prepare_code_for_speech(
         code = match.group("code")
         code_hash = hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
         before_val = cached.get(code_hash)
-        summary = summarize_code_block(code, lang, tier, cached)
-        if cached.get(code_hash) != before_val:
+        summary = summarize_code_block(code, lang, tier, cached, mode=mode)
+        if mode != "fast" and cached.get(code_hash) != before_val:
             cache_dirty = True
 
         if not has_llm(tier):

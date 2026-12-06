@@ -18,7 +18,8 @@ import {
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
-import { ApiError, tokenStore } from '@/lib/api/client';
+import { ApiError } from '@/lib/api/client';
+import { mediaTokenStore, useMediaToken } from '@/lib/api/mediaToken';
 import {
   studyApi,
   type PodcastDialogueItem,
@@ -95,8 +96,8 @@ export function PodcastModal({
   initialTopics,
   onClearInitialTopics,
 }: PodcastModalProps) {
-  // Authentication token for audio streaming
-  const [token, setToken] = useState<string | null>(null);
+  // Short-lived media token for audio streaming
+  const token = useMediaToken();
 
   // Configuration options
   const [depth, setDepth] = useState<DepthMode>('quick');
@@ -151,8 +152,7 @@ export function PodcastModal({
     let cancelled = false;
     Promise.resolve().then(() => {
       if (cancelled) return;
-      const activeToken = tokenStore.get();
-      setToken(activeToken);
+      void mediaTokenStore.ensure();
       setLoadingHeadings(true);
       studyApi
         .getHeadings(fileId)
@@ -266,7 +266,8 @@ export function PodcastModal({
 
       // If backend synthesized audio, connect audio element (cache-busted on regeneration)
       if (res.has_audio) {
-        const rawUrl = studyApi.podcastAudioUrl(fileId, token);
+        const freshMt = await mediaTokenStore.ensure(true);
+        const rawUrl = studyApi.podcastAudioUrl(fileId, freshMt);
         const audioUrl = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}v=${Date.now()}`;
         if (audioRef.current) {
           audioRef.current.src = audioUrl;

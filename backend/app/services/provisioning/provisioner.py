@@ -104,7 +104,11 @@ def _artifact_present(art: Artifact) -> bool:
     """Best-effort presence check; never raises (absence == not present)."""
     try:
         if art.kind is ArtifactKind.OLLAMA:
-            return art.identifier in ollama_client.list_models()
+            installed = ollama_client.list_models()
+            return (
+                art.identifier in installed
+                or ollama_client.alias_from_existing(art.identifier, installed=installed)
+            )
         if art.kind in (ArtifactKind.HF, ArtifactKind.URL):
             return _weights_present(art)
         if art.kind is ArtifactKind.PADDLE:
@@ -385,6 +389,60 @@ def begin_download(tier: Tier) -> DownloadState:
         )
     _state = DownloadState(
         tier=tier.value,
+        artifacts=progresses,
+        running=True,
+        started_at=datetime.now(timezone.utc).isoformat(),
+        _by_name=by_name,
+    )
+    return _state
+
+
+def begin_fast_mode_download() -> DownloadState:
+    """Start a targeted background download for the optional Fast Mode (Qwen 3.5 2B) weights."""
+    global _state
+    if is_running():
+        raise DownloadInProgressError("A model download is already in progress.")
+
+    fast_artifacts = [
+        art
+        for art in weights_for(Tier.C)
+        if art.kind is ArtifactKind.OLLAMA and art.identifier == settings.OLLAMA_MODEL_TIER_C
+    ]
+    if not fast_artifacts:
+        fast_artifacts = [
+            Artifact(
+                name="qwen3.5-2b",
+                label="Qwen 3.5 2B (Q4) — Fast Mode compact LLM",
+                task="IMAGE/TEXT",
+                kind=ArtifactKind.OLLAMA,
+                identifier=settings.OLLAMA_MODEL_TIER_C,
+                approx_size_mb=1220,
+            )
+        ]
+
+    progresses: list[ArtifactProgress] = []
+    by_name: dict[str, Artifact] = {}
+    for art in fast_artifacts:
+        by_name[art.name] = art
+        present = _artifact_present(art)
+        approx_b = _approx_bytes(art.approx_size_mb)
+        progresses.append(
+            ArtifactProgress(
+                name=art.name,
+                label=art.label,
+                kind=art.kind.value,
+                total_mb=art.approx_size_mb,
+                status="skipped" if present else "pending",
+                downloaded_bytes=approx_b if present else 0,
+                total_bytes=approx_b,
+                percent=100.0 if present else 0.0,
+                bytes_per_second=0.0,
+                eta_seconds=0 if present else None,
+                detail="Already installed" if present else "Waiting…",
+            )
+        )
+    _state = DownloadState(
+        tier=Tier.C.value,
         artifacts=progresses,
         running=True,
         started_at=datetime.now(timezone.utc).isoformat(),

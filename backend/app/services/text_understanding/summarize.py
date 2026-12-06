@@ -116,11 +116,17 @@ def _map_chunk_word_budget(
     return low, high, hard_max
 
 
-def _num_predict_for_words(hard_max_words: int, *, num_ctx: int, prompt: str) -> int:
+def _num_predict_for_words(
+    hard_max_words: int,
+    *,
+    num_ctx: int,
+    prompt: str,
+    multiplier: float = 1.95,
+) -> int:
     """Generous output-token safety cap from word budget while fitting inside ``num_ctx``."""
     prompt_toks = _estimate_tokens(prompt)
     avail = max(256, int(num_ctx or 8192) - prompt_toks - 128)
-    raw = max(384, round(hard_max_words * 1.95))
+    raw = max(384, round(hard_max_words * multiplier))
     return min(raw, avail)
 
 
@@ -232,6 +238,7 @@ def _summarize_llm(
         if progress_id is not None:
             job_progress.configure(progress_id, "Summarizing", total=1)
         single = chunks[0] if chunks else text
+        job_progress.raise_if_cancelled(progress_id)
         single_prompt = prompt_for(single, total_words)
         _, _, single_hard = _summary_word_budget(total_words, detail_level, profile)
         single_predict = _num_predict_for_words(
@@ -263,6 +270,7 @@ def _summarize_llm(
 
     partials: list[str] = []
     for chunk in chunks:
+        job_progress.raise_if_cancelled(progress_id)
         chunk_words = len(chunk.split())
         map_budget = _map_chunk_word_budget(
             chunk_words, total_words, len(chunks), detail_level, profile
@@ -316,6 +324,7 @@ def _summarize_llm(
         next_level: list[str] = []
         batch_idx = 0
         for group in groups:
+            job_progress.raise_if_cancelled(progress_id)
             if len(group) == 1:
                 next_level.append(group[0])
                 continue
@@ -367,6 +376,7 @@ def _summarize_llm(
 
     if progress_id is not None:
         job_progress.set_stage(progress_id, "Combining summary")
+    job_progress.raise_if_cancelled(progress_id)
     # Only the final combine step streams. Intermediate tree-reduce passes rewrite
     # working notes, so streaming them would flash partial text before replacement.
     final_partials = "\n\n".join(partials)
@@ -381,7 +391,7 @@ def _summarize_llm(
     )
     _, _, final_hard = _summary_word_budget(total_words, detail_level, profile)
     final_predict = _num_predict_for_words(
-        final_hard, num_ctx=resolved_ctx, prompt=combine_prompt
+        final_hard, num_ctx=resolved_ctx, prompt=combine_prompt, multiplier=2.8
     )
     result = _generate(
         model,

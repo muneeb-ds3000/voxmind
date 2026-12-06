@@ -12,11 +12,12 @@ status ``UPLOADED``.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from pydantic import BaseModel
@@ -96,6 +97,7 @@ from app.services import (
     document_export,
     job_progress,
     preview_converter,
+    rag,
     storage,
     token_stream,
 )
@@ -108,7 +110,9 @@ from app.services.extraction.detector import (
 from app.services.extraction.pipeline import run_extraction
 from app.services.image_understanding import description as image_description
 from app.services.image_understanding.pipeline import process_file
+from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
+from app.services.text_understanding import range_slice
 from app.services.text_understanding import refine as refine_service
 from app.services.text_understanding import rewrite as rewrite_service
 from app.services.text_understanding.pipeline import (
@@ -133,6 +137,7 @@ async def upload_file(
     db: DbSession,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    allow_duplicate: bool = Query(default=False),
 ) -> FileRead:
     """Validate, store, create the record, and schedule background extraction."""
     filename = file.filename or ""
@@ -173,6 +178,35 @@ async def upload_file(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
 
+    content_sha256 = hashlib.sha256(content).hexdigest()
+    if not allow_duplicate:
+        existing = file_crud.find_duplicate_by_sha256(
+            db, current_user.id, content_sha256
+        )
+        if existing is not None:
+            existing_status = (
+                existing.processed_content.status.value
+                if existing.processed_content is not None
+                else ProcessingStatus.UPLOADED.value
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "DUPLICATE_FILE",
+                    "message": (
+                        f"You already uploaded an identical file "
+                        f"({existing.original_filename})."
+                    ),
+                    "existing_file": {
+                        "id": existing.id,
+                        "original_filename": existing.original_filename,
+                        "size_bytes": existing.size_bytes,
+                        "created_at": existing.created_at.isoformat(),
+                        "status": existing_status,
+                    },
+                },
+            )
+
     # 2-3. Persist record (flush for id) -> save bytes -> commit atomically.
     uf = file_crud.create_file_record(
         db,
@@ -182,6 +216,7 @@ async def upload_file(
         category=detection.category,
         mime_type=detection.mime_type,
         size_bytes=len(content),
+        content_sha256=content_sha256,
     )
     ext = os.path.splitext(filename)[1]
     uf.stored_path = storage.save_upload(current_user.id, uf.id, ext, content)
@@ -850,6 +885,55 @@ def get_file_status(
 
 
 @router.post(
+    "/{file_id}/cancel",
+    response_model=FileStatus,
+    summary="Cancel an active processing, AI, or audio generation job",
+)
+def cancel_file_job(
+    file_id: int, current_user: CurrentUser, db: DbSession
+) -> FileStatus:
+    """Cooperatively cancel an in-flight background job and restore rest state."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+    pc = uf.processed_content
+    active_cancelled = job_progress.request_cancel(pc.id)
+    if not active_cancelled and pc.status in (
+        ProcessingStatus.SUMMARIZING,
+        ProcessingStatus.GENERATING_AUDIO,
+        ProcessingStatus.EXTRACTING,
+        ProcessingStatus.PENDING_OCR,
+    ):
+        has_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
+        if pc.extracted_text and pc.extracted_text.strip():
+            pc.status = (
+                ProcessingStatus.COMPLETED if has_audio else ProcessingStatus.EXTRACTED
+            )
+            pc.error_message = None
+            db.add(pc)
+            db.commit()
+            db.refresh(pc)
+
+    progress = job_progress.get(pc.id)
+    return FileStatus(
+        status=pc.status,
+        error_message=pc.error_message,
+        progress=(
+            None
+            if progress is None
+            else JobProgressRead(
+                stage=progress.stage,
+                current=progress.current,
+                total=progress.total,
+                determinate=progress.determinate,
+                elapsed_seconds=round(progress.elapsed_seconds, 1),
+                done=progress.done,
+            )
+        ),
+    )
+
+
+@router.post(
     "/{file_id}/process",
     response_model=FileDetail,
     summary="Run OCR / image understanding for a file",
@@ -987,6 +1071,7 @@ def summarize_file_endpoint(
     options = (
         request_body.model_dump(exclude_unset=True) if request_body is not None else None
     )
+
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
     job_progress.start(pc.id, "Summarizing")
     background_tasks.add_task(run_summarize, db.get_bind(), pc.id, options)
@@ -1028,6 +1113,29 @@ def explain_file_endpoint(
     options = (
         request_body.model_dump(exclude_unset=True) if request_body is not None else None
     )
+    if options and (
+        options.get("page_start") is not None
+        or options.get("page_end") is not None
+        or options.get("section_headings")
+    ):
+        try:
+            stored_path = (
+                storage.absolute_path(uf.stored_path) if uf.stored_path else None
+            )
+            range_slice.slice_for_explain(
+                extracted_text=pc.extracted_text or "",
+                page_start=options.get("page_start"),
+                page_end=options.get("page_end"),
+                section_headings=options.get("section_headings"),
+                stored_path=stored_path,
+                file_type=uf.file_type,
+                page_count=pc.page_count,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+            ) from exc
+
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
     job_progress.start(pc.id, "Explaining")
     background_tasks.add_task(run_explain, db.get_bind(), pc.id, options)
@@ -1084,6 +1192,10 @@ def delete_file(
     # Capture the ProcessedContent id BEFORE deletion — the audio directory is
     # keyed by it, and the row is gone (cascade) once we delete.
     pc_id = uf.processed_content.id if uf.processed_content is not None else None
+    try:
+        rag.delete_document_index(db, file_id, commit=False)
+    except Exception as exc:
+        logger.warning("RAG index delete skipped for file %s: %s", file_id, exc)
     file_crud.delete_file(db, uf)
     storage.delete_file_dir(user_id, file_id)
     if pc_id is not None:
@@ -1368,16 +1480,18 @@ def rewrite_selection_endpoint(
             detail="This document has no readable text yet.",
         )
 
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        rewritten = rewrite_service.rewrite_selection(
-            source=source,
-            selection=payload.selection,
-            instruction=payload.instruction,
-            mode=payload.mode,
-            tier=tier,
-            context_before=payload.context_before,
-            context_after=payload.context_after,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            rewritten = rewrite_service.rewrite_selection(
+                source=source,
+                selection=payload.selection,
+                instruction=payload.instruction,
+                mode=payload.mode,
+                tier=tier,
+                context_before=payload.context_before,
+                context_after=payload.context_after,
+            )
     except ModelUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
@@ -1605,13 +1719,20 @@ def chat_with_document(
     if uf is None or uf.processed_content is None:
         raise _not_found()
 
-    doc_text = uf.processed_content.extracted_text or uf.processed_content.summary or ""
-    res = study_intelligence.answer_document_question(
-        doc_text,
-        payload.message,
-        history=payload.history,
-        tier=tier,
-    )
+    pc = uf.processed_content
+    doc_text = pc.extracted_text or pc.summary or ""
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    with registry.fast_mode_scope(fast_mode):
+        res = study_intelligence.answer_document_question(
+            doc_text,
+            payload.message,
+            history=payload.history,
+            tier=tier,
+            db=db,
+            file_id=uf.id,
+            user_id=current_user.id,
+            page_count=pc.page_count,
+        )
     return DocumentChatResponse(**res)
 
 
@@ -1649,14 +1770,16 @@ def generate_study_pack_endpoint(
     tracking = _can_track_study_progress(pc)
     if tracking:
         job_progress.start(pc.id, "Synthesizing study flashcards & quiz", total=2)
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        pack = study_intelligence.generate_study_pack(
-            doc_text,
-            num_cards=req.num_cards,
-            num_quiz=req.num_quiz,
-            avoid_items=prev_avoids,
-            tier=tier,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            pack = study_intelligence.generate_study_pack(
+                doc_text,
+                num_cards=req.num_cards,
+                num_quiz=req.num_quiz,
+                avoid_items=prev_avoids,
+                tier=tier,
+            )
         if tracking:
             job_progress.advance(pc.id)
             job_progress.set_stage(pc.id, "Saving study pack")
@@ -1855,12 +1978,18 @@ def get_document_headings_endpoint(
     file_id: int,
     current_user: CurrentUser,
     db: DbSession,
+    source: Literal["auto", "extracted", "summary"] = Query(default="auto"),
 ) -> DocumentHeadingsResponse:
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or uf.processed_content is None:
         raise _not_found()
     pc = uf.processed_content
-    doc_text = pc.summary or pc.extracted_text or ""
+    if source == "extracted":
+        doc_text = pc.extracted_text or ""
+    elif source == "summary":
+        doc_text = pc.summary or ""
+    else:
+        doc_text = pc.summary or pc.extracted_text or ""
     headings = study_intelligence.extract_document_headings(doc_text)
     return DocumentHeadingsResponse(headings=headings)
 
@@ -1889,15 +2018,17 @@ def generate_podcast_script_endpoint(
     if tracking:
         job_progress.start(pc.id, "Writing two-host podcast script", total=2)
 
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
         # 1. Generate multi-speaker dialogue script with requested depth & topics
-        res = study_intelligence.generate_podcast_dialogue(
-            doc_text,
-            depth=req.depth,
-            selected_topics=req.selected_topics,
-            duo=req.duo,
-            tier=tier,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            res = study_intelligence.generate_podcast_dialogue(
+                doc_text,
+                depth=req.depth,
+                selected_topics=req.selected_topics,
+                duo=req.duo,
+                tier=tier,
+            )
 
         # 2. Synthesize tier-resolved TTS audio for the podcast dialogue
         has_audio = False
@@ -2030,8 +2161,10 @@ def generate_concept_map_endpoint(
     tracking = _can_track_study_progress(pc)
     if tracking:
         job_progress.start(pc.id, "Mapping document concepts to Mermaid", total=2)
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
+        with registry.fast_mode_scope(fast_mode):
+            mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
         if tracking:
             job_progress.advance(pc.id)
             job_progress.set_stage(pc.id, "Saving concept map")
@@ -2167,11 +2300,13 @@ def recognize_diagram_sketch_endpoint(
     if uf is None or uf.processed_content is None:
         raise _not_found()
 
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        recognized = study_intelligence.recognize_diagram_sketch(
-            payload.image_base64,
-            tier=tier,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            recognized = study_intelligence.recognize_diagram_sketch(
+                payload.image_base64,
+                tier=tier,
+            )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2219,15 +2354,17 @@ def generate_diagram_studio_endpoint(
     tracking = _can_track_study_progress(pc)
     if tracking:
         job_progress.start(pc.id, "Designing structured diagram with local AI", total=2)
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
         try:
-            generated = study_intelligence.generate_structured_diagram(
-                raw_doc if use_doc else "",
-                diagram_type=payload.diagram_type,
-                custom_prompt=payload.prompt,
-                direction=payload.direction,
-                tier=tier,
-            )
+            with registry.fast_mode_scope(fast_mode):
+                generated = study_intelligence.generate_structured_diagram(
+                    raw_doc if use_doc else "",
+                    diagram_type=payload.diagram_type,
+                    custom_prompt=payload.prompt,
+                    direction=payload.direction,
+                    tier=tier,
+                )
         except ModelUnavailableError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2292,15 +2429,17 @@ def code_study_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Action must be 'explain' or 'flowchart'.",
         )
+    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
     try:
-        res = study_intelligence.study_code_block(
-            code=payload.code,
-            language=payload.language,
-            action=action,
-            tier=tier,
-            document_context=uf.processed_content.extracted_text,
-            filename=uf.original_filename,
-        )
+        with registry.fast_mode_scope(fast_mode):
+            res = study_intelligence.study_code_block(
+                code=payload.code,
+                language=payload.language,
+                action=action,
+                tier=tier,
+                document_context=uf.processed_content.extracted_text,
+                filename=uf.original_filename,
+            )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)

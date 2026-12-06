@@ -21,6 +21,7 @@ import { useState } from 'react';
 
 import { MarkdownView } from '@/components/files/MarkdownView';
 import { filesApi } from '@/lib/api/endpoints';
+import { useMediaToken } from '@/lib/api/mediaToken';
 import { cn } from '@/lib/utils/cn';
 import {
   imageCountMismatch,
@@ -44,6 +45,7 @@ export function ExtractedTextView({
    *  variant whose blocks can be muted for narration. */
   renderBody?: (body: string, images: ParsedImage[]) => React.ReactNode;
 }) {
+  const mediaToken = useMediaToken();
   const parsed = parseExtractedText(text);
   const [bodyOpen, setBodyOpen] = useState(true);
   const [imagesOpen, setImagesOpen] = useState(true);
@@ -126,22 +128,22 @@ export function ExtractedTextView({
                       {fileId && (
                         <div className="group relative mb-3 flex min-h-[160px] max-h-[300px] items-center justify-center overflow-hidden rounded-lg border border-line/80 bg-paper-alt p-2">
                           <img
-                            src={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+                            src={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`, mediaToken)}
                             alt={`Extracted visual ${image.index}`}
                             className="h-auto max-h-[280px] w-auto max-w-full rounded object-contain transition-transform group-hover:scale-[1.02]"
                             onError={(e) => {
                               const target = e.currentTarget;
                               if (!target.dataset.triedJpeg) {
                                 target.dataset.triedJpeg = 'true';
-                                target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpeg`);
+                                target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpeg`, mediaToken);
                               } else if (!target.dataset.triedJpg) {
                                 target.dataset.triedJpg = 'true';
-                                target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpg`);
+                                target.src = filesApi.embeddedImageUrl(fileId, `img_${image.index}.jpg`, mediaToken);
                               }
                             }}
                           />
                           <a
-                            href={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`)}
+                            href={filesApi.embeddedImageUrl(fileId, `img_${image.index}.png`, mediaToken)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="absolute bottom-2 right-2 flex items-center gap-1 rounded bg-ink/75 px-2 py-1 text-[10px] font-medium text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100"

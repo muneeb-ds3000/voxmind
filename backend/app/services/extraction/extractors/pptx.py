@@ -92,6 +92,51 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     )
 
 
+def extract_slide_range(file_path: Path, slide_start: int, slide_end: int) -> str:
+    """Extract Markdown from 1-based inclusive ``[slide_start, slide_end]`` slides."""
+    from pptx import Presentation  # python-pptx
+
+    file_path = Path(file_path)
+    presentation = Presentation(str(file_path))
+    slide_count = len(presentation.slides)
+    if slide_count <= 0:
+        raise ValueError("This presentation has no slides.")
+    if slide_start < 1 or slide_end < slide_start or slide_start > slide_count:
+        raise ValueError(
+            f"Invalid slide range {slide_start}–{slide_end} for a {slide_count}-slide presentation."
+        )
+    clamped_end = min(slide_end, slide_count)
+    blocks: list[str] = []
+    slides_list = list(presentation.slides)
+    for slide_idx in range(slide_start, clamped_end + 1):
+        slide = slides_list[slide_idx - 1]
+        slide_blocks: list[str] = []
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                lines = _text_frame(shape)
+                if lines:
+                    slide_blocks.append("\n".join(lines))
+            if getattr(shape, "has_table", False):
+                markdown = tables.rows_to_markdown(
+                    [[cell.text for cell in row.cells] for row in shape.table.rows]
+                )
+                if markdown:
+                    slide_blocks.append(markdown)
+        if not slide_blocks:
+            has_pics = any("image" in rel.reltype for rel in slide.part.rels.values())
+            if has_pics:
+                slide_blocks.append(f"## Slide {slide_idx}")
+        blocks.extend(slide_blocks)
+
+    merged_blocks: list[str] = []
+    for blk in blocks:
+        if _LONE_PUNCT.match(blk.strip()) and merged_blocks:
+            merged_blocks[-1] = merged_blocks[-1].rstrip() + blk.strip()
+        else:
+            merged_blocks.append(blk)
+    return "\n\n".join(merged_blocks).strip()
+
+
 # Placeholder roles, by name so a python-pptx enum change cannot silently break
 # the mapping. `slide.shapes.title` is NOT used to spot the title: it builds a
 # fresh proxy object on each access, so comparing shapes by identity against it

@@ -254,6 +254,7 @@ def describe_embedded_images(
         if selected_set is not None and _image_index(path) not in selected_set:
             results.append("")
             continue
+        job_progress.raise_if_cancelled(progress_id)
         try:
             results.append(describe_image(path, tier, skip_ready_check=ready_checked))
         except TypeError:
