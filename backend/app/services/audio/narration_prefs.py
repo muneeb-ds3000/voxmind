@@ -53,20 +53,31 @@ def _parse_utc(raw: str | datetime | None) -> datetime | None:
     return raw
 
 
-def _load(pc: ProcessedContent) -> dict:
-    raw = pc.narration_labels
-    if not raw:
+def load_labels(pc: ProcessedContent | None) -> dict:
+    """Safely parse ``pc.narration_labels`` JSON into a mutable dictionary."""
+    if pc is None or not pc.narration_labels:
         return {}
     try:
-        stored = json.loads(raw)
+        stored = json.loads(pc.narration_labels)
         return stored if isinstance(stored, dict) else {}
-    except ValueError:
+    except (ValueError, TypeError):
         logger.info("Unreadable narration decisions; starting from empty.")
         return {}
 
 
-def _save(pc: ProcessedContent, data: dict) -> None:
+def save_labels(pc: ProcessedContent | None, data: dict) -> None:
+    """Serialize ``data`` back onto ``pc.narration_labels``."""
+    if pc is None:
+        return
     pc.narration_labels = json.dumps(data)
+
+
+def _load(pc: ProcessedContent) -> dict:
+    return load_labels(pc)
+
+
+def _save(pc: ProcessedContent, data: dict) -> None:
+    save_labels(pc, data)
 
 
 # --------------------------------------------------------------------------- #

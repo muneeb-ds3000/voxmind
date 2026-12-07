@@ -50,14 +50,6 @@ def get_engine(engine: "Engine") -> OCREngine:
     from app.services.models.errors import ModelUnavailableError
     from app.services.models.registry import Engine
 
-    if engine is Engine.TESSERACT:
-        from app.services.ocr.engines.tesseract import TesseractEngine
-
-        return TesseractEngine()
-    if engine is Engine.PADDLEOCR:
-        from app.services.ocr.engines.paddle import PaddleEngine
-
-        return PaddleEngine()
     if engine is Engine.RAPIDOCR:
         from app.services.ocr.engines.rapidocr import RapidOCREngine
 

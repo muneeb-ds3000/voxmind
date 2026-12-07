@@ -111,10 +111,6 @@ def _artifact_present(art: Artifact) -> bool:
             )
         if art.kind in (ArtifactKind.HF, ArtifactKind.URL):
             return _weights_present(art)
-        if art.kind is ArtifactKind.PADDLE:
-            from app.services.ocr.engines.paddle import models_present
-
-            return models_present()
         if art.kind is ArtifactKind.PIP:
             return _pip_present(art.identifier)
         if art.kind is ArtifactKind.SYSTEM:
@@ -624,31 +620,12 @@ def _fetch(art: Artifact) -> None:
         _download_hf(art, on_progress=_report_active_progress)
     elif art.kind is ArtifactKind.URL:
         _download_url(art, on_progress=_report_active_progress)
-    elif art.kind is ArtifactKind.PADDLE:
-        _download_paddle_models()
     else:  # pragma: no cover - only weights are queued for download
         raise ValueError(f"{art.kind} artifacts are not downloadable: {art.name}")
 
 
-# Restrict huge multi-voice/model repos to just what a tier needs (confirmed at
-# build time, like the model tags). Empty ⇒ full snapshot.
-#
-# These are not an optimization — without them the snapshots are enormous:
-# `rhasspy/piper-voices` carries every voice in every language, and
-# `ResembleAI/chatterbox` is 12.9 GB because it ships three multilingual variants
-# plus duplicate .pt/.safetensors copies of each model. The English engine loads
-# exactly the five files listed in `ChatterboxTTS.from_pretrained` (~3 GB), so
-# the rest would be downloaded and never opened.
-_HF_ALLOW_PATTERNS: dict[str, list[str]] = {
-    "piper-voice": ["en/en_US/lessac/medium/*"],
-    "chatterbox": [
-        "ve.safetensors",
-        "t3_cfg.safetensors",
-        "s3gen.safetensors",
-        "tokenizer.json",
-        "conds.pt",
-    ],
-}
+# Restrict multi-voice/model repos to just what a tier needs when needed.
+_HF_ALLOW_PATTERNS: dict[str, list[str]] = {}
 
 
 def _make_hf_tqdm_class(
@@ -759,21 +736,6 @@ def _download_hf(
         kwargs["tqdm_class"] = _make_hf_tqdm_class(expected_total_bytes, on_progress)
 
     snapshot_download(**kwargs)
-
-
-def _download_paddle_models() -> None:
-    """Pre-fetch PaddleOCR's det/rec/cls models into ``MODELS_DIR`` (§7.3).
-
-    PaddleOCR has no public download API — it fetches its models as a side effect
-    of constructing the engine. So the "download" here is simply building the
-    engine once with the local model dirs configured; PaddleOCR then populates
-    them. Doing it at setup is what keeps first OCR offline (§2.2) instead of
-    silently reaching for the network on the user's first document.
-    """
-    from app.services.ocr.engines.paddle import PaddleEngine
-
-    engine = PaddleEngine()
-    engine.close()
 
 
 def _download_url(

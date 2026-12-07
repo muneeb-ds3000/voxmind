@@ -55,26 +55,22 @@ Spoken summary:"""
 
 
 def _load_cache(pc: ProcessedContent | None) -> dict[str, str]:
-    if pc is None or not pc.narration_labels:
-        return {}
-    try:
-        data = json.loads(pc.narration_labels)
-        if isinstance(data, dict):
-            return data.get("code_summaries", {})
-    except (ValueError, TypeError):
-        pass
-    return {}
+    from app.services.audio import narration_prefs
+
+    data = narration_prefs.load_labels(pc)
+    cached = data.get("code_summaries", {})
+    return cached if isinstance(cached, dict) else {}
 
 
 def _save_cache(pc: ProcessedContent | None, cache: dict[str, str]) -> None:
     if pc is None:
         return
+    from app.services.audio import narration_prefs
+
     try:
-        data = json.loads(pc.narration_labels) if pc.narration_labels else {}
-        if not isinstance(data, dict):
-            data = {}
+        data = narration_prefs.load_labels(pc)
         data["code_summaries"] = cache
-        pc.narration_labels = json.dumps(data)
+        narration_prefs.save_labels(pc, data)
     except Exception:
         logger.debug("Could not cache code summaries in narration_labels", exc_info=True)
 

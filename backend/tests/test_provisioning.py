@@ -252,20 +252,11 @@ def test_cache_resident_weights_ignore_the_weights_dir(monkeypatch):
 
 
 def test_every_tier_ships_every_voice_it_can_resolve_to():
-    """The manifest must cover BOTH branches of the GPU-gated TTS fallback (§8.6).
-
-    Regression guard: Tier A resolves to Chatterbox with a usable GPU and to
-    Kokoro without one, but the manifest originally shipped only Chatterbox — so
-    a 16 GB machine with integrated graphics downloaded a 2.1 GB voice it could
-    not run and had no working voice at all.
-    """
+    """The manifest must include the resolved Kokoro voice on every TTS tier."""
     from app.services.models.registry import Engine, resolve_tts
 
-    # The manifest artifact that provides each engine's weights.
     provider = {
-        Engine.CHATTERBOX: "chatterbox",
         Engine.KOKORO: "kokoro",
-        Engine.PIPER: "piper-voice",
     }
     for tier in (Tier.A, Tier.B, Tier.C):
         names = {a.name for a in manifest.artifacts_for(tier)}
@@ -278,42 +269,12 @@ def test_every_tier_ships_every_voice_it_can_resolve_to():
             )
 
 
-def test_oversized_hf_repos_are_pattern_restricted():
-    """Repos far larger than their manifest size MUST carry allow-patterns.
-
-    Regression guard: `ResembleAI/chatterbox` is a 12.9 GB repo (three
-    multilingual variants plus duplicate .pt/.safetensors copies) but the engine
-    loads ~3 GB of it. Without patterns, `snapshot_download` pulled the lot —
-    ~10 GB fetched and never opened. Same story for the piper-voices repo, which
-    holds every voice in every language.
-    """
-    for name in ("chatterbox", "piper-voice"):
-        patterns = provisioner._HF_ALLOW_PATTERNS.get(name)
-        assert patterns, f"{name} must restrict its snapshot"
-
-
-def test_chatterbox_patterns_match_what_the_engine_loads():
-    """The allow-patterns must list exactly the files from_pretrained downloads.
-
-    If the engine's file list ever changes, this catches the drift before a user
-    hits a missing-weight error at synthesis time.
-    """
-    required = {
-        "ve.safetensors",
-        "t3_cfg.safetensors",
-        "s3gen.safetensors",
-        "tokenizer.json",
-        "conds.pt",
-    }
-    assert set(provisioner._HF_ALLOW_PATTERNS["chatterbox"]) == required
-
-
-def test_piper_is_the_only_path_materialized_artifact():
-    """Piper loads from a FILE PATH; every other HF artifact loads by repo id."""
+def test_no_hf_artifact_uses_path_materialization():
+    """Every active HF artifact uses shared HF cache rather than raw path materialization."""
     for tier in (Tier.A, Tier.B, Tier.C):
         for a in manifest.weights_for(tier):
             if a.kind is ArtifactKind.HF:
-                assert a.local_files is (a.name == "piper-voice"), a.name
+                assert a.local_files is False, a.name
 
 
 def test_pip_present_for_stdlib_and_missing():

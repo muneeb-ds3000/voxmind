@@ -232,43 +232,6 @@ def test_tier_a_weak_prepass_falls_back_to_gemma(monkeypatch, image):
 
 
 # --------------------------------------------------------------------------- #
-# OCR language scope (§12.7) — English-only in v1, but configurable
-# --------------------------------------------------------------------------- #
-def test_tesseract_engine_uses_configured_language(monkeypatch):
-    """The engine must pass OCR_LANG through, not a hardcoded "eng"."""
-    from app.services.ocr.engines.tesseract import TesseractEngine
-
-    monkeypatch.setattr(settings, "OCR_LANG", "fra")
-    assert TesseractEngine()._lang == "fra"
-    # An explicit argument still wins (the seam tests/callers can use).
-    assert TesseractEngine(lang="deu")._lang == "deu"
-
-
-def test_tesseract_engine_defaults_to_english():
-    from app.services.ocr.engines.tesseract import TesseractEngine
-
-    assert TesseractEngine()._lang == "eng"
-
-
-@pytest.mark.parametrize(
-    ("ocr_lang", "expected"),
-    [
-        ("eng", "en"),        # the v1 default
-        ("fra", "fr"),
-        ("chi_sim", "ch"),
-        ("eng+fra", "en"),    # Paddle takes one language; the first wins
-        ("klingon", "en"),    # unknown -> English rather than a code Paddle rejects
-        ("", "en"),
-    ],
-)
-def test_paddle_language_code_mapping(ocr_lang, expected):
-    """Tesseract ISO 639-2 codes map to PaddleOCR's own short codes."""
-    from app.services.ocr.engines.paddle import _paddle_lang
-
-    assert _paddle_lang(ocr_lang) == expected
-
-
-# --------------------------------------------------------------------------- #
 # Known interaction (§12.7): equation-dense OCR fails the alnum-ratio gate.
 # This is ACCIDENTAL honest behaviour, not designed — pinned here so a future
 # change to the quality thresholds surfaces it deliberately instead of silently.

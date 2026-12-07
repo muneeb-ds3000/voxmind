@@ -38,17 +38,14 @@ class ArtifactKind(str, enum.Enum):
     """How an artifact is obtained. The first three are downloadable weights the
     manager fetches; the last two are prerequisites it only reports."""
 
-    OLLAMA = "OLLAMA"   # Gemma via the local Ollama server (`ollama pull <tag>`)
+    OLLAMA = "OLLAMA"   # LLM/VLM via the local Ollama server (`ollama pull <tag>`)
     HF = "HF"           # Hugging Face repo snapshot (self-verifying)
     URL = "URL"         # direct download (verified against `sha256`)
-    PADDLE = "PADDLE"   # PaddleOCR's own det/rec/cls models (it fetches them itself)
     PIP = "PIP"         # Python package — reported, not installed (v1 scope)
     SYSTEM = "SYSTEM"   # system binary — reported, not installed (v1 scope)
 
 
-_DOWNLOADABLE = frozenset(
-    {ArtifactKind.OLLAMA, ArtifactKind.HF, ArtifactKind.URL, ArtifactKind.PADDLE}
-)
+_DOWNLOADABLE = frozenset({ArtifactKind.OLLAMA, ArtifactKind.HF, ArtifactKind.URL})
 
 
 @dataclass(frozen=True)

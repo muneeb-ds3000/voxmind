@@ -50,16 +50,11 @@ class Task(str, enum.Enum):
 class Engine(str, enum.Enum):
     """The concrete engine backing a task on a given tier."""
 
-    TESSERACT = "TESSERACT"
-    PADDLEOCR = "PADDLEOCR"
     RAPIDOCR = "RAPIDOCR"
-    OLLAMA = "OLLAMA"          # Gemma over the local Ollama server
-    SUMY = "SUMY"             # extractive summarizer (Tier C Summarize — no model)
-    NONE = "NONE"             # no model (Tier C image/Explain → sentinel/reject)
-    # --- TTS engines (§8.6, XTTS excluded for licensing — §8.8) -------------
-    PIPER = "PIPER"           # Tier C — pure-CPU ONNX neural voice, tiny
-    KOKORO = "KOKORO"         # Tier B, and Tier A CPU-only fallback
-    CHATTERBOX = "CHATTERBOX"  # Tier A + usable GPU — premium voice (GPU-bound)
+    OLLAMA = "OLLAMA"          # Local multimodal LLM / VLM via Ollama server
+    SUMY = "SUMY"             # Extractive summarizer (Tier D Summarize — no LLM)
+    NONE = "NONE"             # No model (Tier D image/Explain -> sentinel/reject)
+    KOKORO = "KOKORO"         # Unified Kokoro-82M neural TTS across all tiers
 
 
 @dataclass(frozen=True)
@@ -254,26 +249,11 @@ def check_text_available(tier: Tier) -> None:
 
 
 def check_tts_available(tier: Tier, gpu_usable: bool) -> None:
-    """Raise ``ModelUnavailableError`` if this machine's TTS voice is not
-    installed; return ``None`` when the selected engine is present.
-
-    Checks only the ONE engine the tier + GPU flag selects (§7's "install only
-    what this machine needs"): Chatterbox on GPU Tier A, else Kokoro on Tier A/B,
-    Piper on Tier C. Mirrors ``check_available`` and is mockable in tests.
-    """
+    """Raise ``ModelUnavailableError`` if Kokoro TTS is not installed."""
     _require_tts_engine(resolve_tts(tier, gpu_usable).engine)
 
 
 def _require_engine(engine: Engine) -> None:
-    if engine is Engine.TESSERACT and not _tesseract_present():
-        raise ModelUnavailableError(
-            "Tier C requires Tesseract 5. Install the system binary (on Windows "
-            "the UB-Mannheim installer) and run `pip install pytesseract`."
-        )
-    if engine is Engine.PADDLEOCR and not _paddleocr_present():
-        raise ModelUnavailableError(
-            "This tier requires PaddleOCR — run `pip install paddleocr paddlepaddle`."
-        )
     if engine is Engine.RAPIDOCR and not _rapidocr_present():
         raise ModelUnavailableError(
             "RapidOCR is not installed — run `pip install rapidocr-onnxruntime`."
@@ -319,45 +299,12 @@ def _require_sumy() -> None:
 
 
 def _require_tts_engine(engine: Engine) -> None:
-    """Actionable install hint for a missing TTS voice package (§8.6)."""
-    if engine is Engine.PIPER and not _piper_present():
-        raise ModelUnavailableError(
-            "Tier C text-to-speech requires Piper — run `pip install piper-tts`."
-        )
+    """Actionable install hint for a missing TTS voice package."""
     if engine is Engine.KOKORO and not _kokoro_present():
         raise ModelUnavailableError(
             "This tier's voice requires Kokoro-82M — run `pip install kokoro "
             "soundfile`."
         )
-    if engine is Engine.CHATTERBOX and not _chatterbox_present():
-        raise ModelUnavailableError(
-            "The premium Tier A voice requires Chatterbox (with PyTorch + CUDA) — "
-            "run `pip install chatterbox-tts soundfile`."
-        )
-
-
-def _tesseract_present() -> bool:
-    """True if pytesseract is importable AND the Tesseract binary is on the host."""
-    try:
-        import pytesseract  # noqa: F401
-    except ImportError:
-        return False
-    try:
-        import pytesseract
-
-        pytesseract.get_tesseract_version()
-        return True
-    except Exception:  # noqa: BLE001 - binary missing/unreadable
-        return bool(shutil.which("tesseract"))
-
-
-def _paddleocr_present() -> bool:
-    try:
-        import paddleocr  # noqa: F401
-
-        return True
-    except Exception:  # noqa: BLE001 - import may fail for reasons beyond ImportError
-        return False
 
 
 def _rapidocr_present() -> bool:
@@ -397,27 +344,9 @@ def _punkt_present() -> bool:
         return False
 
 
-def _piper_present() -> bool:
-    try:
-        import piper  # noqa: F401
-
-        return True
-    except Exception:  # noqa: BLE001 - import may fail for reasons beyond ImportError
-        return False
-
-
 def _kokoro_present() -> bool:
     try:
         import kokoro  # noqa: F401
-
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _chatterbox_present() -> bool:
-    try:
-        import chatterbox  # noqa: F401
 
         return True
     except Exception:  # noqa: BLE001

@@ -50,9 +50,7 @@ from app.services.audio.output_mode import (
 )
 from app.services.audio.tts import factory as tts_factory
 from app.services.audio.tts.base import AudioData
-from app.services.audio.tts.chatterbox import ChatterboxEngine
 from app.services.audio.tts.kokoro import KokoroEngine
-from app.services.audio.tts.piper import PiperEngine
 from app.services.models import registry, runtime
 from app.services.models.errors import ModelUnavailableError
 from app.services.models.registry import Engine
@@ -271,8 +269,7 @@ def test_check_tts_available_raises_when_engine_missing(monkeypatch):
 def test_check_tts_available_ok_when_present(monkeypatch):
     monkeypatch.setattr(registry, "_kokoro_present", lambda: True)
     registry.check_tts_available(Tier.B, False)      # must not raise
-    monkeypatch.setattr(registry, "_chatterbox_present", lambda: True)
-    registry.check_tts_available(Tier.A, True)        # must not raise (GPU → Chatterbox)
+    registry.check_tts_available(Tier.A, True)        # must not raise (unified Kokoro)
 
 
 # --------------------------------------------------------------------------- #
@@ -707,8 +704,7 @@ def test_model_unavailable_surfaces_actionable_message(client: TestClient, monke
 
         def synthesize(self, text):
             raise ModelUnavailableError(
-                "The premium Tier A voice requires Chatterbox (with PyTorch + CUDA) "
-                "— run `pip install chatterbox-tts soundfile`."
+                "This tier's voice requires Kokoro-82M — run `pip install kokoro soundfile`."
             )
 
     _mock_tts(monkeypatch, _Unavailable())
@@ -716,7 +712,7 @@ def test_model_unavailable_surfaces_actionable_message(client: TestClient, monke
 
     st = client.get(f"/api/files/{fid}/status", headers=auth).json()
     assert st["status"] == "FAILED"
-    assert "pip install chatterbox-tts" in st["error_message"]  # actionable, surfaced
+    assert "pip install kokoro" in st["error_message"]  # actionable, surfaced
 
 
 # --------------------------------------------------------------------------- #
@@ -896,33 +892,6 @@ def test_audio_info_other_users_file_404(client: TestClient, monkeypatch):
     fid = _extracted_txt(client, alice, "Alice's body text.")
     bob = _register(client, EMAIL_B)
     assert client.get(f"/api/files/{fid}/audio/info", headers=bob).status_code == 404
-
-
-# --------------------------------------------------------------------------- #
-# Optional integration test (skippable): one real Piper synthesis
-# --------------------------------------------------------------------------- #
-def _piper_installed() -> bool:
-    import importlib.util
-
-    return importlib.util.find_spec("piper") is not None
-
-
-@pytest.mark.skipif(not _piper_installed(), reason="piper-tts not installed")
-def test_real_piper_synthesizes_valid_wav(tmp_path):
-    """Lightest real engine: synthesize a short phrase and assert a valid WAV.
-
-    Auto-skips if the Piper voice model isn't downloaded, so CI stays green.
-    """
-    engine = PiperEngine()
-    out = tmp_path / "piper.wav"
-    try:
-        name, duration = audio_file.render(engine, "Hello from VoxMind.", out)
-    except ModelUnavailableError:
-        pytest.skip("Piper voice model not downloaded")
-    assert name == "piper"
-    assert out.exists() and out.stat().st_size > 44   # more than a bare WAV header
-    assert duration > 0
-    assert abs(audio_file.wav_duration_seconds(out) - duration) < 1e-6
 
 
 # --------------------------------------------------------------------------- #

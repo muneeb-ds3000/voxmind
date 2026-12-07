@@ -33,6 +33,7 @@ from app.schemas.study_intelligence import (
     DiagramStudioState,
 )
 from app.services import study_intelligence
+from app.services.audio import narration_prefs
 from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
 
@@ -60,15 +61,6 @@ def _ensure_study_ai_available() -> Tier:
             detail=study_intelligence.STUDY_AI_UNAVAILABLE_MESSAGE,
         )
     return tier
-
-
-def _load_labels_dict(pc: ProcessedContent) -> dict:
-    raw = pc.narration_labels or "{}"
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else {}
-    except json.JSONDecodeError:
-        return {}
 
 
 def extract_preview_nodes(state_dict: dict) -> list[DiagramPreviewNode]:
@@ -198,7 +190,7 @@ def sync_legacy_diagrams_for_user(
     for uf, pc in db.execute(stmt).all():
         if uf.id in existing_file_ids:
             continue
-        labels_dict = _load_labels_dict(pc)
+        labels_dict = narration_prefs.load_labels(pc)
         if labels_dict.get("diagram_studio_migrated"):
             continue
         legacy = labels_dict.get("diagram_studio")
@@ -227,7 +219,7 @@ def sync_legacy_diagrams_for_user(
         )
         db.add(row)
         labels_dict["diagram_studio_migrated"] = True
-        pc.narration_labels = json.dumps(labels_dict)
+        narration_prefs.save_labels(pc, labels_dict)
         db.add(pc)
         changed = True
 
@@ -531,10 +523,10 @@ def delete_diagram_endpoint(
     if row.file_id is not None:
         uf = file_crud.get_file_for_user(db, current_user.id, row.file_id)
         if uf and uf.processed_content is not None:
-            labels_dict = _load_labels_dict(uf.processed_content)
+            labels_dict = narration_prefs.load_labels(uf.processed_content)
             if not labels_dict.get("diagram_studio_migrated"):
                 labels_dict["diagram_studio_migrated"] = True
-                uf.processed_content.narration_labels = json.dumps(labels_dict)
+                narration_prefs.save_labels(uf.processed_content, labels_dict)
                 db.add(uf.processed_content)
 
     db.delete(row)
