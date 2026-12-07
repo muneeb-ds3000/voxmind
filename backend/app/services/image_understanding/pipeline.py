@@ -75,7 +75,7 @@ def process_file(
             return
         uf = pc.uploaded_file
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
-        fast_mode = bool(getattr(getattr(uf, "user", None), "ai_fast_mode", False))
+        fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
         file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
         job_progress.ensure_started(

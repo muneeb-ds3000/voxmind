@@ -401,26 +401,37 @@ def begin_download(tier: Tier) -> DownloadState:
     return _state
 
 
-def begin_fast_mode_download() -> DownloadState:
-    """Start a targeted background download for the optional Fast Mode (Qwen 3.5 2B) weights."""
+def begin_fast_mode_download(tier: str = "C") -> DownloadState:
+    """Start a targeted background download for optional Fast Mode weights (tier 'B' or 'C')."""
     global _state
+    norm = (tier or "C").strip().upper()
+    if norm not in ("B", "C"):
+        raise ValueError(f"Unsupported Fast Mode tier: {tier!r}")
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
 
+    target_tier = Tier.B if norm == "B" else Tier.C
+    target_model = (
+        settings.OLLAMA_MODEL_TIER_B if norm == "B" else settings.OLLAMA_MODEL_TIER_C
+    )
     fast_artifacts = [
         art
-        for art in weights_for(Tier.C)
-        if art.kind is ArtifactKind.OLLAMA and art.identifier == settings.OLLAMA_MODEL_TIER_C
+        for art in weights_for(target_tier)
+        if art.kind is ArtifactKind.OLLAMA and art.identifier == target_model
     ]
     if not fast_artifacts:
         fast_artifacts = [
             Artifact(
-                name="qwen3.5-2b",
-                label="Qwen 3.5 2B (Q4) — Fast Mode compact LLM",
+                name="qwen3.5-4b" if norm == "B" else "qwen3.5-2b",
+                label=(
+                    "Qwen 3.5 4B (Q4) — balanced Fast Mode LLM"
+                    if norm == "B"
+                    else "Qwen 3.5 2B (Q4) — ultra-fast compact LLM"
+                ),
                 task="IMAGE/TEXT",
                 kind=ArtifactKind.OLLAMA,
-                identifier=settings.OLLAMA_MODEL_TIER_C,
-                approx_size_mb=1220,
+                identifier=target_model,
+                approx_size_mb=3300 if norm == "B" else 1950,
             )
         ]
 
@@ -446,7 +457,7 @@ def begin_fast_mode_download() -> DownloadState:
             )
         )
     _state = DownloadState(
-        tier=Tier.C.value,
+        tier=target_tier.value,
         artifacts=progresses,
         running=True,
         started_at=datetime.now(timezone.utc).isoformat(),
@@ -456,16 +467,25 @@ def begin_fast_mode_download() -> DownloadState:
 
 
 def begin_tts_accel_download(precision: str = "fp32") -> DownloadState:
-    """Start a background download of Kokoro ONNX voice & model weights (FP32 or FP16)."""
+    """Start a background download of Kokoro ONNX voice & model weights (FP32, FP16, or INT8)."""
     global _state
     normalized = (precision or "fp32").strip().lower()
-    if normalized not in ("fp32", "fp16"):
+    if normalized not in ("fp32", "fp16", "int8"):
         raise ValueError(f"Unsupported Kokoro ONNX precision: {precision!r}")
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
 
-    model_art = (
-        Artifact(
+    if normalized == "int8":
+        model_art = Artifact(
+            name="kokoro-onnx-int8",
+            label="Kokoro v1.0 ONNX (INT8 Fast CPU)",
+            task="TTS",
+            kind=ArtifactKind.URL,
+            identifier=settings.KOKORO_ONNX_INT8_URL,
+            approx_size_mb=88,
+        )
+    elif normalized == "fp16":
+        model_art = Artifact(
             name="kokoro-onnx-fp16",
             label="Kokoro v1.0 ONNX (FP16 Compact)",
             task="TTS",
@@ -473,8 +493,8 @@ def begin_tts_accel_download(precision: str = "fp32") -> DownloadState:
             identifier=settings.KOKORO_ONNX_FP16_URL,
             approx_size_mb=169,
         )
-        if normalized == "fp16"
-        else Artifact(
+    else:
+        model_art = Artifact(
             name="kokoro-onnx-fp32",
             label="Kokoro v1.0 ONNX (FP32 Studio)",
             task="TTS",
@@ -482,7 +502,6 @@ def begin_tts_accel_download(precision: str = "fp32") -> DownloadState:
             identifier=settings.KOKORO_ONNX_FP32_URL,
             approx_size_mb=311,
         )
-    )
     voices_art = Artifact(
         name="kokoro-onnx-voices",
         label="Kokoro ONNX Voices Bundle (v1.0)",
@@ -519,6 +538,52 @@ def begin_tts_accel_download(precision: str = "fp32") -> DownloadState:
         running=True,
         started_at=datetime.now(timezone.utc).isoformat(),
         _by_name=by_name,
+    )
+    return _state
+
+
+def begin_tts_runtime_download(
+    kind: str, label: str | None = None, approx_size_mb: int = 96
+) -> DownloadState:
+    """Start a background download of an isolated CUDA or OpenVINO speech runtime."""
+    global _state
+    from app.services.audio.tts import accel_runtime
+
+    norm = (kind or "").strip().lower()
+    if norm not in ("cuda", "openvino"):
+        raise ValueError(f"Unsupported speech runtime kind: {kind!r}")
+    if is_running():
+        raise DownloadInProgressError("A model download is already in progress.")
+
+    art = Artifact(
+        name=f"tts-runtime-{norm}",
+        label=label or f"Speech Accelerator Runtime ({norm.upper()})",
+        task="TTS",
+        kind=ArtifactKind.URL,
+        identifier=f"tts-runtime://{norm}",
+        approx_size_mb=max(1, int(approx_size_mb)),
+    )
+    present = accel_runtime.is_runtime_installed(norm)
+    approx_b = _approx_bytes(art.approx_size_mb)
+    prog = ArtifactProgress(
+        name=art.name,
+        label=art.label,
+        kind=art.kind.value,
+        total_mb=art.approx_size_mb,
+        status="skipped" if present else "pending",
+        downloaded_bytes=approx_b if present else 0,
+        total_bytes=approx_b,
+        percent=100.0 if present else 0.0,
+        bytes_per_second=0.0,
+        eta_seconds=0 if present else None,
+        detail="Already installed" if present else "Waiting…",
+    )
+    _state = DownloadState(
+        tier=Tier.B.value,
+        artifacts=[prog],
+        running=True,
+        started_at=datetime.now(timezone.utc).isoformat(),
+        _by_name={art.name: art},
     )
     return _state
 
@@ -619,7 +684,13 @@ def _fetch(art: Artifact) -> None:
     elif art.kind is ArtifactKind.HF:
         _download_hf(art, on_progress=_report_active_progress)
     elif art.kind is ArtifactKind.URL:
-        _download_url(art, on_progress=_report_active_progress)
+        if art.identifier.startswith("tts-runtime://"):
+            from app.services.audio.tts import accel_runtime
+
+            kind = art.identifier[len("tts-runtime://"):]
+            accel_runtime.install_runtime(kind, on_progress=_report_active_progress)
+        else:
+            _download_url(art, on_progress=_report_active_progress)
     else:  # pragma: no cover - only weights are queued for download
         raise ValueError(f"{art.kind} artifacts are not downloadable: {art.name}")
 

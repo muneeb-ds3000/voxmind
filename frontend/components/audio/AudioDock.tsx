@@ -10,6 +10,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Bookmark,
   Download,
+  Highlighter,
   ListMusic,
   Loader2,
   LocateFixed,
@@ -35,13 +36,13 @@ import {
   subscribeAudioEnergy,
 } from '@/lib/audio/analyserBridge';
 import { useAudioStore } from '@/lib/stores/audio';
-import { setPref, usePrefs } from '@/lib/stores/prefs';
-import { cn } from '@/lib/utils/cn';
 import {
-  computeKaraokeWordIndex,
-  findActiveTimingSpan,
-} from '@/lib/utils/readAlongSync';
-import type { AudioTimingSpan, OutputMode } from '@/types/api';
+  READ_ALONG_HIGHLIGHT_COLORS,
+  setPref,
+  usePrefs,
+} from '@/lib/stores/prefs';
+import { cn } from '@/lib/utils/cn';
+import type { OutputMode } from '@/types/api';
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -74,7 +75,6 @@ export function AudioDock() {
     seekTarget,
     queue,
     bookmarksByTrack,
-    activeSentence: storeActiveSentence,
     clear,
     setPlaying,
     setProgress,
@@ -95,18 +95,18 @@ export function AudioDock() {
   const motionDisabled = useMotionDisabled();
   const [downloading, setDownloading] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
+  const [showHighlightPicker, setShowHighlightPicker] = useState(false);
   const retriedStreamKeyRef = useRef<string | null>(null);
   const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const preloadedChunkKeyRef = useRef<string | null>(null);
   const isPointerScrubbingRef = useRef(false);
   const scrubValueRef = useRef<number | null>(null);
   const [scrubState, setScrubState] = useState<{ key: string; time: number } | null>(null);
-  const [timingState, setTimingState] = useState<{
-    key: string;
-    timings: AudioTimingSpan[];
-  } | null>(null);
 
   const trackKey = track ? `${track.fileId}:${track.mode}` : null;
+  const activeHighlightMeta =
+    READ_ALONG_HIGHLIGHT_COLORS.find((c) => c.id === prefs.readAlongHighlightColor) ??
+    READ_ALONG_HIGHLIGHT_COLORS[0];
   const isScrubbing = Boolean(scrubState && trackKey && scrubState.key === trackKey);
   const activeScrubTime = isScrubbing ? scrubState!.time : null;
   const totalDuration = duration || track?.durationSeconds || 0;
@@ -135,7 +135,6 @@ export function AudioDock() {
       window.removeEventListener('pointercancel', onWinRelease);
     };
   }, [isScrubbing, commitScrub]);
-  const isLiveTrack = Boolean(track?.live);
   const nextLiveChunkIndex = useMemo(() => {
     if (!track?.live) return null;
     const next = track.live.chunks.find(
@@ -172,77 +171,6 @@ export function AudioDock() {
       active = false;
     };
   }, [track?.fileId, track?.mode, track?.live, nextLiveChunkIndex]);
-
-  // Load sentence timings so the live ticker works on any screen, not only inside the reader.
-  useEffect(() => {
-    if (!track || !trackKey || isLiveTrack) return;
-    let active = true;
-    audioApi
-      .timings(track.fileId, track.mode)
-      .then((res) => {
-        if (!active) return;
-        if (res.timings?.length) {
-          setTimingState({ key: trackKey, timings: res.timings });
-        } else {
-          setTimingState(null);
-        }
-      })
-      .catch(() => {
-        if (active) setTimingState(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [track, trackKey, isLiveTrack]);
-
-  const dockTimings =
-    track?.live?.timings && track.live.timings.length > 0
-      ? track.live.timings
-      : timingState && trackKey && timingState.key === trackKey
-        ? timingState.timings
-        : null;
-
-  const liveSentence = useMemo(() => {
-    if (!track) return null;
-    if (
-      storeActiveSentence &&
-      storeActiveSentence.fileId === track.fileId &&
-      storeActiveSentence.mode === track.mode &&
-      storeActiveSentence.text.trim()
-    ) {
-      return storeActiveSentence;
-    }
-    const fallbackSpan = findActiveTimingSpan(dockTimings, currentTime);
-    if (!fallbackSpan || !fallbackSpan.text.trim()) return null;
-    return {
-      fileId: track.fileId,
-      mode: track.mode,
-      text: fallbackSpan.text.trim(),
-      startTime: fallbackSpan.start,
-      endTime: fallbackSpan.end,
-    };
-  }, [track, storeActiveSentence, dockTimings, currentTime]);
-
-  const tickerWords = useMemo(() => {
-    if (!liveSentence?.text) return null;
-    const words = liveSentence.text.trim().split(/\s+/).filter(Boolean);
-    if (words.length === 0) return null;
-    const activeIdx = computeKaraokeWordIndex(
-      liveSentence.text,
-      currentTime,
-      liveSentence.startTime,
-      liveSentence.endTime,
-    );
-    const windowStart =
-      words.length > 14
-        ? Math.max(0, Math.min(words.length - 14, activeIdx - 4))
-        : 0;
-    return {
-      words: words.slice(windowStart),
-      offset: windowStart,
-      activeIdx,
-    };
-  }, [liveSentence, currentTime]);
 
   const trackBookmarks = useMemo(() => {
     if (!track) return [];
@@ -525,59 +453,48 @@ export function AudioDock() {
           </div>
         )}
 
-        {/* Live Sentence Karaoke Ticker + Jump to Active Sentence */}
-        {track && tickerWords && (
-          <div className="flex items-center justify-between gap-3 border-b border-line/65 bg-blue-wash/35 px-4 py-1.5 text-xs">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span
-                className={cn(
-                  'size-2 shrink-0 rounded-full',
-                  isPlaying ? 'bg-blue animate-pulse' : 'bg-muted/55',
-                )}
-                aria-hidden="true"
-              />
-              <p className="min-w-0 flex-1 truncate text-[12px] leading-snug">
-                {tickerWords.offset > 0 && (
-                  <span className="mr-1 text-muted">…</span>
-                )}
-                {tickerWords.words.map((word, idx) => {
-                  const globalIdx = tickerWords.offset + idx;
-                  const isCurrent = globalIdx === tickerWords.activeIdx;
-                  const isSpoken = globalIdx < tickerWords.activeIdx;
+        {/* Read-along highlight color bar */}
+        {track && showHighlightPicker && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-alt px-4 py-2 text-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="font-semibold text-ink">Read-along highlight:</span>
+              <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Read-along highlight color">
+                {READ_ALONG_HIGHLIGHT_COLORS.map((color) => {
+                  const selected = prefs.readAlongHighlightColor === color.id;
                   return (
-                    <span key={`${globalIdx}-${word}`}>
+                    <button
+                      key={color.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={color.label}
+                      title={color.label}
+                      onClick={() => setPref('readAlongHighlightColor', color.id)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        selected
+                          ? 'border-blue bg-card text-ink shadow-2xs'
+                          : 'border-line bg-card/60 text-muted hover:text-ink',
+                      )}
+                    >
                       <span
-                        className={cn(
-                          'transition-colors duration-100',
-                          isCurrent
-                            ? 'rounded bg-blue-wash px-1 py-0.5 font-semibold text-blue-ink'
-                            : isSpoken
-                              ? 'text-ink/85'
-                              : 'text-muted',
-                        )}
-                      >
-                        {word}
-                      </span>
-                      {idx < tickerWords.words.length - 1 ? ' ' : ''}
-                    </span>
+                        aria-hidden="true"
+                        className="size-2.5 rounded-full border border-ink/15"
+                        style={{ backgroundColor: color.darkSwatch }}
+                      />
+                      {color.label}
+                    </button>
                   );
                 })}
-              </p>
+              </div>
             </div>
             <button
               type="button"
-              onClick={() => {
-                requestJumpToActive();
-                const targetPath = `/app/files/${track.fileId}`;
-                if (pathname !== targetPath) {
-                  router.push(targetPath);
-                }
-              }}
-              title="Scroll directly to the currently spoken sentence in this document"
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-blue/35 bg-card/90 px-2.5 py-0.5 text-[11px] font-semibold text-blue-ink shadow-2xs transition-colors hover:border-blue hover:bg-blue-wash"
+              onClick={() => setShowHighlightPicker(false)}
+              className="text-muted hover:text-ink"
+              aria-label="Close highlight color picker"
             >
-              <LocateFixed className="size-3" aria-hidden="true" />
-              Jump to line
+              <X className="size-3.5" />
             </button>
           </div>
         )}
@@ -674,14 +591,31 @@ export function AudioDock() {
                       </span>
                     )}
                   </div>
-                  <span
-                    className={cn(
-                      'shrink-0 font-mono text-[11px] tabular-nums transition-colors',
-                      isScrubbing ? 'font-semibold text-blue-ink' : 'text-muted',
-                    )}
-                  >
-                    {formatTime(displayTime)} / {formatTime(totalDuration)}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        requestJumpToActive();
+                        const targetPath = `/app/files/${track.fileId}`;
+                        if (pathname !== targetPath) {
+                          router.push(targetPath);
+                        }
+                      }}
+                      title="Scroll directly to the active sentence in this document"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-blue/35 bg-card px-2 py-0.5 text-[10px] font-semibold text-blue-ink shadow-2xs transition-colors hover:border-blue hover:bg-blue-wash"
+                    >
+                      <LocateFixed className="size-3" aria-hidden="true" />
+                      Jump to line
+                    </button>
+                    <span
+                      className={cn(
+                        'shrink-0 font-mono text-[11px] tabular-nums transition-colors',
+                        isScrubbing ? 'font-semibold text-blue-ink' : 'text-muted',
+                      )}
+                    >
+                      {formatTime(displayTime)} / {formatTime(totalDuration)}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="group relative flex h-5 w-full select-none items-center touch-none">
@@ -803,6 +737,25 @@ export function AudioDock() {
                   className="rounded-lg border border-line bg-card px-2 py-1 font-mono text-[11px] font-semibold text-ink hover:bg-paper-alt transition-colors"
                 >
                   {playbackRate}×
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowHighlightPicker((v) => !v)}
+                  title={`Read-along highlight color (${activeHighlightMeta.label})`}
+                  aria-label="Highlight color"
+                  className={cn(
+                    'relative flex size-8 items-center justify-center rounded-lg border transition-colors',
+                    showHighlightPicker
+                      ? 'border-blue bg-blue-wash text-blue-ink'
+                      : 'border-line bg-card text-muted hover:text-ink',
+                  )}
+                >
+                  <Highlighter className="size-3.5" />
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-1 right-1 size-2 rounded-full border border-card"
+                    style={{ backgroundColor: activeHighlightMeta.darkSwatch }}
+                  />
                 </button>
                 <button
                   type="button"

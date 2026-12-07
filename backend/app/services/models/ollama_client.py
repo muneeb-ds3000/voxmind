@@ -369,13 +369,13 @@ def recommended_num_ctx(
     return max_ctx
 
 
-def _fast_mode_active() -> bool:
+def _fast_mode_tier() -> str | None:
     try:
-        from app.services.models.registry import is_fast_mode_active
+        from app.services.models.registry import active_fast_mode_tier
 
-        return is_fast_mode_active()
+        return active_fast_mode_tier()
     except Exception:
-        return False
+        return None
 
 
 def profile_kwargs_for(tier: Any = None) -> dict[str, Any]:
@@ -385,7 +385,13 @@ def profile_kwargs_for(tier: Any = None) -> dict[str, Any]:
 
         prof = get_active_profile(tier)
         if prof.num_ctx > 0:
-            ctx = min(prof.num_ctx, 16384) if _fast_mode_active() else prof.num_ctx
+            fm = _fast_mode_tier()
+            if fm == "C":
+                ctx = min(prof.num_ctx, 8192)
+            elif fm == "B":
+                ctx = min(prof.num_ctx, 16384)
+            else:
+                ctx = prof.num_ctx
             return {
                 "num_ctx": ctx,
                 "keep_alive": prof.keep_alive,

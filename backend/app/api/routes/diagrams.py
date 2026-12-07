@@ -321,7 +321,7 @@ def recognize_standalone_sketch_endpoint(
 ) -> DiagramSketchRecognizeResponse:
     _ = current_user
     tier = _ensure_study_ai_available()
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with registry.fast_mode_scope(fast_mode):
             recognized = study_intelligence.recognize_diagram_sketch(
@@ -358,7 +358,7 @@ def generate_standalone_diagram_endpoint(
             detail="Describe the diagram you would like to generate.",
         )
     tier = _ensure_study_ai_available()
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with registry.fast_mode_scope(fast_mode):
             generated = study_intelligence.generate_structured_diagram(

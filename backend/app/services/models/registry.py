@@ -138,18 +138,39 @@ _TTS_PRIMARY: dict[Tier, Engine] = {
 _TTS_FALLBACK: dict[Tier, Engine] = {}
 
 
-_FAST_MODE: ContextVar[bool] = ContextVar("voxmind_fast_mode", default=False)
+_FAST_MODE: ContextVar[str | None] = ContextVar("voxmind_fast_mode", default=None)
+
+
+def active_fast_mode_tier() -> str | None:
+    """Return active Fast Mode target tier ('B' or 'C'), or ``None`` when disabled."""
+    return _FAST_MODE.get()
 
 
 def is_fast_mode_active() -> bool:
-    """True when Fast Mode (Qwen 3.5 2B Q4_K_M on Tiers A/B) is active in this context."""
-    return bool(_FAST_MODE.get())
+    """True when Fast Mode (lighter LLM override on Tiers A/B) is active in this context."""
+    return _FAST_MODE.get() is not None
+
+
+def fast_mode_for_user(user: Any) -> str | None:
+    """Resolve effective Fast Mode target tier ('B' or 'C') for a user record."""
+    if not getattr(user, "ai_fast_mode", False):
+        return None
+    raw = str(getattr(user, "ai_fast_mode_tier", None) or "").strip().upper()
+    return raw if raw in ("B", "C") else "C"
 
 
 @contextmanager
-def fast_mode_scope(enabled: bool):
+def fast_mode_scope(enabled: bool | str | None, tier: str | None = None):
     """Enable/disable Fast Mode within the active request or background task."""
-    token = _FAST_MODE.set(bool(enabled))
+    val: str | None = None
+    if isinstance(enabled, str):
+        norm = enabled.strip().upper()
+        if norm in ("B", "C"):
+            val = norm
+    elif enabled:
+        norm = (tier or "C").strip().upper()
+        val = norm if norm in ("B", "C") else "C"
+    token = _FAST_MODE.set(val)
     try:
         yield
     finally:
@@ -157,7 +178,10 @@ def fast_mode_scope(enabled: bool):
 
 
 def _gemma_model_for_tier(tier: Tier) -> str | None:
-    if _FAST_MODE.get() and tier in (Tier.A, Tier.B):
+    fm = _FAST_MODE.get()
+    if fm == "B" and tier is Tier.A:
+        return settings.OLLAMA_MODEL_TIER_B
+    if fm == "C" and tier in (Tier.A, Tier.B):
         return settings.OLLAMA_MODEL_TIER_C
     if tier is Tier.A:
         return settings.OLLAMA_MODEL_TIER_A

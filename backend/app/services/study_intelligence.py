@@ -101,7 +101,10 @@ def _call_llm(
             "num_ctx",
             ollama_client.recommended_num_ctx(model, len(prompt), tier=tier_enum),
         )
-        if registry.is_fast_mode_active():
+        fm_tier = registry.active_fast_mode_tier()
+        if fm_tier == "C":
+            ctx = min(int(ctx), 8192)
+        elif fm_tier == "B":
             ctx = min(int(ctx), 16384)
         kwargs: dict[str, Any] = {
             "temperature": temperature,

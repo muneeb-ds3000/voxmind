@@ -123,6 +123,7 @@ def update_profile(
     skip_redundant_headings: bool | None = None,
     tts_code_narration_mode: str | None = None,
     ai_fast_mode: bool | None = None,
+    ai_fast_mode_tier: str | None = None,
 ) -> User:
     """Update a user's display name and, when supplied, narration / AI preferences.
 
@@ -138,6 +139,8 @@ def update_profile(
         user.tts_code_narration_mode = tts_code_narration_mode
     if ai_fast_mode is not None:
         user.ai_fast_mode = ai_fast_mode
+    if ai_fast_mode_tier is not None:
+        user.ai_fast_mode_tier = ai_fast_mode_tier
     db.add(user)
     db.commit()
     db.refresh(user)

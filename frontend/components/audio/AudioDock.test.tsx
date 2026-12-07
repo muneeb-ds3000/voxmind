@@ -82,7 +82,14 @@ vi.mock('@/lib/stores/audio', () => {
   return { useAudioStore: hook };
 });
 vi.mock('@/lib/stores/prefs', () => ({
-  usePrefs: () => ({ playbackSpeed: 1, audioVolume: 1 }),
+  READ_ALONG_HIGHLIGHT_COLORS: [
+    { id: 'blue', label: 'Blue', swatch: '#DBEAFE', darkSwatch: '#3B82F6' },
+    { id: 'mint', label: 'Mint', swatch: '#D1FAE5', darkSwatch: '#10B981' },
+    { id: 'violet', label: 'Violet', swatch: '#EDE9FE', darkSwatch: '#8B5CF6' },
+    { id: 'amber', label: 'Amber', swatch: '#FEF08A', darkSwatch: '#F59E0B' },
+    { id: 'rose', label: 'Rose', swatch: '#FFE4E6', darkSwatch: '#F43F5E' },
+  ],
+  usePrefs: () => ({ playbackSpeed: 1, audioVolume: 1, readAlongHighlightColor: 'blue' }),
   setPref: vi.fn(),
 }));
 vi.mock('@/components/ui/Motion', () => ({ useMotionDisabled: () => false }));
@@ -159,6 +166,8 @@ describe('AudioDock playback element & scrubber', () => {
     const slider = host.querySelector<HTMLInputElement>('input[aria-label="Audio timeline"]');
     expect(slider).not.toBeNull();
     expect(slider?.max).toBe('120');
+    expect(host.textContent).toContain('Jump to line');
+    expect(host.querySelector('button[aria-label="Highlight color"]')).not.toBeNull();
 
     vi.spyOn(slider!, 'getBoundingClientRect').mockReturnValue({
       x: 0,

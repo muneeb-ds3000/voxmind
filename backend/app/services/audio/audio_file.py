@@ -23,7 +23,9 @@ import os
 import re
 import shutil
 import wave
+from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from app.core.config import settings
@@ -112,6 +114,90 @@ def _hard_split(chunk: str, max_chars: int) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Synthesis + concatenation
 # --------------------------------------------------------------------------- #
+def _collect_segment_timings(
+    block: AudioData, segment: str, cursor: float
+) -> list[dict[str, object]]:
+    chunk_timings = getattr(block, "timings", ()) or ()
+    if chunk_timings:
+        return [
+            {
+                "text": span.text,
+                "start": round(cursor + span.start_time, 3),
+                "end": round(cursor + span.end_time, 3),
+            }
+            for span in chunk_timings
+        ]
+    return [
+        {
+            "text": segment,
+            "start": round(cursor, 3),
+            "end": round(cursor + block.duration_seconds, 3),
+        }
+    ]
+
+
+def _engine_workers(engine: TTSEngine, total_segments: int) -> int:
+    if total_segments <= 2:
+        return 1
+    probe = getattr(engine, "parallel_workers", None)
+    if not callable(probe):
+        return 1
+    try:
+        return max(1, min(int(probe()), total_segments - 1))
+    except Exception:  # noqa: BLE001
+        return 1
+
+
+def _iter_synthesized_segments(
+    engine: TTSEngine,
+    segments: list[str],
+    progress_id: int | None,
+):
+    """Yield synthesized ``AudioData`` blocks in exact segment order.
+
+    Synthesizes segment 1 synchronously so progressive ``Listen now`` starts
+    immediately, then runs a bounded worker pool for remaining segments when
+    ``engine.parallel_workers() > 1``.
+    """
+    workers = _engine_workers(engine, len(segments))
+    if workers <= 1:
+        for segment in segments:
+            job_progress.raise_if_cancelled(progress_id)
+            yield segment, engine.synthesize(segment)
+        return
+
+    # Segment 1 first for lowest time-to-first-audio in progressive live streaming.
+    job_progress.raise_if_cancelled(progress_id)
+    yield segments[0], engine.synthesize(segments[0])
+
+    max_in_flight = workers * 2
+    next_submit = 1
+    total = len(segments)
+    pending: deque[tuple[str, Future[AudioData]]] = deque()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        try:
+            while next_submit < total and len(pending) < max_in_flight:
+                job_progress.raise_if_cancelled(progress_id)
+                seg = segments[next_submit]
+                pending.append((seg, pool.submit(engine.synthesize, seg)))
+                next_submit += 1
+
+            while pending:
+                job_progress.raise_if_cancelled(progress_id)
+                seg, fut = pending.popleft()
+                block = fut.result()
+                while next_submit < total and len(pending) < max_in_flight:
+                    job_progress.raise_if_cancelled(progress_id)
+                    nxt = segments[next_submit]
+                    pending.append((nxt, pool.submit(engine.synthesize, nxt)))
+                    next_submit += 1
+                yield seg, block
+        except Exception:
+            for _seg, fut in pending:
+                fut.cancel()
+            raise
+
+
 def synthesize_with_timings(
     engine: TTSEngine, text: str, progress_id: int | None = None
 ) -> tuple[AudioData, list[dict[str, object]]]:
@@ -128,28 +214,9 @@ def synthesize_with_timings(
     parts: list[AudioData] = []
     timings: list[dict[str, object]] = []
     cursor = 0.0
-    for segment in segments:
-        job_progress.raise_if_cancelled(progress_id)
-        block = engine.synthesize(segment)
+    for segment, block in _iter_synthesized_segments(engine, segments, progress_id):
         parts.append(block)
-        chunk_timings = getattr(block, "timings", ()) or ()
-        if chunk_timings:
-            for span in chunk_timings:
-                timings.append(
-                    {
-                        "text": span.text,
-                        "start": round(cursor + span.start_time, 3),
-                        "end": round(cursor + span.end_time, 3),
-                    }
-                )
-        else:
-            timings.append(
-                {
-                    "text": segment,
-                    "start": round(cursor, 3),
-                    "end": round(cursor + block.duration_seconds, 3),
-                }
-            )
+        timings.extend(_collect_segment_timings(block, segment, cursor))
         cursor += block.duration_seconds
         if progress_id is not None:
             job_progress.advance(progress_id)
@@ -235,9 +302,9 @@ def render_with_timings(
     wav_handle: wave.Wave_write | None = None
     total_segments = len(segments)
     try:
-        for idx, segment in enumerate(segments, start=1):
-            job_progress.raise_if_cancelled(progress_id)
-            block = engine.synthesize(segment)
+        for idx, (segment, block) in enumerate(
+            _iter_synthesized_segments(engine, segments, progress_id), start=1
+        ):
             if wav_handle is None:
                 wav_handle = wave.open(str(tmp_path), "wb")
                 wav_handle.setnchannels(block.channels)
@@ -246,25 +313,7 @@ def render_with_timings(
             if block.pcm:
                 wav_handle.writeframes(block.pcm)
 
-            chunk_timings = getattr(block, "timings", ()) or ()
-            added_timings: list[dict[str, object]] = []
-            if chunk_timings:
-                for span in chunk_timings:
-                    added_timings.append(
-                        {
-                            "text": span.text,
-                            "start": round(cursor + span.start_time, 3),
-                            "end": round(cursor + span.end_time, 3),
-                        }
-                    )
-            else:
-                added_timings.append(
-                    {
-                        "text": segment,
-                        "start": round(cursor, 3),
-                        "end": round(cursor + block.duration_seconds, 3),
-                    }
-                )
+            added_timings = _collect_segment_timings(block, segment, cursor)
             timings.extend(added_timings)
             cursor += block.duration_seconds
             if progress_id is not None:

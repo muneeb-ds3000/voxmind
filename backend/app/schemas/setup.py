@@ -109,8 +109,25 @@ class SelectTierRequest(BaseModel):
     acknowledge_warning: bool = False
 
 
+class FastModeOption(BaseModel):
+    """One selectable Fast Mode tier model option."""
+
+    tier: Literal["B", "C"]
+    label: str
+    description: str
+    model: str
+    approx_size_mb: int
+    available: bool
+    downloading: bool
+
+
+class FastModeDownloadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tier: Literal["B", "C"] = "C"
+
+
 class FastModeStatus(BaseModel):
-    """Availability and user state for opt-in Fast Mode (Qwen 3.5 2B Q4_K_M)."""
+    """Availability and user state for opt-in Fast Mode on Tiers A/B."""
 
     eligible: bool
     enabled: bool
@@ -118,19 +135,23 @@ class FastModeStatus(BaseModel):
     model: str
     approx_size_mb: int
     downloading: bool
+    active_tier: Tier = Tier.B
+    selected_tier: Literal["B", "C"] | None = None
+    options: list[FastModeOption] = Field(default_factory=list)
 
 
 class TtsAccelStatus(BaseModel):
-    """Availability and configuration of Kokoro ONNX + DirectML TTS acceleration."""
+    """Availability and configuration of Kokoro ONNX + hardware TTS acceleration."""
 
     package_installed: bool
     directml_available: bool
     providers: list[str]
     fp32_installed: bool
     fp16_installed: bool
+    int8_installed: bool = False
     voices_installed: bool
     enabled: bool
-    precision: Literal["fp32", "fp16"]
+    precision: Literal["fp32", "fp16", "int8"]
     use_gpu: bool
     active_backend: str
     downloading: bool
@@ -138,17 +159,26 @@ class TtsAccelStatus(BaseModel):
     dml_fallback_reason: str | None = None
     fp32_size_mb: int = 338
     fp16_size_mb: int = 196
+    int8_size_mb: int = 115
+    cpu_workers: int = 1
+    hw_runtime_kind: Literal["cuda", "openvino"] | None = None
+    hw_runtime_label: str | None = None
+    hw_runtime_size_mb: int = 0
+    hw_runtime_installed: bool = False
+    hw_runtime_downloading: bool = False
+    hw_fallback_active: bool = False
+    hw_fallback_reason: str | None = None
 
 
 class TtsAccelDownloadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    precision: Literal["fp32", "fp16"] = "fp32"
+    precision: Literal["fp32", "fp16", "int8"] = "fp32"
 
 
 class TtsAccelConfigRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool | None = None
-    precision: Literal["fp32", "fp16"] | None = None
+    precision: Literal["fp32", "fp16", "int8"] | None = None
     use_gpu: bool | None = None
 
 

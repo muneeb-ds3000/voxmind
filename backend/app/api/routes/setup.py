@@ -24,6 +24,8 @@ from app.core.tiers.detection import detect_hardware
 from app.core.tiers.mapping import max_installable_tier, recommend_tier
 from app.schemas.setup import (
     DownloadProgress,
+    FastModeDownloadRequest,
+    FastModeOption,
     FastModeStatus,
     SelectTierRequest,
     SelectTierResponse,
@@ -34,7 +36,7 @@ from app.schemas.setup import (
     TtsAccelDownloadRequest,
     TtsAccelStatus,
 )
-from app.services.audio.tts import kokoro_onnx_backend
+from app.services.audio.tts import accel_runtime, kokoro_onnx_backend
 from app.services.models import ollama_client
 from app.services.provisioning import provisioner, selection
 from app.services.provisioning.manifest import weights_for
@@ -152,41 +154,100 @@ def cleanup(current_user: CurrentUser) -> dict:
 @router.get(
     "/fast-mode/status",
     response_model=FastModeStatus,
-    summary="Opt-in Fast Mode (Qwen 3.5 2B) availability and toggle state",
+    summary="Opt-in Fast Mode model options (4B/2B on Tier A, 2B on Tier B) and toggle state",
 )
 def get_fast_mode_status(current_user: CurrentUser) -> FastModeStatus:
     active_tier = get_active_tier().tier
     eligible = active_tier in (Tier.A, Tier.B)
-    model_tag = settings.OLLAMA_MODEL_TIER_C
-    available = model_tag in ollama_client.list_models()
-    approx_mb = next(
-        (a.approx_size_mb for a in weights_for(Tier.C) if a.identifier == model_tag),
-        1220,
+    installed = ollama_client.list_models()
+
+    def _approx_mb_for(tier_enum: Tier, model_tag: str, fallback: int) -> int:
+        return next(
+            (a.approx_size_mb for a in weights_for(tier_enum) if a.identifier == model_tag),
+            fallback,
+        )
+
+    options: list[FastModeOption] = []
+    if active_tier is Tier.A:
+        tag_b = settings.OLLAMA_MODEL_TIER_B
+        names_b = {a.name for a in weights_for(Tier.B) if a.identifier == tag_b} or {"qwen3.5-4b"}
+        options.append(
+            FastModeOption(
+                tier="B",
+                label="Qwen 3.5 4B",
+                description="Balanced lighter step-down from 12B — faster while preserving stronger reasoning.",
+                model=tag_b,
+                approx_size_mb=_approx_mb_for(Tier.B, tag_b, 3300),
+                available=tag_b in installed,
+                downloading=provisioner.is_running_for(names_b),
+            )
+        )
+    if eligible:
+        tag_c = settings.OLLAMA_MODEL_TIER_C
+        names_c = {a.name for a in weights_for(Tier.C) if a.identifier == tag_c} or {"qwen3.5-2b"}
+        options.append(
+            FastModeOption(
+                tier="C",
+                label="Qwen 3.5 2B",
+                description="Ultra-fast compact model for rapid summaries, drafts, and Q&A.",
+                model=tag_c,
+                approx_size_mb=_approx_mb_for(Tier.C, tag_c, 1950),
+                available=tag_c in installed,
+                downloading=provisioner.is_running_for(names_c),
+            )
+        )
+
+    saved_tier = getattr(current_user, "ai_fast_mode_tier", None)
+    valid_tiers = {opt.tier for opt in options}
+    if saved_tier in valid_tiers:
+        selected_tier: Literal["B", "C"] | None = saved_tier
+    elif options:
+        selected_tier = (
+            "C"
+            if any(opt.tier == "C" and opt.available for opt in options)
+            and not any(opt.tier == "B" and opt.available for opt in options)
+            else options[0].tier
+        )
+    else:
+        selected_tier = None
+
+    primary = (
+        next((o for o in options if o.tier == selected_tier), None)
+        or (options[-1] if options else None)
     )
-    fast_names = {
-        a.name for a in weights_for(Tier.C) if a.identifier == model_tag
-    } or {"qwen3.5-2b"}
     return FastModeStatus(
         eligible=eligible,
         enabled=bool(getattr(current_user, "ai_fast_mode", False)) and eligible,
-        available=available,
-        model=model_tag,
-        approx_size_mb=approx_mb,
-        downloading=provisioner.is_running_for(fast_names),
+        available=primary.available if primary else False,
+        model=primary.model if primary else settings.OLLAMA_MODEL_TIER_C,
+        approx_size_mb=primary.approx_size_mb if primary else 1950,
+        downloading=primary.downloading if primary else False,
+        active_tier=active_tier,
+        selected_tier=selected_tier,
+        options=options,
     )
 
 
 @router.post(
     "/fast-mode/download",
     response_model=DownloadProgress,
-    summary="Download compact Qwen 3.5 2B weights for Fast Mode (background)",
+    summary="Download lighter Fast Mode LLM weights (4B or 2B on Tier A; 2B on Tier B)",
 )
 def download_fast_mode(
-    current_user: CurrentUser, background_tasks: BackgroundTasks
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+    body: FastModeDownloadRequest | None = None,
 ) -> DownloadProgress:
     _ = current_user
+    target_tier = body.tier if body is not None else "C"
+    active_tier = get_active_tier().tier
+    if target_tier == "B" and active_tier is not Tier.A:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Qwen 3.5 4B Fast Mode is only available on Tier A machines.",
+        )
     try:
-        state = provisioner.begin_fast_mode_download()
+        state = provisioner.begin_fast_mode_download(tier=target_tier)
     except provisioner.DownloadInProgressError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
@@ -248,6 +309,7 @@ def update_tts_accel_config(
         has_any_model = (
             kokoro_onnx_backend.model_path_for("fp32").is_file()
             or kokoro_onnx_backend.model_path_for("fp16").is_file()
+            or kokoro_onnx_backend.model_path_for("int8").is_file()
         )
         if not kokoro_onnx_backend.voices_path().is_file() or not has_any_model:
             raise HTTPException(
@@ -271,14 +333,67 @@ def update_tts_accel_config(
 )
 def delete_tts_accel(
     current_user: CurrentUser,
-    precision: Literal["fp32", "fp16", "all"] = Query("all"),
+    precision: Literal["fp32", "fp16", "int8", "all"] = Query("all"),
 ) -> TtsAccelStatus:
     _ = current_user
     if provisioner.is_running_for(
-        {"kokoro-onnx-voices", "kokoro-onnx-fp32", "kokoro-onnx-fp16"}
+        {
+            "kokoro-onnx-voices",
+            "kokoro-onnx-fp32",
+            "kokoro-onnx-fp16",
+            "kokoro-onnx-int8",
+        }
     ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot remove Kokoro ONNX weights while a download is active.",
         )
     return TtsAccelStatus(**kokoro_onnx_backend.delete_weights(precision=precision))
+
+
+@router.post(
+    "/tts-accel/runtime/download",
+    response_model=DownloadProgress,
+    summary="Download isolated CUDA or OpenVINO speech accelerator runtime",
+)
+def download_tts_accel_runtime(
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+) -> DownloadProgress:
+    _ = current_user
+    rec = accel_runtime.detect_recommended_hw_runtime()
+    if rec is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No dedicated CUDA or OpenVINO speech runtime applies to this hardware.",
+        )
+    try:
+        state = provisioner.begin_tts_runtime_download(
+            rec["kind"],
+            label=rec.get("label"),
+            approx_size_mb=int(rec.get("approx_size_mb") or 96),
+        )
+    except provisioner.DownloadInProgressError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    background_tasks.add_task(provisioner.run_download)
+    return DownloadProgress.from_state(state)
+
+
+@router.delete(
+    "/tts-accel/runtime",
+    response_model=TtsAccelStatus,
+    summary="Remove downloaded CUDA or OpenVINO speech accelerator runtime",
+)
+def delete_tts_accel_runtime(current_user: CurrentUser) -> TtsAccelStatus:
+    _ = current_user
+    if provisioner.is_running_for({"tts-runtime-cuda", "tts-runtime-openvino"}):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot remove speech runtime while its download is active.",
+        )
+    accel_runtime.remove_runtime()
+    kokoro_onnx_backend._hw_runtime_failed = False
+    kokoro_onnx_backend._hw_runtime_reason = None
+    return TtsAccelStatus(**kokoro_onnx_backend.status_dict())

@@ -228,7 +228,7 @@ def chat_with_collection(
             detail="No readable processed documents in this folder yet.",
         )
 
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with registry.fast_mode_scope(fast_mode):
             result = study_intelligence.answer_collection_question(

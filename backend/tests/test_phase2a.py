@@ -31,8 +31,10 @@ PASSWORD = "supersecret"
 @pytest.fixture(autouse=True)
 def _isolated_env(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "STORAGE_DIR", str(tmp_path / "storage"))
+    monkeypatch.setattr(settings, "MODELS_DIR", str(tmp_path / "models"))
     reset_tier_cache()
     yield
+    reset_tier_cache()
     for pc_id in list(job_progress._jobs):  # noqa: SLF001
         job_progress.clear(pc_id)
 
@@ -222,6 +224,7 @@ def test_fast_mode_status_toggle_and_ctx_cap(client: TestClient, monkeypatch):
     )
     monkeypatch.setattr("app.core.tiers.detect_hardware", lambda: sig)
     monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig)
+    reset_tier_cache()
     headers = _register(client, "fast@example.com")
 
     installed: list[str] = [settings.OLLAMA_MODEL_TIER_B]

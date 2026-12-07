@@ -53,6 +53,12 @@ const MermaidDiagram = dynamic(
   { ssr: false }
 );
 import { applyBionicReading } from '@/lib/utils/bionicReading';
+import {
+  formatLinkTooltip,
+  linkifyDocumentMarkdown,
+  normalizeExternalHref,
+  openExternalLink,
+} from '@/lib/utils/documentLinks';
 import { CodeStudyBlock } from '@/components/files/CodeStudyBlock';
 import type { CodeBlockRange } from '@/lib/utils/codeBlockMerge';
 import { usePrefs } from '@/lib/stores/prefs';
@@ -85,6 +91,7 @@ import {
 import {
   alignSentencesWithTimings,
   buildSpokenSentenceIndex,
+  computeKaraokeWordIndex,
   narrationKey,
   type SpokenSentence,
 } from '@/lib/utils/readAlongSync';
@@ -120,6 +127,7 @@ interface MuteState {
   activeSentenceClean?: string | null;
   activeSentenceStartLine?: number | null;
   activeSentenceEndLine?: number | null;
+  activeWordIndex?: number;
   onSeekToBlock?: (range: BlockRange) => void;
   onEditSectionAtLine?: (line: number) => void;
   hasAudio?: boolean;
@@ -148,6 +156,7 @@ const MuteContext = createContext<MuteState>({
   activeSentenceClean: null,
   activeSentenceStartLine: null,
   activeSentenceEndLine: null,
+  activeWordIndex: -1,
   hasAudio: false,
   canUseAi: true,
 });
@@ -412,6 +421,59 @@ function applyHighlightsToReactTree(
   return transformNode(node);
 }
 
+function emphasizeActiveWordInSentence(
+  node: ReactNode,
+  activeWordIndex: number,
+  state = { cursor: 0 },
+): ReactNode {
+  if (activeWordIndex < 0 || node === null || node === undefined || typeof node === 'boolean') {
+    return node;
+  }
+  if (typeof node === 'string') {
+    const parts = node.split(/(\s+)/);
+    return parts.map((part, i) => {
+      if (!part) return null;
+      if (/^\s+$/.test(part)) return part;
+      const isActive = state.cursor === activeWordIndex;
+      state.cursor += 1;
+      if (!isActive) return part;
+      return (
+        <span
+          key={`sw-${i}-${state.cursor}`}
+          data-active-word="true"
+          className="vm-spoken-word"
+        >
+          {part}
+        </span>
+      );
+    });
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, idx) => (
+      <Fragment key={idx}>
+        {emphasizeActiveWordInSentence(child, activeWordIndex, state)}
+      </Fragment>
+    ));
+  }
+  if (isValidElement<{ children?: ReactNode; title?: string }>(node)) {
+    if (
+      node.type === 'button' ||
+      node.props?.title?.startsWith('Muted phrase')
+    ) {
+      return node;
+    }
+    const kids = node.props?.children;
+    if (kids !== undefined) {
+      return cloneElement(
+        node,
+        undefined,
+        emphasizeActiveWordInSentence(kids, activeWordIndex, state),
+      );
+    }
+  }
+  return node;
+}
+
 /**
  * Render block contents with soft inline sentence read-along highlighting and
  * phrase muting. Only the currently spoken sentence receives an inline text highlight
@@ -423,6 +485,7 @@ function renderWithMutedPhrasesAndHighlight(
   onTogglePhrase: ((phrase: string, mute: boolean) => void) | undefined,
   activeSentenceClean: string | null | undefined,
   isBlockActive: boolean,
+  activeWordIndex = -1,
 ): ReactNode {
   if (!children) return children;
 
@@ -451,17 +514,18 @@ function renderWithMutedPhrasesAndHighlight(
 
           if (isMatch) {
             hasActiveMatch = true;
+            const withMutes = renderWithMutedPhrases(
+              chunk.sentence,
+              mutedPhrases,
+              onTogglePhrase,
+            );
             return (
               <span key={idx}>
                 <mark
                   data-active-sentence="true"
                   className="rounded-xs font-normal transition-all duration-150"
                 >
-                  {renderWithMutedPhrases(
-                    chunk.sentence,
-                    mutedPhrases,
-                    onTogglePhrase,
-                  )}
+                  {emphasizeActiveWordInSentence(withMutes, activeWordIndex)}
                 </mark>
                 {chunk.space}
               </span>
@@ -502,6 +566,7 @@ function renderWithMutedPhrasesAndHighlight(
           onTogglePhrase,
           activeSentenceClean,
           isBlockActive,
+          activeWordIndex,
         )}
       </Fragment>
     ));
@@ -520,6 +585,7 @@ function renderWithMutedPhrasesAndHighlight(
           onTogglePhrase,
           activeSentenceClean,
           isBlockActive,
+          activeWordIndex,
         ),
       );
     }
@@ -584,6 +650,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       activeSentenceClean,
       activeSentenceStartLine,
       activeSentenceEndLine,
+      activeWordIndex,
       onSeekToBlock,
       onEditSectionAtLine,
       hasAudio,
@@ -627,6 +694,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       onTogglePhrase,
       activeSentenceClean,
       isBlockActive,
+      activeWordIndex ?? -1,
     );
     const renderedContent = applyHighlightsToReactTree(
       renderedAudioAndMute,
@@ -972,7 +1040,26 @@ const COMPONENTS = {
     );
   },
   hr: () => <hr className="my-6 border-line" />,
-  a: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  a: ({ href, children }: { href?: string; children?: ReactNode }) => {
+    const safeHref = normalizeExternalHref(href);
+    if (!safeHref) return <span>{children}</span>;
+    return (
+      <a
+        href={safeHref}
+        title={formatLinkTooltip(safeHref)}
+        onClick={(e) => {
+          e.preventDefault();
+          if (e.ctrlKey || e.metaKey) {
+            e.stopPropagation();
+            openExternalLink(safeHref);
+          }
+        }}
+        className="cursor-pointer text-blue-ink underline decoration-blue/45 underline-offset-2 transition-colors hover:decoration-blue"
+      >
+        {children}
+      </a>
+    );
+  },
   table: ({ children }: { children?: ReactNode }) => (
     <div className="mt-3 overflow-x-auto">
       <table className="w-full border-collapse text-sm">{children}</table>
@@ -1157,7 +1244,17 @@ export function MutableMarkdown({
     );
   }, [isCurrentTrack, activeDuration, spokenSentences, currentTime]);
 
-  const activeSentence = isPlaying ? currentTrackSentence : null;
+  const activeSentence = currentTrackSentence;
+
+  const activeWordIndex = useMemo(() => {
+    if (!activeSentence) return -1;
+    return computeKaraokeWordIndex(
+      activeSentence.text,
+      currentTime,
+      activeSentence.startTime,
+      activeSentence.endTime,
+    );
+  }, [activeSentence, currentTime]);
 
   // Keep global AudioDock sentence snapshot synced with this document's spoken index.
   useEffect(() => {
@@ -1262,8 +1359,9 @@ export function MutableMarkdown({
 
   // Escape raw HTML tag examples while preserving exact 1-to-1 line numbering.
   const safeMarkdown = useMemo(() => {
-    const text = escapeRawHtmlTags(children);
-    return readingMode === 'bionic' ? applyBionicReading(text) : text;
+    const escaped = escapeRawHtmlTags(children);
+    const bionic = readingMode === 'bionic' ? applyBionicReading(escaped) : escaped;
+    return linkifyDocumentMarkdown(bionic);
   }, [children, readingMode]);
 
   const inlineImagesByEndLine = useMemo(
@@ -1628,6 +1726,7 @@ export function MutableMarkdown({
       activeSentenceClean: activeSentence?.cleanText ?? null,
       activeSentenceStartLine: activeSentence?.startLine ?? null,
       activeSentenceEndLine: activeSentence?.endLine ?? null,
+      activeWordIndex,
       onSeekToBlock,
       onEditSectionAtLine,
       hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
@@ -1649,6 +1748,7 @@ export function MutableMarkdown({
       children,
       inlineImagesByEndLine,
       activeSentence,
+      activeWordIndex,
       onSeekToBlock,
       onEditSectionAtLine,
       hasAudio,

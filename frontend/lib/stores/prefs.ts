@@ -15,7 +15,31 @@ export type ReadingWidth = 'focused' | 'wide';
 export type ViewMode = 'grid' | 'list';
 export type MotionPref = 'system' | 'reduced';
 export type ReadingMode = 'standard' | 'bionic' | 'dyslexic';
+export type ReadAlongHighlightColor = 'blue' | 'mint' | 'violet' | 'amber' | 'rose';
 export type AppTheme = 'paper' | 'sepia' | 'sage' | 'dark' | 'midnight' | 'nord' | 'system';
+
+export interface ReadAlongHighlightMeta {
+  id: ReadAlongHighlightColor;
+  label: string;
+  swatch: string;
+  darkSwatch: string;
+}
+
+export const READ_ALONG_HIGHLIGHT_COLORS: readonly ReadAlongHighlightMeta[] = [
+  { id: 'blue', label: 'Blue', swatch: '#DBEAFE', darkSwatch: '#3B82F6' },
+  { id: 'mint', label: 'Mint', swatch: '#D1FAE5', darkSwatch: '#10B981' },
+  { id: 'violet', label: 'Violet', swatch: '#EDE9FE', darkSwatch: '#8B5CF6' },
+  { id: 'amber', label: 'Amber', swatch: '#FEF08A', darkSwatch: '#F59E0B' },
+  { id: 'rose', label: 'Rose', swatch: '#FFE4E6', darkSwatch: '#F43F5E' },
+] as const;
+
+const VALID_READ_HIGHLIGHTS: ReadonlySet<string> = new Set([
+  'blue',
+  'mint',
+  'violet',
+  'amber',
+  'rose',
+]);
 export type AutoLockMinutes = 0 | 5 | 15 | 30;
 export type AutoSignOutHours = 0 | 1 | 8 | 24 | 168;
 
@@ -117,6 +141,7 @@ export interface Prefs {
   reduceMotion: MotionPref;
   libraryView: ViewMode;
   readingMode: ReadingMode;
+  readAlongHighlightColor: ReadAlongHighlightColor;
   theme: AppTheme;
   autoLockMinutes: AutoLockMinutes;
   autoSignOutHours: AutoSignOutHours;
@@ -134,6 +159,7 @@ const DEFAULTS: Prefs = {
   reduceMotion: 'system',
   libraryView: 'grid',
   readingMode: 'standard',
+  readAlongHighlightColor: 'blue',
   theme: 'paper',
   autoLockMinutes: 0,
   autoSignOutHours: 0,
@@ -177,6 +203,12 @@ function read(): Prefs {
     ) {
       merged.audioVolume = 1;
     }
+    if (
+      typeof merged.readAlongHighlightColor !== 'string' ||
+      !VALID_READ_HIGHLIGHTS.has(merged.readAlongHighlightColor)
+    ) {
+      merged.readAlongHighlightColor = 'blue';
+    }
     return merged;
   } catch {
     return DEFAULTS;
@@ -201,6 +233,9 @@ function applyToDom(prefs: Prefs): void {
     prefs.readingWidth === 'focused' ? '72ch' : '100%',
   );
   root.dataset.theme = resolvedTheme;
+  root.dataset.readHighlight = VALID_READ_HIGHLIGHTS.has(prefs.readAlongHighlightColor)
+    ? prefs.readAlongHighlightColor
+    : 'blue';
 
   if (prefs.readingMode === 'dyslexic') {
     root.classList.add('font-dyslexic-active');

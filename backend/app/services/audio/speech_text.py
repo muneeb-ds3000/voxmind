@@ -48,6 +48,24 @@ _FENCE = re.compile(r"^[ \t]*(?:```|~~~).*$", re.MULTILINE)
 # --- inline markers -------------------------------------------------------- #
 # [label](url) -> label. The URL is unspeakable; the label carries the meaning.
 _LINK = re.compile(r"!?\[(?P<label>[^\]]*)\]\([^)]*\)")
+# Web links & emails that leak into extracted PDF/DOCX text; leave short bare
+# brand domains without paths (e.g. "go to infobooks.org") readable aloud.
+_TTS_WEB_TLDS = (
+    r"com|org|net|edu|gov|io|co|ai|dev|app|info|biz|me|tv|gg|xyz|"
+    r"pk|uk|de|fr|es|pt|br|ca|au|in|nl|se|ch|it|jp|kr|cn|eu|ac|mil"
+)
+_UNSPEAKABLE_PROTOCOL_URL = re.compile(
+    r"(?i)\b(?:https?|ftp)://[^\s<>\"')\]]+|(?:mailto|tel):[^\s<>\"')\]]+"
+)
+_UNSPEAKABLE_WWW_URL = re.compile(
+    r"(?i)\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s<>\"')\]]*)?"
+)
+_UNSPEAKABLE_PATH_URL = re.compile(
+    rf"(?i)\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:{_TTS_WEB_TLDS})(?::\d{{2,5}})?/[^\s<>\"')\]]*"
+)
+_UNSPEAKABLE_EMAIL = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+)
 # ***x*** / **x** / *x* / ___x___ / __x__ / _x_  -> x
 # Longest runs first so "**bold**" isn't left with a stray asterisk.
 _EMPHASIS = re.compile(r"(\*{1,3}|_{1,3})(?P<text>.+?)\1", re.DOTALL)
@@ -159,6 +177,7 @@ def strip_markdown_for_speech(
 
     # Inline markers.
     out = _LINK.sub(lambda m: m.group("label"), out)
+    out = _strip_unspeakable_links(out)
     out = _CODE.sub(r"\1", out)
     for _ in range(3):  # nested emphasis (***x***) needs a few passes
         new = _EMPHASIS.sub(lambda m: m.group("text"), out)
@@ -193,6 +212,31 @@ def strip_markdown_for_speech(
 # Measured across five documents: three gives no false positives at all, and
 # costs only a label spoken twice in a document that used it twice.
 _MIN_LABEL_REPEATS = 3
+
+
+def _strip_unspeakable_links(text: str) -> str:
+    """Remove protocols, www URLs, path URLs, and emails while keeping bare brand domains."""
+    cleaned_lines: list[str] = []
+    for raw_line in text.split("\n"):
+        stripped = _UNSPEAKABLE_PROTOCOL_URL.sub("", raw_line)
+        stripped = _UNSPEAKABLE_WWW_URL.sub("", stripped)
+        stripped = _UNSPEAKABLE_PATH_URL.sub("", stripped)
+        stripped = _UNSPEAKABLE_EMAIL.sub("", stripped)
+        removed_link = stripped != raw_line
+
+        line = stripped
+        if removed_link:
+            line = re.sub(r"\(\s*\)|\[\s*\]", "", line)
+            line = re.sub(r"[ \t]{2,}", " ", line).strip()
+            # Clean dangling intro colons left behind when a trailing URL was removed.
+            line = re.sub(r":(?=\s*(?:[.;,]|$))", ".", line)
+            line = re.sub(r"\s+([.,;!?])", r"\1", line)
+
+        if not line.strip() or (removed_link and not re.search(r"[A-Za-z0-9]", line)):
+            cleaned_lines.append("")
+        else:
+            cleaned_lines.append(line)
+    return "\n".join(cleaned_lines)
 
 
 def _drop_redundant_headings(text: str, skip_labels: set[str] | None = None) -> str:

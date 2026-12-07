@@ -117,14 +117,45 @@ def get_voice_sample(voice_id: str, current_user: CurrentUser) -> Response:
 def update_my_profile(
     data: UserUpdate, current_user: CurrentUser, db: DbSession
 ) -> UserRead:
-    if data.ai_fast_mode is True and not current_user.ai_fast_mode:
+    from app.core.tiers import Tier, get_active_tier
+
+    next_fast_enabled = (
+        data.ai_fast_mode
+        if data.ai_fast_mode is not None
+        else bool(current_user.ai_fast_mode)
+    )
+    next_fast_tier = (
+        data.ai_fast_mode_tier
+        if data.ai_fast_mode_tier is not None
+        else getattr(current_user, "ai_fast_mode_tier", None)
+    )
+    active_tier = get_active_tier().tier
+    if next_fast_tier == "B" and active_tier is not Tier.A:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Qwen 3.5 4B Fast Mode is only available on Tier A machines.",
+        )
+
+    if next_fast_enabled and (
+        data.ai_fast_mode is True
+        or (
+            data.ai_fast_mode_tier is not None
+            and data.ai_fast_mode_tier != getattr(current_user, "ai_fast_mode_tier", None)
+        )
+    ):
         from app.services.models import ollama_client
 
-        if settings.OLLAMA_MODEL_TIER_C not in ollama_client.list_models():
+        resolved_tier = next_fast_tier if next_fast_tier in ("B", "C") else "C"
+        target_model = (
+            settings.OLLAMA_MODEL_TIER_B
+            if resolved_tier == "B" and active_tier is Tier.A
+            else settings.OLLAMA_MODEL_TIER_C
+        )
+        if target_model not in ollama_client.list_models():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"Fast Mode model ({settings.OLLAMA_MODEL_TIER_C}) is not downloaded yet. "
+                    f"Fast Mode model ({target_model}) is not downloaded yet. "
                     "Download it from Settings first."
                 ),
             )
@@ -136,6 +167,7 @@ def update_my_profile(
         data.tts_skip_redundant_headings,
         tts_code_narration_mode=data.tts_code_narration_mode,
         ai_fast_mode=data.ai_fast_mode,
+        ai_fast_mode_tier=data.ai_fast_mode_tier,
     )
     return UserRead.model_validate(user)
 
@@ -380,3 +412,40 @@ def preview_my_lexicon(
         custom = user_crud.get_custom_lexicon(current_user)
     spoken = apply_phonetic_lexicon(body.text, custom_lexicon=custom or None)
     return PronunciationPreviewResponse(original=body.text, spoken=spoken)
+
+
+@router.post(
+    "/me/lexicon/preview-audio",
+    summary="Synthesize live audio preview of a sample phrase using active TTS rules",
+    response_class=Response,
+)
+def preview_my_lexicon_audio(
+    body: PronunciationPreviewRequest,
+    current_user: CurrentUser,
+) -> Response:
+    """Apply built-in + custom pronunciation rules and synthesize spoken WAV audio."""
+    if body.entries is not None:
+        custom = {
+            rule.term.strip(): rule.spoken.strip()
+            for rule in body.entries
+            if rule.term.strip() and rule.spoken.strip()
+        }
+    else:
+        custom = user_crud.get_custom_lexicon(current_user)
+    spoken = apply_phonetic_lexicon(body.text, custom_lexicon=custom or None)
+    try:
+        wav_bytes = voice_sample.render_preview_wav_bytes(current_user.tts_voice, spoken)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    return Response(
+        content=wav_bytes,
+        media_type="audio/wav",
+        headers={"Cache-Control": "no-store"},
+    )

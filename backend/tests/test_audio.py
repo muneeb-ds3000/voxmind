@@ -1155,3 +1155,109 @@ def test_stream_audio_exposes_range_and_cors_headers(client: TestClient, monkeyp
         if h.strip()
     }
     assert {"content-range", "accept-ranges", "content-length"}.issubset(exposed)
+
+
+def test_strip_markdown_for_speech_filters_urls_and_emails_but_keeps_bare_brand_domains():
+    from app.services.audio.speech_text import strip_markdown_for_speech
+
+    text = (
+        "Go to infobooks.org for classics. "
+        "Download at https://example.com/path/to/file?x=1 or www.sample.org/books. "
+        "Also try infobooks.org/free-pdf-books/ or mail help@infobooks.org."
+    )
+    spoken = strip_markdown_for_speech(text)
+    assert "infobooks.org" in spoken
+    assert "https://" not in spoken
+    assert "www.sample.org" not in spoken
+    assert "free-pdf-books" not in spoken
+    assert "help@" not in spoken
+
+
+def test_parallel_render_with_timings_order_callback_and_cancel(monkeypatch, tmp_path):
+    from app.services import job_progress
+    from app.services.audio import audio_file
+    from app.services.audio.tts.base import AudioData, ChunkTiming
+
+    class _ParallelFakeEngine:
+        name = "kokoro-onnx-cpu"
+        sample_rate = 24000
+
+        def parallel_workers(self) -> int:
+            return 3
+
+        def synthesize(self, text: str) -> AudioData:
+            pcm = b"\x01\x00" * 2400
+            return AudioData(
+                pcm=pcm,
+                sample_rate=self.sample_rate,
+                timings=(ChunkTiming(text=text.strip(), start_time=0.0, end_time=0.1),),
+            )
+
+    monkeypatch.setattr(
+        audio_file,
+        "segment_text",
+        lambda text, max_chars=500: [s.strip() for s in text.split("|") if s.strip()],
+    )
+    seen: list[tuple[int, int, str]] = []
+    out_wav = tmp_path / "parallel.wav"
+    used_name, _dur, timings = audio_file.render_with_timings(
+        _ParallelFakeEngine(),
+        "Seg 1.|Seg 2.|Seg 3.|Seg 4.",
+        out_wav,
+        on_segment=lambda _block, chunk_t, idx, total: seen.append(
+            (idx, total, str(chunk_t[0]["text"]))
+        ),
+    )
+    assert used_name == "kokoro-onnx-cpu"
+    assert out_wav.is_file()
+    assert [(i, t) for i, t, _ in seen] == [(1, 4), (2, 4), (3, 4), (4, 4)]
+    assert [t["text"] for t in timings] == ["Seg 1.", "Seg 2.", "Seg 3.", "Seg 4."]
+
+    # Cancellation stops cleanly and removes partial output.
+    job_id = 99901
+    cancel_wav = tmp_path / "cancelled.wav"
+
+    def _on_seg_cancel(_block, _chunk_t, idx, _total) -> None:
+        if idx == 1:
+            job_progress.request_cancel(job_id)
+
+    try:
+        with pytest.raises(job_progress.JobCancelledError):
+            audio_file.render_with_timings(
+                _ParallelFakeEngine(),
+                "One.|Two.|Three.|Four.",
+                cancel_wav,
+                progress_id=job_id,
+                on_segment=_on_seg_cancel,
+            )
+        assert not cancel_wav.exists()
+    finally:
+        job_progress.clear(job_id)
+
+
+def test_lexicon_preview_audio_endpoint_returns_wav(client: TestClient, monkeypatch):
+    from app.services.audio import voice_sample
+    from app.services.audio.tts.base import AudioData, ChunkTiming
+
+    auth = _register(client, "lexpreview@example.com")
+
+    class _PreviewEngine:
+        name = "kokoro-onnx-cpu"
+        sample_rate = 24000
+
+        def synthesize(self, text: str) -> AudioData:
+            return AudioData(
+                pcm=b"\x02\x00" * 4800,
+                sample_rate=24000,
+                timings=(ChunkTiming(text=text, start_time=0.0, end_time=0.2),),
+            )
+
+    monkeypatch.setattr(voice_sample, "_engine_for", lambda voice: _PreviewEngine())
+    res = client.post(
+        "/api/users/me/lexicon/preview-audio",
+        headers=auth,
+        json={"text": "FastAPI uses PyTorch"},
+    )
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("audio/wav")
+    assert res.content[:4] == b"RIFF"

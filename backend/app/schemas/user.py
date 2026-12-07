@@ -59,6 +59,7 @@ class UserRead(UserBase):
     tts_skip_redundant_headings: bool = True
     tts_code_narration_mode: Literal["ai", "fast"] = "ai"
     ai_fast_mode: bool = False
+    ai_fast_mode_tier: Literal["B", "C"] | None = None
     created_at: datetime
 
     @field_validator("created_at")
@@ -89,6 +90,7 @@ class UserUpdate(BaseModel):
     tts_skip_redundant_headings: bool | None = None
     tts_code_narration_mode: Literal["ai", "fast"] | None = None
     ai_fast_mode: bool | None = None
+    ai_fast_mode_tier: Literal["B", "C"] | None = None
 
     @field_validator("tts_voice")
     @classmethod

@@ -66,7 +66,7 @@ def run_summarize(
 
         uf = pc.uploaded_file
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
-        fast_mode = bool(getattr(getattr(uf, "user", None), "ai_fast_mode", False))
+        fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
         try:
             with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
@@ -127,7 +127,7 @@ def run_explain(
 
         uf = pc.uploaded_file
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
-        fast_mode = bool(getattr(getattr(uf, "user", None), "ai_fast_mode", False))
+        fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
         try:
             with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
@@ -235,7 +235,7 @@ def run_refine(
 
         uf = pc.uploaded_file
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
-        fast_mode = bool(getattr(getattr(uf, "user", None), "ai_fast_mode", False))
+        fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
         try:
             with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):

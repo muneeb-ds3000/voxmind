@@ -89,6 +89,16 @@ class KokoroEngine:
         with _KOKORO_LOCK:
             _LIVE_ENGINES.add(self)
 
+    def parallel_workers(self) -> int:
+        """Return safe segment worker concurrency for the active Kokoro backend."""
+        from app.services.audio.tts import kokoro_onnx_backend
+
+        if not kokoro_onnx_backend.should_use_onnx(requested_device=self._device):
+            return 1
+        if kokoro_onnx_backend.uses_isolated_hw_runtime(requested_device=self._device):
+            return 1
+        return kokoro_onnx_backend.recommended_cpu_workers()
+
     def synthesize(self, text: str) -> AudioData:
         from app.services.audio.tts import kokoro_onnx_backend
 
@@ -100,6 +110,7 @@ class KokoroEngine:
                     self._voice,
                     self._lang_code,
                     use_gpu=use_gpu,
+                    workers_hint=self.parallel_workers(),
                 )
                 self.name = engine_label
                 return AudioData(

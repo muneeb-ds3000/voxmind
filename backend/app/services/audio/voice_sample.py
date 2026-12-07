@@ -15,8 +15,10 @@ everyone.
 
 from __future__ import annotations
 
+import io
 import logging
 import threading
+import wave
 from pathlib import Path
 
 from app.core.config import settings
@@ -84,3 +86,20 @@ def get_or_render(voice_id: str) -> Path:
         audio_file.render(_engine_for(resolved), SAMPLE_TEXT, path)
         logger.info("Rendered voice sample for %s", resolved)
     return path
+
+
+def render_preview_wav_bytes(voice_id: str | None, spoken_text: str) -> bytes:
+    """Synthesize a custom pronunciation preview phrase to in-memory WAV bytes."""
+    clean = (spoken_text or "").strip()
+    if not clean:
+        raise ValueError("Preview text must not be empty.")
+    resolved = voices.resolve(voice_id)
+    with _lock:
+        audio = audio_file.synthesize(_engine_for(resolved), clean)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(audio.channels)
+        wav.setsampwidth(audio.sample_width)
+        wav.setframerate(audio.sample_rate)
+        wav.writeframes(audio.pcm)
+    return buf.getvalue()

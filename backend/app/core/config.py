@@ -137,9 +137,9 @@ class Settings(BaseSettings):
     # CUDA TTS pipelines before Tier-A 12B VRAM-heavy Ollama calls.
     KOKORO_DEVICE: str = "auto"
 
-    # Kokoro ONNX GPU/CPU accelerator (DirectML on Windows GPUs + CPU ONNX fallback).
+    # Kokoro ONNX GPU/CPU accelerator (optional hardware runtime + parallel CPU).
     KOKORO_BACKEND: str = "auto"  # "auto" | "onnx" | "pytorch"
-    KOKORO_ONNX_PRECISION: str = "fp32"  # "fp32" | "fp16"
+    KOKORO_ONNX_PRECISION: str = "fp32"  # "fp32" | "fp16" | "int8"
     KOKORO_ONNX_FP32_URL: str = (
         "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
         "model-files-v1.0/kokoro-v1.0.onnx"
@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     KOKORO_ONNX_FP16_URL: str = (
         "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
         "model-files-v1.0/kokoro-v1.0.fp16.onnx"
+    )
+    KOKORO_ONNX_INT8_URL: str = (
+        "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+        "model-files-v1.0/kokoro-v1.0.int8.onnx"
     )
     KOKORO_ONNX_VOICES_URL: str = (
         "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"

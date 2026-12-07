@@ -1,7 +1,7 @@
 'use client';
 
-import { BookA, Check, Plus, RotateCcw, Sparkles, Trash2, Volume2 } from 'lucide-react';
-import { useState } from 'react';
+import { BookA, Check, Plus, RotateCcw, Sparkles, Square, Trash2, Volume2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
@@ -34,6 +34,37 @@ export function PronunciationPanel() {
   );
   const [previewSpoken, setPreviewSpoken] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [playingAudio, setPlayingAudio] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const blobUrlRef = useRef<string | null>(null);
+  const previewSeqRef = useRef(0);
+
+  const stopPreviewAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
+    }
+    setPlayingAudio(false);
+  };
+
+  useEffect(
+    () => () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
+      }
+    },
+    [],
+  );
 
   const entries = draftEntries ?? data?.entries ?? [];
   const defaultsCount = data?.defaults_count ?? 0;
@@ -96,15 +127,52 @@ export function PronunciationPanel() {
   };
 
   const handlePreview = async () => {
+    if (playingAudio) {
+      previewSeqRef.current += 1;
+      stopPreviewAudio();
+      return;
+    }
     if (!sampleText.trim()) return;
+    const seq = ++previewSeqRef.current;
+    stopPreviewAudio();
     setPreviewing(true);
     try {
-      const res = await userApi.previewLexicon(sampleText, entries);
+      const [res, audioUrl] = await Promise.all([
+        userApi.previewLexicon(sampleText, entries),
+        userApi.previewLexiconAudio(sampleText, entries).catch((err) => {
+          toast.error(
+            err instanceof ApiError
+              ? err.message
+              : 'Text preview is ready, but audio playback is unavailable right now.',
+          );
+          return null;
+        }),
+      ]);
+      if (seq !== previewSeqRef.current) {
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        return;
+      }
       setPreviewSpoken(res.spoken);
+      if (audioUrl) {
+        blobUrlRef.current = audioUrl;
+        const audio = new Audio(audioUrl);
+        audio.onended = () => setPlayingAudio(false);
+        audio.onerror = () => setPlayingAudio(false);
+        audioRef.current = audio;
+        setPlayingAudio(true);
+        try {
+          await audio.play();
+        } catch {
+          setPlayingAudio(false);
+          toast.error('Could not start audio playback for this preview.');
+        }
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Could not preview pronunciation.');
     } finally {
-      setPreviewing(false);
+      if (seq === previewSeqRef.current) {
+        setPreviewing(false);
+      }
     }
   };
 
@@ -272,7 +340,7 @@ export function PronunciationPanel() {
             <Volume2 className="h-3.5 w-3.5 text-blue" aria-hidden="true" />
             Live Pronunciation Preview
           </span>
-          <span className="text-[11px] text-muted">No GPU needed — instant preview</span>
+          <span className="text-[11px] text-muted">Plays with your selected narration voice</span>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
@@ -292,11 +360,20 @@ export function PronunciationPanel() {
           />
           <button
             type="button"
-            disabled={previewing || !sampleText.trim()}
+            disabled={previewing || (!playingAudio && !sampleText.trim())}
             onClick={() => void handlePreview()}
             className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-line bg-card px-3 text-caption font-medium text-ink transition-colors hover:border-blue hover:text-blue-ink disabled:opacity-50"
           >
-            {previewing ? 'Testing…' : 'Preview spoken text'}
+            {playingAudio ? (
+              <>
+                <Square className="size-3 fill-current" aria-hidden="true" />
+                Stop preview
+              </>
+            ) : previewing ? (
+              'Generating audio…'
+            ) : (
+              'Preview spoken text'
+            )}
           </button>
         </div>
         {previewSpoken !== null && (

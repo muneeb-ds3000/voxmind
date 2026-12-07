@@ -24,9 +24,11 @@ from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.models.user import User
 from app.services.audio import audio_file, live_stream, pipeline as audio_pipeline
+from app.services.audio.tts import accel_runtime
 from app.services.audio.tts import factory as tts_factory
 from app.services.audio.tts import kokoro as kokoro_module
 from app.services.audio.tts import kokoro_onnx_backend
+from app.services.models import ollama_client, registry
 from app.services.provisioning import provisioner
 from app.services.provisioning.manifest import Artifact, ArtifactKind
 
@@ -38,6 +40,8 @@ def _isolated_phase2b(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.setattr(settings, "MODELS_DIR", str(tmp_path / "models"))
     monkeypatch.setattr(settings, "KOKORO_BACKEND", "auto")
+    monkeypatch.setattr(kokoro_onnx_backend, "_hw_runtime_failed", False)
+    monkeypatch.setattr(kokoro_onnx_backend, "_hw_runtime_reason", None)
     monkeypatch.setattr(kokoro_onnx_backend, "_dml_runtime_failed", False)
     monkeypatch.setattr(kokoro_onnx_backend, "_dml_runtime_reason", None)
     kokoro_onnx_backend.evict_onnx_sessions(gpu_only=False)
@@ -132,41 +136,117 @@ def _write_dummy_onnx_weights() -> tuple[Path, Path]:
 
 
 # --------------------------------------------------------------------------- #
-# #4A: Kokoro ONNX + DirectML + Provisioning hardening
+# #4A: Kokoro ONNX parallel CPU / INT8 + CUDA/OpenVINO runtime + Tier A dual Fast Mode
 # --------------------------------------------------------------------------- #
-def test_kokoro_onnx_directml_session_options_and_eviction(monkeypatch):
-    captured = _install_fake_onnx(monkeypatch)
-    _write_dummy_onnx_weights()
+def _write_onnx_stub(precision: str = "fp32") -> Path:
+    model_file = kokoro_onnx_backend.model_path_for(precision)
+    voices_file = kokoro_onnx_backend.voices_path()
+    model_file.parent.mkdir(parents=True, exist_ok=True)
+    voices_file.parent.mkdir(parents=True, exist_ok=True)
+    model_file.write_bytes(f"onnx-{precision}-stub".encode("ascii"))
+    voices_file.write_bytes(b"voices-stub")
+    return model_file
 
+
+def test_kokoro_onnx_cpu_and_hw_runtime_eviction(monkeypatch):
+    from app.services.audio.tts.base import ChunkTiming
+
+    captured = _install_fake_onnx(monkeypatch, providers=["CPUExecutionProvider"])
+    _write_dummy_onnx_weights()
+    int8_path = _write_onnx_stub("int8")
+    assert int8_path.is_file()
+    monkeypatch.setattr(accel_runtime, "detect_recommended_hw_runtime", lambda: None)
+
+    kokoro_onnx_backend.write_config(precision="int8")
     pcm, timings, backend_label = kokoro_onnx_backend.synthesize_sentences(
         "First sentence. Second sentence!",
         voice="af_heart",
         lang_code="a",
     )
-
-    assert backend_label == "kokoro-onnx-dml"
+    assert backend_label == "kokoro-onnx-cpu"
     assert len(timings) == 2
     assert len(pcm) > 0
-    assert captured[0]["providers"] == ["DmlExecutionProvider", "CPUExecutionProvider"]
-    assert captured[0]["enable_mem_pattern"] is False
+    assert captured[0]["providers"] == ["CPUExecutionProvider"]
     assert captured[0]["execution_mode"] == "SEQ"
-
-    assert kokoro_module.evict_cuda_pipelines() == 1
-    assert kokoro_module.active_device_summary()["onnx_sessions"] == []
-
-    # CPU session survives evict_cuda_pipelines() and is cleared by evict_all_pipelines().
-    kokoro_onnx_backend.write_config(use_gpu=False)
-    _pcm2, _t2, backend_cpu = kokoro_onnx_backend.synthesize_sentences(
-        "CPU test sentence.", voice="af_heart", lang_code="a"
-    )
-    assert backend_cpu == "kokoro-onnx-cpu"
     assert kokoro_module.evict_cuda_pipelines() == 0
-    assert kokoro_module.evict_all_pipelines() == 1
+    assert kokoro_module.evict_all_pipelines() >= 1
+
+    # Mock installed CUDA runtime + persistent worker client and verify GPU eviction.
+    class _FakeWorkerClient:
+        backend = "cuda"
+        active_provider = "CUDAExecutionProvider"
+        closed = False
+
+        def synthesize(self, *, model_file, voices_file, text: str, voice: str, lang: str):
+            _ = (model_file, voices_file, voice, lang)
+            return (
+                b"\x01\x00" * 1200,
+                (ChunkTiming(text=text.strip(), start_time=0.0, end_time=0.05),),
+                "CUDAExecutionProvider",
+            )
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_worker = _FakeWorkerClient()
+    monkeypatch.setattr(
+        accel_runtime,
+        "detect_recommended_hw_runtime",
+        lambda: {
+            "kind": "cuda",
+            "label": "NVIDIA CUDA 13 GPU Speech Runtime",
+            "approx_size_mb": 1180,
+            "cuda_major": 13,
+        },
+    )
+    monkeypatch.setattr(accel_runtime, "is_runtime_installed", lambda kind: kind == "cuda")
+    monkeypatch.setattr(accel_runtime, "get_worker_client", lambda kind: fake_worker)
+    stopped: list[bool] = []
+    monkeypatch.setattr(
+        accel_runtime,
+        "stop_active_worker",
+        lambda gpu_only=False: stopped.append(gpu_only) or 1,
+    )
+
+    pcm_hw, timings_hw, backend_hw = kokoro_onnx_backend.synthesize_sentences(
+        "GPU accelerated sentence.",
+        voice="af_heart",
+        lang_code="a",
+    )
+    assert backend_hw == "kokoro-onnx-cuda"
+    assert len(timings_hw) == 1
+    assert len(pcm_hw) > 0
+    assert kokoro_module.evict_cuda_pipelines() >= 1
+    assert any(flag is True for flag in stopped)
 
 
-def test_kokoro_onnx_directml_midcall_fallback_to_cpu(monkeypatch):
-    captured = _install_fake_onnx(monkeypatch, fail_on_dml_create=True)
+def test_kokoro_onnx_hw_runtime_midcall_fallback_to_cpu(monkeypatch):
+    captured = _install_fake_onnx(monkeypatch, providers=["CPUExecutionProvider"])
     _write_dummy_onnx_weights()
+
+    class _FailingWorker:
+        backend = "cuda"
+
+        def synthesize(self, **kwargs):
+            _ = kwargs
+            raise RuntimeError("CUDA OOM")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        accel_runtime,
+        "detect_recommended_hw_runtime",
+        lambda: {
+            "kind": "cuda",
+            "label": "NVIDIA CUDA 13 GPU Speech Runtime",
+            "approx_size_mb": 1180,
+            "cuda_major": 13,
+        },
+    )
+    monkeypatch.setattr(accel_runtime, "is_runtime_installed", lambda kind: kind == "cuda")
+    monkeypatch.setattr(accel_runtime, "get_worker_client", lambda kind: _FailingWorker())
+    monkeypatch.setattr(accel_runtime, "stop_active_worker", lambda gpu_only=False: 0)
 
     pcm, timings, backend_label = kokoro_onnx_backend.synthesize_sentences(
         "Testing automatic fallback.",
@@ -177,12 +257,11 @@ def test_kokoro_onnx_directml_midcall_fallback_to_cpu(monkeypatch):
     assert backend_label == "kokoro-onnx-cpu"
     assert len(timings) == 1
     assert len(pcm) > 0
-    assert len(captured) == 2
-    assert captured[1]["providers"] == ["CPUExecutionProvider"]
+    assert captured[0]["providers"] == ["CPUExecutionProvider"]
 
     st = kokoro_onnx_backend.status_dict()
-    assert st["dml_fallback_active"] is True
-    assert "DXGI device hung" in (st["dml_fallback_reason"] or "")
+    assert st["hw_fallback_active"] is True
+    assert "CUDA OOM" in (st["hw_fallback_reason"] or "")
     assert st["active_backend"] == "kokoro-onnx-cpu"
 
 
@@ -207,29 +286,157 @@ def test_kokoro_engine_falls_back_to_pytorch_without_onnx_weights(monkeypatch):
     assert len(audio.timings) == 1
 
 
+def test_tier_a_dual_fast_mode_options_and_switching(client: TestClient, monkeypatch):
+    sig_a = HardwareSignals(
+        ram_bytes=32 * 1024**3,
+        cpu_cores_physical=8,
+        cpu_cores_logical=16,
+        has_avx2=True,
+        usable_gpu=True,
+        gpu_name="NVIDIA GeForce RTX 5060 Ti",
+        gpu_vendor="nvidia",
+        vram_bytes=16 * 1024**3,
+        cuda_driver_major=13,
+        cuda_driver_minor=5,
+        is_apple_silicon=False,
+        free_disk_bytes=200 * 1024**3,
+    )
+    monkeypatch.setattr("app.core.tiers.detect_hardware", lambda: sig_a)
+    monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig_a)
+    reset_tier_cache()
+    headers = _register_and_auth(client, "tiera_fast@example.com")
+
+    installed: list[str] = [settings.OLLAMA_MODEL_TIER_A, settings.OLLAMA_MODEL_TIER_B]
+    monkeypatch.setattr(ollama_client, "list_models", lambda host=None: list(installed))
+
+    status_res = client.get("/api/system/fast-mode/status", headers=headers)
+    assert status_res.status_code == 200
+    opts = status_res.json()["options"]
+    assert [o["tier"] for o in opts] == ["B", "C"]
+    assert opts[0]["label"] == "Qwen 3.5 4B"
+    assert opts[0]["available"] is True
+    assert opts[1]["label"] == "Qwen 3.5 2B"
+    assert opts[1]["available"] is False
+
+    # Tier A can enable 4B ('B') directly without 2B installed, whereas 2B ('C') returns 409 until installed.
+    blocked_c = client.patch(
+        "/api/users/me",
+        headers=headers,
+        json={"name": "tiera_fast", "ai_fast_mode": True, "ai_fast_mode_tier": "C"},
+    )
+    assert blocked_c.status_code == 409
+
+    ok_b = client.patch(
+        "/api/users/me",
+        headers=headers,
+        json={"name": "tiera_fast", "ai_fast_mode": True, "ai_fast_mode_tier": "B"},
+    )
+    assert ok_b.status_code == 200
+    assert ok_b.json()["ai_fast_mode"] is True
+    assert ok_b.json()["ai_fast_mode_tier"] == "B"
+
+    # fast_mode_for_user resolves to "B" (16K ctx) or "C" (8K ctx) cleanly.
+    user_stub_b = types.SimpleNamespace(ai_fast_mode=True, ai_fast_mode_tier="B")
+    with registry.fast_mode_scope(registry.fast_mode_for_user(user_stub_b)):
+        assert registry.active_fast_mode_tier() == "B"
+        assert registry.is_fast_mode_active() is True
+    user_stub_c = types.SimpleNamespace(ai_fast_mode=True, ai_fast_mode_tier="C")
+    with registry.fast_mode_scope(registry.fast_mode_for_user(user_stub_c)):
+        assert registry.active_fast_mode_tier() == "C"
+
+    dl_tiers: list[str] = []
+    monkeypatch.setattr(
+        provisioner,
+        "begin_fast_mode_download",
+        lambda tier="C": dl_tiers.append(tier)
+        or provisioner.DownloadState(
+            tier=tier,
+            artifacts=[],
+            running=True,
+            started_at="2026-12-08T00:00:00Z",
+        ),
+    )
+    r_dl_b = client.post("/api/system/fast-mode/download", headers=headers, json={"tier": "B"})
+    assert r_dl_b.status_code == 200
+    assert dl_tiers == ["B"]
+
+    # Tier B receives only 'C' option and rejects tier='B' Fast Mode.
+    sig_b = HardwareSignals(
+        ram_bytes=16 * 1024**3,
+        cpu_cores_physical=4,
+        cpu_cores_logical=8,
+        has_avx2=True,
+        usable_gpu=False,
+        vram_bytes=0,
+    )
+    monkeypatch.setattr("app.core.tiers.detect_hardware", lambda: sig_b)
+    monkeypatch.setattr("app.core.tiers.detection.detect_hardware", lambda: sig_b)
+    reset_tier_cache()
+    headers_b = _register_and_auth(client, "tierb_fast@example.com")
+    st_b = client.get("/api/system/fast-mode/status", headers=headers_b).json()
+    assert [o["tier"] for o in st_b["options"]] == ["C"]
+    bad_patch = client.patch(
+        "/api/users/me",
+        headers=headers_b,
+        json={"name": "tierb_fast", "ai_fast_mode": True, "ai_fast_mode_tier": "B"},
+    )
+    assert bad_patch.status_code == 400
+    bad_dl = client.post("/api/system/fast-mode/download", headers=headers_b, json={"tier": "B"})
+    assert bad_dl.status_code == 400
+
+
 def test_tts_accel_endpoints_and_provisioner_http200_reset(client: TestClient, monkeypatch, tmp_path):
     headers = _register_and_auth(client)
-    _install_fake_onnx(monkeypatch)
+    _install_fake_onnx(monkeypatch, providers=["CPUExecutionProvider"])
     _write_dummy_onnx_weights()
+    _write_onnx_stub("int8")
+
+    hw_installed_flag = {"installed": False}
+    monkeypatch.setattr(
+        accel_runtime,
+        "detect_recommended_hw_runtime",
+        lambda: {
+            "kind": "cuda",
+            "label": "NVIDIA CUDA 13 GPU Speech Runtime",
+            "approx_size_mb": 1180,
+            "cuda_major": 13,
+        },
+    )
+    monkeypatch.setattr(
+        accel_runtime,
+        "is_runtime_installed",
+        lambda kind: hw_installed_flag["installed"] and kind == "cuda",
+    )
 
     r = client.get("/api/system/tts-accel/status", headers=headers)
     assert r.status_code == 200
     data = r.json()
     assert data["package_installed"] is True
     assert data["fp32_installed"] is True
+    assert data["int8_installed"] is True
     assert data["voices_installed"] is True
-    assert data["active_backend"] == "kokoro-onnx-dml"
+    assert data["hw_runtime_kind"] == "cuda"
+    assert data["hw_runtime_installed"] is False
+    assert data["cpu_workers"] >= 1
+    assert data["active_backend"] == "kokoro-onnx-cpu"
 
-    # PATCH precision / flags
+    hw_installed_flag["installed"] = True
+    r_hw = client.get("/api/system/tts-accel/status", headers=headers)
+    assert r_hw.status_code == 200
+    assert r_hw.json()["hw_runtime_installed"] is True
+    assert r_hw.json()["active_backend"] == "kokoro-onnx-cuda"
+
+    # PATCH precision (int8) & use_gpu toggle
     r_patch = client.patch(
         "/api/system/tts-accel/config",
         headers=headers,
-        json={"use_gpu": False, "enabled": True},
+        json={"precision": "int8", "use_gpu": False, "enabled": True},
     )
     assert r_patch.status_code == 200
+    assert r_patch.json()["precision"] == "int8"
     assert r_patch.json()["active_backend"] == "kokoro-onnx-cpu"
 
-    # POST download triggers provisioner seam + get_fast_mode_status ignores TTS jobs.
+    # POST download triggers provisioner seam + runtime download/remove seams
     started_precisions: list[str] = []
 
     def _fake_begin_tts(precision: str = "fp32"):
@@ -238,17 +445,39 @@ def test_tts_accel_endpoints_and_provisioner_http200_reset(client: TestClient, m
             tier="B",
             artifacts=[],
             running=True,
-            started_at="2026-12-07T00:00:00Z",
+            started_at="2026-12-08T00:00:00Z",
         )
 
     monkeypatch.setattr(provisioner, "begin_tts_accel_download", _fake_begin_tts)
     r_dl = client.post(
         "/api/system/tts-accel/download",
         headers=headers,
-        json={"precision": "fp16"},
+        json={"precision": "int8"},
     )
     assert r_dl.status_code == 200
-    assert started_precisions == ["fp16"]
+    assert started_precisions == ["int8"]
+
+    monkeypatch.setattr(
+        provisioner,
+        "begin_tts_runtime_download",
+        lambda kind, *, label=None, approx_size_mb=96: provisioner.DownloadState(
+            tier="B",
+            artifacts=[],
+            running=True,
+            started_at="2026-12-08T00:00:00Z",
+        ),
+    )
+    r_rt_dl = client.post("/api/system/tts-accel/runtime/download", headers=headers)
+    assert r_rt_dl.status_code == 200
+
+    monkeypatch.setattr(
+        accel_runtime,
+        "remove_runtime",
+        lambda kind=None: hw_installed_flag.__setitem__("installed", False),
+    )
+    r_rt_del = client.delete("/api/system/tts-accel/runtime", headers=headers)
+    assert r_rt_del.status_code == 200
+    assert r_rt_del.json()["hw_runtime_installed"] is False
 
     # is_running_for reports True only when matching artifact name is active.
     monkeypatch.setattr(
@@ -277,6 +506,7 @@ def test_tts_accel_endpoints_and_provisioner_http200_reset(client: TestClient, m
     r_del = client.delete("/api/system/tts-accel", headers=headers)
     assert r_del.status_code == 200
     assert r_del.json()["fp32_installed"] is False
+    assert r_del.json()["int8_installed"] is False
     assert r_del.json()["voices_installed"] is False
 
     # _download_url resets pre-existing bytes when HTTP 200 ignores Range header.

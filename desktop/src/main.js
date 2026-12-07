@@ -29,6 +29,7 @@ const {
   validateOpenFileTarget,
   validateRevealTarget,
 } = require('./downloads');
+const { isAllowedExternalUrl } = require('./externalUrl');
 const { ProcessManager, resolveDataDir } = require('./processManager');
 const { resolveAssetPath } = require('./runtimePaths');
 const { AutoUpdateController } = require('./updater');
@@ -213,8 +214,8 @@ function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
     if (isLocalOrigin(url, [uiOrigin, apiOrigin])) {
       return { action: 'allow' };
     }
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      void shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) {
+      void shell.openExternal(url.trim());
     }
     return { action: 'deny' };
   });
@@ -353,8 +354,8 @@ function setupTray() {
 
 function registerIpc() {
   ipcMain.handle('desktop:openExternal', async (_event, url) => {
-    if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
-      await shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) {
+      await shell.openExternal(url.trim());
     }
   });
   ipcMain.handle('desktop:openDataFolder', async () => {

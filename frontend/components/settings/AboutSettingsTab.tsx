@@ -404,6 +404,8 @@ export function AboutSettingsTab() {
             )}
 
           {accelState?.managed &&
+            !isNvidiaGpu &&
+            !(signals?.usable_gpu && signals?.gpu_vendor?.toLowerCase() !== 'intel') &&
             accelState.vulkanEnabled &&
             accelState.activeBackend !== 'cuda' &&
             bridge?.setIgpuAcceleration && (

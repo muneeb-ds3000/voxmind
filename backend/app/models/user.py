@@ -109,10 +109,12 @@ class User(Base):
         String(16), nullable=False, default="ai", server_default="ai"
     )
 
-    # Opt-in Fast Mode for Tiers A/B: routes LLM tasks to compact Qwen 3.5 2B (Q4_K_M).
+    # Opt-in Fast Mode for Tiers A/B: routes LLM tasks to lighter local weights
+    # (Tier B Qwen 3.5 4B or Tier C Qwen 3.5 2B on Tier A; Tier C on Tier B).
     ai_fast_mode: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    ai_fast_mode_tier: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
     # Bcrypt hash of the user's offline Local Recovery Key (never plaintext).
     recovery_key_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)

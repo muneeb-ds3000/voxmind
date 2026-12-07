@@ -718,32 +718,126 @@
   --table-rule-color: #46536D;
 }
 
+:root {
+  --read-hl-bg: #DBEAFE;
+  --read-hl-fg: #0F172A;
+  --read-hl-border: #2563EB;
+  --read-hl-word-bg: #93C5FD;
+  --read-hl-word-fg: #0B192C;
+}
+
+:root[data-read-highlight='mint'] {
+  --read-hl-bg: #D1FAE5;
+  --read-hl-fg: #064E3B;
+  --read-hl-border: #059669;
+  --read-hl-word-bg: #6EE7B7;
+  --read-hl-word-fg: #022C22;
+}
+
+:root[data-read-highlight='violet'] {
+  --read-hl-bg: #EDE9FE;
+  --read-hl-fg: #2E1065;
+  --read-hl-border: #7C3AED;
+  --read-hl-word-bg: #C4B5FD;
+  --read-hl-word-fg: #1E1B4B;
+}
+
+:root[data-read-highlight='amber'] {
+  --read-hl-bg: #FEF08A;
+  --read-hl-fg: #1E1B18;
+  --read-hl-border: #D97706;
+  --read-hl-word-bg: #FDE047;
+  --read-hl-word-fg: #1C1404;
+}
+
+:root[data-read-highlight='rose'] {
+  --read-hl-bg: #FFE4E6;
+  --read-hl-fg: #4C0519;
+  --read-hl-border: #E11D48;
+  --read-hl-word-bg: #FDA4AF;
+  --read-hl-word-fg: #3B0714;
+}
+
+:root[data-theme='dark'],
+:root[data-theme='midnight'],
+:root[data-theme='nord'] {
+  --read-hl-bg: rgba(59, 130, 246, 0.24);
+  --read-hl-fg: #EFF6FF;
+  --read-hl-border: #60A5FA;
+  --read-hl-word-bg: rgba(96, 165, 250, 0.45);
+  --read-hl-word-fg: #FFFFFF;
+}
+
+:root[data-theme='dark'][data-read-highlight='mint'],
+:root[data-theme='midnight'][data-read-highlight='mint'],
+:root[data-theme='nord'][data-read-highlight='mint'] {
+  --read-hl-bg: rgba(16, 185, 129, 0.24);
+  --read-hl-fg: #ECFDF5;
+  --read-hl-border: #34D399;
+  --read-hl-word-bg: rgba(52, 211, 153, 0.45);
+  --read-hl-word-fg: #FFFFFF;
+}
+
+:root[data-theme='dark'][data-read-highlight='violet'],
+:root[data-theme='midnight'][data-read-highlight='violet'],
+:root[data-theme='nord'][data-read-highlight='violet'] {
+  --read-hl-bg: rgba(139, 92, 246, 0.26);
+  --read-hl-fg: #F5F3FF;
+  --read-hl-border: #A78BFA;
+  --read-hl-word-bg: rgba(167, 139, 250, 0.46);
+  --read-hl-word-fg: #FFFFFF;
+}
+
+:root[data-theme='dark'][data-read-highlight='amber'],
+:root[data-theme='midnight'][data-read-highlight='amber'],
+:root[data-theme='nord'][data-read-highlight='amber'] {
+  --read-hl-bg: rgba(251, 191, 36, 0.26);
+  --read-hl-fg: #FEF3C7;
+  --read-hl-border: #FBBF24;
+  --read-hl-word-bg: rgba(251, 191, 36, 0.48);
+  --read-hl-word-fg: #FFFFFF;
+}
+
+:root[data-theme='dark'][data-read-highlight='rose'],
+:root[data-theme='midnight'][data-read-highlight='rose'],
+:root[data-theme='nord'][data-read-highlight='rose'] {
+  --read-hl-bg: rgba(244, 63, 94, 0.24);
+  --read-hl-fg: #FFF1F2;
+  --read-hl-border: #FB7185;
+  --read-hl-word-bg: rgba(251, 113, 133, 0.46);
+  --read-hl-word-fg: #FFFFFF;
+}
+
 mark[data-active-sentence='true'] {
-  background-color: #FEF08A;
-  color: #1E1B18 !important;
-  border-bottom: 2px solid #D97706;
+  background-color: var(--read-hl-bg);
+  color: var(--read-hl-fg) !important;
+  border-bottom: 2px solid var(--read-hl-border);
   padding: 0.05rem 0.25rem;
   border-radius: 4px;
 }
 
-:root[data-theme='sepia'] mark[data-active-sentence='true'] {
-  background-color: #FDE047;
-  color: #2C241B !important;
-  border-bottom: 2px solid #B45309;
+mark[data-active-sentence='true'] .vm-spoken-word {
+  display: inline-block;
+  background-color: var(--read-hl-word-bg);
+  color: var(--read-hl-word-fg) !important;
+  font-weight: 700;
+  border-radius: 4px;
+  padding: 0 0.18em;
+  transform: scale(1.08);
+  transform-origin: center bottom;
+  transition: transform 110ms ease-out, background-color 110ms ease-out;
 }
 
-:root[data-theme='sage'] mark[data-active-sentence='true'] {
-  background-color: #D9F99D;
-  color: #1E2D24 !important;
-  border-bottom: 2px solid #3F6212;
+@media (prefers-reduced-motion: reduce) {
+  mark[data-active-sentence='true'] .vm-spoken-word {
+    transform: none;
+    transition: none;
+  }
 }
 
-:root[data-theme='dark'] mark[data-active-sentence='true'],
-:root[data-theme='midnight'] mark[data-active-sentence='true'],
-:root[data-theme='nord'] mark[data-active-sentence='true'] {
-  background-color: rgba(251, 191, 36, 0.28);
-  color: #FEF3C7 !important;
-  border-bottom: 2px solid #FBBF24;
+.reduce-motion mark[data-active-sentence='true'] .vm-spoken-word {
+  transform: none;
+  transition: none;
 }
 
 :root[data-theme='dark'] .workspace-icon-backdrop,

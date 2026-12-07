@@ -1,0 +1,230 @@
+"""Isolated subprocess worker for CUDA / OpenVINO Kokoro ONNX inference.
+
+Runs inside a separate Python child process with ``--runtime-dir`` prepended to
+``sys.path`` and DLL search paths so downloaded ``onnxruntime-gpu`` or
+``onnxruntime-openvino`` wheels never collide with the base environment's
+bundled ``onnxruntime`` package and release 100% of GPU VRAM on worker exit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+_SAMPLE_RATE = 24000
+_SENTENCE_SPLIT_RE = re.compile(r'[^.!?]+(?:[.!?]+["\')\]]?(?=\s+|$)|$)')
+_MAX_SENTENCE_CHARS = 350
+
+
+def _split_long_sentence(sentence: str, max_chars: int = _MAX_SENTENCE_CHARS) -> list[str]:
+    clean = sentence.strip()
+    if len(clean) <= max_chars:
+        return [clean] if clean else []
+    parts: list[str] = []
+    start = 0
+    n = len(clean)
+    while start < n:
+        end = min(start + max_chars, n)
+        if end < n:
+            cut = max(
+                clean.rfind(",", start + max_chars // 2, end),
+                clean.rfind(" ", start + max_chars // 2, end),
+            )
+            if cut > start:
+                end = cut + (1 if clean[cut] == "," else 0)
+        piece = clean[start:end].strip()
+        if piece:
+            parts.append(piece)
+        start = max(end, start + 1)
+    return parts
+
+
+def _split_sentences(text: str) -> list[str]:
+    raw_matches = [m.strip() for m in _SENTENCE_SPLIT_RE.findall(text or "") if m and m.strip()]
+    out: list[str] = []
+    for item in raw_matches:
+        out.extend(_split_long_sentence(item))
+    return out
+
+
+def _register_runtime_paths(runtime_dir: Path, dll_handles: list[object]) -> None:
+    resolved = str(runtime_dir.resolve())
+    if resolved not in sys.path:
+        sys.path.insert(0, resolved)
+
+    dll_dirs: list[str] = []
+    seen: set[str] = set()
+    for root, _dirs, files in os.walk(runtime_dir):
+        if any(f.lower().endswith((".dll", ".pyd", ".so")) for f in files):
+            abs_dir = str(Path(root).resolve())
+            if abs_dir not in seen:
+                seen.add(abs_dir)
+                dll_dirs.append(abs_dir)
+
+    if dll_dirs:
+        cur_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = os.pathsep.join(dll_dirs + ([cur_path] if cur_path else []))
+        add_dll = getattr(os, "add_dll_directory", None)
+        if callable(add_dll):
+            for d in dll_dirs:
+                try:
+                    dll_handles.append(add_dll(d))
+                except OSError:
+                    pass
+
+
+def _create_kokoro_session(backend: str, model_file: Path, voices_file: Path):
+    import onnxruntime as ort  # type: ignore[import-not-found]
+    import kokoro_onnx  # type: ignore[import-not-found]
+    import numpy as np
+
+    opts = ort.SessionOptions()
+    opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+
+    if backend == "cuda":
+        opts.enable_mem_pattern = True
+        sess = ort.InferenceSession(
+            str(model_file),
+            sess_options=opts,
+            providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        )
+        active = sess.get_providers()[0] if sess.get_providers() else ""
+        if active != "CUDAExecutionProvider":
+            raise RuntimeError(f"CUDAExecutionProvider inactive (active={active or 'none'}).")
+        inst = kokoro_onnx.Kokoro.from_session(sess, str(voices_file))
+        # Warm up first run so broken Blackwell/CUDA DLL setups fail fast here.
+        _samples, _sr = inst.create("Warm up.", voice="af_heart", speed=1.0, lang="en-us")
+        return inst, "CUDAExecutionProvider", np
+
+    if backend == "openvino":
+        # Prefer Intel GPU (Iris Xe), then OpenVINO CPU optimization.
+        last_err: Exception | None = None
+        for dev in ("GPU", "CPU"):
+            try:
+                ov_opts = ort.SessionOptions()
+                ov_opts.enable_mem_pattern = False
+                ov_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+                sess = ort.InferenceSession(
+                    str(model_file),
+                    sess_options=ov_opts,
+                    providers=["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+                    provider_options=[{"device_type": dev}, {}],
+                )
+                active = sess.get_providers()[0] if sess.get_providers() else ""
+                if active != "OpenVINOExecutionProvider":
+                    raise RuntimeError(f"OpenVINOExecutionProvider inactive (active={active}).")
+                inst = kokoro_onnx.Kokoro.from_session(sess, str(voices_file))
+                _samples, _sr = inst.create("Warm up.", voice="af_heart", speed=1.0, lang="en-us")
+                return inst, f"OpenVINOExecutionProvider:{dev}", np
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+        raise RuntimeError(f"OpenVINO init failed: {last_err}")
+
+    raise ValueError(f"Unsupported worker backend: {backend!r}")
+
+
+def _pcm16_bytes(np_mod, samples) -> bytes:
+    arr = np_mod.asarray(samples, dtype=np_mod.float32).reshape(-1)
+    if arr.size == 0:
+        return b""
+    clipped = np_mod.clip(arr, -1.0, 1.0)
+    return (clipped * 32767.0).astype("<i2").tobytes()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="VoxMind isolated ONNX TTS worker")
+    parser.add_argument("--backend", required=True, choices=["cuda", "openvino"])
+    parser.add_argument("--runtime-dir", required=True)
+    args = parser.parse_args(argv)
+
+    proto_out = sys.stdout
+    sys.stdout = sys.stderr
+
+    dll_handles: list[object] = []
+    _register_runtime_paths(Path(args.runtime_dir), dll_handles)
+
+    def _emit(obj: dict[str, object]) -> None:
+        proto_out.write(json.dumps(obj) + "\n")
+        proto_out.flush()
+
+    cached_key: str | None = None
+    cached_inst = None
+    cached_provider = ""
+    np_mod = None
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _emit({"ok": False, "error": f"Invalid JSON: {exc}"})
+            continue
+
+        cmd = req.get("cmd")
+        if cmd == "quit":
+            _emit({"ok": True})
+            break
+        if cmd == "ping":
+            _emit({"ok": True, "backend": args.backend})
+            continue
+        if cmd != "synth":
+            _emit({"ok": False, "error": f"Unknown cmd: {cmd}"})
+            continue
+
+        try:
+            model_file = Path(req["model_file"])
+            voices_file = Path(req["voices_file"])
+            key = f"{model_file}:{voices_file}"
+            if cached_inst is None or cached_key != key:
+                cached_inst, cached_provider, np_mod = _create_kokoro_session(
+                    args.backend, model_file, voices_file
+                )
+                cached_key = key
+
+            voice = str(req["voice"])
+            lang = str(req["lang"])
+            sentences = _split_sentences(str(req["text"]))
+            pcm_parts: list[bytes] = []
+            timings: list[dict[str, object]] = []
+            cursor = 0.0
+            for sentence in sentences:
+                samples, sr = cached_inst.create(sentence, voice=voice, speed=1.0, lang=lang)
+                arr = np_mod.asarray(samples, dtype=np_mod.float32).reshape(-1)
+                if arr.size == 0:
+                    continue
+                rate = int(sr or _SAMPLE_RATE)
+                dur = float(arr.size) / float(rate)
+                pcm_parts.append(_pcm16_bytes(np_mod, arr))
+                timings.append(
+                    {
+                        "text": sentence,
+                        "start_time": round(cursor, 3),
+                        "end_time": round(cursor + dur, 3),
+                    }
+                )
+                cursor += dur
+
+            pcm_b64 = base64.b64encode(b"".join(pcm_parts)).decode("ascii")
+            _emit(
+                {
+                    "ok": True,
+                    "pcm_b64": pcm_b64,
+                    "timings": timings,
+                    "provider": cached_provider,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            _emit({"ok": False, "error": str(exc)[:300]})
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

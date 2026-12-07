@@ -106,6 +106,7 @@ export interface UserRead {
   tts_skip_redundant_headings: boolean;
   tts_code_narration_mode?: 'ai' | 'fast';
   ai_fast_mode?: boolean;
+  ai_fast_mode_tier?: 'B' | 'C' | null;
   created_at: string;
 }
 
@@ -470,6 +471,16 @@ export interface TierOption {
   profile_mode?: string;
 }
 
+export interface FastModeOption {
+  tier: 'B' | 'C';
+  label: string;
+  description: string;
+  model: string;
+  approx_size_mb: number;
+  available: boolean;
+  downloading: boolean;
+}
+
 export interface FastModeStatus {
   eligible: boolean;
   enabled: boolean;
@@ -477,6 +488,9 @@ export interface FastModeStatus {
   model: string;
   approx_size_mb: number;
   downloading: boolean;
+  active_tier?: Tier;
+  selected_tier?: 'B' | 'C' | null;
+  options?: FastModeOption[];
 }
 
 export interface TtsAccelStatus {
@@ -485,9 +499,10 @@ export interface TtsAccelStatus {
   providers: string[];
   fp32_installed: boolean;
   fp16_installed: boolean;
+  int8_installed?: boolean;
   voices_installed: boolean;
   enabled: boolean;
-  precision: 'fp32' | 'fp16';
+  precision: 'fp32' | 'fp16' | 'int8';
   use_gpu: boolean;
   active_backend: string;
   downloading: boolean;
@@ -495,6 +510,15 @@ export interface TtsAccelStatus {
   dml_fallback_reason?: string | null;
   fp32_size_mb?: number;
   fp16_size_mb?: number;
+  int8_size_mb?: number;
+  cpu_workers?: number;
+  hw_runtime_kind?: 'cuda' | 'openvino' | null;
+  hw_runtime_label?: string | null;
+  hw_runtime_size_mb?: number;
+  hw_runtime_installed?: boolean;
+  hw_runtime_downloading?: boolean;
+  hw_fallback_active?: boolean;
+  hw_fallback_reason?: string | null;
 }
 
 export interface SetupOverview {

@@ -93,8 +93,35 @@ describe('prefs store theme hydration', () => {
     expect(capturedHours).toBe(8);
     expect(setThemeSpy).toHaveBeenCalledTimes(1);
 
+    await act(async () => {
+      setPref('readAlongHighlightColor', 'violet');
+    });
+    expect(document.documentElement.dataset.readHighlight).toBe('violet');
+
     delete (window as Window & { voxmindDesktop?: unknown }).voxmindDesktop;
     vi.useRealTimers();
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
+
+  it('defaults readAlongHighlightColor to blue', async () => {
+    const { initPrefs, usePrefs } = await import('./prefs');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let hlColor = '';
+    function Probe() {
+      hlColor = usePrefs().readAlongHighlightColor;
+      return React.createElement('span', null, hlColor);
+    }
+    await act(async () => {
+      root.render(React.createElement(Probe));
+      initPrefs();
+    });
+    expect(hlColor).toBe('blue');
+    expect(document.documentElement.dataset.readHighlight).toBe('blue');
     await act(async () => {
       root.unmount();
     });

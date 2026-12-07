@@ -184,10 +184,11 @@ export const userApi = {
       tts_code_narration_mode: mode,
     }),
 
-  updateFastMode: (name: string, enabled: boolean) =>
+  updateFastMode: (name: string, enabled: boolean, tier?: 'B' | 'C') =>
     api.patch<UserRead>('/api/users/me', {
       name,
       ai_fast_mode: enabled,
+      ...(tier ? { ai_fast_mode_tier: tier } : {}),
     }),
 
   /**
@@ -214,6 +215,12 @@ export const userApi = {
 
   previewLexicon: (text: string, entries?: PronunciationRule[]) =>
     api.post<PronunciationPreviewResponse>('/api/users/me/lexicon/preview', {
+      text,
+      ...(entries !== undefined ? { entries } : {}),
+    }),
+
+  previewLexiconAudio: (text: string, entries?: PronunciationRule[]) =>
+    api.postBlobUrl('/api/users/me/lexicon/preview-audio', {
       text,
       ...(entries !== undefined ? { entries } : {}),
     }),
@@ -523,20 +530,26 @@ export const systemApi = {
 
   fastModeStatus: () => api.get<FastModeStatus>('/api/system/fast-mode/status'),
 
-  downloadFastMode: () => api.post<DownloadProgress>('/api/system/fast-mode/download'),
+  downloadFastMode: (tier: 'B' | 'C' = 'C') =>
+    api.post<DownloadProgress>('/api/system/fast-mode/download', { tier }),
 
   ttsAccelStatus: () => api.get<TtsAccelStatus>('/api/system/tts-accel/status'),
 
-  downloadTtsAccel: (precision: 'fp32' | 'fp16' = 'fp32') =>
+  downloadTtsAccel: (precision: 'fp32' | 'fp16' | 'int8' = 'fp32') =>
     api.post<DownloadProgress>('/api/system/tts-accel/download', { precision }),
 
   configureTtsAccel: (payload: {
     enabled?: boolean;
-    precision?: 'fp32' | 'fp16';
+    precision?: 'fp32' | 'fp16' | 'int8';
     use_gpu?: boolean;
   }) => api.patch<TtsAccelStatus>('/api/system/tts-accel/config', payload),
 
   removeTtsAccel: () => api.delete<TtsAccelStatus>('/api/system/tts-accel'),
+
+  downloadTtsRuntime: () =>
+    api.post<DownloadProgress>('/api/system/tts-accel/runtime/download'),
+
+  removeTtsRuntime: () => api.delete<TtsAccelStatus>('/api/system/tts-accel/runtime'),
 
   /** 400 if no tier is selected, 409 if a download is already running. */
   startDownload: () => api.post<DownloadProgress>('/api/system/setup/download'),

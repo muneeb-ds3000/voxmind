@@ -164,7 +164,7 @@ def chat_with_document(
 
     pc = uf.processed_content
     doc_text = pc.extracted_text or pc.summary or ""
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     with registry.fast_mode_scope(fast_mode):
         res = study_intelligence.answer_document_question(
             doc_text,
@@ -213,7 +213,7 @@ def generate_study_pack_endpoint(
     tracking = _can_track_study_progress(pc)
     if tracking:
         job_progress.start(pc.id, "Synthesizing study flashcards & quiz", total=2)
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with registry.fast_mode_scope(fast_mode):
             pack = study_intelligence.generate_study_pack(
@@ -461,7 +461,7 @@ def generate_podcast_script_endpoint(
     if tracking:
         job_progress.start(pc.id, "Writing two-host podcast script", total=2)
 
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         # 1. Generate multi-speaker dialogue script with requested depth & topics
         with registry.fast_mode_scope(fast_mode):
@@ -604,7 +604,7 @@ def generate_concept_map_endpoint(
     tracking = _can_track_study_progress(pc)
     if tracking:
         job_progress.start(pc.id, "Mapping document concepts to Mermaid", total=2)
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with registry.fast_mode_scope(fast_mode):
             mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
@@ -743,7 +743,7 @@ def recognize_diagram_sketch_endpoint(
     if uf is None or uf.processed_content is None:
         raise _not_found()
 
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with registry.fast_mode_scope(fast_mode):
             recognized = study_intelligence.recognize_diagram_sketch(
@@ -797,7 +797,7 @@ def generate_diagram_studio_endpoint(
     tracking = _can_track_study_progress(pc)
     if tracking:
         job_progress.start(pc.id, "Designing structured diagram with local AI", total=2)
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         try:
             with registry.fast_mode_scope(fast_mode):
@@ -872,7 +872,7 @@ def code_study_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Action must be 'explain' or 'flowchart'.",
         )
-    fast_mode = bool(getattr(current_user, "ai_fast_mode", False))
+    fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with registry.fast_mode_scope(fast_mode):
             res = study_intelligence.study_code_block(
