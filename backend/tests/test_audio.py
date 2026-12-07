@@ -1116,3 +1116,42 @@ def test_collect_kokoro_chunks_splits_multi_sentence_timings():
     assert timings[0].end_time == timings[1].start_time
     assert timings[1].end_time == 1.0
     assert timings[0].end_time < 0.5  # proportional to sentence length
+
+
+def test_stream_audio_exposes_range_and_cors_headers(client: TestClient, monkeypatch):
+    """Cross-origin <audio crossOrigin='anonymous'> needs CORS + Range headers."""
+    auth = _register(client, "cors_audio@example.com")
+    _force_tier(monkeypatch, "A")
+    fid = _extracted_txt(client, auth, "First sentence. Second sentence.")
+    _mock_tts(monkeypatch)
+
+    r_gen = client.post(f"/api/files/{fid}/audio", headers=auth, json={"mode": "full_text"})
+    assert r_gen.status_code == 200
+    assert client.get(f"/api/files/{fid}/status", headers=auth).json()["status"] == "COMPLETED"
+
+    origin = "http://localhost:3000"
+    preflight = client.options(
+        f"/api/files/{fid}/audio?mode=full_text",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "range",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == origin
+
+    ranged = client.get(
+        f"/api/files/{fid}/audio?mode=full_text",
+        headers={**auth, "Origin": origin, "Range": "bytes=0-43"},
+    )
+    assert ranged.status_code == 206
+    assert ranged.headers.get("access-control-allow-origin") == origin
+    assert ranged.headers.get("accept-ranges") == "bytes"
+    assert ranged.headers.get("content-range", "").startswith("bytes 0-43/")
+    exposed = {
+        h.strip().lower()
+        for h in ranged.headers.get("access-control-expose-headers", "").split(",")
+        if h.strip()
+    }
+    assert {"content-range", "accept-ranges", "content-length"}.issubset(exposed)

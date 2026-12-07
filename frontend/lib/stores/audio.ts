@@ -151,7 +151,7 @@ interface AudioState {
   setPlaying: (playing: boolean) => void;
   setProgress: (currentTime: number, duration: number) => void;
   setPlaybackRate: (rate: number) => void;
-  seekTo: (time: number) => void;
+  seekTo: (time: number, autoPlay?: boolean) => void;
   clearSeekTarget: () => void;
   setError: (message: string | null) => void;
   updateTrackUrl: (fileId: number, mode: OutputMode, objectUrl: string) => void;
@@ -335,18 +335,19 @@ export const useAudioStore = create<AudioState>((set, get) => ({
 
   setPlaybackRate: (playbackRate) => set({ playbackRate }),
 
-  seekTo: (time) => {
+  seekTo: (time, autoPlay = true) => {
     const { track } = get();
     if (!track) return;
     const clamped = Math.max(0, time);
+    const nextPlaying = autoPlay ? true : get().isPlaying;
     if (!track.live) {
-      set({ seekTarget: clamped, isPlaying: true });
+      set({ currentTime: clamped, seekTarget: clamped, isPlaying: nextPlaying });
       return;
     }
     const live = track.live;
     const targetChunk = pickLiveChunkForTime(live.chunks, clamped);
     if (!targetChunk || targetChunk.index === live.activeChunkIndex) {
-      set({ currentTime: clamped, seekTarget: clamped, isPlaying: true });
+      set({ currentTime: clamped, seekTarget: clamped, isPlaying: nextPlaying });
       return;
     }
     const seq = ++loadSeq;
@@ -376,7 +377,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
           },
           currentTime: clamped,
           seekTarget: clamped,
-          isPlaying: true,
+          isPlaying: autoPlay ? true : get().isPlaying,
           error: null,
         });
       })

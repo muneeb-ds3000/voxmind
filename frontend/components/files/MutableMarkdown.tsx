@@ -1216,31 +1216,7 @@ export function MutableMarkdown({
     clearJumpRequest,
   ]);
 
-  const lastScrolledIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!activeSentence) {
-      lastScrolledIdRef.current = null;
-      return;
-    }
-    if (activeSentence.id === lastScrolledIdRef.current || !containerRef.current) return;
-    lastScrolledIdRef.current = activeSentence.id;
-    const rafId = requestAnimationFrame(() => {
-      const mark = containerRef.current?.querySelector<HTMLElement>(
-        '[data-active-sentence="true"]',
-      );
-      if (mark) {
-        mark.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      } else {
-        const blockEl = containerRef.current?.querySelector<HTMLElement>(
-          `[data-start-line="${activeSentence.startLine}"]`,
-        );
-        if (blockEl) {
-          blockEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-      }
-    });
-    return () => cancelAnimationFrame(rafId);
-  }, [activeSentence]);
+  // Scrolling is intentionally user-driven via the explicit "Jump to line" button above.
 
   const onSeekToBlock = useCallback(
     (range: BlockRange) => {

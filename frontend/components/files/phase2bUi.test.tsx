@@ -246,3 +246,36 @@ describe('PipelineStepper Listen now button', () => {
     expect(summarizing).not.toContain('Listen now');
   });
 });
+
+describe('AudioDock cross-origin playback & scrubber state', () => {
+  beforeEach(() => {
+    resetAudioStore();
+    vi.restoreAllMocks();
+  });
+
+  it('seekTo preserves paused state when autoPlay=false and plays by default', () => {
+    useAudioStore.setState({
+      track: {
+        fileId: 2,
+        filename: 'metamorphosis.pdf',
+        mode: 'full_text',
+        objectUrl: 'http://127.0.0.1:8000/api/files/2/audio?mode=full_text&mt=tok',
+        durationSeconds: 6886,
+      },
+      isPlaying: false,
+      currentTime: 10,
+      duration: 6886,
+    });
+
+    useAudioStore.getState().seekTo(42, false);
+    let st = useAudioStore.getState();
+    expect(st.currentTime).toBe(42);
+    expect(st.seekTarget).toBe(42);
+    expect(st.isPlaying).toBe(false);
+
+    useAudioStore.getState().seekTo(84);
+    st = useAudioStore.getState();
+    expect(st.currentTime).toBe(84);
+    expect(st.isPlaying).toBe(true);
+  });
+});

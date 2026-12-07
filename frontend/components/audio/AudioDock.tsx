@@ -22,7 +22,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useMotionDisabled } from '@/components/ui/Motion';
@@ -31,6 +31,7 @@ import { mediaTokenStore } from '@/lib/api/mediaToken';
 import {
   ensureAudioAnalyser,
   notifyAudioPlaybackState,
+  resumeAudioAnalyser,
   subscribeAudioEnergy,
 } from '@/lib/audio/analyserBridge';
 import { useAudioStore } from '@/lib/stores/audio';
@@ -91,17 +92,49 @@ export function AudioDock() {
   } = useAudioStore();
 
   const prefs = usePrefs();
+  const motionDisabled = useMotionDisabled();
   const [downloading, setDownloading] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const retriedStreamKeyRef = useRef<string | null>(null);
   const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const preloadedChunkKeyRef = useRef<string | null>(null);
+  const isPointerScrubbingRef = useRef(false);
+  const scrubValueRef = useRef<number | null>(null);
+  const [scrubState, setScrubState] = useState<{ key: string; time: number } | null>(null);
   const [timingState, setTimingState] = useState<{
     key: string;
     timings: AudioTimingSpan[];
   } | null>(null);
 
   const trackKey = track ? `${track.fileId}:${track.mode}` : null;
+  const isScrubbing = Boolean(scrubState && trackKey && scrubState.key === trackKey);
+  const activeScrubTime = isScrubbing ? scrubState!.time : null;
+  const totalDuration = duration || track?.durationSeconds || 0;
+
+  const commitScrub = useCallback(() => {
+    if (!isPointerScrubbingRef.current && scrubValueRef.current === null) {
+      return;
+    }
+    const finalVal = scrubValueRef.current;
+    isPointerScrubbingRef.current = false;
+    scrubValueRef.current = null;
+    setScrubState(null);
+    if (finalVal !== null) {
+      if (isPlaying) resumeAudioAnalyser(audioRef.current);
+      seekTo(finalVal, isPlaying);
+    }
+  }, [isPlaying, seekTo]);
+
+  useEffect(() => {
+    if (!isScrubbing) return;
+    const onWinRelease = () => commitScrub();
+    window.addEventListener('pointerup', onWinRelease);
+    window.addEventListener('pointercancel', onWinRelease);
+    return () => {
+      window.removeEventListener('pointerup', onWinRelease);
+      window.removeEventListener('pointercancel', onWinRelease);
+    };
+  }, [isScrubbing, commitScrub]);
   const isLiveTrack = Boolean(track?.live);
   const nextLiveChunkIndex = useMemo(() => {
     if (!track?.live) return null;
@@ -128,6 +161,7 @@ export function AudioDock() {
         if (!active || !url || url.startsWith('blob:')) return;
         const preloader = preloadAudioRef.current ?? new Audio();
         preloadAudioRef.current = preloader;
+        preloader.crossOrigin = 'anonymous';
         preloader.preload = 'auto';
         if (preloader.src !== url) preloader.src = url;
       })
@@ -224,13 +258,16 @@ export function AudioDock() {
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !track) return;
-    ensureAudioAnalyser(el);
+    if (el.crossOrigin !== 'anonymous') {
+      el.crossOrigin = 'anonymous';
+    }
     el.playbackRate = playbackRate;
     el.volume = prefs.audioVolume;
     if (el.src !== track.objectUrl) {
       el.src = track.objectUrl;
       el.load();
     }
+    ensureAudioAnalyser(el);
     if (isPlaying) {
       notifyAudioPlaybackState(el, true);
       el.play().catch(() => setPlaying(false));
@@ -266,13 +303,24 @@ export function AudioDock() {
 
   if (!track && !isLoading && !error && queue.length === 0) return null;
 
-  const totalDuration = duration || track?.durationSeconds || 0;
-  const pct = totalDuration > 0 ? Math.min(100, (currentTime / totalDuration) * 100) : 0;
+  const displayTime = activeScrubTime ?? currentTime;
+  const displayPct =
+    totalDuration > 0
+      ? Math.max(0, Math.min(100, (displayTime / totalDuration) * 100))
+      : 0;
+
+  const computeScrubTimeFromClientX = (clientX: number, el: HTMLElement): number | null => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || totalDuration <= 0) return null;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return ratio * totalDuration;
+  };
 
   const seekBy = (deltaSeconds: number) => {
     const cap = totalDuration > 0 ? totalDuration : currentTime + Math.max(0, deltaSeconds);
     const nextTime = Math.max(0, Math.min(cap, currentTime + deltaSeconds));
-    seekTo(nextTime);
+    if (isPlaying) resumeAudioAnalyser(audioRef.current);
+    seekTo(nextTime, isPlaying);
   };
 
   const handleSpeedCycle = () => {
@@ -311,6 +359,7 @@ export function AudioDock() {
       <div className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border-[1.5px] border-blue/20 bg-paper/85 backdrop-blur-xl shadow-[0_14px_40px_-10px_rgba(37,99,235,0.18)]">
         <audio
           ref={audioRef}
+          crossOrigin="anonymous"
           onPlay={(e) => {
             retriedStreamKeyRef.current = null;
             notifyAudioPlaybackState(e.currentTarget, true);
@@ -318,6 +367,7 @@ export function AudioDock() {
           onPause={(e) => notifyAudioPlaybackState(e.currentTarget, false)}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
+            if (el.seeking || useAudioStore.getState().seekTarget !== null) return;
             const live = track?.live;
             const globalTime = (live?.chunkStartOffset ?? 0) + el.currentTime;
             const reportedDur = live
@@ -371,7 +421,7 @@ export function AudioDock() {
                     ? await audioApi.liveChunkUrl(track.fileId, live.activeChunkIndex, track.mode)
                     : await audioApi.streamUrl(track.fileId, track.mode);
                   useAudioStore.getState().updateTrackUrl(track.fileId, track.mode, freshUrl);
-                  if (savedGlobalTime > 0) useAudioStore.getState().seekTo(savedGlobalTime);
+                  if (savedGlobalTime > 0) useAudioStore.getState().seekTo(savedGlobalTime, wasPlaying);
                   useAudioStore.getState().setPlaying(wasPlaying);
                   return;
                 } catch {
@@ -560,7 +610,10 @@ export function AudioDock() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPlaying(!isPlaying)}
+                  onClick={() => {
+                    if (!isPlaying) resumeAudioAnalyser(audioRef.current);
+                    setPlaying(!isPlaying);
+                  }}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
                   title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
                   className="flex size-9 items-center justify-center rounded-full bg-blue text-white shadow-xs hover:brightness-110 transition-all"
@@ -621,27 +674,95 @@ export function AudioDock() {
                       </span>
                     )}
                   </div>
-                  <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
-                    {formatTime(currentTime)} / {formatTime(totalDuration)}
+                  <span
+                    className={cn(
+                      'shrink-0 font-mono text-[11px] tabular-nums transition-colors',
+                      isScrubbing ? 'font-semibold text-blue-ink' : 'text-muted',
+                    )}
+                  >
+                    {formatTime(displayTime)} / {formatTime(totalDuration)}
                   </span>
                 </div>
 
-                <input
-                  type="range"
-                  min={0}
-                  max={totalDuration || 1}
-                  step={0.25}
-                  value={currentTime}
-                  aria-label="Audio timeline"
-                  onChange={(e) => {
-                    const val = Number.parseFloat(e.target.value);
-                    seekTo(val);
-                  }}
-                  style={{
-                    background: `linear-gradient(to right, var(--blue) ${pct}%, var(--line) ${pct}%)`,
-                  }}
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-blue"
-                />
+                <div className="group relative flex h-5 w-full select-none items-center touch-none">
+                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-line/80 transition-[height] duration-150 group-hover:h-2">
+                    <div
+                      className={cn(
+                        'h-full rounded-full bg-blue',
+                        !isScrubbing && !motionDisabled && 'transition-[width] duration-150 ease-out',
+                      )}
+                      style={{ width: `${displayPct}%` }}
+                    />
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className={cn(
+                      'pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue shadow-[0_0_0_2px_var(--paper),0_2px_6px_rgba(37,99,235,0.4)]',
+                      isScrubbing
+                        ? 'size-4 scale-110 ring-4 ring-blue/25'
+                        : 'size-3 group-hover:size-3.5 group-focus-within:size-3.5 group-focus-within:ring-4 group-focus-within:ring-blue/25',
+                      !isScrubbing &&
+                        !motionDisabled &&
+                        'transition-[left,width,height,transform,box-shadow] duration-150 ease-out',
+                    )}
+                    style={{ left: `${displayPct}%` }}
+                  />
+                  <input
+                    type="range"
+                    min={0}
+                    max={totalDuration || 1}
+                    step="any"
+                    value={Math.min(displayTime, totalDuration || 1)}
+                    aria-label="Audio timeline"
+                    aria-valuetext={`${formatTime(displayTime)} of ${formatTime(totalDuration)}`}
+                    onPointerDown={(e) => {
+                      isPointerScrubbingRef.current = true;
+                      if (trackKey) {
+                        const fromX = computeScrubTimeFromClientX(e.clientX, e.currentTarget);
+                        if (fromX !== null) {
+                          scrubValueRef.current = fromX;
+                          setScrubState({ key: trackKey, time: fromX });
+                        }
+                      }
+                      try {
+                        e.currentTarget.setPointerCapture?.(e.pointerId);
+                      } catch {
+                        /* ignore synthetic events */
+                      }
+                    }}
+                    onPointerMove={(e) => {
+                      if (!isPointerScrubbingRef.current || !trackKey) return;
+                      const fromX = computeScrubTimeFromClientX(e.clientX, e.currentTarget);
+                      if (fromX !== null) {
+                        scrubValueRef.current = fromX;
+                        setScrubState({ key: trackKey, time: fromX });
+                      }
+                    }}
+                    onPointerUp={() => commitScrub()}
+                    onPointerCancel={() => commitScrub()}
+                    onLostPointerCapture={() => commitScrub()}
+                    onBlur={() => commitScrub()}
+                    onChange={(e) => {
+                      const cap = totalDuration || 1;
+                      const raw = Number.parseFloat(e.target.value);
+                      if (Number.isNaN(raw)) return;
+                      const val = Math.max(0, Math.min(cap, raw));
+                      if (isPointerScrubbingRef.current && trackKey) {
+                        if (
+                          scrubValueRef.current === null ||
+                          e.currentTarget.getBoundingClientRect().width === 0
+                        ) {
+                          scrubValueRef.current = val;
+                          setScrubState({ key: trackKey, time: val });
+                        }
+                        return;
+                      }
+                      if (isPlaying) resumeAudioAnalyser(audioRef.current);
+                      seekTo(val, isPlaying);
+                    }}
+                    className="absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </div>
               </div>
 
               {/* Utilities */}

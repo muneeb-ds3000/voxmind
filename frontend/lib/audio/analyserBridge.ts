@@ -32,10 +32,66 @@ let sharedContext: AudioContext | null = null;
 let activeElement: HTMLAudioElement | null = null;
 let rafId: number | null = null;
 let smoothedEnergy = 0;
+let gestureUnlockBound = false;
 const smoothedBands = new Array<number>(BAND_COUNT).fill(0);
 
 type AudioFrameListener = (frame: AudioFrame) => void;
 const listeners = new Set<AudioFrameListener>();
+
+function bindGestureUnlock(): void {
+  if (typeof window === 'undefined' || gestureUnlockBound) return;
+  gestureUnlockBound = true;
+
+  const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'click'];
+  const cleanup = () => {
+    for (const evt of events) {
+      window.removeEventListener(evt, onGesture);
+    }
+    gestureUnlockBound = false;
+  };
+  const onGesture = () => {
+    if (!sharedContext) return;
+    if (sharedContext.state === 'suspended') {
+      void sharedContext
+        .resume()
+        .then(() => {
+          if (sharedContext?.state === 'running') cleanup();
+        })
+        .catch(() => {});
+      return;
+    }
+    if (sharedContext.state === 'running') {
+      cleanup();
+    }
+  };
+
+  for (const evt of events) {
+    window.addEventListener(evt, onGesture, { passive: true });
+  }
+}
+
+function isUntrustedCrossOriginMedia(audioEl: HTMLAudioElement): boolean {
+  const mode = (
+    audioEl.crossOrigin ??
+    audioEl.getAttribute('crossorigin') ??
+    ''
+  ).toLowerCase();
+  if (mode === 'anonymous' || mode === 'use-credentials') return false;
+  const rawSrc =
+    audioEl.currentSrc || audioEl.src || audioEl.getAttribute('src') || '';
+  if (!rawSrc || rawSrc.startsWith('blob:') || rawSrc.startsWith('data:')) {
+    return false;
+  }
+  try {
+    const resolved = new URL(rawSrc, window.location.href);
+    return (
+      (resolved.protocol === 'http:' || resolved.protocol === 'https:') &&
+      resolved.origin !== window.location.origin
+    );
+  } catch {
+    return false;
+  }
+}
 
 function getAudioContextConstructor(): typeof AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -51,6 +107,7 @@ function getOrCreateContext(): AudioContext | null {
   const Ctor = getAudioContextConstructor();
   if (!Ctor) return null;
   sharedContext = new Ctor();
+  bindGestureUnlock();
   return sharedContext;
 }
 
@@ -67,6 +124,12 @@ export function ensureAudioAnalyser(
   if (existing) {
     activeElement = audioEl;
     return existing;
+  }
+
+  // Never route an untrusted cross-origin <audio> element through Web Audio
+  // without CORS, or Chromium outputs total silence while time advances.
+  if (isUntrustedCrossOriginMedia(audioEl)) {
+    return null;
   }
 
   const ctx = getOrCreateContext();
@@ -102,6 +165,7 @@ export function resumeAudioAnalyser(audioEl: HTMLAudioElement | null): void {
   const bundle = ensureAudioAnalyser(audioEl);
   if (!bundle) return;
   if (bundle.ctx.state === 'suspended') {
+    bindGestureUnlock();
     void bundle.ctx.resume().catch(() => {});
   }
   startLoopIfNeeded();
