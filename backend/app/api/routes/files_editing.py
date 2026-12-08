@@ -34,6 +34,7 @@ from app.schemas.refinement import (
     RewriteSelectionResponse,
 )
 from app.services import (
+    ai_queue,
     document_export,
     job_progress,
     storage,
@@ -323,7 +324,10 @@ def rewrite_selection_endpoint(
 
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot("llm", priority=0, label="Rewriting selection"),
+        ):
             rewritten = rewrite_service.rewrite_selection(
                 source=source,
                 selection=payload.selection,
@@ -333,6 +337,10 @@ def rewrite_selection_endpoint(
                 context_before=payload.context_before,
                 context_after=payload.context_after,
             )
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     except ModelUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)

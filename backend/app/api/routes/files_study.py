@@ -27,6 +27,7 @@ from app.api.deps import (
 )
 from app.core.tiers import (
     Tier,
+    get_active_profile,
     get_active_tier,
 )
 from app.crud import file as file_crud
@@ -61,6 +62,7 @@ from app.schemas.study_intelligence import (
 )
 from app.services import study_intelligence
 from app.services import (
+    ai_queue,
     document_export,
     job_progress,
 )
@@ -68,6 +70,7 @@ from app.services.audio import (
     audio_file,
     narration_prefs,
 )
+from app.services.audio.tts import kokoro_onnx_backend
 from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
 import logging
@@ -165,17 +168,25 @@ def chat_with_document(
     pc = uf.processed_content
     doc_text = pc.extracted_text or pc.summary or ""
     fast_mode = registry.fast_mode_for_user(current_user)
-    with registry.fast_mode_scope(fast_mode):
-        res = study_intelligence.answer_document_question(
-            doc_text,
-            payload.message,
-            history=payload.history,
-            tier=tier,
-            db=db,
-            file_id=uf.id,
-            user_id=current_user.id,
-            page_count=pc.page_count,
-        )
+    try:
+        with (
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot("llm", priority=0, label="Document Copilot Q&A"),
+        ):
+            res = study_intelligence.answer_document_question(
+                doc_text,
+                payload.message,
+                history=payload.history,
+                tier=tier,
+                db=db,
+                file_id=uf.id,
+                user_id=current_user.id,
+                page_count=pc.page_count,
+            )
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     return DocumentChatResponse(**res)
 
 
@@ -215,7 +226,16 @@ def generate_study_pack_endpoint(
         job_progress.start(pc.id, "Synthesizing study flashcards & quiz", total=2)
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            job_progress.job_scope(pc.id),
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot(
+                "llm",
+                priority=0,
+                label="Generating study pack",
+                progress_id=pc.id if tracking else None,
+            ),
+        ):
             pack = study_intelligence.generate_study_pack(
                 doc_text,
                 num_cards=req.num_cards,
@@ -245,6 +265,10 @@ def generate_study_pack_endpoint(
 
         if tracking:
             job_progress.finish(pc.id)
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     finally:
         if tracking:
             job_progress.discard_if_unfinished(pc.id)
@@ -463,42 +487,66 @@ def generate_podcast_script_endpoint(
 
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        # 1. Generate multi-speaker dialogue script with requested depth & topics
-        with registry.fast_mode_scope(fast_mode):
-            res = study_intelligence.generate_podcast_dialogue(
-                doc_text,
-                depth=req.depth,
-                selected_topics=req.selected_topics,
-                duo=req.duo,
-                tier=tier,
-            )
-
-        # 2. Synthesize tier-resolved TTS audio for the podcast dialogue
-        has_audio = False
-        audio_url = None
-        duration_seconds = 0.0
-
-        try:
-            combined_audio, enriched_dialogue, dur = (
-                study_intelligence.synthesize_podcast_audio(
-                    res["dialogue"],
-                    duo=req.duo,
+        with job_progress.job_scope(pc.id):
+            # 1. Generate multi-speaker dialogue script with requested depth & topics
+            with (
+                registry.fast_mode_scope(fast_mode),
+                ai_queue.slot(
+                    "llm",
+                    priority=0,
+                    label="Writing podcast script",
                     progress_id=pc.id if tracking else None,
-                    custom_lexicon=user_crud.get_custom_lexicon(current_user),
+                ),
+            ):
+                res = study_intelligence.generate_podcast_dialogue(
+                    doc_text,
+                    depth=req.depth,
+                    selected_topics=req.selected_topics,
+                    duo=req.duo,
+                    tier=tier,
                 )
+
+            # 2. Synthesize tier-resolved TTS audio for the podcast dialogue
+            has_audio = False
+            audio_url = None
+            duration_seconds = 0.0
+
+            prof = get_active_profile(tier)
+            onnx_active = kokoro_onnx_backend.status_dict().get("active_backend")
+            tts_lane: ai_queue.LaneName = (
+                "llm"
+                if prof.strict_sequential or onnx_active == "kokoro-onnx-cuda"
+                else "tts"
             )
-            res["dialogue"] = enriched_dialogue
-            duration_seconds = dur
+            try:
+                with ai_queue.slot(
+                    tts_lane,
+                    priority=0,
+                    label="Synthesizing podcast audio",
+                    progress_id=pc.id if tracking else None,
+                ):
+                    combined_audio, enriched_dialogue, dur = (
+                        study_intelligence.synthesize_podcast_audio(
+                            res["dialogue"],
+                            duo=req.duo,
+                            progress_id=pc.id if tracking else None,
+                            custom_lexicon=user_crud.get_custom_lexicon(current_user),
+                        )
+                    )
+                res["dialogue"] = enriched_dialogue
+                duration_seconds = dur
 
-            p_dir = audio_file.audio_dir(current_user.id, pc.id)
-            p_dir.mkdir(parents=True, exist_ok=True)
-            podcast_file = p_dir / "podcast.wav"
-            audio_file.write_wav(combined_audio, podcast_file)
+                p_dir = audio_file.audio_dir(current_user.id, pc.id)
+                p_dir.mkdir(parents=True, exist_ok=True)
+                podcast_file = p_dir / "podcast.wav"
+                audio_file.write_wav(combined_audio, podcast_file)
 
-            has_audio = True
-            audio_url = f"/api/files/{file_id}/podcast/audio"
-        except Exception as exc:
-            logger.warning("Could not synthesize podcast audio: %s", exc)
+                has_audio = True
+                audio_url = f"/api/files/{file_id}/podcast/audio"
+            except job_progress.JobCancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Could not synthesize podcast audio: %s", exc)
 
         res["has_audio"] = has_audio
         res["audio_url"] = audio_url
@@ -518,6 +566,10 @@ def generate_podcast_script_endpoint(
         if tracking:
             job_progress.finish(pc.id)
         return PodcastResponse(**res)
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     finally:
         if tracking:
             job_progress.discard_if_unfinished(pc.id)
@@ -606,7 +658,16 @@ def generate_concept_map_endpoint(
         job_progress.start(pc.id, "Mapping document concepts to Mermaid", total=2)
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            job_progress.job_scope(pc.id),
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot(
+                "llm",
+                priority=0,
+                label="Generating concept map",
+                progress_id=pc.id if tracking else None,
+            ),
+        ):
             mermaid_code = study_intelligence.generate_mermaid_concept_map(doc_text, tier=tier)
         if tracking:
             job_progress.advance(pc.id)
@@ -745,11 +806,18 @@ def recognize_diagram_sketch_endpoint(
 
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot("llm", priority=0, label="Recognizing diagram sketch"),
+        ):
             recognized = study_intelligence.recognize_diagram_sketch(
                 payload.image_base64,
                 tier=tier,
             )
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -800,7 +868,16 @@ def generate_diagram_studio_endpoint(
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
         try:
-            with registry.fast_mode_scope(fast_mode):
+            with (
+                job_progress.job_scope(pc.id),
+                registry.fast_mode_scope(fast_mode),
+                ai_queue.slot(
+                    "llm",
+                    priority=0,
+                    label="Designing diagram",
+                    progress_id=pc.id if tracking else None,
+                ),
+            ):
                 generated = study_intelligence.generate_structured_diagram(
                     raw_doc if use_doc else "",
                     diagram_type=payload.diagram_type,
@@ -808,6 +885,11 @@ def generate_diagram_studio_endpoint(
                     direction=payload.direction,
                     tier=tier,
                 )
+        except job_progress.JobCancelledError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
         except ModelUnavailableError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -874,7 +956,10 @@ def code_study_endpoint(
         )
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot("llm", priority=0, label="Analyzing code block"),
+        ):
             res = study_intelligence.study_code_block(
                 code=payload.code,
                 language=payload.language,
@@ -883,6 +968,10 @@ def code_study_endpoint(
                 document_context=uf.processed_content.extracted_text,
                 filename=uf.original_filename,
             )
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)

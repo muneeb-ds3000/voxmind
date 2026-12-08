@@ -523,40 +523,43 @@ def generate_text(
     num_predict: int | None = None,
 ) -> str:
     """Generate text from a prompt (Summarize/Explain reuse this later)."""
+    from app.services import ai_queue
+
     active_id = job_progress.current_job_id()
     job_progress.raise_if_cancelled(active_id)
-    _prepare_memory_for_llm(model)
-    ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
-        model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
-    )
-    t0 = time.perf_counter()
-    kwargs: dict[str, Any] = {
-        "model": model,
-        "prompt": prompt,
-        "options": _runtime_options(
-            temperature,
+    with ai_queue.slot("llm", priority=0, label="Local AI", progress_id=active_id):
+        _prepare_memory_for_llm(model)
+        ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
+            model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+        )
+        t0 = time.perf_counter()
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "prompt": prompt,
+            "options": _runtime_options(
+                temperature,
+                model=model,
+                num_ctx=ctx,
+                num_thread=resolved_threads,
+                num_predict=num_predict,
+            ),
+            "keep_alive": resolved_keep,
+            "think": think,
+        }
+        if format is not None:
+            kwargs["format"] = format
+        resp = _fetch_client(host, short_timeout=False).generate(**kwargs)
+        job_progress.raise_if_cancelled(active_id)
+        wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        record_perf(
+            "llm_generate",
             model=model,
             num_ctx=ctx,
-            num_thread=resolved_threads,
-            num_predict=num_predict,
-        ),
-        "keep_alive": resolved_keep,
-        "think": think,
-    }
-    if format is not None:
-        kwargs["format"] = format
-    resp = _fetch_client(host, short_timeout=False).generate(**kwargs)
-    job_progress.raise_if_cancelled(active_id)
-    wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    record_perf(
-        "llm_generate",
-        model=model,
-        num_ctx=ctx,
-        temperature=temperature,
-        wall_ms=wall_ms,
-        **ollama_timing_fields(resp),
-    )
-    return _extract_text(resp)
+            temperature=temperature,
+            wall_ms=wall_ms,
+            **ollama_timing_fields(resp),
+        )
+        return _extract_text(resp)
 
 
 def generate_text_streamed(
@@ -572,74 +575,77 @@ def generate_text_streamed(
     num_predict: int | None = None,
 ) -> str:
     """Generate text, reporting each piece as it arrives, and return the whole."""
+    from app.services import ai_queue
+
     active_id = job_progress.current_job_id()
     job_progress.raise_if_cancelled(active_id)
-    _prepare_memory_for_llm(model)
-    ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
-        model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
-    )
-    t0 = time.perf_counter()
-    resp = _fetch_client(host, short_timeout=False).generate(
-        model=model,
-        prompt=prompt,
-        options=_runtime_options(
-            temperature,
+    with ai_queue.slot("llm", priority=0, label="Local AI", progress_id=active_id):
+        _prepare_memory_for_llm(model)
+        ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
+            model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+        )
+        t0 = time.perf_counter()
+        resp = _fetch_client(host, short_timeout=False).generate(
+            model=model,
+            prompt=prompt,
+            options=_runtime_options(
+                temperature,
+                model=model,
+                num_ctx=ctx,
+                num_thread=resolved_threads,
+                num_predict=num_predict,
+            ),
+            keep_alive=resolved_keep,
+            stream=True,
+            think=think,
+        )
+
+        parts: list[str] = []
+        final_chunk: Any = None
+        last_piece: Any = None
+        close_fn = getattr(resp, "close", None)
+        if active_id is not None and callable(close_fn):
+            job_progress.register_abort(active_id, close_fn)
+        try:
+            try:
+                for piece in resp:
+                    if job_progress.is_cancelled(active_id):
+                        if callable(close_fn):
+                            try:
+                                close_fn()
+                            except Exception:
+                                pass
+                        raise job_progress.JobCancelledError("Cancelled by user.")
+                    last_piece = piece
+                    if _chunk_field(piece, "done"):
+                        final_chunk = piece
+                    delta = _delta_of(piece)
+                    if not delta:
+                        continue
+                    parts.append(delta)
+                    try:
+                        on_delta(delta)
+                    except Exception:  # noqa: BLE001 - a broken observer is not a failed job
+                        logger.debug("Stream observer raised; continuing generation.", exc_info=True)
+            except job_progress.JobCancelledError:
+                raise
+            except Exception:
+                if job_progress.is_cancelled(active_id):
+                    raise job_progress.JobCancelledError("Cancelled by user.") from None
+                raise
+        finally:
+            job_progress.clear_abort(active_id)
+        job_progress.raise_if_cancelled(active_id)
+        wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        record_perf(
+            "llm_stream",
             model=model,
             num_ctx=ctx,
-            num_thread=resolved_threads,
-            num_predict=num_predict,
-        ),
-        keep_alive=resolved_keep,
-        stream=True,
-        think=think,
-    )
-
-    parts: list[str] = []
-    final_chunk: Any = None
-    last_piece: Any = None
-    close_fn = getattr(resp, "close", None)
-    if active_id is not None and callable(close_fn):
-        job_progress.register_abort(active_id, close_fn)
-    try:
-        try:
-            for piece in resp:
-                if job_progress.is_cancelled(active_id):
-                    if callable(close_fn):
-                        try:
-                            close_fn()
-                        except Exception:
-                            pass
-                    raise job_progress.JobCancelledError("Cancelled by user.")
-                last_piece = piece
-                if _chunk_field(piece, "done"):
-                    final_chunk = piece
-                delta = _delta_of(piece)
-                if not delta:
-                    continue
-                parts.append(delta)
-                try:
-                    on_delta(delta)
-                except Exception:  # noqa: BLE001 - a broken observer is not a failed job
-                    logger.debug("Stream observer raised; continuing generation.", exc_info=True)
-        except job_progress.JobCancelledError:
-            raise
-        except Exception:
-            if job_progress.is_cancelled(active_id):
-                raise job_progress.JobCancelledError("Cancelled by user.") from None
-            raise
-    finally:
-        job_progress.clear_abort(active_id)
-    job_progress.raise_if_cancelled(active_id)
-    wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    record_perf(
-        "llm_stream",
-        model=model,
-        num_ctx=ctx,
-        temperature=temperature,
-        wall_ms=wall_ms,
-        **ollama_timing_fields(final_chunk if final_chunk is not None else last_piece),
-    )
-    return "".join(parts).strip()
+            temperature=temperature,
+            wall_ms=wall_ms,
+            **ollama_timing_fields(final_chunk if final_chunk is not None else last_piece),
+        )
+        return "".join(parts).strip()
 
 
 def _delta_of(piece: Any) -> str:
@@ -728,36 +734,41 @@ def generate_with_image(
 
     The image bytes are base64-encoded — Gemma's multimodal input format.
     """
-    _prepare_memory_for_llm(model)
-    ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
-        model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
-    )
-    t0 = time.perf_counter()
-    data, downscaled, orig_size, sent_size = prepare_vision_image(image_path)
-    encoded = base64.b64encode(data).decode("ascii")
-    resp = _fetch_client(host, short_timeout=False).generate(
-        model=model,
-        prompt=prompt,
-        images=[encoded],
-        options=_runtime_options(
-            temperature, model=model, num_ctx=ctx, num_thread=resolved_threads
-        ),
-        keep_alive=resolved_keep,
-        think=think,
-    )
-    wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    record_perf(
-        "vision",
-        model=model,
-        num_ctx=ctx,
-        temperature=temperature,
-        orig_size=list(orig_size) if orig_size else None,
-        sent_size=list(sent_size) if sent_size else None,
-        downscaled=downscaled,
-        wall_ms=wall_ms,
-        **ollama_timing_fields(resp),
-    )
-    return _extract_text(resp)
+    from app.services import ai_queue
+
+    active_id = job_progress.current_job_id()
+    job_progress.raise_if_cancelled(active_id)
+    with ai_queue.slot("llm", priority=0, label="Vision AI", progress_id=active_id):
+        _prepare_memory_for_llm(model)
+        ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
+            model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+        )
+        t0 = time.perf_counter()
+        data, downscaled, orig_size, sent_size = prepare_vision_image(image_path)
+        encoded = base64.b64encode(data).decode("ascii")
+        resp = _fetch_client(host, short_timeout=False).generate(
+            model=model,
+            prompt=prompt,
+            images=[encoded],
+            options=_runtime_options(
+                temperature, model=model, num_ctx=ctx, num_thread=resolved_threads
+            ),
+            keep_alive=resolved_keep,
+            think=think,
+        )
+        wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        record_perf(
+            "vision",
+            model=model,
+            num_ctx=ctx,
+            temperature=temperature,
+            orig_size=list(orig_size) if orig_size else None,
+            sent_size=list(sent_size) if sent_size else None,
+            downscaled=downscaled,
+            wall_ms=wall_ms,
+            **ollama_timing_fields(resp),
+        )
+        return _extract_text(resp)
 
 
 def list_running_models(host: str | None = None) -> list[dict[str, Any]]:

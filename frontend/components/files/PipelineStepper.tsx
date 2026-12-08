@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils/cn';
 import { parseExtractedText } from '@/lib/utils/parseExtractedText';
 import {
   formatElapsed,
+  formatRemainingEta,
   getCompletionLabel,
 } from '@/lib/utils/pipelineLabels';
 import type {
@@ -168,8 +169,9 @@ export function PipelineStepper({
       engineIcon = <FileText className="size-4 text-blue-ink animate-pulse" />;
     }
 
+    const isQueued = Boolean(jobProgress?.queued);
     const isDeterminate = Boolean(
-      jobProgress && jobProgress.determinate && jobProgress.total > 0,
+      !isQueued && jobProgress && jobProgress.determinate && jobProgress.total > 0,
     );
     const percent = isDeterminate
       ? Math.min(
@@ -196,8 +198,18 @@ export function PipelineStepper({
         ? ` (${unitLabel} ${Math.min(jobProgress.current + 1, jobProgress.total)} of ${jobProgress.total})`
         : '';
     const liveElapsed = serverElapsed + extraSeconds;
-    const stageLabel =
-      (jobProgress?.stage ?? STATUS_LABEL[file.status] ?? modelSub) + progressDetail;
+    const liveEtaLabel =
+      !isQueued &&
+      typeof jobProgress?.eta_seconds === 'number' &&
+      jobProgress.eta_seconds > 0
+        ? formatRemainingEta(Math.max(1, jobProgress.eta_seconds - extraSeconds))
+        : null;
+    const stageLabel = isQueued
+      ? (jobProgress?.stage ??
+          (jobProgress?.waiting_for
+            ? `Queued — waiting for ${jobProgress.waiting_for}`
+            : 'Queued — waiting for active AI job'))
+      : (jobProgress?.stage ?? STATUS_LABEL[file.status] ?? modelSub) + progressDetail;
     const barWidthPercent = percent !== null ? Math.max(percent, isDeterminate && percent === 0 ? 4 : 0) : null;
 
     return (
@@ -215,6 +227,11 @@ export function PipelineStepper({
                     Tier {tier}
                   </span>
                 )}
+                {isQueued && (
+                  <span className="rounded-full border border-sunny/45 bg-sunny-wash px-1.5 py-0.2 text-[9px] font-semibold text-amber-ink">
+                    Queued{jobProgress?.queue_position ? ` #${jobProgress.queue_position}` : ''}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-muted">{stageLabel}</p>
             </div>
@@ -230,6 +247,11 @@ export function PipelineStepper({
                 <Headphones className="size-3" aria-hidden="true" />
                 <span>Listen now</span>
               </button>
+            )}
+            {liveEtaLabel && (
+              <span className="font-mono text-[11px] font-medium text-muted">
+                {liveEtaLabel}
+              </span>
             )}
             {percent !== null && (
               <span className="font-mono text-xs font-bold text-blue-ink">

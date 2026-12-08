@@ -266,8 +266,14 @@ export interface JobProgress {
   determinate: boolean;
   /** Time so far while running; the final duration once `done`. */
   elapsed_seconds: number;
+  /** Moving-average estimated remaining seconds on multi-unit jobs. */
+  eta_seconds?: number | null;
   /** True once finished, so the UI reports a duration instead of a clock. */
   done: boolean;
+  /** True while waiting for an earlier global AI job slot to finish. */
+  queued?: boolean;
+  queue_position?: number;
+  waiting_for?: string | null;
 }
 
 export interface FileStatus {

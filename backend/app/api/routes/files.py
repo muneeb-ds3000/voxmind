@@ -825,6 +825,23 @@ def stream_generation(
     )
 
 
+def _serialize_progress(progress: job_progress.JobProgress | None) -> JobProgressRead | None:
+    if progress is None:
+        return None
+    return JobProgressRead(
+        stage=progress.stage,
+        current=progress.current,
+        total=progress.total,
+        determinate=progress.determinate,
+        elapsed_seconds=round(progress.elapsed_seconds, 1),
+        eta_seconds=progress.eta_seconds,
+        done=progress.done,
+        queued=progress.queued,
+        queue_position=progress.queue_position,
+        waiting_for=progress.waiting_for,
+    )
+
+
 @router.get(
     "/{file_id}/status",
     response_model=FileStatus,
@@ -841,18 +858,7 @@ def get_file_status(
     return FileStatus(
         status=pc.status,
         error_message=pc.error_message,
-        progress=(
-            None
-            if progress is None
-            else JobProgressRead(
-                stage=progress.stage,
-                current=progress.current,
-                total=progress.total,
-                determinate=progress.determinate,
-                elapsed_seconds=round(progress.elapsed_seconds, 1),
-                done=progress.done,
-            )
-        ),
+        progress=_serialize_progress(progress),
     )
 
 
@@ -890,18 +896,7 @@ def cancel_file_job(
     return FileStatus(
         status=pc.status,
         error_message=pc.error_message,
-        progress=(
-            None
-            if progress is None
-            else JobProgressRead(
-                stage=progress.stage,
-                current=progress.current,
-                total=progress.total,
-                determinate=progress.determinate,
-                elapsed_seconds=round(progress.elapsed_seconds, 1),
-                done=progress.done,
-            )
-        ),
+        progress=_serialize_progress(progress),
     )
 
 

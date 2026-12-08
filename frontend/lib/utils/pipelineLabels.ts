@@ -10,6 +10,23 @@ export function formatElapsed(seconds?: number): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
+export function formatRemainingEta(seconds?: number | null): string | null {
+  if (seconds === undefined || seconds === null || !Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  const total = Math.max(1, Math.round(seconds));
+  if (total < 5) return '~<5s left';
+  if (total < 60) return `~${total}s left`;
+  if (total < 3600) {
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return secs >= 10 ? `~${mins}m ${secs}s left` : `~${mins}m left`;
+  }
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.round((total % 3600) / 60);
+  return mins > 0 ? `~${hrs}h ${mins}m left` : `~${hrs}h left`;
+}
+
 export function formatDuration(seconds?: number): string {
   if (seconds === undefined || seconds === null || seconds < 0) return '0s';
   if (seconds < 1) return '<1s';

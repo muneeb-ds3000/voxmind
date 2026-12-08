@@ -17,7 +17,7 @@ from app.schemas.collection import (
     CollectionRead,
     CollectionUpdate,
 )
-from app.services import study_intelligence
+from app.services import ai_queue, job_progress, study_intelligence
 from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
 
@@ -230,7 +230,10 @@ def chat_with_collection(
 
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot("llm", priority=0, label="Folder Copilot Q&A"),
+        ):
             result = study_intelligence.answer_collection_question(
                 collection_name=col.name,
                 documents=docs_payload,
@@ -240,6 +243,11 @@ def chat_with_collection(
                 db=db,
                 user_id=current_user.id,
             )
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     except ModelUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

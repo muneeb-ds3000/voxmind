@@ -42,7 +42,7 @@ from app.crud import file as file_crud
 from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
-from app.services import job_progress, rag, storage
+from app.services import ai_queue, job_progress, rag, storage
 from app.services.image_understanding import description
 from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
@@ -77,15 +77,19 @@ def process_file(
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
         fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
-        file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
-        job_progress.ensure_started(
-            pc.id,
+        job_label = (
             "Analyzing images"
             if uf.category is FileCategory.DOCUMENT
-            else "Reading pages",
+            else "Reading pages"
         )
+        file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
+        job_progress.ensure_started(pc.id, job_label)
         try:
-            with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
+            with (
+                job_progress.job_scope(pc.id),
+                registry.fast_mode_scope(fast_mode),
+                ai_queue.slot("llm", priority=1, label=job_label, progress_id=pc.id),
+            ):
                 tier = get_active_tier().tier
                 _route(
                     db,

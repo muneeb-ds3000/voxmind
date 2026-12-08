@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatDuration,
   formatElapsed,
+  formatRemainingEta,
   getCompletionLabel,
 } from './pipelineLabels';
 
@@ -11,6 +12,16 @@ describe('pipelineLabels completion formatting', () => {
     expect(formatElapsed(0)).toBe('Active');
     expect(formatElapsed(9)).toBe('9s');
     expect(formatElapsed(75)).toBe('1m 15s');
+  });
+
+  it('formats remaining ETA strings cleanly', () => {
+    expect(formatRemainingEta(null)).toBeNull();
+    expect(formatRemainingEta(0)).toBeNull();
+    expect(formatRemainingEta(3)).toBe('~<5s left');
+    expect(formatRemainingEta(42)).toBe('~42s left');
+    expect(formatRemainingEta(125)).toBe('~2m left');
+    expect(formatRemainingEta(145)).toBe('~2m 25s left');
+    expect(formatRemainingEta(3900)).toBe('~1h 5m left');
   });
 
   it('formats completion durations including sub-second runs', () => {

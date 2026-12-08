@@ -182,9 +182,15 @@ class JobProgressRead(BaseModel):
     determinate: bool
     # While running: time so far. Once done: the final duration, frozen.
     elapsed_seconds: float
+    # Estimated remaining seconds via moving average on multi-unit jobs.
+    eta_seconds: float | None = None
     # True once the job has finished, which is what lets the UI switch from
     # "2:14 elapsed" to "Generated in 2m 14s" instead of dropping the number.
     done: bool = False
+    # Global AI queue wait state when waiting behind another running heavy task.
+    queued: bool = False
+    queue_position: int = 0
+    waiting_for: str | None = None
 
 
 class FileStatus(BaseModel):

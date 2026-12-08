@@ -32,7 +32,7 @@ from app.schemas.study_intelligence import (
     DiagramSketchRecognizeResponse,
     DiagramStudioState,
 )
-from app.services import study_intelligence
+from app.services import ai_queue, job_progress, study_intelligence
 from app.services.audio import narration_prefs
 from app.services.models import registry
 from app.services.models.errors import ModelUnavailableError
@@ -323,11 +323,19 @@ def recognize_standalone_sketch_endpoint(
     tier = _ensure_study_ai_available()
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot("llm", priority=0, label="Recognizing diagram sketch"),
+        ):
             recognized = study_intelligence.recognize_diagram_sketch(
                 payload.image_base64,
                 tier=tier,
             )
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -360,7 +368,10 @@ def generate_standalone_diagram_endpoint(
     tier = _ensure_study_ai_available()
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with registry.fast_mode_scope(fast_mode):
+        with (
+            registry.fast_mode_scope(fast_mode),
+            ai_queue.slot("llm", priority=0, label="Generating diagram"),
+        ):
             generated = study_intelligence.generate_structured_diagram(
                 "",
                 diagram_type=payload.diagram_type,
@@ -368,6 +379,11 @@ def generate_standalone_diagram_endpoint(
                 direction=payload.direction,
                 tier=tier,
             )
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     except ModelUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

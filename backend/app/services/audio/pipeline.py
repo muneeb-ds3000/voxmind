@@ -40,7 +40,7 @@ from app.crud import file as file_crud
 from app.crud import user as user_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
-from app.services import job_progress
+from app.services import ai_queue, job_progress
 from app.services.audio import audio_file, live_stream, narration_prefs
 from app.services.audio.tts.base import AudioData
 from app.services.audio.output_mode import (
@@ -48,7 +48,7 @@ from app.services.audio.output_mode import (
     ExplainNotAvailableError,
     OutputModeController,
 )
-from app.services.audio.tts import factory
+from app.services.audio.tts import factory, kokoro_onnx_backend
 from app.services.models import ollama_client, registry, runtime
 from app.services.models.errors import ModelUnavailableError
 
@@ -73,19 +73,37 @@ def run_audio_generation(
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
         fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
+        decision = get_active_tier()
+        tier = decision.tier
+
+        # Defense-in-depth: Explain on Tier D / BELOW_MIN is rejected at the
+        # endpoint (400) and never scheduled; guard again if tier flips.
+        if mode is OutputMode.EXPLAIN and not has_llm(tier):
+            file_crud.mark_failed(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
+            return
+
+        prof = get_active_profile(tier)
+        onnx_active = kokoro_onnx_backend.status_dict().get("active_backend")
+        tts_lane: ai_queue.LaneName = (
+            "llm"
+            if prof.strict_sequential or onnx_active == "kokoro-onnx-cuda"
+            else "tts"
+        )
+
+        file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
+        job_progress.ensure_started(pc.id, "Generating audio")
+
         try:
-            with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
-                decision = get_active_tier()
-                tier = decision.tier
-
-                # Defense-in-depth: Explain on Tier D / BELOW_MIN is rejected at the
-                # endpoint (400) and never scheduled; guard again if tier flips.
-                if mode is OutputMode.EXPLAIN and not has_llm(tier):
-                    file_crud.mark_failed(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
-                    return
-
-                file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
-                job_progress.ensure_started(pc.id, "Generating audio")
+            with (
+                job_progress.job_scope(pc.id),
+                registry.fast_mode_scope(fast_mode),
+                ai_queue.slot(
+                    tts_lane,
+                    priority=1,
+                    label="Generating audio",
+                    progress_id=pc.id,
+                ),
+            ):
 
                 # Both narration preferences are read from the owner here rather
                 # than passed in, so every entry point — the endpoint, a regenerate,

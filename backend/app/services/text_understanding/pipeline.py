@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import audio as audio_crud
 from app.crud import file as file_crud
-from app.services import job_progress, storage, token_stream
+from app.services import ai_queue, job_progress, storage, token_stream
 from app.crud import refinement as refinement_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
@@ -68,11 +68,15 @@ def run_summarize(
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
         fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
+        file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+        job_progress.ensure_started(pc.id, "Summarizing")
         try:
-            with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
+            with (
+                job_progress.job_scope(pc.id),
+                registry.fast_mode_scope(fast_mode),
+                ai_queue.slot("llm", priority=1, label="Summarizing", progress_id=pc.id),
+            ):
                 tier = get_active_tier().tier
-                file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
-                job_progress.ensure_started(pc.id, "Summarizing")
                 token_stream.start(pc.id)
                 profile = options.get("profile", "structured_clean") if options else "structured_clean"
                 default_detail = "concise" if profile == "executive_tldr" else "balanced"
@@ -129,17 +133,21 @@ def run_explain(
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
         fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
-        try:
-            with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
-                tier = get_active_tier().tier
-                if not has_llm(tier):
-                    # Defense-in-depth: the endpoint returns 400 before scheduling.
-                    # Not a failure — leave EXTRACTED, explanation NULL.
-                    file_crud.set_text_unavailable(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
-                    return
+        tier = get_active_tier().tier
+        if not has_llm(tier):
+            # Defense-in-depth: the endpoint returns 400 before scheduling.
+            # Not a failure — leave EXTRACTED, explanation NULL.
+            file_crud.set_text_unavailable(db, pc, EXPLAIN_UNAVAILABLE_MESSAGE)
+            return
 
-                file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
-                job_progress.ensure_started(pc.id, "Explaining")
+        file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+        job_progress.ensure_started(pc.id, "Explaining")
+        try:
+            with (
+                job_progress.job_scope(pc.id),
+                registry.fast_mode_scope(fast_mode),
+                ai_queue.slot("llm", priority=1, label="Explaining", progress_id=pc.id),
+            ):
                 token_stream.start(pc.id)
                 profile = options.get("profile", "intuitive_analogies") if options else "intuitive_analogies"
                 complexity = options.get("complexity", "beginner") if options else "beginner"
@@ -237,16 +245,25 @@ def run_refine(
         had_audio = bool(audio_crud.list_for_processed_content(db, pc.id))
         fast_mode = registry.fast_mode_for_user(getattr(uf, "user", None))
 
-        try:
-            with job_progress.job_scope(pc.id), registry.fast_mode_scope(fast_mode):
-                tier = get_active_tier().tier
-                if not refine_service.refine_available(tier):
-                    # Defense-in-depth: the endpoint returns 400 before scheduling.
-                    file_crud.set_text_unavailable(
-                        db, pc, refine_service.REFINE_UNAVAILABLE_MESSAGE
-                    )
-                    return
+        tier = get_active_tier().tier
+        if not refine_service.refine_available(tier):
+            # Defense-in-depth: the endpoint returns 400 before scheduling.
+            file_crud.set_text_unavailable(
+                db, pc, refine_service.REFINE_UNAVAILABLE_MESSAGE
+            )
+            return
 
+        refine_label = (
+            "Refining summary" if mode is OutputMode.SUMMARIZE else "Refining explanation"
+        )
+        file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+        job_progress.ensure_started(pc.id, refine_label)
+        try:
+            with (
+                job_progress.job_scope(pc.id),
+                registry.fast_mode_scope(fast_mode),
+                ai_queue.slot("llm", priority=1, label=refine_label, progress_id=pc.id),
+            ):
                 current = refinement_crud.live_output(pc, mode) or ""
                 prior = [
                     t.instruction
@@ -254,11 +271,6 @@ def run_refine(
                     if t.instruction
                 ]
 
-                file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
-                job_progress.ensure_started(
-                    pc.id,
-                    "Refining summary" if mode is OutputMode.SUMMARIZE else "Refining explanation",
-                )
                 token_stream.start(pc.id)
                 result = refine_service.refine_text(
                     source=pc.extracted_text or "",

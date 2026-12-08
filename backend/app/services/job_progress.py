@@ -36,7 +36,7 @@ _ACTIVE_JOB_ID: ContextVar[int | None] = ContextVar("voxmind_active_job_id", def
 
 # BackgroundTasks may run on a worker thread, so mutation is guarded. The
 # critical sections are a few field writes — contention is not a concern.
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 
 class JobCancelledError(RuntimeError):
@@ -74,6 +74,12 @@ class JobProgress:
     finished_seconds: float | None = None
     finished_at: float | None = None
     cancelled: bool = False
+    work_started_at: float | None = None
+    last_unit_at: float | None = None
+    ema_unit_seconds: float | None = None
+    queued: bool = False
+    queue_position: int = 0
+    waiting_for: str | None = None
 
     @property
     def elapsed_seconds(self) -> float:
@@ -95,14 +101,44 @@ class JobProgress:
         """
         return self.total > 1
 
+    @property
+    def eta_seconds(self) -> float | None:
+        """Moving-average estimated remaining seconds for active multi-unit jobs."""
+        if (
+            self.done
+            or self.queued
+            or not self.determinate
+            or self.current <= 0
+            or self.current >= self.total
+        ):
+            return None
+        now = time.monotonic()
+        work_start = self.work_started_at if self.work_started_at is not None else self.started_at
+        elapsed_work = max(0.05, now - work_start)
+        avg = elapsed_work / float(self.current)
+        if self.ema_unit_seconds is None or self.current < 2:
+            rate = avg
+        else:
+            rate = 0.65 * self.ema_unit_seconds + 0.35 * avg
+        last_tick = self.last_unit_at if self.last_unit_at is not None else work_start
+        in_flight = max(0.0, now - last_tick)
+        est = rate * float(self.total - self.current) - min(in_flight, rate * 0.85)
+        return round(max(1.0, est), 1)
+
 
 def start(processed_content_id: int, stage: str, total: int = 1) -> None:
     """Begin tracking a job, replacing any previous entry for this record."""
+    now = time.monotonic()
     with _lock:
-        _prune_locked()
+        _prune_locked(now)
         _abort_callbacks.pop(processed_content_id, None)
         _jobs[processed_content_id] = JobProgress(
-            stage=stage, current=0, total=max(1, total), started_at=time.monotonic()
+            stage=stage,
+            current=0,
+            total=max(1, total),
+            started_at=now,
+            work_started_at=now,
+            last_unit_at=now,
         )
 
 
@@ -113,12 +149,18 @@ def ensure_started(processed_content_id: int, stage: str, total: int = 1) -> Non
     into a newly scheduled run, while preserving ``started_at`` if the endpoint
     already initialized the entry moments before the background task started.
     """
+    now = time.monotonic()
     with _lock:
-        _prune_locked()
+        _prune_locked(now)
         job = _jobs.get(processed_content_id)
         if job is None or job.finished_seconds is not None:
             _jobs[processed_content_id] = JobProgress(
-                stage=stage, current=0, total=max(1, total), started_at=time.monotonic()
+                stage=stage,
+                current=0,
+                total=max(1, total),
+                started_at=now,
+                work_started_at=now,
+                last_unit_at=now,
             )
 
 
@@ -130,24 +172,48 @@ def configure(processed_content_id: int, stage: str, total: int = 1) -> None:
     recording real elapsed time and enabling ``finish()`` duration badges.
     """
     norm_total = max(1, total)
+    now = time.monotonic()
     with _lock:
-        _prune_locked()
+        _prune_locked(now)
         job = _jobs.get(processed_content_id)
         if job is None or job.finished_seconds is not None:
             _jobs[processed_content_id] = JobProgress(
-                stage=stage, current=0, total=norm_total, started_at=time.monotonic()
+                stage=stage,
+                current=0,
+                total=norm_total,
+                started_at=now,
+                work_started_at=now,
+                last_unit_at=now,
             )
             return
         job.stage = stage
         job.total = norm_total
         job.current = min(job.current, norm_total)
+        if job.current == 0:
+            # Exclude setup/queue wait time from per-unit ETA once units begin.
+            job.work_started_at = now
+            job.last_unit_at = now
+            job.ema_unit_seconds = None
 
 
 def advance(processed_content_id: int, by: int = 1) -> None:
     """Mark ``by`` more units complete. Never exceeds the declared total."""
+    now = time.monotonic()
     with _lock:
         job = _jobs.get(processed_content_id)
         if job is not None:
+            prev_ts = job.last_unit_at or job.work_started_at or job.started_at
+            dt = max(0.01, now - prev_ts)
+            steps = max(1, by)
+            unit_time = dt / float(steps)
+            if job.ema_unit_seconds is None:
+                job.ema_unit_seconds = unit_time
+            else:
+                alpha = 0.35
+                job.ema_unit_seconds = (
+                    alpha * unit_time + (1.0 - alpha) * job.ema_unit_seconds
+                )
+            job.last_unit_at = now
             job.current = min(job.total, job.current + by)
 
 
@@ -157,6 +223,55 @@ def set_stage(processed_content_id: int, stage: str) -> None:
         job = _jobs.get(processed_content_id)
         if job is not None:
             job.stage = stage
+
+
+def set_queued(
+    processed_content_id: int,
+    position: int,
+    waiting_for: str | None = None,
+) -> str | None:
+    """Mark an in-flight job as waiting behind an active global queue slot.
+
+    Returns the pre-queue stage label on the first transition into the queue so
+    callers can restore it cleanly once dequeued.
+    """
+    norm_pos = max(1, int(position))
+    wait_label = (waiting_for or "").strip() or None
+    queue_msg = (
+        f"Queued (#{norm_pos}) — waiting for {wait_label}"
+        if wait_label
+        else f"Queued (#{norm_pos}) — waiting for active AI job"
+    )
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is None or job.finished_seconds is not None:
+            return None
+        prev_stage = None if job.queued else job.stage
+        job.queued = True
+        job.queue_position = norm_pos
+        job.waiting_for = wait_label
+        job.stage = queue_msg
+        return prev_stage
+
+
+def mark_dequeued(
+    processed_content_id: int,
+    stage: str | None = None,
+) -> None:
+    """Clear queued flags and start the active per-unit work clock."""
+    now = time.monotonic()
+    with _lock:
+        job = _jobs.get(processed_content_id)
+        if job is None or job.finished_seconds is not None:
+            return
+        job.queued = False
+        job.queue_position = 0
+        job.waiting_for = None
+        if stage:
+            job.stage = stage
+        job.work_started_at = now
+        job.last_unit_at = now
+        job.ema_unit_seconds = None
 
 
 def add_total(processed_content_id: int, delta: int) -> None:
@@ -213,6 +328,9 @@ def finish(processed_content_id: int) -> None:
         if job is None:
             return
         now = time.monotonic()
+        job.queued = False
+        job.queue_position = 0
+        job.waiting_for = None
         job.finished_seconds = job.elapsed_seconds
         job.finished_at = now
         job.current = job.total

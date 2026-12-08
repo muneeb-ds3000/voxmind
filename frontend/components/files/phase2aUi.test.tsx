@@ -139,4 +139,63 @@ describe('PipelineStepper cancel control', () => {
     expect(html).toContain('aria-label="Cancel active task"');
     expect(html).toContain('Cancel');
   });
+
+  it('renders Queued badge when waiting behind another AI job and ETA when determinate', () => {
+    const runningFile = {
+      id: 2,
+      original_filename: 'kafka.pdf',
+      file_type: 'pdf',
+      category: 'document',
+      size_bytes: 2048,
+      page_count: 100,
+      status: 'SUMMARIZING',
+      error_message: null,
+      created_at: new Date().toISOString(),
+      extracted_text: 'Body',
+      embedded_image_count: 0,
+    } as unknown as FileDetail;
+
+    const queuedHtml = renderToStaticMarkup(
+      createElement(PipelineStepper, {
+        file: runningFile,
+        tier: 'B',
+        mode: 'summarize',
+        onCancel: () => {},
+        jobProgress: {
+          stage: 'Queued (#1) — waiting for Analyzing images',
+          current: 0,
+          total: 1,
+          determinate: false,
+          elapsed_seconds: 4,
+          eta_seconds: null,
+          done: false,
+          queued: true,
+          queue_position: 1,
+          waiting_for: 'Analyzing images',
+        },
+      }),
+    );
+    expect(queuedHtml).toContain('Queued #1');
+    expect(queuedHtml).toContain('waiting for Analyzing images');
+
+    const etaHtml = renderToStaticMarkup(
+      createElement(PipelineStepper, {
+        file: runningFile,
+        tier: 'B',
+        mode: 'summarize',
+        jobProgress: {
+          stage: 'Summarizing',
+          current: 3,
+          total: 10,
+          determinate: true,
+          elapsed_seconds: 15,
+          eta_seconds: 42,
+          done: false,
+          queued: false,
+        },
+      }),
+    );
+    expect(etaHtml).toContain('30%');
+    expect(etaHtml).toContain('~42s left');
+  });
 });
