@@ -72,7 +72,7 @@ export function WorkspaceIconBackdrop() {
   return (
     <div
       aria-hidden="true"
-      className="workspace-icon-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
+      className="workspace-icon-backdrop pointer-events-none fixed inset-x-0 bottom-0 top-14 z-0 overflow-hidden select-none lg:left-60"
     >
       {WORKSPACE_BACKDROP_ICONS.map((item) => (
         <div

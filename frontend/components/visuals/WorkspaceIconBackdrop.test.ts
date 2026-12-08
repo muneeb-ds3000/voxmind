@@ -1,9 +1,12 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import {
   WORKSPACE_BACKDROP_ICONS,
   WORKSPACE_ICON_BLUR_PX,
   WORKSPACE_ICON_OPACITY,
+  WorkspaceIconBackdrop,
 } from './WorkspaceIconBackdrop';
 
 describe('WorkspaceIconBackdrop', () => {
@@ -49,5 +52,12 @@ describe('WorkspaceIconBackdrop', () => {
         '/icons/floating/speaker.png',
       ]),
     );
+  });
+
+  it('pins backdrop to viewport so growing documents do not scatter icons', () => {
+    const html = renderToStaticMarkup(createElement(WorkspaceIconBackdrop));
+    expect(html).toContain('fixed inset-x-0 bottom-0 top-14');
+    expect(html).toContain('lg:left-60');
+    expect(html).not.toContain('absolute inset-0');
   });
 });
