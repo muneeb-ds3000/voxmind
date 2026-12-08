@@ -33,7 +33,6 @@ import {
   ensureAudioAnalyser,
   notifyAudioPlaybackState,
   resumeAudioAnalyser,
-  subscribeAudioEnergy,
 } from '@/lib/audio/analyserBridge';
 import { useAudioStore } from '@/lib/stores/audio';
 import {
@@ -284,7 +283,7 @@ export function AudioDock() {
       role="region"
       aria-label="Audio playback controls"
     >
-      <div className="pointer-events-auto w-full max-w-3xl overflow-hidden rounded-2xl border-[1.5px] border-blue/20 bg-paper/85 backdrop-blur-xl shadow-[0_14px_40px_-10px_rgba(37,99,235,0.18)]">
+      <div className="pointer-events-auto w-full max-w-4xl overflow-hidden rounded-2xl border-[1.5px] border-blue/20 bg-paper/85 backdrop-blur-xl shadow-[0_14px_40px_-10px_rgba(37,99,235,0.18)]">
         <audio
           ref={audioRef}
           crossOrigin="anonymous"
@@ -561,9 +560,8 @@ export function AudioDock() {
 
               {/* Info & Scrubber */}
               <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <LiveDockSpectrum playing={isPlaying} />
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                     <Link
                       href={`/app/files/${track.fileId}`}
                       className="truncate font-semibold text-ink hover:text-blue hover:underline"
@@ -571,13 +569,13 @@ export function AudioDock() {
                     >
                       {track.filename}
                     </Link>
-                    <span className="shrink-0 rounded-full bg-paper-alt px-2 py-0.5 text-[10px] font-medium text-muted border border-line/70">
+                    <span className="shrink-0 whitespace-nowrap rounded-full bg-paper-alt px-2 py-0.5 text-[10px] font-medium text-muted border border-line/70">
                       {MODE_LABELS[track.mode]}
                     </span>
                     {track.live && (
                       <span
                         className={cn(
-                          'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold border',
+                          'shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold border',
                           track.live.waitingForChunk
                             ? 'border-sunny/45 bg-sunny-wash text-amber-ink'
                             : 'border-blue/35 bg-blue-wash text-blue-ink',
@@ -817,50 +815,6 @@ export function AudioDock() {
         </div>
       </div>
     </div>
-  );
-}
-
-const SPECTRUM_BAR_COUNT = 7;
-
-function LiveDockSpectrum({ playing }: { playing: boolean }) {
-  const disabled = useMotionDisabled();
-  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
-
-  useEffect(() => {
-    if (disabled) return;
-    return subscribeAudioEnergy((frame) => {
-      for (let i = 0; i < SPECTRUM_BAR_COUNT; i++) {
-        const bar = barRefs.current[i];
-        if (!bar) continue;
-        const val = frame.active ? (frame.bands[i] ?? 0) : 0;
-        const scale = 0.22 + val * 0.78;
-        bar.style.transform = `scaleY(${scale.toFixed(3)})`;
-        bar.style.opacity = frame.active ? '1' : '0.45';
-      }
-    });
-  }, [disabled]);
-
-  if (disabled) {
-    return <Volume2 className="size-3.5 shrink-0 text-blue" aria-hidden="true" />;
-  }
-
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex h-3.5 shrink-0 items-end gap-[2px]"
-      title={playing ? 'Live voice frequency spectrum' : 'Audio paused'}
-    >
-      {Array.from({ length: SPECTRUM_BAR_COUNT }).map((_, i) => (
-        <span
-          key={i}
-          ref={(el) => {
-            barRefs.current[i] = el;
-          }}
-          className="h-full w-[2.5px] origin-bottom rounded-full bg-blue transition-opacity duration-150"
-          style={{ transform: 'scaleY(0.24)', opacity: playing ? 1 : 0.45 }}
-        />
-      ))}
-    </span>
   );
 }
 

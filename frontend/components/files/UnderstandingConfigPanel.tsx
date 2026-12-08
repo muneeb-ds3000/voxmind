@@ -491,148 +491,160 @@ export function UnderstandingConfigPanel({
             </div>
           ) : (
             <div className="space-y-4 pt-1">
-              <div>
-                <label className="text-caption font-semibold uppercase tracking-wider text-muted">
-                  Reader Depth Level
-                </label>
-                <div className="mt-1.5 flex max-w-md rounded-lg border border-line bg-paper-alt/40 p-1">
-                  {EXPLAIN_LEVELS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleSelectComplexity(opt.id)}
-                      className={cn(
-                        'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
-                        complexity === opt.id
-                          ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
-                          : 'text-muted hover:text-ink',
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {(hasPageScope || hasHeadingScope) && (
+              <div
+                className={cn(
+                  'grid grid-cols-1 gap-4',
+                  (hasPageScope || hasHeadingScope) && 'sm:grid-cols-2',
+                )}
+              >
                 <div>
                   <label className="text-caption font-semibold uppercase tracking-wider text-muted">
-                    Scope
+                    Reader Depth Level
                   </label>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-lg border border-line bg-paper-alt/40 p-1 max-w-md">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectScope('full')}
-                      className={cn(
-                        'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
-                        explainScope === 'full'
-                          ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
-                          : 'text-muted hover:text-ink',
-                      )}
-                    >
-                      Full document
-                    </button>
-                    {hasPageScope && (
+                  <div
+                    className={cn(
+                      'mt-1.5 flex rounded-lg border border-line bg-paper-alt/40 p-1',
+                      !(hasPageScope || hasHeadingScope) && 'max-w-md',
+                    )}
+                  >
+                    {EXPLAIN_LEVELS.map((opt) => (
                       <button
+                        key={opt.id}
                         type="button"
-                        onClick={() => handleSelectScope('pages')}
+                        onClick={() => handleSelectComplexity(opt.id)}
                         className={cn(
-                          'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
-                          explainScope === 'pages'
+                          'flex-1 rounded-md py-1 text-caption font-semibold transition-all cursor-pointer',
+                          complexity === opt.id
                             ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
                             : 'text-muted hover:text-ink',
                         )}
                       >
-                        Page range
+                        {opt.label}
                       </button>
-                    )}
-                    {hasHeadingScope && (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectScope('sections')}
-                        className={cn(
-                          'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
-                          explainScope === 'sections'
-                            ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
-                            : 'text-muted hover:text-ink',
-                        )}
-                      >
-                        Sections
-                      </button>
-                    )}
+                    ))}
                   </div>
+                </div>
 
-                  {explainScope === 'pages' && hasPageScope && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-caption text-ink">
-                      <label className="flex items-center gap-1.5">
-                        <span className="text-muted">From page</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={pageCount ?? undefined}
-                          value={pageStartInput}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPageStartInput(val);
-                            const nextStart = Number.parseInt(val, 10);
-                            notifyExplain(expProfile, complexity, 'pages', nextStart, parsedPageEnd, selectedHeadings);
-                          }}
-                          className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-caption font-medium text-ink focus:border-blue focus:outline-none"
-                        />
-                      </label>
-                      <label className="flex items-center gap-1.5">
-                        <span className="text-muted">to</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={pageCount ?? undefined}
-                          value={pageEndInput}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPageEndInput(val);
-                            const nextEnd = Number.parseInt(val, 10);
-                            notifyExplain(expProfile, complexity, 'pages', parsedPageStart, nextEnd, selectedHeadings);
-                          }}
-                          className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-caption font-medium text-ink focus:border-blue focus:outline-none"
-                        />
-                      </label>
-                      <span className="text-muted">of {pageCount}</span>
-                      {!isPageRangeValid && (
-                        <span className="text-coral-ink font-medium">
-                          Enter a range between 1 and {pageCount}.
-                        </span>
+                {(hasPageScope || hasHeadingScope) && (
+                  <div>
+                    <label className="text-caption font-semibold uppercase tracking-wider text-muted">
+                      Scope
+                    </label>
+                    <div className="mt-1.5 flex rounded-lg border border-line bg-paper-alt/40 p-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectScope('full')}
+                        className={cn(
+                          'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
+                          explainScope === 'full'
+                            ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                            : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        Full document
+                      </button>
+                      {hasPageScope && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectScope('pages')}
+                          className={cn(
+                            'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
+                            explainScope === 'pages'
+                              ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                              : 'text-muted hover:text-ink',
+                          )}
+                        >
+                          Page range
+                        </button>
+                      )}
+                      {hasHeadingScope && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectScope('sections')}
+                          className={cn(
+                            'flex-1 rounded-md px-2.5 py-1 text-caption font-semibold transition-all cursor-pointer',
+                            explainScope === 'sections'
+                              ? 'bg-paper text-ink shadow-2xs ring-1 ring-line'
+                              : 'text-muted hover:text-ink',
+                          )}
+                        >
+                          Sections
+                        </button>
                       )}
                     </div>
+                  </div>
+                )}
+              </div>
+
+              {explainScope === 'pages' && hasPageScope && (
+                <div className="flex flex-wrap items-center gap-2 text-caption text-ink">
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-muted">From page</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={pageCount ?? undefined}
+                      value={pageStartInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPageStartInput(val);
+                        const nextStart = Number.parseInt(val, 10);
+                        notifyExplain(expProfile, complexity, 'pages', nextStart, parsedPageEnd, selectedHeadings);
+                      }}
+                      className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-caption font-medium text-ink focus:border-blue focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-muted">to</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={pageCount ?? undefined}
+                      value={pageEndInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPageEndInput(val);
+                        const nextEnd = Number.parseInt(val, 10);
+                        notifyExplain(expProfile, complexity, 'pages', parsedPageStart, nextEnd, selectedHeadings);
+                      }}
+                      className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-caption font-medium text-ink focus:border-blue focus:outline-none"
+                    />
+                  </label>
+                  <span className="text-muted">of {pageCount}</span>
+                  {!isPageRangeValid && (
+                    <span className="text-coral-ink font-medium">
+                      Enter a range between 1 and {pageCount}.
+                    </span>
                   )}
+                </div>
+              )}
 
-                  {explainScope === 'sections' && hasHeadingScope && (
-                    <div className="mt-2.5 space-y-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        {extractedHeadings.map((heading) => {
-                          const selected = selectedHeadings.includes(heading);
-                          return (
-                            <button
-                              key={heading}
-                              type="button"
-                              onClick={() => handleToggleHeading(heading)}
-                              className={cn(
-                                'rounded-full border px-2.5 py-1 text-caption font-medium transition-all cursor-pointer',
-                                selected
-                                  ? 'border-blue bg-blue-wash/50 text-blue-ink'
-                                  : 'border-line bg-paper text-muted hover:border-line-dark hover:text-ink',
-                              )}
-                            >
-                              {heading}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {selectedHeadings.length === 0 && (
-                        <p className="text-caption text-muted">
-                          Select one or more sections to explain only that part.
-                        </p>
-                      )}
-                    </div>
+              {explainScope === 'sections' && hasHeadingScope && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {extractedHeadings.map((heading) => {
+                      const selected = selectedHeadings.includes(heading);
+                      return (
+                        <button
+                          key={heading}
+                          type="button"
+                          onClick={() => handleToggleHeading(heading)}
+                          className={cn(
+                            'rounded-full border px-2.5 py-1 text-caption font-medium transition-all cursor-pointer',
+                            selected
+                              ? 'border-blue bg-blue-wash/50 text-blue-ink'
+                              : 'border-line bg-paper text-muted hover:border-line-dark hover:text-ink',
+                          )}
+                        >
+                          {heading}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedHeadings.length === 0 && (
+                    <p className="text-caption text-muted">
+                      Select one or more sections to explain only that part.
+                    </p>
                   )}
                 </div>
               )}

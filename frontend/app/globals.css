@@ -816,30 +816,6 @@ mark[data-active-sentence='true'] {
   border-radius: 4px;
 }
 
-mark[data-active-sentence='true'] .vm-spoken-word {
-  display: inline-block;
-  background-color: var(--read-hl-word-bg);
-  color: var(--read-hl-word-fg) !important;
-  font-weight: 700;
-  border-radius: 4px;
-  padding: 0 0.18em;
-  transform: scale(1.08);
-  transform-origin: center bottom;
-  transition: transform 110ms ease-out, background-color 110ms ease-out;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  mark[data-active-sentence='true'] .vm-spoken-word {
-    transform: none;
-    transition: none;
-  }
-}
-
-.reduce-motion mark[data-active-sentence='true'] .vm-spoken-word {
-  transform: none;
-  transition: none;
-}
-
 :root[data-theme='dark'] .workspace-icon-backdrop,
 :root[data-theme='midnight'] .workspace-icon-backdrop,
 :root[data-theme='nord'] .workspace-icon-backdrop {

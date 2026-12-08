@@ -168,6 +168,8 @@ describe('AudioDock playback element & scrubber', () => {
     expect(slider?.max).toBe('120');
     expect(host.textContent).toContain('Jump to line');
     expect(host.querySelector('button[aria-label="Highlight color"]')).not.toBeNull();
+    expect(host.querySelector('[title="Live voice frequency spectrum"]')).toBeNull();
+    expect(host.querySelector('[title="Audio paused"]')).toBeNull();
 
     vi.spyOn(slider!, 'getBoundingClientRect').mockReturnValue({
       x: 0,
