@@ -34,6 +34,8 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, StreamingResponse
 
+from pydantic import BaseModel, Field
+
 from app.api.deps import CurrentUser, DbSession, FlexibleUser
 from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import audio as audio_crud
@@ -169,7 +171,7 @@ def download_audio(
     path = audio_file.absolute_audio_path(audio.file_path)
     if not path.exists():
         raise _audio_not_found()
-    filename = _download_filename(uf.original_filename, audio.output_mode)
+    filename = _download_filename(uf.original_filename, audio.output_mode, path.suffix)
     return _serve_wav(request, path, download_name=filename)
 
 
@@ -358,6 +360,63 @@ def stream_live_audio_chunk(
     return _serve_wav(request, chunk_path)
 
 
+class SeekPriorityRequest(BaseModel):
+    mode: OutputMode = OutputMode.FULL_TEXT
+    target_segment: int | None = Field(default=None, ge=0)
+    char_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+@router.post(
+    "/{file_id}/audio/live/seek-priority",
+    summary="Prioritize synthesizing a target segment first during live generation (Seek-First)",
+)
+def prioritize_live_audio_segment(
+    file_id: int,
+    body: SeekPriorityRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> dict:
+    """Bump the requested segment + lookahead to the front of the active TTS queue."""
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _file_not_found()
+    pc = uf.processed_content
+    sess = live_stream.get_session(pc.id, body.mode)
+    if sess is None or sess.total_segments <= 0:
+        return {"accepted": False, "target_segment": 0, "ready": False}
+    if body.target_segment is not None:
+        seg = body.target_segment
+    elif body.char_ratio is not None:
+        seg = int(round(body.char_ratio * max(0, sess.total_segments - 1)))
+    else:
+        seg = 0
+    accepted, clamped, ready = live_stream.request_seek_priority(pc.id, body.mode, seg)
+    return {"accepted": accepted, "target_segment": clamped, "ready": ready}
+
+
+@router.get(
+    "/{file_id}/audio/live/segment/{segment_index}",
+    summary="Stream one seek-prioritized live audio segment",
+)
+def stream_priority_audio_segment(
+    file_id: int,
+    segment_index: int,
+    request: Request,
+    current_user: FlexibleUser,
+    db: DbSession,
+    mode: OutputMode = OutputMode.FULL_TEXT,
+) -> Response:
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _file_not_found()
+    seg_path = live_stream.get_priority_segment_path(
+        uf.processed_content.id, mode, segment_index
+    )
+    if seg_path is None or not seg_path.is_file():
+        raise _audio_not_found()
+    return _serve_wav(request, seg_path)
+
+
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
@@ -393,10 +452,15 @@ def _iter_file_range(path: Path, start: int, length: int, chunk_size: int = 6553
             yield data
 
 
+def _media_type_for_audio(path: Path) -> str:
+    return "audio/ogg" if path.suffix.lower() == ".ogg" else _AUDIO_MEDIA_TYPE
+
+
 def _serve_wav(
     request: Request, path: Path, *, download_name: str | None = None
 ) -> Response:
-    """Serve a WAV file via streaming FileResponse / ranged chunk stream (FR-16)."""
+    """Serve a WAV or OGG/Opus audio file via streaming FileResponse / ranged chunk stream (FR-16)."""
+    media_type = _media_type_for_audio(path)
     file_size = path.stat().st_size
     headers = {"Accept-Ranges": "bytes"}
     if download_name is not None:
@@ -420,12 +484,12 @@ def _serve_wav(
         return StreamingResponse(
             _iter_file_range(path, start, length),
             status_code=status.HTTP_206_PARTIAL_CONTENT,
-            media_type=_AUDIO_MEDIA_TYPE,
+            media_type=media_type,
             headers=headers,
         )
 
     headers["Content-Length"] = str(file_size)
-    return FileResponse(path, media_type=_AUDIO_MEDIA_TYPE, headers=headers)
+    return FileResponse(path, media_type=media_type, headers=headers)
 
 
 def _parse_range(range_header: str | None, file_size: int) -> tuple[int, int] | None:
@@ -456,11 +520,14 @@ def _parse_range(range_header: str | None, file_size: int) -> tuple[int, int] | 
     return start, min(end, file_size - 1)
 
 
-def _download_filename(original_filename: str, mode: OutputMode) -> str:
-    """A friendly ``<stem>_<mode>.wav`` download name derived from the upload."""
+def _download_filename(
+    original_filename: str, mode: OutputMode, suffix: str = ".wav"
+) -> str:
+    """A friendly ``<stem>_<mode>.<ext>`` download name derived from the upload."""
     stem = Path(original_filename or "audio").stem or "audio"
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("_") or "audio"
-    return f"{stem}_{mode.value}.wav"
+    ext = ".ogg" if suffix.lower() == ".ogg" else ".wav"
+    return f"{stem}_{mode.value}{ext}"
 
 
 def _file_not_found() -> HTTPException:

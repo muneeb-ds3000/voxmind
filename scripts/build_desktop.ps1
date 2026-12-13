@@ -241,23 +241,15 @@ if (-not $SkipPythonStage) {
 
     $ReqsFile = Join-Path $BackendDir "requirements-desktop.txt"
     Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "install", "--cache-dir", $PipCacheDir, "--upgrade", "pip") -StepName "Upgrade pip"
-    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "install", "--cache-dir", $PipCacheDir, "--index-url", "https://download.pytorch.org/whl/cpu", "torch") -StepName "Install CPU PyTorch"
-    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "install", "--cache-dir", $PipCacheDir, "-r", $ReqsFile) -StepName "Install backend desktop requirements"
-    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "spacy", "download", "en_core_web_sm") -StepName "Install spaCy en_core_web_sm"
+    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "install", "--cache-dir", $PipCacheDir, "-r", $ReqsFile) -StepName "Install slim ONNX backend desktop requirements"
 
-    # Swap CPU-only onnxruntime for onnxruntime-directml so DirectML GPU TTS works without DLL collisions.
-    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "uninstall", "-y", "onnxruntime") -StepName "Remove CPU-only onnxruntime"
-    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-m", "pip", "install", "--cache-dir", $PipCacheDir, "--force-reinstall", "--no-deps", "onnxruntime-directml") -StepName "Install onnxruntime-directml"
-
-    # Trim stdlib/test/header bloat safely to stay well below NSIS's 2 GB ceiling
+    # Trim stdlib/test/header bloat safely to keep the installer ultra-compact
     foreach ($relTrim in @(
         "Lib\test",
         "Lib\idlelib",
         "Lib\tkinter",
         "Lib\turtledemo",
-        "Lib\ensurepip",
-        "Lib\site-packages\torch\include",
-        "Lib\site-packages\torch\test"
+        "Lib\ensurepip"
     )) {
         $trimPath = Join-Path $PythonRes $relTrim
         if (Test-Path -LiteralPath $trimPath) {
@@ -306,17 +298,17 @@ if (-not (Test-Path -LiteralPath (Join-Path $BundledNltk "tokenizers\punkt")) -o
 
 Write-Host "Running hermetic bundled Python import sanity check..."
 $SanityCode = @"
+import importlib.util
 import fastapi, uvicorn, sqlalchemy, alembic
 import fitz, pdfplumber, docx, pptx, ebooklib, bs4, markdown, striprtf
 import PIL, pillow_heif, filetype
 import psutil, cpuinfo, pynvml, huggingface_hub
 import rapidocr_onnxruntime, sumy, nltk, numpy, faster_whisper
-import ollama, kokoro, kokoro_onnx, onnxruntime as ort, soundfile, spacy, en_core_web_sm, torch
-assert torch.cuda.is_available() is False, 'Expected CPU-only PyTorch in portable bundle'
-assert 'DmlExecutionProvider' in ort.get_available_providers(), f'Missing DmlExecutionProvider: {ort.get_available_providers()}'
-nlp = en_core_web_sm.load()
-assert nlp is not None
-print('HERMETIC_PYTHON_SANITY_OK', torch.__version__, spacy.__version__, ort.__version__, ort.get_available_providers())
+import ollama, kokoro_onnx, onnxruntime as ort, soundfile, espeakng_loader, phonemizer
+assert importlib.util.find_spec('torch') is None, 'PyTorch should be stripped from slim ONNX desktop bundle'
+assert importlib.util.find_spec('spacy') is None, 'spaCy should be stripped from slim ONNX desktop bundle'
+assert 'CPUExecutionProvider' in ort.get_available_providers(), f'Missing CPUExecutionProvider: {ort.get_available_providers()}'
+print('HERMETIC_PYTHON_SANITY_OK_SLIM_ONNX', ort.__version__, ort.get_available_providers())
 "@
 Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-c", $SanityCode) -StepName "Hermetic Python import sanity check"
 

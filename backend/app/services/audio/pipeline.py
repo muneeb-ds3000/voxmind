@@ -33,6 +33,7 @@ import time
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.perf import record_perf
 from app.core.tiers import Tier, get_active_profile, get_active_tier, has_llm
 from app.crud import audio as audio_crud
@@ -190,13 +191,39 @@ def run_audio_generation(
                 # audio generation honours it without having to remember to.
                 t_tts = time.perf_counter()
                 voice = uf.user.tts_voice
+                engine_mode = getattr(uf.user, "tts_engine_mode", "kokoro") or "kokoro"
                 spec = registry.resolve_tts(tier, decision.usable_gpu)
-                with runtime.load_model(
-                    spec,
-                    loader=lambda: factory.get_tts_engine(
-                        tier, decision.usable_gpu, voice=voice
-                    ),
-                ) as tts_engine:
+
+                def _load_tts_engine():
+                    try:
+                        return factory.get_tts_engine(
+                            tier,
+                            decision.usable_gpu,
+                            voice=voice,
+                            engine_mode=engine_mode,
+                        )
+                    except TypeError:
+                        return factory.get_tts_engine(
+                            tier,
+                            decision.usable_gpu,
+                            voice=voice,
+                        )
+
+                def _on_priority_segment(seg_idx: int, blk: AudioData) -> None:
+                    if not live_active or not blk.pcm:
+                        return
+                    live_stream.publish_priority_segment(
+                        pc.id,
+                        mode,
+                        seg_idx,
+                        pcm=blk.pcm,
+                        sample_rate=blk.sample_rate,
+                        sample_width=blk.sample_width,
+                        channels=blk.channels,
+                        duration_seconds=blk.duration_seconds,
+                    )
+
+                with runtime.load_model(spec, loader=_load_tts_engine) as tts_engine:
                     if hasattr(tts_engine, "set_voice"):
                         tts_engine.set_voice(voice)
                     engine_name, duration, timings = audio_file.render_with_timings(
@@ -205,7 +232,25 @@ def run_audio_generation(
                         out_path,
                         progress_id=pc.id,
                         on_segment=_on_segment if live_active else None,
+                        pop_priority_index=(
+                            (lambda: live_stream.pop_seek_priority(pc.id, mode))
+                            if live_active
+                            else None
+                        ),
+                        on_priority_segment=_on_priority_segment if live_active else None,
                     )
+
+                # Optional OGG/Opus compression (~8x smaller storage for long audiobooks, A2)
+                if (
+                    getattr(settings, "AUDIO_COMPRESS_OPUS", False)
+                    and out_path.suffix.lower() == ".wav"
+                    and duration >= float(getattr(settings, "AUDIO_OPUS_MIN_DURATION_SECONDS", 120.0))
+                ):
+                    ogg_path = out_path.with_suffix(".ogg")
+                    if audio_file.compress_wav_to_opus(out_path, ogg_path) is not None:
+                        out_path.unlink(missing_ok=True)
+                        new_relpath = new_relpath[:-4] + ".ogg"
+                        out_path = ogg_path
                 if live_active and pending_pcm:
                     _flush_live(len(planned_segments))
                 record_perf(

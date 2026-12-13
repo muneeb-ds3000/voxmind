@@ -468,10 +468,6 @@ export function DocumentChatDrawer({
   const handleChatSend = async (questionText?: string) => {
     const q = (questionText || chatInput).trim();
     if (!q || isChatLoading) return;
-    if (!chatAvailable) {
-      toast.error('Document Copilot Q&A requires Tier A, B, or C hardware.');
-      return;
-    }
 
     const userMsg: ChatMessage = {
       id: `msg-${nextMsgIdRef.current++}`,
@@ -489,7 +485,10 @@ export function DocumentChatDrawer({
         .filter((m) => m.id !== 'init')
         .map((m) => ({ role: m.role, content: m.content }));
 
-      const res = await studyApi.chat(fileId, q, history);
+      // Tier D uses instant (<20ms) LLM-free Extractive Passage Q&A (A8)
+      const res = chatAvailable
+        ? await studyApi.chat(fileId, q, history)
+        : await studyApi.extractiveChat(fileId, q);
 
       const assistantMsg: ChatMessage = {
         id: `msg-${nextMsgIdRef.current++}`,
@@ -797,10 +796,10 @@ export function DocumentChatDrawer({
             {/* Chat Input Bar */}
             <div className="shrink-0 border-t border-line bg-card p-3">
               {!chatAvailable && (
-                <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber/40 bg-amber-wash px-2.5 py-1.5 text-[11px] font-medium text-amber-ink">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <div className="mb-2 flex items-center gap-2 rounded-lg border border-blue/30 bg-blue-wash/60 px-2.5 py-1.5 text-[11px] font-medium text-blue-ink">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    AI Q&amp;A is unavailable on Tier D. Audio narration &amp; text reading remain active.
+                    Tier D Instant Extractive Search active — retrieves &amp; cites exact matching passages offline with zero LLM load.
                   </span>
                 </div>
               )}
@@ -818,13 +817,13 @@ export function DocumentChatDrawer({
                   placeholder={
                     chatAvailable
                       ? 'Ask any question or dictate via mic…'
-                      : 'AI Q&A requires Tier A, B, or C hardware'
+                      : 'Search exact passages in this document (instant offline)…'
                   }
-                  disabled={isChatLoading || !chatAvailable}
+                  disabled={isChatLoading}
                   className="flex-1 rounded-xl border border-line bg-paper-alt px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-blue focus:outline-none focus:ring-1 focus:ring-blue disabled:opacity-60"
                 />
                 <OfflineMicButton
-                  disabled={isChatLoading || !chatAvailable}
+                  disabled={isChatLoading}
                   onStartRecording={() => {
                     const prevDictated = lastDictatedRef.current;
                     if (!prevDictated) return;

@@ -130,6 +130,16 @@ def _artifact_present(art: Artifact) -> bool:
 def _pip_present(identifier: str) -> bool:
     if identifier == "nltk:punkt":       # NLTK data, not an importable module
         return nltk_punkt_present()
+    if identifier in ("kokoro", "en_core_web_sm"):
+        # Pure kokoro-onnx desktop builds replace PyTorch kokoro + spaCy completely (A1).
+        try:
+            if (
+                importlib.util.find_spec("kokoro_onnx") is not None
+                and importlib.util.find_spec("onnxruntime") is not None
+            ):
+                return True
+        except (ImportError, ValueError):
+            pass
     try:
         return importlib.util.find_spec(identifier) is not None
     except (ImportError, ValueError):
@@ -150,6 +160,18 @@ def _weights_present(art: Artifact) -> bool:
     the engine will ask when it loads.
     """
     if art.kind is ArtifactKind.HF and not art.local_files:
+        if art.name == "kokoro":
+            try:
+                from app.services.audio.tts import kokoro_onnx_backend
+
+                if kokoro_onnx_backend.voices_path().is_file() and (
+                    kokoro_onnx_backend.model_path_for("fp32").is_file()
+                    or kokoro_onnx_backend.model_path_for("fp16").is_file()
+                    or kokoro_onnx_backend.model_path_for("int8").is_file()
+                ):
+                    return True
+            except Exception:
+                pass
         if _hf_cached(art):
             return True
         if art.name == "whisper-base-en":
@@ -369,7 +391,50 @@ def begin_download(tier: Tier) -> DownloadState:
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
 
-    weights = weights_for(tier)
+    raw_weights = weights_for(tier)
+    # In pure kokoro-onnx desktop builds (torch/kokoro stripped, A1), expand the
+    # logical "kokoro" TTS artifact into kokoro-onnx voices + tier-matched ONNX model.
+    use_pure_onnx = (
+        importlib.util.find_spec("kokoro") is None
+        and importlib.util.find_spec("kokoro_onnx") is not None
+    )
+    weights: list[Artifact] = []
+    for art in raw_weights:
+        if use_pure_onnx and art.name == "kokoro":
+            weights.append(
+                Artifact(
+                    name="kokoro-onnx-voices",
+                    label="Kokoro ONNX Voices Bundle (v1.0)",
+                    task="TTS",
+                    kind=ArtifactKind.URL,
+                    identifier=settings.KOKORO_ONNX_VOICES_URL,
+                    approx_size_mb=27,
+                )
+            )
+            if tier is Tier.A:
+                weights.append(
+                    Artifact(
+                        name="kokoro-onnx-fp32",
+                        label="Kokoro v1.0 ONNX (FP32 Studio)",
+                        task="TTS",
+                        kind=ArtifactKind.URL,
+                        identifier=settings.KOKORO_ONNX_FP32_URL,
+                        approx_size_mb=311,
+                    )
+                )
+            else:
+                weights.append(
+                    Artifact(
+                        name="kokoro-onnx-int8",
+                        label="Kokoro v1.0 ONNX (INT8 Fast CPU)",
+                        task="TTS",
+                        kind=ArtifactKind.URL,
+                        identifier=settings.KOKORO_ONNX_INT8_URL,
+                        approx_size_mb=88,
+                    )
+                )
+        else:
+            weights.append(art)
     progresses: list[ArtifactProgress] = []
     by_name: dict[str, Artifact] = {}
     for art in weights:
@@ -586,6 +651,140 @@ def begin_tts_runtime_download(
         _by_name={art.name: art},
     )
     return _state
+
+
+def _begin_custom_artifacts_download(
+    artifacts: list[Artifact], *, tier_label: str = "B"
+) -> DownloadState:
+    global _state
+    if is_running():
+        raise DownloadInProgressError("A model download is already in progress.")
+    progresses: list[ArtifactProgress] = []
+    by_name: dict[str, Artifact] = {}
+    for art in artifacts:
+        by_name[art.name] = art
+        present = _artifact_present(art)
+        approx_b = _approx_bytes(art.approx_size_mb)
+        progresses.append(
+            ArtifactProgress(
+                name=art.name,
+                label=art.label,
+                kind=art.kind.value,
+                total_mb=art.approx_size_mb,
+                status="skipped" if present else "pending",
+                downloaded_bytes=approx_b if present else 0,
+                total_bytes=approx_b,
+                percent=100.0 if present else 0.0,
+                bytes_per_second=0.0,
+                eta_seconds=0 if present else None,
+                detail="Already installed" if present else "Waiting…",
+            )
+        )
+    _state = DownloadState(
+        tier=tier_label,
+        artifacts=progresses,
+        running=True,
+        started_at=datetime.now(timezone.utc).isoformat(),
+        _by_name=by_name,
+    )
+    return _state
+
+
+def begin_piper_turbo_download() -> DownloadState:
+    """Download Piper Neural Light ONNX voice + JSON config (B4)."""
+    return _begin_custom_artifacts_download(
+        [
+            Artifact(
+                name="piper-turbo-config",
+                label="Piper Turbo Voice Config",
+                task="TTS",
+                kind=ArtifactKind.URL,
+                identifier=settings.PIPER_TURBO_CONFIG_URL,
+                approx_size_mb=1,
+            ),
+            Artifact(
+                name="piper-turbo-onnx",
+                label=f"Piper Turbo ONNX ({settings.PIPER_TURBO_VOICE_ID})",
+                task="TTS",
+                kind=ArtifactKind.URL,
+                identifier=settings.PIPER_TURBO_ONNX_URL,
+                approx_size_mb=62,
+            ),
+        ]
+    )
+
+
+def begin_embeddings_download() -> DownloadState:
+    """Download quantized INT8 all-MiniLM-L6-v2 ONNX embedder + vocab (A8)."""
+    return _begin_custom_artifacts_download(
+        [
+            Artifact(
+                name="minilm-l6-vocab",
+                label="MiniLM-L6-v2 WordPiece Vocabulary",
+                task="RAG",
+                kind=ArtifactKind.URL,
+                identifier=settings.EMBEDDING_VOCAB_URL,
+                approx_size_mb=1,
+            ),
+            Artifact(
+                name="minilm-l6-int8",
+                label="all-MiniLM-L6-v2 INT8 ONNX Embedder",
+                task="RAG",
+                kind=ArtifactKind.URL,
+                identifier=settings.EMBEDDING_ONNX_URL,
+                approx_size_mb=23,
+            ),
+        ]
+    )
+
+
+def begin_moonshine_stt_download() -> DownloadState:
+    """Download Moonshine Tiny quantized ONNX encoder + decoder + tokenizer (B2)."""
+    return _begin_custom_artifacts_download(
+        [
+            Artifact(
+                name="moonshine-tiny-tokenizer",
+                label="Moonshine Tiny Tokenizer",
+                task="STT",
+                kind=ArtifactKind.URL,
+                identifier=settings.MOONSHINE_TOKENIZER_URL,
+                approx_size_mb=1,
+            ),
+            Artifact(
+                name="moonshine-tiny-encoder",
+                label="Moonshine Tiny INT8 Encoder",
+                task="STT",
+                kind=ArtifactKind.URL,
+                identifier=settings.MOONSHINE_ENCODER_URL,
+                approx_size_mb=12,
+            ),
+            Artifact(
+                name="moonshine-tiny-decoder",
+                label="Moonshine Tiny INT8 Decoder",
+                task="STT",
+                kind=ArtifactKind.URL,
+                identifier=settings.MOONSHINE_DECODER_URL,
+                approx_size_mb=18,
+            ),
+        ]
+    )
+
+
+def begin_cpu_vision_download() -> DownloadState:
+    """Pull the lightweight CPU Vision model (e.g. moondream) via Ollama (B3)."""
+    tag = (settings.VISION_CPU_MODEL or "moondream:latest").strip()
+    return _begin_custom_artifacts_download(
+        [
+            Artifact(
+                name="vision-cpu-vlm",
+                label=f"Fast CPU Vision Model ({tag})",
+                task="IMAGE",
+                kind=ArtifactKind.OLLAMA,
+                identifier=tag,
+                approx_size_mb=1700,
+            )
+        ]
+    )
 
 
 def run_download() -> None:

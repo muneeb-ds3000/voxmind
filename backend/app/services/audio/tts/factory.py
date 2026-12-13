@@ -28,9 +28,18 @@ def resolve_kokoro_device(gpu_usable: bool) -> str:
 
 
 def get_tts_engine(
-    tier: Tier, gpu_usable: bool, voice: str | None = None
+    tier: Tier,
+    gpu_usable: bool,
+    voice: str | None = None,
+    *,
+    engine_mode: str | None = None,
 ) -> TTSEngine:
-    """Return the active Kokoro TTS engine configured with the listener's voice."""
+    """Return the active TTS engine (Kokoro studio default, or Piper Turbo ONNX when opted in)."""
+    if (engine_mode or "").strip().lower() == "piper_turbo":
+        from app.services.audio.tts import piper_onnx
+
+        if piper_onnx.is_installed():
+            return piper_onnx.PiperTurboEngine(voice=voice, device="cpu")
     engine = registry.resolve_tts(tier, gpu_usable).engine
     engine_cls = _ENGINE_CLASSES.get(engine)
     if engine_cls is None:  # pragma: no cover - resolve_tts only yields KOKORO

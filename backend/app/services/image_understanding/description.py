@@ -62,6 +62,94 @@ def _strip_preamble(text: str) -> str:
     return cleaned or text.strip()
 
 
+def compute_dhash(image_source: Path | bytes) -> int | None:
+    """Compute a 64-bit perceptual difference hash (9x8 grayscale gradient).
+
+    Catches re-encoded or slightly resized duplicate logos/headers/watermarks
+    across PDF pages and PowerPoint slides in <1ms without invoking a VLM.
+    """
+    try:
+        import io
+        from PIL import Image
+
+        if isinstance(image_source, (bytes, bytearray)):
+            im_ctx = Image.open(io.BytesIO(image_source))
+        else:
+            im_ctx = Image.open(image_source)
+        with im_ctx as im:
+            gray = im.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+            pixels = gray.tobytes()
+        if not pixels or (max(pixels) - min(pixels)) < 8:
+            # Flat/uniform images have no spatial gradient; rely on exact SHA-256 instead.
+            return None
+        bits = 0
+        for row in range(8):
+            row_start = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if pixels[row_start + col] > pixels[row_start + col + 1] else 0)
+        if bits == 0 or bits == (1 << 64) - 1:
+            return None
+        return bits
+    except Exception:
+        return None
+
+
+def hamming_distance(a: int, b: int) -> int:
+    """Bit-count Hamming distance between two 64-bit perceptual hashes."""
+    return (a ^ b).bit_count()
+
+
+def _is_low_color_text_card(image_path: Path) -> bool:
+    """True when an image looks like a clean grayscale/UI text screenshot rather than a photo/chart."""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        with Image.open(image_path) as im:
+            w, h = im.size
+            if w < 150 or h < 80:
+                return False
+            sample = im.convert("RGB").resize((96, 96), Image.Resampling.BILINEAR)
+            arr = np.asarray(sample, dtype=np.float32)
+        rg = float(np.std(arr[:, :, 0] - arr[:, :, 1]))
+        gb = float(np.std(arr[:, :, 1] - arr[:, :, 2]))
+        return (rg + gb) < 18.0
+    except Exception:
+        return False
+
+
+def _try_pure_text_screenshot_triage(image_path: Path, tier: Tier) -> str | None:
+    """Skip slow VLM inference for crisp text-only screenshots/code cards via RapidOCR."""
+    if not getattr(settings, "VISION_TEXT_TRIAGE_ENABLED", True):
+        return None
+    if not _is_low_color_text_card(image_path):
+        return None
+    try:
+        from app.services.ocr import engines
+
+        ocr_spec = registry.resolve(tier, Task.OCR)
+        if ocr_spec.engine is not Engine.RAPIDOCR:
+            return None
+        with runtime.load_model(
+            ocr_spec, lambda: engines.get_engine(Engine.RAPIDOCR)
+        ) as engine:
+            result = engine.recognize([image_path])
+        text = (getattr(result, "text", "") or "").strip()
+        conf = getattr(result, "avg_confidence", None)
+        words = text.split()
+        if len(text) >= 120 and len(words) >= 20 and conf is not None and conf >= 88.0:
+            record_perf(
+                "vision_text_triage_hit",
+                tier=tier.value,
+                chars=len(text),
+                avg_conf=round(float(conf), 1),
+            )
+            return f"Text captured from image:\n{text}"
+    except Exception:
+        return None
+    return None
+
+
 def _full_res_ocr_hint(image_path: Path, tier: Tier) -> str:
     """Extract small/dense text via RapidOCR on the full-resolution image when downscaled."""
     cap = int(getattr(settings, "VISION_MAX_IMAGE_EDGE", 1280) or 0)
@@ -119,6 +207,10 @@ def describe_image(
         ollama_client.require_ready(spec.model)
 
     path = Path(image_path)
+    triaged = _try_pure_text_screenshot_triage(path, tier)
+    if triaged:
+        return triaged
+
     prompt = _IMAGE_PROMPT
     hint = _full_res_ocr_hint(path, tier)
     if hint:
@@ -148,14 +240,28 @@ def _image_index(path: Path) -> int:
 
 
 def _classify_embedded_image(
-    path: Path, seen_hashes: set[str]
+    path: Path,
+    seen_hashes: set[str],
+    seen_dhashes: list[int] | None = None,
 ) -> dict[str, Any]:
     """Extract metadata and zero-cost decorative/duplicate hints for one file."""
     data = path.read_bytes()
     size_bytes = len(data)
     digest = hashlib.sha256(data).hexdigest()
-    is_duplicate = digest in seen_hashes
+    is_exact_duplicate = digest in seen_hashes
     seen_hashes.add(digest)
+
+    dhash = compute_dhash(data)
+    is_near_duplicate = False
+    if not is_exact_duplicate and dhash is not None and seen_dhashes is not None:
+        if any(hamming_distance(dhash, prev) <= 3 for prev in seen_dhashes):
+            is_near_duplicate = True
+        else:
+            seen_dhashes.append(dhash)
+    elif dhash is not None and seen_dhashes is not None and dhash not in seen_dhashes:
+        seen_dhashes.append(dhash)
+
+    is_duplicate = is_exact_duplicate or is_near_duplicate
 
     width: int | None = None
     height: int | None = None
@@ -174,8 +280,10 @@ def _classify_embedded_image(
     filter_reason: str | None = None
     is_likely_decorative = False
 
-    if is_duplicate:
+    if is_exact_duplicate:
         filter_reason = "Duplicate"
+    elif is_near_duplicate:
+        filter_reason = "Near-duplicate (visual)"
     elif ext == ".gif":
         is_likely_decorative = True
         filter_reason = "Animated GIF" if is_animated else "GIF graphic"
@@ -208,10 +316,11 @@ def inspect_embedded_images(embedded_dir: str | Path) -> list[dict[str, Any]]:
     """Return ordered metadata, smart-filter flags, and source placement anchors."""
     directory = Path(embedded_dir)
     seen_hashes: set[str] = set()
+    seen_dhashes: list[int] = []
     positions, page_count = image_positions.ensure_positions(directory)
     items: list[dict[str, Any]] = []
     for path in _ordered_embedded_images(directory):
-        item = _classify_embedded_image(path, seen_hashes)
+        item = _classify_embedded_image(path, seen_hashes, seen_dhashes)
         pos = positions.get(item["index"], {})
         item["page"] = pos.get("page")
         item["y_ratio"] = pos.get("y_ratio")
@@ -250,16 +359,31 @@ def describe_embedded_images(
 
     ready_checked = False
     results: list[str] = []
+    described_by_dhash: list[tuple[int, str]] = []
     for path in paths:
         if selected_set is not None and _image_index(path) not in selected_set:
             results.append("")
             continue
         job_progress.raise_if_cancelled(progress_id)
-        try:
-            results.append(describe_image(path, tier, skip_ready_check=ready_checked))
-        except TypeError:
-            results.append(describe_image(path, tier))
-        ready_checked = True
+        dhash = compute_dhash(path)
+        reused: str | None = None
+        if dhash is not None:
+            for prev_hash, prev_desc in described_by_dhash:
+                if hamming_distance(dhash, prev_hash) <= 3:
+                    reused = prev_desc
+                    break
+        if reused is not None:
+            results.append(reused)
+            record_perf("vision_dhash_dedup_hit", tier=tier.value)
+        else:
+            try:
+                desc = describe_image(path, tier, skip_ready_check=ready_checked)
+            except TypeError:
+                desc = describe_image(path, tier)
+            results.append(desc)
+            if dhash is not None and desc:
+                described_by_dhash.append((dhash, desc))
+            ready_checked = True
         if progress_id is not None and target_count > 0:
             job_progress.advance(progress_id)
     return results

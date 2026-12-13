@@ -23,7 +23,7 @@ from app.core.perf import record_perf
 from app.core.tiers.tier import Tier
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
-from app.services import job_progress, token_stream
+from app.services import checkpoints, job_progress, token_stream
 from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import (
     EXPLAIN_PROMPT,
@@ -125,6 +125,25 @@ def _explain_llm(
     parts: list[str] = []
     total_chunks = len(chunks)
     outline_anchor = build_document_outline_anchor(text) if total_chunks > 1 else ""
+    import hashlib as _hashlib
+
+    cp_hash = (
+        checkpoints.compute_params_hash(
+            "explain",
+            model,
+            profile,
+            complexity,
+            total_chunks,
+            _hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()[:16],
+        )
+        if total_chunks > 1
+        else ""
+    )
+    saved_cp = (
+        checkpoints.load_checkpoints(progress_id, "explain", cp_hash)
+        if total_chunks > 1
+        else {}
+    )
     for chunk_idx, chunk in enumerate(chunks, start=1):
         job_progress.raise_if_cancelled(progress_id)
         # Every chunk's output ends up in the result, so all of it streams.
@@ -135,6 +154,14 @@ def _explain_llm(
             and token_stream.is_active(progress_id)
         ):
             token_stream.publish(progress_id, "\n\n")
+        if total_chunks > 1 and chunk_idx in saved_cp:
+            resumed = saved_cp[chunk_idx]
+            parts.append(resumed)
+            if progress_id is not None and token_stream.is_active(progress_id):
+                token_stream.publish(progress_id, resumed)
+            if progress_id is not None:
+                job_progress.advance(progress_id)
+            continue
         prev_tail = _extract_continuity_tail(parts[-1]) if (chunk_idx > 1 and parts) else ""
         chunk_prompt = build_explain_prompt(
             chunk,
@@ -149,19 +176,23 @@ def _explain_llm(
             "num_ctx",
             ollama_client.recommended_num_ctx(model, len(chunk_prompt), tier=tier),
         )
-        parts.append(
-            _generate(
-                model,
-                chunk_prompt,
-                progress_id,
-                tier=tier,
-                num_predict=_explain_num_predict(
-                    chunk, num_ctx=chunk_ctx, prompt=chunk_prompt
-                ),
-            )
+        part_out = _generate(
+            model,
+            chunk_prompt,
+            progress_id,
+            tier=tier,
+            num_predict=_explain_num_predict(
+                chunk, num_ctx=chunk_ctx, prompt=chunk_prompt
+            ),
         )
+        parts.append(part_out)
+        if total_chunks > 1:
+            checkpoints.save_checkpoint(progress_id, "explain", cp_hash, chunk_idx, part_out)
         if progress_id is not None:
             job_progress.advance(progress_id)
+
+    if total_chunks > 1:
+        checkpoints.clear_checkpoints(progress_id, "explain")
 
     record_perf(
         "explain",

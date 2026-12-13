@@ -109,6 +109,11 @@ class User(Base):
         String(16), nullable=False, default="ai", server_default="ai"
     )
 
+    # Preferred local TTS engine mode: "kokoro" (studio ONNX default) or "piper_turbo" (ultra-fast CPU).
+    tts_engine_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="kokoro", server_default="kokoro"
+    )
+
     # Opt-in Fast Mode for Tiers A/B: routes LLM tasks to lighter local weights
     # (Tier B Qwen 3.5 4B or Tier C Qwen 3.5 2B on Tier A; Tier C on Tier B).
     ai_fast_mode: Mapped[bool] = mapped_column(

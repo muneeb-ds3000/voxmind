@@ -191,6 +191,36 @@ def chat_with_document(
 
 
 @router.post(
+    "/{file_id}/chat/extractive",
+    response_model=DocumentChatResponse,
+    summary="Instant LLM-free extractive passage Q&A (works on ALL tiers including Tier D)",
+)
+def chat_with_document_extractive(
+    file_id: int,
+    payload: DocumentChatRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> DocumentChatResponse:
+    """Answer questions with cited verbatim passages in <20ms with zero LLM calls."""
+    from app.services import rag
+
+    uf = file_crud.get_file_for_user(db, current_user.id, file_id)
+    if uf is None or uf.processed_content is None:
+        raise _not_found()
+    pc = uf.processed_content
+    doc_text = pc.extracted_text or pc.summary or ""
+    res = rag.extractive_answer_for_document(
+        db,
+        file_id=uf.id,
+        user_id=current_user.id,
+        doc_text=doc_text,
+        question=payload.message,
+        page_count=pc.page_count,
+    )
+    return DocumentChatResponse(**res)
+
+
+@router.post(
     "/{file_id}/study-pack",
     response_model=StudyPackResponse,
     summary="Generate interactive study flashcards and retention quiz",

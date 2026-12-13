@@ -34,6 +34,7 @@ from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.services import job_progress, storage
+from app.services.extraction import artifact_cache
 from app.services.extraction.extractors import (
     ExtractionResult,
     docx as docx_extractor,
@@ -159,7 +160,17 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         else None
     )
     t0 = time.perf_counter()
-    result: ExtractionResult = extractor.extract(file_path, embedded_dir)
+    cache_hit = False
+    cached = artifact_cache.load_cached_extraction(
+        getattr(uf, "content_sha256", None),
+        file_type.value,
+        embedded_dir,
+    )
+    if cached is not None:
+        result = cached
+        cache_hit = True
+    else:
+        result = extractor.extract(file_path, embedded_dir)
     record_perf(
         "extract",
         file_id=uf.id,
@@ -167,6 +178,7 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         pages=result.page_count,
         chars=len(result.text),
         images=result.embedded_image_count,
+        cache_hit=cache_hit,
         wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
     )
 
@@ -175,6 +187,14 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         file_crud.set_category(db, uf, FileCategory.SCANNED_PDF)
         file_crud.update_status(db, pc, ProcessingStatus.PENDING_OCR)
         return
+
+    if not cache_hit and len(result.text.strip()) >= 200:
+        artifact_cache.save_cached_extraction(
+            getattr(uf, "content_sha256", None),
+            file_type.value,
+            result,
+            embedded_dir,
+        )
 
     file_crud.set_extracted_text(
         db,

@@ -40,6 +40,7 @@ from app.core.logging_config import configure_logging
 from app.db.session import SessionLocal
 from app.models.collection import DocumentCollection
 from app.models.diagram import Diagram
+from app.models.job_checkpoint import DocumentChunkVector, JobCheckpoint
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.models.user import User
@@ -57,6 +58,10 @@ def _ensure_collection_schema(db) -> None:
         DocumentCollection.__table__.create(bind=bind, checkfirst=True)
     if not insp.has_table(Diagram.__tablename__):
         Diagram.__table__.create(bind=bind, checkfirst=True)
+    if not insp.has_table(JobCheckpoint.__tablename__):
+        JobCheckpoint.__table__.create(bind=bind, checkfirst=True)
+    if not insp.has_table(DocumentChunkVector.__tablename__):
+        DocumentChunkVector.__table__.create(bind=bind, checkfirst=True)
     if insp.has_table(UploadedFile.__tablename__):
         cols = {col["name"] for col in insp.get_columns(UploadedFile.__tablename__)}
         if "collection_id" not in cols:
@@ -74,6 +79,15 @@ def _ensure_collection_schema(db) -> None:
             from sqlalchemy import text
 
             db.execute(text("ALTER TABLE users ADD COLUMN tts_custom_lexicon TEXT"))
+            db.commit()
+        if "tts_engine_mode" not in user_cols:
+            from sqlalchemy import text
+
+            db.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN tts_engine_mode VARCHAR(32) NOT NULL DEFAULT 'kokoro'"
+                )
+            )
             db.commit()
 
 

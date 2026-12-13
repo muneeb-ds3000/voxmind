@@ -166,6 +166,7 @@ def update_my_profile(
         data.tts_voice,
         data.tts_skip_redundant_headings,
         tts_code_narration_mode=data.tts_code_narration_mode,
+        tts_engine_mode=data.tts_engine_mode,
         ai_fast_mode=data.ai_fast_mode,
         ai_fast_mode_tier=data.ai_fast_mode_tier,
     )

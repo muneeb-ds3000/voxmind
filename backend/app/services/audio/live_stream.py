@@ -20,6 +20,7 @@ from pathlib import Path
 
 from app.core.config import settings
 from app.models.enums import OutputMode
+from app.services import event_bus
 
 _DONE_TTL_SECONDS = 120.0
 _LOCK = threading.Lock()
@@ -50,6 +51,8 @@ class LiveAudioSession:
     cancelled: bool = False
     failed: bool = False
     finished_at: float | None = None
+    priority_queue: list[int] = field(default_factory=list)
+    priority_chunks: dict[int, LiveChunk] = field(default_factory=dict)
 
 
 def _live_dir(user_id: int, pc_id: int, mode: str) -> Path:
@@ -139,6 +142,9 @@ def publish_chunk(
         duration_seconds=round(float(duration_seconds), 3),
         start_offset=start_offset,
     )
+    user_id_for_event: int | None = None
+    total_segments_for_event = 0
+    ready_duration_for_event = 0.0
     with _LOCK:
         sess = _SESSIONS.get(key)
         if sess is None or sess.cancelled or sess.failed:
@@ -148,17 +154,40 @@ def publish_chunk(
         sess.timings.extend(chunk_timings)
         sess.ready_duration = round(sess.ready_duration + float(duration_seconds), 3)
         sess.completed_segments = int(completed_segments)
+        user_id_for_event = sess.user_id
+        total_segments_for_event = sess.total_segments
+        ready_duration_for_event = sess.ready_duration
+    event_bus.publish(
+        "audio_live_chunk",
+        {
+            "processed_content_id": int(pc_id),
+            "mode": mode.value,
+            "chunk_index": chunk.index,
+            "completed_segments": int(completed_segments),
+            "total_segments": total_segments_for_event,
+            "ready_duration": ready_duration_for_event,
+        },
+        user_id=user_id_for_event,
+    )
     return chunk
 
 
 def mark_done(pc_id: int, mode: OutputMode) -> None:
     key = (int(pc_id), mode.value)
+    user_id_for_event: int | None = None
     with _LOCK:
         sess = _SESSIONS.get(key)
         if sess is not None:
             sess.done = True
             sess.completed_segments = max(sess.completed_segments, sess.total_segments)
             sess.finished_at = time.monotonic()
+            user_id_for_event = sess.user_id
+    if user_id_for_event is not None:
+        event_bus.publish(
+            "audio_live_done",
+            {"processed_content_id": int(pc_id), "mode": mode.value},
+            user_id=user_id_for_event,
+        )
 
 
 def abort_session(
@@ -210,6 +239,113 @@ def get_chunk_path(pc_id: int, mode: OutputMode, chunk_index: int) -> Path | Non
     if sess is None or chunk_index >= len(sess.chunks):
         return None
     return sess.chunks[chunk_index].path
+
+
+def request_seek_priority(
+    pc_id: int, mode: OutputMode, target_segment: int
+) -> tuple[bool, int, bool]:
+    """Ask the active TTS job to synthesize ``target_segment`` next (Seek-First A2).
+
+    Returns ``(accepted, clamped_segment_index, already_ready)``.
+    """
+    key = (int(pc_id), mode.value)
+    with _LOCK:
+        sess = _SESSIONS.get(key)
+        if sess is None or sess.done or sess.cancelled or sess.failed or sess.total_segments <= 0:
+            return False, max(0, int(target_segment)), False
+        clamped = max(0, min(int(target_segment), sess.total_segments - 1))
+        already_ready = (
+            clamped < sess.completed_segments or clamped in sess.priority_chunks
+        )
+        if not already_ready:
+            # Queue target + 2 lookahead segments so seeking plays smoothly.
+            for idx in range(clamped, min(sess.total_segments, clamped + 3)):
+                if idx >= sess.completed_segments and idx not in sess.priority_chunks:
+                    if idx in sess.priority_queue:
+                        sess.priority_queue.remove(idx)
+                    sess.priority_queue.insert(0 if idx == clamped else len(sess.priority_queue), idx)
+        return True, clamped, already_ready
+
+
+def pop_seek_priority(pc_id: int, mode: OutputMode) -> int | None:
+    """Pop the next user-prioritized segment index for the TTS worker, if any."""
+    key = (int(pc_id), mode.value)
+    with _LOCK:
+        sess = _SESSIONS.get(key)
+        if sess is None or not sess.priority_queue:
+            return None
+        return sess.priority_queue.pop(0)
+
+
+def publish_priority_segment(
+    pc_id: int,
+    mode: OutputMode,
+    segment_index: int,
+    *,
+    pcm: bytes,
+    sample_rate: int,
+    sample_width: int,
+    channels: int,
+    duration_seconds: float,
+) -> LiveChunk | None:
+    """Write a seek-prioritized segment WAV immediately for jump-ahead playback."""
+    key = (int(pc_id), mode.value)
+    with _LOCK:
+        sess = _SESSIONS.get(key)
+        if sess is None or sess.cancelled or sess.failed:
+            return None
+        live_dir = sess.live_dir
+        user_id_for_event = sess.user_id
+
+    live_dir.mkdir(parents=True, exist_ok=True)
+    final_path = live_dir / f"seg_{segment_index:04d}.wav"
+    tmp_path = live_dir / f".seg_{segment_index:04d}.{os.getpid()}.tmp.wav"
+    try:
+        with wave.open(str(tmp_path), "wb") as wav:
+            wav.setnchannels(channels)
+            wav.setsampwidth(sample_width)
+            wav.setframerate(sample_rate)
+            wav.writeframes(pcm)
+        os.replace(tmp_path, final_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    chunk = LiveChunk(
+        index=int(segment_index),
+        path=final_path,
+        duration_seconds=round(float(duration_seconds), 3),
+        start_offset=0.0,
+    )
+    with _LOCK:
+        sess = _SESSIONS.get(key)
+        if sess is None or sess.cancelled or sess.failed:
+            final_path.unlink(missing_ok=True)
+            return None
+        sess.priority_chunks[int(segment_index)] = chunk
+    event_bus.publish(
+        "audio_priority_segment",
+        {
+            "processed_content_id": int(pc_id),
+            "mode": mode.value,
+            "segment_index": int(segment_index),
+            "duration_seconds": chunk.duration_seconds,
+        },
+        user_id=user_id_for_event,
+    )
+    return chunk
+
+
+def get_priority_segment_path(
+    pc_id: int, mode: OutputMode, segment_index: int
+) -> Path | None:
+    key = (int(pc_id), mode.value)
+    with _LOCK:
+        sess = _SESSIONS.get(key)
+        if sess is None:
+            return None
+        ch = sess.priority_chunks.get(int(segment_index))
+        return ch.path if ch is not None else None
 
 
 def cleanup_for_file(user_id: int, pc_id: int) -> None:

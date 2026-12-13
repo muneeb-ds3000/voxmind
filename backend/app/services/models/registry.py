@@ -192,13 +192,40 @@ def _gemma_model_for_tier(tier: Tier) -> str | None:
     return None
 
 
+def _vision_model_for_tier(tier: Tier) -> str | None:
+    """Select vision model, opting into tiny CPU vision model (B3) on CPU-only Tier B/C when installed."""
+    default_model = _gemma_model_for_tier(tier)
+    if (
+        tier in (Tier.B, Tier.C)
+        and getattr(settings, "VISION_CPU_FAST_ENABLED", True)
+        and getattr(settings, "VISION_CPU_MODEL", "")
+    ):
+        try:
+            from app.core.tiers import get_active_tier
+
+            if not get_active_tier().gpu_usable:
+                cpu_vlm = settings.VISION_CPU_MODEL.strip()
+                if cpu_vlm:
+                    cpu_base = cpu_vlm.split(":", 1)[0].lower()
+                    installed = ollama_client.list_models()
+                    if any(
+                        m.lower() == cpu_vlm.lower()
+                        or m.lower().startswith(cpu_base + ":")
+                        for m in installed
+                    ):
+                        return cpu_vlm
+        except Exception:
+            pass
+    return default_model
+
+
 def resolve(tier: Tier, task: Task) -> ModelSpec:
     """Return the engine/model for a (tier, task) per the locked matrix."""
     if task is Task.OCR:
         return ModelSpec(tier=tier, task=task, engine=_OCR_ENGINE[tier], model=None)
     if task is Task.IMAGE_DESCRIPTION:
         engine = _IMAGE_ENGINE[tier]
-        model = _gemma_model_for_tier(tier) if engine is Engine.OLLAMA else None
+        model = _vision_model_for_tier(tier) if engine is Engine.OLLAMA else None
         return ModelSpec(tier=tier, task=task, engine=engine, model=model)
     if task is Task.SUMMARIZE:
         engine = _SUMMARIZE_ENGINE[tier]
@@ -369,6 +396,13 @@ def _punkt_present() -> bool:
 
 
 def _kokoro_present() -> bool:
+    try:
+        import kokoro_onnx  # noqa: F401
+        import onnxruntime  # noqa: F401
+
+        return True
+    except Exception:  # noqa: BLE001
+        pass
     try:
         import kokoro  # noqa: F401
 

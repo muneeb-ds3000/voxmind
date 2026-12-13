@@ -36,7 +36,7 @@ from app.schemas.setup import (
     TtsAccelDownloadRequest,
     TtsAccelStatus,
 )
-from app.services.audio.tts import accel_runtime, kokoro_onnx_backend
+from app.services.audio.tts import accel_runtime, kokoro_onnx_backend, piper_onnx
 from app.services.models import ollama_client
 from app.services.provisioning import provisioner, selection
 from app.services.provisioning.manifest import weights_for
@@ -397,3 +397,220 @@ def delete_tts_accel_runtime(current_user: CurrentUser) -> TtsAccelStatus:
     kokoro_onnx_backend._hw_runtime_failed = False
     kokoro_onnx_backend._hw_runtime_reason = None
     return TtsAccelStatus(**kokoro_onnx_backend.status_dict())
+
+
+@router.get(
+    "/tts-accel/piper/status",
+    summary="Piper Neural Light ONNX (Turbo Audiobook) voice status",
+)
+def get_piper_turbo_status(current_user: CurrentUser) -> dict:
+    _ = current_user
+    return piper_onnx.status_dict()
+
+
+@router.post(
+    "/tts-accel/piper/download",
+    response_model=DownloadProgress,
+    summary="Download Piper Neural Light ONNX voice (~63 MB) for ultra-fast CPU audiobooks",
+)
+def download_piper_turbo(
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+) -> DownloadProgress:
+    _ = current_user
+    try:
+        state = provisioner.begin_piper_turbo_download()
+    except provisioner.DownloadInProgressError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    background_tasks.add_task(provisioner.run_download)
+    return DownloadProgress.from_state(state)
+
+
+@router.delete(
+    "/tts-accel/piper",
+    summary="Remove downloaded Piper Turbo ONNX voice weights",
+)
+def delete_piper_turbo(current_user: CurrentUser) -> dict:
+    _ = current_user
+    if provisioner.is_running_for({"piper-turbo-onnx", "piper-turbo-config"}):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot remove Piper Turbo voice while its download is active.",
+        )
+    return piper_onnx.delete_weights()
+
+
+@router.get(
+    "/vision-cpu/status",
+    summary="Lightweight CPU Vision model (Moondream/SmolVLM) status for Tier B/C laptops",
+)
+def get_cpu_vision_status(current_user: CurrentUser) -> dict:
+    _ = current_user
+    tag = (settings.VISION_CPU_MODEL or "moondream:latest").strip()
+    base = tag.split(":", 1)[0].lower()
+    installed = any(
+        m.lower() == tag.lower() or m.lower().startswith(base + ":")
+        for m in ollama_client.list_models()
+    )
+    decision = get_active_tier()
+    return {
+        "model": tag,
+        "installed": installed,
+        "enabled": bool(settings.VISION_CPU_FAST_ENABLED),
+        "recommended": (not decision.gpu_usable) and decision.tier in (Tier.B, Tier.C),
+        "downloading": provisioner.is_running_for({"vision-cpu-vlm"}),
+        "approx_size_mb": 1700,
+    }
+
+
+@router.post(
+    "/vision-cpu/download",
+    response_model=DownloadProgress,
+    summary="Pull lightweight CPU Vision model via local Ollama",
+)
+def download_cpu_vision(
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+) -> DownloadProgress:
+    _ = current_user
+    try:
+        state = provisioner.begin_cpu_vision_download()
+    except provisioner.DownloadInProgressError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    background_tasks.add_task(provisioner.run_download)
+    return DownloadProgress.from_state(state)
+
+
+@router.get(
+    "/embeddings/status",
+    summary="Local INT8 ONNX MiniLM semantic embedding model status (Hybrid RRF RAG)",
+)
+def get_embeddings_status(current_user: CurrentUser) -> dict:
+    from app.services import embeddings
+
+    _ = current_user
+    return embeddings.status_dict()
+
+
+@router.post(
+    "/embeddings/download",
+    response_model=DownloadProgress,
+    summary="Download all-MiniLM-L6-v2 INT8 ONNX embedder (~24 MB) for Hybrid RRF RAG",
+)
+def download_embeddings(
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+) -> DownloadProgress:
+    _ = current_user
+    try:
+        state = provisioner.begin_embeddings_download()
+    except provisioner.DownloadInProgressError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    background_tasks.add_task(provisioner.run_download)
+    return DownloadProgress.from_state(state)
+
+
+@router.delete(
+    "/embeddings",
+    summary="Remove downloaded MiniLM INT8 ONNX embedding weights",
+)
+def delete_embeddings(current_user: CurrentUser) -> dict:
+    from app.services import embeddings
+
+    _ = current_user
+    if provisioner.is_running_for({"minilm-l6-int8", "minilm-l6-vocab"}):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot remove embedding weights while download is active.",
+        )
+    return embeddings.delete_weights()
+
+
+@router.get(
+    "/stt/status",
+    summary="Local offline speech-to-text (Moonshine ONNX / Faster-Whisper / Windows Speech) status",
+)
+def get_stt_status(current_user: CurrentUser) -> dict:
+    from app.services import speech_to_text
+
+    _ = current_user
+    return speech_to_text.stt_status_dict()
+
+
+@router.post(
+    "/stt/moonshine/download",
+    response_model=DownloadProgress,
+    summary="Download Moonshine Tiny INT8 ONNX (~31 MB) for ultra-fast linear-time voice Q&A",
+)
+def download_moonshine_stt(
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+) -> DownloadProgress:
+    _ = current_user
+    try:
+        state = provisioner.begin_moonshine_stt_download()
+    except provisioner.DownloadInProgressError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    background_tasks.add_task(provisioner.run_download)
+    return DownloadProgress.from_state(state)
+
+
+@router.delete(
+    "/stt/moonshine",
+    summary="Remove downloaded Moonshine Tiny ONNX speech-to-text weights",
+)
+def delete_moonshine_stt(current_user: CurrentUser) -> dict:
+    from app.services import speech_to_text
+
+    _ = current_user
+    if provisioner.is_running_for(
+        {"moonshine-tiny-encoder", "moonshine-tiny-decoder", "moonshine-tiny-tokenizer"}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot remove Moonshine STT weights while download is active.",
+        )
+    return speech_to_text.delete_moonshine_weights()
+
+
+@router.get(
+    "/llm-engine/status",
+    summary="Active local LLM runtime engine (Ollama vs direct llama-server KV-cache) & quantization profile",
+)
+def get_llm_engine_status(current_user: CurrentUser) -> dict:
+    from app.services.models import llama_server_client
+
+    _ = current_user
+    return llama_server_client.status_dict()
+
+
+@router.patch(
+    "/llm-engine/config",
+    summary="Configure local LLM runtime engine (Ollama / llama-server) and CPU quantization profile",
+)
+def update_llm_engine_config(body: dict, current_user: CurrentUser) -> dict:
+    from app.services.models import llama_server_client
+
+    _ = current_user
+    engine = body.get("engine")
+    quant_profile = body.get("quant_profile")
+    has_draft = "speculative_draft_model" in body
+    try:
+        llama_server_client.write_engine_config(
+            engine=engine,
+            quant_profile=quant_profile,
+            speculative_draft_model=body.get("speculative_draft_model") if has_draft else "__UNCHANGED__",
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    return llama_server_client.status_dict()

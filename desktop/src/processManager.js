@@ -92,6 +92,10 @@ function buildBackendEnv(baseEnv = process.env, paths = {}) {
   if (paths.ollamaBin) {
     env.VOXMIND_OLLAMA_BIN = paths.ollamaBin;
     const ollamaDir = path.dirname(paths.ollamaBin);
+    const bundledLlama = path.join(ollamaDir, 'lib', 'ollama', 'llama-server.exe');
+    if (fs.existsSync(bundledLlama)) {
+      env.VOXMIND_LLAMA_SERVER_BIN = bundledLlama;
+    }
     const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
     const currentPath = env[pathKey] || '';
     const segments = currentPath.split(path.delimiter).filter(Boolean);
@@ -101,6 +105,18 @@ function buildBackendEnv(baseEnv = process.env, paths = {}) {
     if (!alreadyFirst) {
       env[pathKey] = [ollamaDir, ...segments].join(path.delimiter);
     }
+  }
+
+  if (paths.dataDir) {
+    const modelsDir = path.join(paths.dataDir, 'ollama-models');
+    if (!env.OLLAMA_MODELS_DIR) {
+      env.OLLAMA_MODELS_DIR = modelsDir;
+    }
+  }
+
+  // Enable OGG/Opus compression (~8x smaller disk storage) for long audiobooks in desktop runs (A2)
+  if (env.AUDIO_COMPRESS_OPUS === undefined) {
+    env.AUDIO_COMPRESS_OPUS = 'true';
   }
 
   if (paths.ollamaKvQuantized === true) {
@@ -779,7 +795,9 @@ class ProcessManager {
       cwd: paths.backendDir,
       env: buildBackendEnv(process.env, {
         ...paths,
+        ollamaBin: this.effectiveOllamaBin || paths.ollamaBin,
         ollamaKvQuantized: this.ollamaManaged ? this.ollamaKvQuantized : false,
+        dataDir: this.dataDir,
       }),
     });
 

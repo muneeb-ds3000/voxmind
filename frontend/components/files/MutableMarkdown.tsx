@@ -33,12 +33,14 @@ import {
   createContext,
   Fragment,
   isValidElement,
+  memo,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -139,6 +141,134 @@ interface MuteState {
 }
 
 const CurrentBlockRangeContext = createContext<CodeBlockRange | null>(null);
+
+interface ActiveSentenceSnapshot {
+  cleanText: string;
+  startLine: number;
+  endLine: number;
+}
+
+/**
+ * Isolated external subscription bus for audio read-along highlighting (A4).
+ * Decouples per-tick `currentTime` updates from `MuteContext` so only the 2
+ * blocks whose active highlight changes re-render instead of all 1,200+ blocks.
+ */
+class ReadAlongHighlightBus {
+  private snap: ActiveSentenceSnapshot | null = null;
+  private listeners = new Set<() => void>();
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  setSnapshot(next: ActiveSentenceSnapshot | null): void {
+    const prev = this.snap;
+    if (
+      prev === next ||
+      (prev &&
+        next &&
+        prev.cleanText === next.cleanText &&
+        prev.startLine === next.startLine &&
+        prev.endLine === next.endLine)
+    ) {
+      return;
+    }
+    this.snap = next;
+    for (const l of this.listeners) l();
+  }
+
+  getForRange(startLine: number, endLine: number): string | null {
+    const s = this.snap;
+    if (!s) return null;
+    if (startLine <= s.endLine && endLine >= s.startLine) {
+      return s.cleanText;
+    }
+    return null;
+  }
+
+  getStartLine(): number | null {
+    return this.snap?.startLine ?? null;
+  }
+}
+
+const DEFAULT_READ_ALONG_BUS = new ReadAlongHighlightBus();
+const ReadAlongBusContext = createContext<ReadAlongHighlightBus>(DEFAULT_READ_ALONG_BUS);
+
+/**
+ * Headless tracker that subscribes to `useAudioStore(s => s.currentTime)` in
+ * isolation so `MutableMarkdown` never re-renders on audio playback ticks (A4).
+ */
+function ReadAlongTracker({
+  bus,
+  isCurrentTrack,
+  activeDuration,
+  spokenSentences,
+  fileId,
+  mode,
+}: {
+  bus: ReadAlongHighlightBus;
+  isCurrentTrack: boolean;
+  activeDuration: number;
+  spokenSentences: SpokenSentence[];
+  fileId?: number;
+  mode?: OutputMode;
+}) {
+  const currentTime = useAudioStore((s) => s.currentTime);
+  const setActiveSentence = useAudioStore((s) => s.setActiveSentence);
+
+  const currentTrackSentence = useMemo<SpokenSentence | null>(() => {
+    if (!isCurrentTrack || activeDuration <= 0 || spokenSentences.length === 0) {
+      return null;
+    }
+    return (
+      spokenSentences.find(
+        (s) => currentTime >= s.startTime && currentTime < s.endTime,
+      ) ??
+      (currentTime >= activeDuration
+        ? spokenSentences[spokenSentences.length - 1]
+        : (spokenSentences[0] ?? null))
+    );
+  }, [isCurrentTrack, activeDuration, spokenSentences, currentTime]);
+
+  useEffect(() => {
+    if (!currentTrackSentence) {
+      bus.setSnapshot(null);
+      return;
+    }
+    bus.setSnapshot({
+      cleanText: currentTrackSentence.cleanText,
+      startLine: currentTrackSentence.startLine,
+      endLine: currentTrackSentence.endLine,
+    });
+    if (isCurrentTrack && fileId !== undefined && mode) {
+      setActiveSentence({
+        fileId,
+        mode,
+        text: currentTrackSentence.text,
+        startTime: currentTrackSentence.startTime,
+        endTime: currentTrackSentence.endTime,
+        startLine: currentTrackSentence.startLine,
+      });
+    }
+  }, [bus, currentTrackSentence, isCurrentTrack, fileId, mode, setActiveSentence]);
+
+  return null;
+}
+
+const MemoizedMarkdown = memo(function MemoizedMarkdown({
+  markdown,
+}: {
+  markdown: string;
+}) {
+  return (
+    <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+      {markdown}
+    </Markdown>
+  );
+});
 
 const MuteContext = createContext<MuteState>({
   muted: new Set(),
@@ -588,16 +718,24 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       onBlockClick,
       source,
       inlineImagesByEndLine,
-      activeSentenceClean,
-      activeSentenceStartLine,
-      activeSentenceEndLine,
       onSeekToBlock,
       onEditSectionAtLine,
       hasAudio,
       fileId,
       imageNameByIndex,
     } = useContext(MuteContext);
+    const readAlongBus = useContext(ReadAlongBusContext);
     const range = getBlockRange(node, source);
+    const startLineForHook = range?.startLine ?? -1;
+    const endLineForHook = range?.endLine ?? -1;
+    const activeSentenceClean = useSyncExternalStore(
+      readAlongBus.subscribe,
+      () =>
+        startLineForHook > 0
+          ? readAlongBus.getForRange(startLineForHook, endLineForHook)
+          : null,
+      () => null,
+    );
 
     if (!range) {
       return (
@@ -612,12 +750,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
     const { id, startLine, endLine, lines } = range;
     const isMuted = lines.every((l) => muted.has(narrationKey(l)));
     const isSelected = selectedIds.has(id);
-    const isBlockActive = Boolean(
-      activeSentenceStartLine !== null &&
-        activeSentenceStartLine !== undefined &&
-        startLine <= (activeSentenceEndLine ?? activeSentenceStartLine) &&
-        endLine >= activeSentenceStartLine,
-    );
+    const isBlockActive = activeSentenceClean !== null;
     const attachedImages = allowInlineImages
       ? inlineImagesByEndLine.get(endLine)
       : undefined;
@@ -1107,17 +1240,14 @@ export function MutableMarkdown({
     () => computeAnchoredHighlightIds(children, modeHighlights),
     [children, modeHighlights],
   );
-  const {
-    track,
-    isPlaying,
-    currentTime,
-    duration,
-    seekTo,
-    setPlaying,
-    setActiveSentence,
-    jumpRequest,
-    clearJumpRequest,
-  } = useAudioStore();
+  const track = useAudioStore((s) => s.track);
+  const isPlaying = useAudioStore((s) => s.isPlaying);
+  const duration = useAudioStore((s) => s.duration);
+  const seekTo = useAudioStore((s) => s.seekTo);
+  const setPlaying = useAudioStore((s) => s.setPlaying);
+  const jumpRequest = useAudioStore((s) => s.jumpRequest);
+  const clearJumpRequest = useAudioStore((s) => s.clearJumpRequest);
+  const [readAlongBus] = useState(() => new ReadAlongHighlightBus());
 
   const isCurrentTrack = Boolean(
     track &&
@@ -1169,42 +1299,6 @@ export function MutableMarkdown({
     return alignSentencesWithTimings(base, serverTimings);
   }, [children, muted, activeDuration, images, canUseAi, serverTimings]);
 
-  const currentTrackSentence = useMemo<SpokenSentence | null>(() => {
-    if (!isCurrentTrack || activeDuration <= 0 || spokenSentences.length === 0) {
-      return null;
-    }
-    return (
-      spokenSentences.find(
-        (s) => currentTime >= s.startTime && currentTime < s.endTime,
-      ) ??
-      (currentTime >= activeDuration
-        ? spokenSentences[spokenSentences.length - 1]
-        : (spokenSentences[0] ?? null))
-    );
-  }, [isCurrentTrack, activeDuration, spokenSentences, currentTime]);
-
-  const activeSentence = currentTrackSentence;
-
-  // Keep global AudioDock sentence snapshot synced with this document's spoken index.
-  useEffect(() => {
-    if (
-      !isCurrentTrack ||
-      fileId === undefined ||
-      !track?.mode ||
-      !currentTrackSentence
-    ) {
-      return;
-    }
-    setActiveSentence({
-      fileId,
-      mode: track.mode,
-      text: currentTrackSentence.text,
-      startTime: currentTrackSentence.startTime,
-      endTime: currentTrackSentence.endTime,
-      startLine: currentTrackSentence.startLine,
-    });
-  }, [isCurrentTrack, fileId, track?.mode, currentTrackSentence, setActiveSentence]);
-
   // Honor explicit "Jump to line" requests triggered from the floating AudioDock.
   useEffect(() => {
     if (
@@ -1221,7 +1315,7 @@ export function MutableMarkdown({
       const mark = container.querySelector<HTMLElement>(
         '[data-active-sentence="true"]',
       );
-      const targetLine = jumpRequest.line ?? currentTrackSentence?.startLine;
+      const targetLine = jumpRequest.line ?? readAlongBus.getStartLine();
       const blockEl = targetLine
         ? container.querySelector<HTMLElement>(
             `[data-start-line="${targetLine}"]`,
@@ -1238,7 +1332,7 @@ export function MutableMarkdown({
     jumpRequest,
     fileId,
     activeMode,
-    currentTrackSentence?.startLine,
+    readAlongBus,
     clearJumpRequest,
   ]);
 
@@ -1251,6 +1345,14 @@ export function MutableMarkdown({
         (fileId === undefined || track.fileId === fileId) &&
         (!activeMode || track.mode === activeMode)
       ) {
+        // Seek-First (A2): if progressive live generation is still running, prioritize this paragraph's segment
+        if (track.live && !track.live.done && fileId !== undefined) {
+          const totalLines = Math.max(1, children.split('\n').length);
+          const charRatio = Math.max(0, Math.min(1, (range.startLine - 1) / totalLines));
+          void audioApi
+            .seekPriority(fileId, { mode: track.mode, char_ratio: charRatio })
+            .catch(() => undefined);
+        }
         const target = spokenSentences.find(
           (s) => s.startLine >= range.startLine || s.endLine >= range.startLine,
         );
@@ -1280,7 +1382,7 @@ export function MutableMarkdown({
 
       toast.info('Click "Listen" in the top bar to generate full audio narration for this document.');
     },
-    [track, fileId, activeMode, spokenSentences, seekTo, isPlaying, setPlaying, muted],
+    [track, fileId, activeMode, children, spokenSentences, seekTo, isPlaying, setPlaying, muted],
   );
 
   const lastClickedLineRef = useRef<number | null>(null);
@@ -1652,9 +1754,6 @@ export function MutableMarkdown({
       onBlockClick,
       source: children,
       inlineImagesByEndLine,
-      activeSentenceClean: activeSentence?.cleanText ?? null,
-      activeSentenceStartLine: activeSentence?.startLine ?? null,
-      activeSentenceEndLine: activeSentence?.endLine ?? null,
       onSeekToBlock,
       onEditSectionAtLine,
       hasAudio: Boolean(hasAudio || (track && (fileId === undefined || track.fileId === fileId))),
@@ -1675,7 +1774,6 @@ export function MutableMarkdown({
       onBlockClick,
       children,
       inlineImagesByEndLine,
-      activeSentence,
       onSeekToBlock,
       onEditSectionAtLine,
       hasAudio,
@@ -1688,7 +1786,16 @@ export function MutableMarkdown({
   );
 
   return (
-    <MuteContext.Provider value={value}>
+    <ReadAlongBusContext.Provider value={readAlongBus}>
+      <ReadAlongTracker
+        bus={readAlongBus}
+        isCurrentTrack={isCurrentTrack}
+        activeDuration={activeDuration}
+        spokenSentences={spokenSentences}
+        fileId={fileId}
+        mode={track?.mode}
+      />
+      <MuteContext.Provider value={value}>
       {(muted.size > 0 || mutedPhrases.size > 0) && (
         <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-line bg-paper-alt px-3 py-1 text-caption text-muted animate-rise">
           {muted.size > 0 && (
@@ -2039,12 +2146,7 @@ export function MutableMarkdown({
           </div>
         )}
 
-        <Markdown
-          remarkPlugins={[remarkGfm]}
-          components={COMPONENTS}
-        >
-          {safeMarkdown}
-        </Markdown>
+        <MemoizedMarkdown markdown={safeMarkdown} />
 
         {selectedIds.size > 0 && (
           <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full border border-line bg-paper/95 px-4 py-2 shadow-lg backdrop-blur-sm animate-rise">
@@ -2100,5 +2202,6 @@ export function MutableMarkdown({
         )}
       </div>
     </MuteContext.Provider>
+    </ReadAlongBusContext.Provider>
   );
 }

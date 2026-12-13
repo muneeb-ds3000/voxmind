@@ -36,6 +36,7 @@ import {
   userApi,
 } from '@/lib/api/endpoints';
 import { useAudioStore } from '@/lib/stores/audio';
+import { useAppEvents } from '@/lib/hooks/useAppEvents';
 import {
   isTerminalStatus,
   type CollectionCreate,
@@ -197,6 +198,22 @@ export function useFileDetail(
 
   const status = detail.data?.status;
   const isRunning = status !== undefined && !isTerminalStatus(status);
+
+  // Multiplexed SSE push bus (A3): instant progress & completion push while a job is running.
+  useAppEvents({
+    enabled: isRunning,
+    onJobProgress: (ev) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.fileStatus(id), exact: true });
+      if (ev.done || ev.cancelled) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.file(id), exact: true });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.audioInfo(id) });
+      }
+    },
+    onAudioDone: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.file(id), exact: true });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.audioInfo(id) });
+    },
+  });
 
   useQuery({
     queryKey: queryKeys.fileStatus(id),

@@ -380,6 +380,12 @@ html[data-desktop-titlebar='1'] body {
   .reading-column p + p {
     margin-top: 1em;
   }
+
+  /* Virtualize layout & paint of offscreen paragraphs in 100+ page documents (A4) */
+  [data-mutable-block] {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 72px;
+  }
 }
 
 /* ==========================================================================

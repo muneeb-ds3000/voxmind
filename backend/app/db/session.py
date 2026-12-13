@@ -47,6 +47,9 @@ def _enforce_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
         if db_row and len(db_row) >= 3 and db_row[2]:
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA temp_store=MEMORY")
+            cursor.execute("PRAGMA cache_size=-32000")
+            cursor.execute("PRAGMA mmap_size=134217728")
         cursor.close()
 
 _is_sqlite = settings.DATABASE_URL.startswith("sqlite")

@@ -26,6 +26,29 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from app.services import event_bus
+
+
+def _emit_snapshot(processed_content_id: int, job: "JobProgress") -> None:
+    """Publish a lightweight snapshot to the multiplexed SSE bus (never blocks)."""
+    event_bus.publish(
+        "job_progress",
+        {
+            "processed_content_id": int(processed_content_id),
+            "stage": job.stage,
+            "current": job.current,
+            "total": job.total,
+            "determinate": job.determinate,
+            "done": job.done,
+            "cancelled": job.cancelled,
+            "queued": job.queued,
+            "queue_position": job.queue_position,
+            "waiting_for": job.waiting_for,
+            "elapsed_seconds": round(job.elapsed_seconds, 2),
+            "eta_seconds": job.eta_seconds,
+        },
+    )
+
 # One entry per in-flight job. A dict rather than a cache: entries are removed
 # when the job ends, so it cannot grow without bound.
 _jobs: dict[int, "JobProgress"] = {}
@@ -132,7 +155,7 @@ def start(processed_content_id: int, stage: str, total: int = 1) -> None:
     with _lock:
         _prune_locked(now)
         _abort_callbacks.pop(processed_content_id, None)
-        _jobs[processed_content_id] = JobProgress(
+        job = JobProgress(
             stage=stage,
             current=0,
             total=max(1, total),
@@ -140,6 +163,8 @@ def start(processed_content_id: int, stage: str, total: int = 1) -> None:
             work_started_at=now,
             last_unit_at=now,
         )
+        _jobs[processed_content_id] = job
+    _emit_snapshot(processed_content_id, job)
 
 
 def ensure_started(processed_content_id: int, stage: str, total: int = 1) -> None:
@@ -199,6 +224,7 @@ def configure(processed_content_id: int, stage: str, total: int = 1) -> None:
 def advance(processed_content_id: int, by: int = 1) -> None:
     """Mark ``by`` more units complete. Never exceeds the declared total."""
     now = time.monotonic()
+    snap: JobProgress | None = None
     with _lock:
         job = _jobs.get(processed_content_id)
         if job is not None:
@@ -215,14 +241,21 @@ def advance(processed_content_id: int, by: int = 1) -> None:
                 )
             job.last_unit_at = now
             job.current = min(job.total, job.current + by)
+            snap = job
+    if snap is not None:
+        _emit_snapshot(processed_content_id, snap)
 
 
 def set_stage(processed_content_id: int, stage: str) -> None:
     """Rename the current phase without disturbing the counts."""
+    snap: JobProgress | None = None
     with _lock:
         job = _jobs.get(processed_content_id)
         if job is not None:
             job.stage = stage
+            snap = job
+    if snap is not None:
+        _emit_snapshot(processed_content_id, snap)
 
 
 def set_queued(
@@ -322,6 +355,7 @@ def finish(processed_content_id: int) -> None:
     Still in-memory and still not persisted: it is feedback about something that
     just happened, not a record. A restart forgetting it is correct.
     """
+    snap: JobProgress | None = None
     with _lock:
         _abort_callbacks.pop(processed_content_id, None)
         job = _jobs.get(processed_content_id)
@@ -335,6 +369,9 @@ def finish(processed_content_id: int) -> None:
         job.finished_at = now
         job.current = job.total
         _prune_locked(now)
+        snap = job
+    if snap is not None:
+        _emit_snapshot(processed_content_id, snap)
 
 
 def current_job_id() -> int | None:

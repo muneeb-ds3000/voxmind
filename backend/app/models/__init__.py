@@ -8,6 +8,7 @@ from app.models.collection import DocumentCollection
 from app.models.contact_message import ContactMessage
 from app.models.diagram import Diagram
 from app.models.generated_audio import GeneratedAudio
+from app.models.job_checkpoint import DocumentChunkVector, JobCheckpoint
 from app.models.otp_code import OtpCode
 from app.models.processed_content import ProcessedContent
 from app.models.refinement_turn import RefinementTurn
@@ -24,4 +25,6 @@ __all__ = [
     "RefinementTurn",
     "DocumentCollection",
     "Diagram",
+    "JobCheckpoint",
+    "DocumentChunkVector",
 ]

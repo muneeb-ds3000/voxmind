@@ -50,6 +50,33 @@ LEGACY_MODEL_ALIASES: dict[str, tuple[str, ...]] = {
     "qwen3.5:4b-q4_K_M": ("qwen3.5:4b",),
 }
 
+# Compact imatrix / bandwidth-saving quantization alternatives for CPU-bound
+# Tier B/C laptops when OLLAMA_QUANT_PROFILE="compact" (B5).
+COMPACT_QUANT_ALTERNATIVES: dict[str, tuple[str, ...]] = {
+    "qwen3.5:4b-q4_K_M": ("qwen3.5:4b-iq4_xs", "qwen3.5:4b-q4_K_S"),
+    "qwen3.5:2b-q4_K_M": ("qwen3.5:2b-iq4_xs", "qwen3.5:2b-q4_K_S"),
+}
+
+
+def resolve_quant_model(model: str, *, installed: list[str] | None = None) -> str:
+    """Resolve compact IQ4_XS/Q4_K_S variant if compact quant profile is active and installed (B5)."""
+    try:
+        from app.services.models import llama_server_client
+
+        quant_prof = llama_server_client.read_engine_config().get("quant_profile", "standard")
+    except Exception:
+        quant_prof = (getattr(settings, "OLLAMA_QUANT_PROFILE", "standard") or "standard").strip().lower()
+    if quant_prof != "compact":
+        return model
+    alts = COMPACT_QUANT_ALTERNATIVES.get(model)
+    if not alts:
+        return model
+    avail = installed if installed is not None else list_models()
+    for alt in alts:
+        if alt in avail:
+            return alt
+    return model
+
 
 def reset_client_cache() -> None:
     """Clear pooled Ollama clients and the short-lived ``/api/tags`` cache."""
@@ -528,17 +555,45 @@ def generate_text(
     active_id = job_progress.current_job_id()
     job_progress.raise_if_cancelled(active_id)
     with ai_queue.slot("llm", priority=0, label="Local AI", progress_id=active_id):
-        _prepare_memory_for_llm(model)
+        effective_model = resolve_quant_model(model)
+        _prepare_memory_for_llm(effective_model)
         ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
-            model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+            effective_model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
         )
         t0 = time.perf_counter()
+
+        # Optional direct llama-server.exe path (KV prefix reuse + speculative decoding, B1).
+        if host is None:
+            try:
+                from app.services.models import llama_server_client
+
+                if llama_server_client.is_direct_mode_enabled():
+                    direct_out = llama_server_client.try_generate_text(
+                        effective_model,
+                        prompt,
+                        temperature=temperature,
+                        num_ctx=ctx,
+                        num_thread=resolved_threads,
+                        num_predict=num_predict,
+                        json_schema=format if isinstance(format, dict) else None,
+                    )
+                    if direct_out is not None:
+                        record_perf(
+                            "llm_llama_server",
+                            model=effective_model,
+                            num_ctx=ctx,
+                            wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                        )
+                        return direct_out
+            except Exception:
+                pass
+
         kwargs: dict[str, Any] = {
-            "model": model,
+            "model": effective_model,
             "prompt": prompt,
             "options": _runtime_options(
                 temperature,
-                model=model,
+                model=effective_model,
                 num_ctx=ctx,
                 num_thread=resolved_threads,
                 num_predict=num_predict,
@@ -553,7 +608,7 @@ def generate_text(
         wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         record_perf(
             "llm_generate",
-            model=model,
+            model=effective_model,
             num_ctx=ctx,
             temperature=temperature,
             wall_ms=wall_ms,
@@ -580,17 +635,45 @@ def generate_text_streamed(
     active_id = job_progress.current_job_id()
     job_progress.raise_if_cancelled(active_id)
     with ai_queue.slot("llm", priority=0, label="Local AI", progress_id=active_id):
-        _prepare_memory_for_llm(model)
+        effective_model = resolve_quant_model(model)
+        _prepare_memory_for_llm(effective_model)
         ctx, resolved_keep, resolved_threads = _resolve_runtime_defaults(
-            model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
+            effective_model, num_ctx=num_ctx, keep_alive=keep_alive, num_thread=num_thread
         )
         t0 = time.perf_counter()
+        if host is None:
+            try:
+                from app.services.models import llama_server_client
+
+                if llama_server_client.is_direct_mode_enabled():
+                    direct_stream = llama_server_client.try_generate_text_streamed(
+                        effective_model,
+                        prompt,
+                        on_delta,
+                        temperature=temperature,
+                        num_ctx=ctx,
+                        num_thread=resolved_threads,
+                        num_predict=num_predict,
+                        active_job_id=active_id,
+                    )
+                    if direct_stream is not None:
+                        record_perf(
+                            "llm_llama_server_stream",
+                            model=effective_model,
+                            num_ctx=ctx,
+                            wall_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                        )
+                        return direct_stream
+            except job_progress.JobCancelledError:
+                raise
+            except Exception:
+                pass
         resp = _fetch_client(host, short_timeout=False).generate(
-            model=model,
+            model=effective_model,
             prompt=prompt,
             options=_runtime_options(
                 temperature,
-                model=model,
+                model=effective_model,
                 num_ctx=ctx,
                 num_thread=resolved_threads,
                 num_predict=num_predict,

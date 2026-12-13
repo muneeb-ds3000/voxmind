@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from app.core.tiers import Tier, get_active_tier, has_llm
 from app.crud import audio as audio_crud
 from app.crud import file as file_crud
-from app.services import ai_queue, job_progress, storage, token_stream
+from app.services import ai_queue, checkpoints, job_progress, storage, token_stream
 from app.crud import refinement as refinement_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
@@ -70,6 +70,7 @@ def run_summarize(
 
         file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
         job_progress.ensure_started(pc.id, "Summarizing")
+        cp_token = checkpoints.set_checkpoint_engine(engine)
         try:
             with (
                 job_progress.job_scope(pc.id),
@@ -109,6 +110,7 @@ def run_summarize(
             logger.exception("Summarize failed for pc_id=%s", pc.id)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
         finally:
+            checkpoints.reset_checkpoint_engine(cp_token)
             # A job that failed must not leave a bar frozen part-way; one that
             # succeeded keeps its duration so the UI can report how long it
             # took instead of discarding the number the moment it matters.
@@ -142,6 +144,7 @@ def run_explain(
 
         file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
         job_progress.ensure_started(pc.id, "Explaining")
+        cp_token = checkpoints.set_checkpoint_engine(engine)
         try:
             with (
                 job_progress.job_scope(pc.id),
@@ -205,6 +208,7 @@ def run_explain(
             logger.exception("Explain failed for pc_id=%s", pc.id)
             file_crud.mark_failed(db, pc, _GENERIC_FAILURE)
         finally:
+            checkpoints.reset_checkpoint_engine(cp_token)
             # A job that failed must not leave a bar frozen part-way; one that
             # succeeded keeps its duration so the UI can report how long it
             # took instead of discarding the number the moment it matters.

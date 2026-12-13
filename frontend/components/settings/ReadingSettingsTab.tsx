@@ -213,6 +213,8 @@ export function ReadingSettingsTab() {
         <FastModeCard />
 
         <TtsAccelCard />
+
+        <PiperTurboCard />
       </div>
     </div>
   );
@@ -1098,5 +1100,145 @@ function Row({
       </div>
       {children}
     </div>
+  );
+}
+
+function PiperTurboCard() {
+  const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const [starting, setStarting] = useState(false);
+  const [downloadingLocal, setDownloadingLocal] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const piperQuery = useQuery({
+    queryKey: ['system', 'piper-turbo'],
+    queryFn: systemApi.piperStatus,
+  });
+  const status = piperQuery.data;
+  const activeDl = Boolean(status?.downloading || downloadingLocal);
+  const progress = useDownloadProgress(activeDl);
+
+  useEffect(() => {
+    if (!activeDl || !progress.data) return;
+    if (progress.data.finished || progress.data.failed) {
+      const finished = Boolean(progress.data.finished);
+      const timer = window.setTimeout(() => {
+        setDownloadingLocal(false);
+        void queryClient.invalidateQueries({ queryKey: ['system', 'piper-turbo'] });
+        if (finished) {
+          toast.success('Piper Turbo ONNX voice is ready.');
+        } else {
+          toast.error('Piper Turbo download failed. Please retry.');
+        }
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeDl, progress.data, queryClient]);
+
+  if (!status || !status.runtime_available) return null;
+
+  const isTurboEnabled = (user?.tts_engine_mode ?? 'kokoro') === 'piper_turbo';
+
+  const handleToggle = async (next: boolean) => {
+    if (!user || busy) return;
+    setBusy(true);
+    try {
+      const updated = await userApi.updateTtsEngineMode(
+        user.name,
+        next ? 'piper_turbo' : 'kokoro',
+      );
+      setUser(updated);
+      toast.success(
+        next
+          ? 'Turbo Audiobook (Piper Neural Light) enabled for fast CPU narration.'
+          : 'Switched back to Kokoro Studio neural voice.',
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not update TTS engine mode.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    setStarting(true);
+    try {
+      await systemApi.downloadPiper();
+      setDownloadingLocal(true);
+      void queryClient.invalidateQueries({ queryKey: ['system', 'piper-turbo'] });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not start Piper download.');
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (isTurboEnabled && user) {
+        const u = await userApi.updateTtsEngineMode(user.name, 'kokoro');
+        setUser(u);
+      }
+      const nextStatus = await systemApi.removePiper();
+      queryClient.setQueryData(['system', 'piper-turbo'], nextStatus);
+      toast.success('Removed Piper Turbo voice weights.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not remove Piper weights.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="space-y-4 p-6">
+      <div>
+        <p className="text-body font-medium text-ink">Turbo Audiobook (Piper Neural Light)</p>
+        <p className="mt-0.5 text-caption text-muted">
+          Ultra-fast CPU ONNX narrator (~{status.approx_size_mb} MB) that turns 100-page books into audio in ~60–90 seconds on laptops without a dedicated GPU.
+        </p>
+      </div>
+      {activeDl ? (
+        <div className="space-y-2 rounded-lg border border-line bg-paper-alt/60 p-3.5">
+          <div className="flex items-center justify-between text-caption font-medium text-ink">
+            <span>Downloading Piper Turbo ONNX voice…</span>
+            <span className="font-mono tabular">{Math.round(progress.data?.overall_percent ?? 0)}%</span>
+          </div>
+          <ProgressBar value={Math.round(progress.data?.overall_percent ?? 0)} />
+        </div>
+      ) : status.installed ? (
+        <div className="space-y-3">
+          <Toggle
+            label="Use Piper Turbo for new audio generation"
+            description="Great for Tier B/C/D laptops and rapid drafts. Turn off anytime to return to Kokoro Studio."
+            checked={isTurboEnabled}
+            onChange={(next) => void handleToggle(next)}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            leadingIcon={<Trash2 className="size-3.5" aria-hidden="true" />}
+            onClick={() => void handleRemove()}
+          >
+            Remove Piper weights
+          </Button>
+        </div>
+      ) : (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          loading={starting}
+          leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
+          onClick={() => void handleDownload()}
+        >
+          Download Piper Turbo (~{status.approx_size_mb} MB)
+        </Button>
+      )}
+    </Card>
   );
 }

@@ -122,6 +122,7 @@ def update_profile(
     tts_voice: str | None,
     skip_redundant_headings: bool | None = None,
     tts_code_narration_mode: str | None = None,
+    tts_engine_mode: str | None = None,
     ai_fast_mode: bool | None = None,
     ai_fast_mode_tier: str | None = None,
 ) -> User:
@@ -137,6 +138,8 @@ def update_profile(
         user.tts_skip_redundant_headings = skip_redundant_headings
     if tts_code_narration_mode is not None:
         user.tts_code_narration_mode = tts_code_narration_mode
+    if tts_engine_mode is not None:
+        user.tts_engine_mode = tts_engine_mode
     if ai_fast_mode is not None:
         user.ai_fast_mode = ai_fast_mode
     if ai_fast_mode_tier is not None:

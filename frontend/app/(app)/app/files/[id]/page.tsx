@@ -2171,7 +2171,7 @@ export default function FileDetailPage({
                 would be both wrong and disheartening. */}
             {streamedText ? (
               <div>
-                <MarkdownView>{streamedText}</MarkdownView>
+                <MarkdownView streaming>{streamedText}</MarkdownView>
                 <p className="mt-4 flex items-center gap-2 text-caption text-muted">
                   <span className="inline-block size-1.5 animate-pulse rounded-full bg-blue" />
                   Still writing…

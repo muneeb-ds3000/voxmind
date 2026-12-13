@@ -365,6 +365,12 @@ def index_document(
         sql_text("DELETE FROM document_chunks_fts WHERE file_id = :fid"),
         {"fid": int(file_id)},
     )
+    try:
+        from app.services import embeddings
+
+        embeddings.clear_document_vectors(db, int(file_id))
+    except Exception:
+        pass
     chunks = chunk_for_rag(text or "", page_count=page_count)
     if chunks:
         db.execute(
@@ -404,6 +410,12 @@ def delete_document_index(
         sql_text("DELETE FROM document_chunks_fts WHERE file_id = :fid"),
         {"fid": int(file_id)},
     )
+    try:
+        from app.services import embeddings
+
+        embeddings.clear_document_vectors(db, int(file_id))
+    except Exception:
+        pass
     if commit:
         db.commit()
 
@@ -558,6 +570,35 @@ def retrieve_chunks_for_document(
     if not scored_candidates and fts_query:
         scored_candidates = _python_bm25_rank(all_chunks, question, limit=30)
 
+    # Hybrid Dense + Porter-BM25 Reciprocal Rank Fusion (RRF) when MiniLM ONNX is installed (A8).
+    try:
+        from app.services import embeddings
+
+        if embeddings.is_installed():
+            dense_hits = embeddings.dense_search_document(
+                db,
+                file_id=file_id,
+                chunks=all_chunks,
+                question=question,
+                top_k=25,
+            )
+            if dense_hits:
+                chunk_by_idx_rrf = {c.chunk_index: c for c in all_chunks}
+                bm25_order = [c.chunk_index for c, _ in scored_candidates]
+                dense_order = [idx for idx, _ in dense_hits]
+                fused_scores = embeddings.reciprocal_rank_fusion(
+                    [bm25_order, dense_order], k=60
+                )
+                scored_candidates = [
+                    (chunk_by_idx_rrf[idx], score)
+                    for idx, score in sorted(
+                        fused_scores.items(), key=lambda kv: (-kv[1], kv[0])
+                    )
+                    if idx in chunk_by_idx_rrf
+                ][:30]
+    except Exception as exc:
+        logger.debug("Hybrid RRF fusion skipped: %s", exc)
+
     ranked_rows: list[RagChunk] = (
         _rerank_rag_chunks(scored_candidates, question) if scored_candidates else []
     )
@@ -606,6 +647,110 @@ def retrieve_chunks_for_document(
     if len(combined) > max_chars:
         combined = combined[:max_chars]
     return combined, True, len(ordered)
+
+
+def extractive_answer_for_document(
+    db: Session | None,
+    *,
+    file_id: int | None,
+    user_id: int | None,
+    doc_text: str,
+    question: str,
+    page_count: int | None = None,
+    max_passages: int = 3,
+) -> dict[str, Any]:
+    """Instant (<20ms) LLM-free Extractive Passage Q&A for Tier D & low-RAM devices (A8).
+
+    Ranks passages via Porter-BM25 + optional MiniLM RRF + sentence-level term
+    coverage and returns cited verbatim excerpts without touching Ollama.
+    """
+    clean_text = (doc_text or "").strip()
+    clean_q = (question or "").strip()
+    if not clean_text or not clean_q:
+        return {
+            "answer": "Please ask a question about a document that has extracted text.",
+            "citations": [],
+        }
+
+    chunks = chunk_for_rag(clean_text, page_count=page_count)
+    if not chunks:
+        return {
+            "answer": "No searchable passages were found in this document.",
+            "citations": [],
+        }
+
+    bm25_hits = _python_bm25_rank(chunks, clean_q, limit=16)
+    candidates = list(bm25_hits)
+    try:
+        from app.services import embeddings
+
+        if embeddings.is_installed():
+            dense_hits = embeddings.dense_search_document(
+                db, file_id=file_id, chunks=chunks, question=clean_q, top_k=16
+            )
+            if dense_hits:
+                by_idx = {c.chunk_index: c for c in chunks}
+                fused = embeddings.reciprocal_rank_fusion(
+                    [[c.chunk_index for c, _ in bm25_hits], [i for i, _ in dense_hits]],
+                    k=60,
+                )
+                candidates = [
+                    (by_idx[idx], sc)
+                    for idx, sc in sorted(fused.items(), key=lambda kv: (-kv[1], kv[0]))
+                    if idx in by_idx
+                ][:16]
+    except Exception:
+        pass
+
+    if not candidates:
+        return {
+            "answer": (
+                "No direct passages matching those terms were found in this document. "
+                "Try using key words or phrases that appear in the text."
+            ),
+            "citations": [],
+        }
+
+    ranked = _rerank_rag_chunks(candidates, clean_q)[:max_passages]
+    q_stems = set(_stemmed_tokens(clean_q))
+    bullets: list[str] = []
+    citations: list[str] = []
+    for ch in ranked:
+        sents = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+|\n+", ch.content)
+            if len(s.strip()) >= 20
+        ]
+        if sents:
+            scored_sents = sorted(
+                sents,
+                key=lambda s: (
+                    len(q_stems & set(_stemmed_tokens(s))),
+                    min(len(s), 260),
+                ),
+                reverse=True,
+            )
+            excerpt = " ".join(scored_sents[:2]).strip()
+        else:
+            excerpt = ch.content[:320].strip()
+        if len(excerpt) > 420:
+            excerpt = excerpt[:417].rstrip() + "..."
+
+        cite_parts: list[str] = []
+        if ch.heading:
+            cite_parts.append(f"Section: {ch.heading}")
+        if ch.page_hint is not None:
+            cite_parts.append(f"~Page {ch.page_hint}")
+        cite_str = " | ".join(cite_parts) if cite_parts else f"Passage {ch.chunk_index + 1}"
+        if cite_str not in citations:
+            citations.append(cite_str)
+        bullets.append(f"- {excerpt} **[{cite_str}]**")
+
+    answer = (
+        "**Closest matching passages (Instant Extractive Search):**\n\n"
+        + "\n\n".join(bullets)
+    )
+    return {"answer": answer, "citations": citations}
 
 
 def retrieve_chunks_for_collection(

@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, FlexibleUser
 from app.core.tiers import get_active_tier
 from app.schemas.processing import TierInfo
+from app.services import event_bus
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -40,3 +42,26 @@ async def transcribe_voice_query(
             detail=str(exc),
         ) from exc
     return {"text": text, "engine": engine}
+
+
+@router.get(
+    "/events",
+    summary="Multiplexed Server-Sent Events stream for live job progress & audio readiness",
+)
+def stream_events(
+    current_user: FlexibleUser,
+    max_events: int | None = Query(default=None, ge=1, le=500),
+) -> StreamingResponse:
+    """Push real-time job progress, queue state, and audio chunks over one SSE socket."""
+    return StreamingResponse(
+        event_bus.iter_sse_events(
+            user_id=current_user.id,
+            max_events=max_events,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

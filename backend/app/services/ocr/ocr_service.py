@@ -90,6 +90,13 @@ def _recognize_with_progress(engine, paths: list[Path], progress_id: int) -> OCR
     """
     job_progress.start(progress_id, "Reading pages", total=len(paths))
 
+    if len(paths) >= 3 and callable(getattr(engine, "recognize_batch", None)):
+        return engine.recognize_batch(
+            paths,
+            on_page_done=lambda: job_progress.advance(progress_id),
+            cancel_check=lambda: job_progress.raise_if_cancelled(progress_id),
+        )
+
     texts: list[str] = []
     confidences: list[float] = []
     engine_name = getattr(engine, "name", "ocr")

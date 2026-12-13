@@ -184,6 +184,12 @@ export const userApi = {
       tts_code_narration_mode: mode,
     }),
 
+  updateTtsEngineMode: (name: string, mode: 'kokoro' | 'piper_turbo') =>
+    api.patch<UserRead>('/api/users/me', {
+      name,
+      tts_engine_mode: mode,
+    }),
+
   updateFastMode: (name: string, enabled: boolean, tier?: 'B' | 'C') =>
     api.patch<UserRead>('/api/users/me', {
       name,
@@ -486,6 +492,15 @@ export const audioApi = {
     params.set('mt', mt);
     return api.url(`/api/files/${id}/audio/live/${chunkIndex}?${params.toString()}`);
   },
+
+  seekPriority: (
+    id: number,
+    payload: { mode: OutputMode; target_segment?: number; char_ratio?: number },
+  ) =>
+    api.post<{ accepted: boolean; target_segment: number; ready: boolean }>(
+      `/api/files/${id}/audio/live/seek-priority`,
+      payload,
+    ),
 };
 
 /* ==========================================================================
@@ -550,6 +565,109 @@ export const systemApi = {
     api.post<DownloadProgress>('/api/system/tts-accel/runtime/download'),
 
   removeTtsRuntime: () => api.delete<TtsAccelStatus>('/api/system/tts-accel/runtime'),
+
+  piperStatus: () =>
+    api.get<{
+      voice_id: string;
+      runtime_available: boolean;
+      installed: boolean;
+      downloading: boolean;
+      approx_size_mb: number;
+    }>('/api/system/tts-accel/piper/status'),
+
+  downloadPiper: () => api.post<DownloadProgress>('/api/system/tts-accel/piper/download'),
+
+  removePiper: () =>
+    api.delete<{
+      voice_id: string;
+      runtime_available: boolean;
+      installed: boolean;
+      downloading: boolean;
+      approx_size_mb: number;
+    }>('/api/system/tts-accel/piper'),
+
+  cpuVisionStatus: () =>
+    api.get<{
+      model: string;
+      installed: boolean;
+      enabled: boolean;
+      recommended: boolean;
+      downloading: boolean;
+      approx_size_mb: number;
+    }>('/api/system/vision-cpu/status'),
+
+  downloadCpuVision: () => api.post<DownloadProgress>('/api/system/vision-cpu/download'),
+
+  embeddingsStatus: () =>
+    api.get<{
+      model_id: string;
+      runtime_available: boolean;
+      installed: boolean;
+      downloading: boolean;
+      approx_size_mb: number;
+    }>('/api/system/embeddings/status'),
+
+  downloadEmbeddings: () => api.post<DownloadProgress>('/api/system/embeddings/download'),
+
+  removeEmbeddings: () =>
+    api.delete<{
+      model_id: string;
+      runtime_available: boolean;
+      installed: boolean;
+      downloading: boolean;
+      approx_size_mb: number;
+    }>('/api/system/embeddings'),
+
+  sttStatus: () =>
+    api.get<{
+      active_engine: string;
+      moonshine_installed: boolean;
+      moonshine_downloading: boolean;
+      moonshine_size_mb: number;
+      whisper_installed: boolean;
+    }>('/api/system/stt/status'),
+
+  downloadMoonshine: () => api.post<DownloadProgress>('/api/system/stt/moonshine/download'),
+
+  removeMoonshine: () =>
+    api.delete<{
+      active_engine: string;
+      moonshine_installed: boolean;
+      moonshine_downloading: boolean;
+      moonshine_size_mb: number;
+      whisper_installed: boolean;
+    }>('/api/system/stt/moonshine'),
+
+  llmEngineStatus: () =>
+    api.get<{
+      engine: 'ollama' | 'llama_server';
+      quant_profile: 'standard' | 'compact';
+      speculative_draft_model: string | null;
+      llama_server_available: boolean;
+      llama_server_binary: string | null;
+      llama_server_running: boolean;
+      kv_prefix_reuse: boolean;
+    }>('/api/system/llm-engine/status'),
+
+  configureLlmEngine: (payload: {
+    engine?: 'ollama' | 'llama_server';
+    quant_profile?: 'standard' | 'compact';
+    speculative_draft_model?: string | null;
+  }) =>
+    api.patch<{
+      engine: 'ollama' | 'llama_server';
+      quant_profile: 'standard' | 'compact';
+      speculative_draft_model: string | null;
+      llama_server_available: boolean;
+      llama_server_binary: string | null;
+      llama_server_running: boolean;
+      kv_prefix_reuse: boolean;
+    }>('/api/system/llm-engine/config', payload),
+
+  eventsUrl: async () => {
+    const mt = await mediaTokenStore.ensure();
+    return mt ? api.url(`/api/system/events?mt=${encodeURIComponent(mt)}`) : null;
+  },
 
   /** 400 if no tier is selected, 409 if a download is already running. */
   startDownload: () => api.post<DownloadProgress>('/api/system/setup/download'),
@@ -1009,6 +1127,12 @@ export interface FileSearchResult {
 export const studyApi = {
   chat: (fileId: number, message: string, history: Array<{ role: string; content: string }> = []) =>
     api.post<DocumentChatResponse>(`/api/files/${fileId}/chat`, { message, history }),
+
+  extractiveChat: (fileId: number, message: string) =>
+    api.post<DocumentChatResponse>(`/api/files/${fileId}/chat/extractive`, {
+      message,
+      history: [],
+    }),
 
   getStudyPack: (fileId: number) =>
     api.get<StudyPackResponse>(`/api/files/${fileId}/study-pack`),

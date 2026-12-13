@@ -121,6 +121,64 @@ class Settings(BaseSettings):
     OLLAMA_MODELS_CACHE_TTL_SECONDS: float = 10.0
     MEDIA_TOKEN_EXPIRE_SECONDS: int = 300
 
+    # --- Direct llama-server.exe Engine (B1) & Quantization Profile (B5) ----
+    # "ollama" (default) or "llama_server" (direct llama.cpp server using
+    # Ollama's already-pulled GGUF blobs with KV prompt-prefix reuse & optional
+    # speculative decoding).
+    LLM_ENGINE: str = "ollama"
+    LLAMA_SERVER_HOST: str = "http://127.0.0.1:11435"
+    LLAMA_SERVER_BIN: str | None = None
+    OLLAMA_MODELS_DIR: str | None = None
+    LLAMA_SERVER_SPECULATIVE_DRAFT_MODEL: str | None = None
+    # Quantization profile for CPU-bandwidth-bound Tier B/C laptops:
+    # "standard" (Q4_K_M) | "compact" (Q4_K_S / IQ4_XS when available)
+    OLLAMA_QUANT_PROFILE: str = "standard"
+
+    # --- Dedicated CPU Vision Engine (B3) & Triage (A5) ---------------------
+    VISION_CPU_MODEL: str = "moondream:latest"
+    VISION_CPU_FAST_ENABLED: bool = True
+    VISION_TEXT_TRIAGE_ENABLED: bool = True
+
+    # --- Audio Opus Storage Compression (A2) & Piper Turbo (B4) -------------
+    # When True, finished long audiobooks (> 120s) are stored as OGG/Opus
+    # (~8x smaller than WAV) while keeping short clips / test mocks WAV-safe.
+    AUDIO_COMPRESS_OPUS: bool = False
+    AUDIO_OPUS_MIN_DURATION_SECONDS: float = 120.0
+    PIPER_TURBO_VOICE_ID: str = "en_US-lessac-medium"
+    PIPER_TURBO_ONNX_URL: str = (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/"
+        "en/en_US/lessac/medium/en_US-lessac-medium.onnx"
+    )
+    PIPER_TURBO_CONFIG_URL: str = (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/"
+        "en/en_US/lessac/medium/en_US-lessac-medium.onnx.json"
+    )
+
+    # --- Local MiniLM INT8 ONNX Embeddings (A8) -----------------------------
+    EMBEDDING_MODEL_ID: str = "all-MiniLM-L6-v2-int8"
+    EMBEDDING_ONNX_URL: str = (
+        "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/"
+        "onnx/model_quantized.onnx"
+    )
+    EMBEDDING_VOCAB_URL: str = (
+        "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/vocab.txt"
+    )
+
+    # --- Fast Local Moonshine ONNX STT (B2) ---------------------------------
+    STT_PREFERRED_ENGINE: str = "auto"  # "auto" | "moonshine" | "faster_whisper" | "windows"
+    MOONSHINE_ENCODER_URL: str = (
+        "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/"
+        "onnx/encoder_model_quantized.onnx"
+    )
+    MOONSHINE_DECODER_URL: str = (
+        "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/"
+        "onnx/decoder_model_merged_quantized.onnx"
+    )
+    MOONSHINE_TOKENIZER_URL: str = (
+        "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/"
+        "tokenizer.json"
+    )
+
     # How long Ollama keeps the model resident after a call. A cold load costs
     # 15-26 s, which was being paid again on every operation; holding the model
     # makes Summarize -> Explain -> Refine feel immediate.

@@ -31,6 +31,7 @@ from pathlib import Path
 from app.core.config import settings
 from app.models.enums import OutputMode
 from app.services import job_progress
+from app.services.audio import segment_cache
 from app.services.audio.tts.base import AudioData, TTSEngine
 
 # Sentence-ending punctuation (optionally a closing quote/bracket) + whitespace —
@@ -148,52 +149,115 @@ def _engine_workers(engine: TTSEngine, total_segments: int) -> int:
         return 1
 
 
+def _synthesize_one_segment(engine: TTSEngine, segment: str) -> AudioData:
+    """Synthesize one segment with content-addressed per-segment disk caching (A2)."""
+    cached = segment_cache.load_cached_segment(engine, segment)
+    if cached is not None:
+        return cached
+    block = engine.synthesize(segment)
+    segment_cache.save_cached_segment(engine, segment, block)
+    return block
+
+
 def _iter_synthesized_segments(
     engine: TTSEngine,
     segments: list[str],
     progress_id: int | None,
+    *,
+    pop_priority_index: Callable[[], int | None] | None = None,
+    on_priority_segment: Callable[[int, AudioData], None] | None = None,
 ):
     """Yield synthesized ``AudioData`` blocks in exact segment order.
 
     Synthesizes segment 1 synchronously so progressive ``Listen now`` starts
     immediately, then runs a bounded worker pool for remaining segments when
-    ``engine.parallel_workers() > 1``.
+    ``engine.parallel_workers() > 1``. Honours Seek-First priority requests so a
+    user jumping ahead during synthesis gets immediate audio without duplicating
+    work when the linear writer reaches that index.
     """
-    workers = _engine_workers(engine, len(segments))
-    if workers <= 1:
-        for segment in segments:
+    prefetched: dict[int, AudioData] = {}
+    total = len(segments)
+
+    def _service_seek_priorities(current_idx: int) -> None:
+        if pop_priority_index is None:
+            return
+        while True:
+            prio = pop_priority_index()
+            if prio is None:
+                break
+            if prio < current_idx or prio >= total or prio in prefetched:
+                continue
             job_progress.raise_if_cancelled(progress_id)
-            yield segment, engine.synthesize(segment)
+            blk = _synthesize_one_segment(engine, segments[prio])
+            prefetched[prio] = blk
+            if on_priority_segment is not None:
+                on_priority_segment(prio, blk)
+
+    workers = _engine_workers(engine, total)
+    if workers <= 1:
+        for idx, segment in enumerate(segments):
+            job_progress.raise_if_cancelled(progress_id)
+            _service_seek_priorities(idx)
+            if idx in prefetched:
+                yield segment, prefetched.pop(idx)
+            else:
+                yield segment, _synthesize_one_segment(engine, segment)
         return
 
     # Segment 1 first for lowest time-to-first-audio in progressive live streaming.
     job_progress.raise_if_cancelled(progress_id)
-    yield segments[0], engine.synthesize(segments[0])
+    yield segments[0], _synthesize_one_segment(engine, segments[0])
 
     max_in_flight = workers * 2
     next_submit = 1
-    total = len(segments)
-    pending: deque[tuple[str, Future[AudioData]]] = deque()
+    in_flight: dict[int, Future[AudioData]] = {}
+    pending_order: deque[int] = deque()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         try:
-            while next_submit < total and len(pending) < max_in_flight:
-                job_progress.raise_if_cancelled(progress_id)
-                seg = segments[next_submit]
-                pending.append((seg, pool.submit(engine.synthesize, seg)))
-                next_submit += 1
-
-            while pending:
-                job_progress.raise_if_cancelled(progress_id)
-                seg, fut = pending.popleft()
-                block = fut.result()
-                while next_submit < total and len(pending) < max_in_flight:
+            def _fill_queue(current_yield_idx: int) -> None:
+                nonlocal next_submit
+                if pop_priority_index is not None:
+                    while True:
+                        prio = pop_priority_index()
+                        if prio is None:
+                            break
+                        if (
+                            prio >= current_yield_idx
+                            and prio < total
+                            and prio not in prefetched
+                            and prio not in in_flight
+                        ):
+                            fut = pool.submit(_synthesize_one_segment, engine, segments[prio])
+                            in_flight[prio] = fut
+                            if on_priority_segment is not None:
+                                def _cb(f: Future[AudioData], p_idx: int = prio) -> None:
+                                    try:
+                                        blk = f.result()
+                                        on_priority_segment(p_idx, blk)
+                                    except Exception:
+                                        pass
+                                fut.add_done_callback(_cb)
+                while next_submit < total and len(pending_order) < max_in_flight:
                     job_progress.raise_if_cancelled(progress_id)
-                    nxt = segments[next_submit]
-                    pending.append((nxt, pool.submit(engine.synthesize, nxt)))
+                    idx = next_submit
                     next_submit += 1
-                yield seg, block
+                    if idx not in prefetched and idx not in in_flight:
+                        in_flight[idx] = pool.submit(_synthesize_one_segment, engine, segments[idx])
+                    pending_order.append(idx)
+
+            _fill_queue(1)
+            while pending_order:
+                job_progress.raise_if_cancelled(progress_id)
+                idx = pending_order.popleft()
+                if idx in prefetched:
+                    block = prefetched.pop(idx)
+                else:
+                    fut = in_flight.pop(idx)
+                    block = fut.result()
+                _fill_queue(idx + 1)
+                yield segments[idx], block
         except Exception:
-            for _seg, fut in pending:
+            for fut in in_flight.values():
                 fut.cancel()
             raise
 
@@ -270,11 +334,51 @@ def write_wav(audio: AudioData, path: str | Path) -> Path:
 
 
 def wav_duration_seconds(path: str | Path) -> float:
-    """Duration of a WAV file in seconds, read back via the stdlib ``wave`` module."""
-    with wave.open(str(path), "rb") as wav:
+    """Duration of a WAV or OGG/Opus audio file in seconds."""
+    p = Path(path)
+    if p.suffix.lower() == ".ogg":
+        try:
+            import soundfile as sf  # type: ignore[import-not-found]
+
+            return float(sf.info(str(p)).duration)
+        except Exception:
+            return 0.0
+    with wave.open(str(p), "rb") as wav:
         frames = wav.getnframes()
         rate = wav.getframerate()
         return frames / rate if rate else 0.0
+
+
+def compress_wav_to_opus(wav_path: str | Path, ogg_path: str | Path) -> Path | None:
+    """Transcode a WAV audiobook to compressed OGG/Opus via ``soundfile`` (~8x smaller, zero ffmpeg)."""
+    src = Path(wav_path)
+    dst = Path(ogg_path)
+    tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.tmp.ogg")
+    try:
+        import soundfile as sf  # type: ignore[import-not-found]
+
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with sf.SoundFile(str(src), "r") as reader:
+            sr = int(reader.samplerate)
+            channels = int(reader.channels)
+            with sf.SoundFile(
+                str(tmp),
+                "w",
+                samplerate=sr,
+                channels=channels,
+                format="OGG",
+                subtype="OPUS",
+            ) as writer:
+                while True:
+                    frames = reader.read(65536, dtype="float32")
+                    if len(frames) == 0:
+                        break
+                    writer.write(frames)
+        os.replace(tmp, dst)
+        return dst
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return None
 
 
 def render_with_timings(
@@ -284,6 +388,8 @@ def render_with_timings(
     progress_id: int | None = None,
     *,
     on_segment: Callable[[AudioData, list[dict[str, object]], int, int], None] | None = None,
+    pop_priority_index: Callable[[], int | None] | None = None,
+    on_priority_segment: Callable[[int, AudioData], None] | None = None,
 ) -> tuple[str, float, list[dict[str, object]]]:
     """Synthesize ``text`` streaming PCM frames directly to disk, return ``(engine_name, duration, timings)``."""
     segments = segment_text(text)
@@ -303,7 +409,14 @@ def render_with_timings(
     total_segments = len(segments)
     try:
         for idx, (segment, block) in enumerate(
-            _iter_synthesized_segments(engine, segments, progress_id), start=1
+            _iter_synthesized_segments(
+                engine,
+                segments,
+                progress_id,
+                pop_priority_index=pop_priority_index,
+                on_priority_segment=on_priority_segment,
+            ),
+            start=1,
         ):
             if wav_handle is None:
                 wav_handle = wave.open(str(tmp_path), "wb")

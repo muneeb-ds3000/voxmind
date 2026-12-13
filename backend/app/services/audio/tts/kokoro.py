@@ -210,9 +210,16 @@ class KokoroEngine:
                     )
                     _PIPELINE_CACHE[cache_key] = self._pipeline
             except ImportError as exc:
+                from app.services.audio.tts import kokoro_onnx_backend
+
+                if kokoro_onnx_backend.is_package_installed():
+                    raise ModelUnavailableError(
+                        "Kokoro ONNX voice weights are not downloaded yet. "
+                        "Download them once from Settings -> Audio (Speech Acceleration)."
+                    ) from exc
                 raise ModelUnavailableError(
-                    "This tier's voice requires Kokoro-82M — run `pip install kokoro "
-                    f"soundfile` (model {MODEL_REPO}, downloaded once at setup)."
+                    "This tier's voice requires Kokoro-82M — run `pip install kokoro-onnx "
+                    f"onnxruntime soundfile` (model {MODEL_REPO}, downloaded once at setup)."
                 ) from exc
             except Exception as offline_exc:
                 msg_lower = str(offline_exc).lower()

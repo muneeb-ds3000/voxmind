@@ -27,7 +27,7 @@ from app.core.perf import record_perf
 from app.core.tiers.tier import Tier
 from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
-from app.services import job_progress, token_stream
+from app.services import checkpoints, job_progress, token_stream
 from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import (
     _summary_word_budget,
@@ -276,9 +276,26 @@ def _summarize_llm(
         job_progress.configure(progress_id, "Summarizing", total=len(chunks) + 1)
 
     outline_anchor = build_document_outline_anchor(text)
+    import hashlib as _hashlib
+
+    cp_hash = checkpoints.compute_params_hash(
+        "summarize",
+        model,
+        profile,
+        detail_level,
+        format_style,
+        len(chunks),
+        _hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()[:16],
+    )
+    saved_cp = checkpoints.load_checkpoints(progress_id, "summarize", cp_hash)
     partials: list[str] = []
     for chunk_idx, chunk in enumerate(chunks, start=1):
         job_progress.raise_if_cancelled(progress_id)
+        if chunk_idx in saved_cp:
+            partials.append(saved_cp[chunk_idx])
+            if progress_id is not None:
+                job_progress.advance(progress_id)
+            continue
         chunk_words = len(chunk.split())
         map_budget = _map_chunk_word_budget(
             chunk_words, total_words, len(chunks), detail_level, profile
@@ -301,17 +318,17 @@ def _summarize_llm(
         map_predict = _num_predict_for_words(
             map_budget[2], num_ctx=chunk_ctx, prompt=chunk_prompt
         )
-        partials.append(
-            _call_generate_text(
-                model,
-                chunk_prompt,
-                num_ctx=chunk_ctx,
-                keep_alive=prof_kwargs.get("keep_alive"),
-                num_thread=prof_kwargs.get("num_thread"),
-                temperature=0.3,
-                num_predict=map_predict,
-            )
+        partial_out = _call_generate_text(
+            model,
+            chunk_prompt,
+            num_ctx=chunk_ctx,
+            keep_alive=prof_kwargs.get("keep_alive"),
+            num_thread=prof_kwargs.get("num_thread"),
+            temperature=0.3,
+            num_predict=map_predict,
         )
+        partials.append(partial_out)
+        checkpoints.save_checkpoint(progress_id, "summarize", cp_hash, chunk_idx, partial_out)
         if progress_id is not None:
             job_progress.advance(progress_id)
 
@@ -413,6 +430,7 @@ def _summarize_llm(
     )
     if progress_id is not None:
         job_progress.advance(progress_id)
+    checkpoints.clear_checkpoints(progress_id, "summarize")
     record_perf(
         "summarize",
         model=model,
