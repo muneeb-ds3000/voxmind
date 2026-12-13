@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 
 import { ApiError, setUnauthorizedHandler } from '@/lib/api/client';
+import { DesktopTitleBar } from '@/components/layout/DesktopTitleBar';
 import { OverlayScrollbar } from '@/components/layout/OverlayScrollbar';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
@@ -70,6 +71,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     // globals.css remains the OS-level backstop.
     <MotionConfig reducedMotion={reduceMotion === 'reduced' ? 'always' : 'user'}>
       <QueryClientProvider client={queryClient}>
+        <DesktopTitleBar />
         {children}
         <OverlayScrollbar />
         <Toaster

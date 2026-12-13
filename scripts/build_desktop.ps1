@@ -273,8 +273,15 @@ if (-not (Test-Path -LiteralPath $PythonExe)) {
 
 Write-Host "Pre-staging NLTK punkt/punkt_tab tokenizers into desktop/resources/backend/bundled_nltk..."
 $BundledNltk = Join-Path $BackendRes "bundled_nltk"
-New-Item -ItemType Directory -Path $BundledNltk -Force | Out-Null
-$NltkCode = @"
+$CachedNltk = Join-Path $CacheDir "bundled_nltk"
+if ((Test-Path -LiteralPath (Join-Path $CachedNltk "tokenizers\punkt")) -and
+    (Test-Path -LiteralPath (Join-Path $CachedNltk "tokenizers\punkt_tab"))) {
+    Write-Host "Using cached NLTK tokenizers from $CachedNltk"
+    Reset-Directory -Path $BundledNltk
+    Copy-Item -LiteralPath (Join-Path $CachedNltk "tokenizers") -Destination (Join-Path $BundledNltk "tokenizers") -Recurse -Force
+} else {
+    New-Item -ItemType Directory -Path $BundledNltk -Force | Out-Null
+    $NltkCode = @"
 import nltk
 from pathlib import Path
 dst = str(Path(r'$BundledNltk').resolve())
@@ -284,7 +291,13 @@ for pkg in ('punkt', 'punkt_tab'):
     if not ok:
         raise SystemExit(f'Failed to download NLTK {pkg}')
 "@
-Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-c", $NltkCode) -StepName "Pre-stage NLTK tokenizers"
+    Invoke-IsolatedPython -PythonExe $PythonExe -Arguments @("-c", $NltkCode) -StepName "Pre-stage NLTK tokenizers"
+    if ((Test-Path -LiteralPath (Join-Path $BundledNltk "tokenizers\punkt")) -and
+        (Test-Path -LiteralPath (Join-Path $BundledNltk "tokenizers\punkt_tab"))) {
+        Reset-Directory -Path $CachedNltk
+        Copy-Item -LiteralPath (Join-Path $BundledNltk "tokenizers") -Destination (Join-Path $CachedNltk "tokenizers") -Recurse -Force
+    }
+}
 
 if (-not (Test-Path -LiteralPath (Join-Path $BundledNltk "tokenizers\punkt")) -or
     -not (Test-Path -LiteralPath (Join-Path $BundledNltk "tokenizers\punkt_tab"))) {

@@ -260,7 +260,7 @@ function applyToDom(prefs: Prefs): void {
       } catch {
         /* ignore IPC notification errors outside Electron */
       }
-    }, 200);
+    }, 25);
   }
 }
 

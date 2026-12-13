@@ -20,7 +20,9 @@ const {
 
 const {
   readDesktopPrefs,
+  resolveNativeThemeSource,
   resolveThemeSplashPalette,
+  resolveTitleBarOverlay,
   sanitizeWindowBounds,
   updateDesktopPrefs,
 } = require('./desktopPrefs');
@@ -175,10 +177,35 @@ function isLocalOrigin(urlString, allowedOrigins) {
   }
 }
 
+function applyNativeWindowTheme(theme) {
+  const normalizedSource = resolveNativeThemeSource(theme);
+  if (nativeTheme.themeSource !== normalizedSource) {
+    nativeTheme.themeSource = normalizedSource;
+  }
+  const palette = resolveThemeSplashPalette(theme, nativeTheme.shouldUseDarkColors);
+  const overlay = resolveTitleBarOverlay(theme, nativeTheme.shouldUseDarkColors);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBackgroundColor(palette.bg);
+    if (process.platform === 'win32' && typeof mainWindow.setTitleBarOverlay === 'function') {
+      try {
+        mainWindow.setTitleBarOverlay(overlay);
+      } catch {
+        /* ignore unsupported platform/window overlay error */
+      }
+    }
+  }
+  return { palette, overlay };
+}
+
 function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
   const systemRamGb = Math.round((os.totalmem() / 1024 ** 3) * 10) / 10;
   const prefs = desktopPrefsPath ? readDesktopPrefs(desktopPrefsPath) : {};
+  const nativeSource = resolveNativeThemeSource(prefs.theme);
+  if (nativeTheme.themeSource !== nativeSource) {
+    nativeTheme.themeSource = nativeSource;
+  }
   const palette = resolveThemeSplashPalette(prefs.theme, nativeTheme.shouldUseDarkColors);
+  const titleBarOverlay = resolveTitleBarOverlay(prefs.theme, nativeTheme.shouldUseDarkColors);
   const savedBounds =
     showWindow && desktopPrefsPath
       ? sanitizeWindowBounds(prefs.windowBounds, screen.getAllDisplays())
@@ -195,6 +222,12 @@ function createMainWindow({ uiOrigin, apiOrigin, showWindow = true }) {
     show: false,
     autoHideMenuBar: true,
     backgroundColor: palette.bg,
+    ...(process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden',
+          titleBarOverlay,
+        }
+      : {}),
     title: 'VoxMind',
     icon: desktopAssetPath('icon.png'),
     webPreferences: {
@@ -372,13 +405,11 @@ function registerIpc() {
     updater ? updater.setAutoCheckEnabled(Boolean(enabled)) : null,
   );
   ipcMain.handle('desktop:setTheme', (_event, theme) => {
+    const nextTheme = String(theme || 'paper');
     if (desktopPrefsPath) {
-      updateDesktopPrefs(desktopPrefsPath, { theme: String(theme || 'paper') });
+      updateDesktopPrefs(desktopPrefsPath, { theme: nextTheme });
     }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      const palette = resolveThemeSplashPalette(theme, nativeTheme.shouldUseDarkColors);
-      mainWindow.setBackgroundColor(palette.bg);
-    }
+    applyNativeWindowTheme(nextTheme);
     return true;
   });
   ipcMain.handle('desktop:writeClipboard', (_event, payload) => {
@@ -546,6 +577,17 @@ app.whenReady().then(async () => {
   registerIpc();
 
   const initialPrefs = readDesktopPrefs(desktopPrefsPath);
+  const initialSource = resolveNativeThemeSource(initialPrefs.theme);
+  if (nativeTheme.themeSource !== initialSource) {
+    nativeTheme.themeSource = initialSource;
+  }
+  nativeTheme.on('updated', () => {
+    if (!desktopPrefsPath || !mainWindow || mainWindow.isDestroyed()) return;
+    const currentPrefs = readDesktopPrefs(desktopPrefsPath);
+    if ((currentPrefs.theme || 'paper') === 'system') {
+      applyNativeWindowTheme('system');
+    }
+  });
   if (!cli.smokeTest) {
     attachDownloadTracking(session.defaultSession, () => mainWindow);
     const splashPalette = resolveThemeSplashPalette(

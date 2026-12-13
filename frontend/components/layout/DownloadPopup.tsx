@@ -174,7 +174,7 @@ export function DownloadPopup() {
 
   return (
     <div
-      className="pointer-events-none fixed right-4 top-[68px] z-50 w-[348px] max-w-[calc(100vw-2rem)] sm:right-6"
+      className="pointer-events-none fixed right-4 top-[calc(68px+var(--desktop-tb-h,0px))] z-50 w-[348px] max-w-[calc(100vw-2rem)] sm:right-6"
       aria-label="Recent download actions"
     >
       <AnimatePresence mode="wait">

@@ -233,9 +233,9 @@ export function StudyNotesDrawer({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label="Study Notes">
+    <div className="fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] z-50 flex justify-end" role="dialog" aria-label="Study Notes">
       <div
-        className="fixed inset-0 bg-ink/25 backdrop-blur-[1px]"
+        className="fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] bg-ink/25 backdrop-blur-[1px]"
         onClick={onClose}
         aria-hidden="true"
       />

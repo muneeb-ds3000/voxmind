@@ -80,6 +80,20 @@
   --reading-leading: 1.75;
   --reading-width: 100%;
   --reading-font: var(--font-body);
+  --desktop-tb-h: 0px;
+}
+
+html[data-desktop-titlebar='1'] {
+  --desktop-tb-h: 32px;
+}
+
+html[data-desktop-titlebar='1'] body {
+  padding-top: var(--desktop-tb-h);
+}
+
+.desktop-drag-region {
+  -webkit-app-region: drag;
+  app-region: drag;
 }
 
 @theme inline {

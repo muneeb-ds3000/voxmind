@@ -559,13 +559,17 @@ export function InteractiveLineNode({
             }}
             title="Drag start endpoint (snaps to shape contour; Alt bypasses; Shift snaps 15°)"
             aria-label="Drag line start point"
-            className={cn(
-              'nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] shadow-sm transition-transform hover:scale-125',
-              snappedEnd === 'start'
-                ? 'scale-125 border-white bg-emerald-400 ring-2 ring-emerald-400/50'
-                : 'border-white bg-[#29b6f6]',
-            )}
-          />
+            className="nodrag nopan group/lh pointer-events-auto absolute z-40 flex size-5 cursor-crosshair items-center justify-center rounded-full bg-transparent"
+          >
+            <span
+              className={cn(
+                'size-3 rounded-full border-[1.5px] shadow-sm transition-transform group-hover/lh:scale-125',
+                snappedEnd === 'start'
+                  ? 'scale-125 border-white bg-emerald-400 ring-2 ring-emerald-400/50'
+                  : 'border-white bg-[#29b6f6]',
+              )}
+            />
+          </button>
 
           {segMidpoints.map((mp, segIdx) => (
             <button
@@ -595,8 +599,10 @@ export function InteractiveLineNode({
                     : 'Drag midpoint to split & curve spline'
               }
               aria-label={`Bend segment ${segIdx + 1}`}
-              className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"
-            />
+              className="nodrag nopan group/lmid pointer-events-auto absolute z-30 flex size-5 cursor-grab items-center justify-center rounded-full bg-transparent active:cursor-grabbing"
+            >
+              <span className="size-3 rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform group-hover/lmid:scale-125 group-hover/lmid:bg-[#29b6f6]/80" />
+            </button>
           ))}
 
           {geom.waypoints.map((wp, wpIdx) => (
@@ -615,8 +621,10 @@ export function InteractiveLineNode({
               }}
               title="Drag bend point (double-click to remove)"
               aria-label={`Move bend point ${wpIdx + 1}`}
-              className="nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-move rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform hover:scale-125"
-            />
+              className="nodrag nopan group/lwp pointer-events-auto absolute z-40 flex size-5 cursor-move items-center justify-center rounded-full bg-transparent"
+            >
+              <span className="size-3 rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform group-hover/lwp:scale-125" />
+            </button>
           ))}
 
           <button
@@ -629,13 +637,17 @@ export function InteractiveLineNode({
             }}
             title="Drag end endpoint (snaps to shape contour; Alt bypasses; Shift snaps 15°)"
             aria-label="Drag line end point"
-            className={cn(
-              'nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-crosshair rounded-full border-[1.5px] shadow-sm transition-transform hover:scale-125',
-              snappedEnd === 'end'
-                ? 'scale-125 border-white bg-emerald-400 ring-2 ring-emerald-400/50'
-                : 'border-white bg-[#29b6f6]',
-            )}
-          />
+            className="nodrag nopan group/lh pointer-events-auto absolute z-40 flex size-5 cursor-crosshair items-center justify-center rounded-full bg-transparent"
+          >
+            <span
+              className={cn(
+                'size-3 rounded-full border-[1.5px] shadow-sm transition-transform group-hover/lh:scale-125',
+                snappedEnd === 'end'
+                  ? 'scale-125 border-white bg-emerald-400 ring-2 ring-emerald-400/50'
+                  : 'border-white bg-[#29b6f6]',
+              )}
+            />
+          </button>
         </>
       )}
     </div>

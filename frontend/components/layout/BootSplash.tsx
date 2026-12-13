@@ -19,7 +19,7 @@ export function BootSplash() {
     <div
       role="status"
       aria-live="polite"
-      className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-paper px-6 text-center"
+      className="relative flex min-h-[calc(100dvh-var(--desktop-tb-h,0px))] flex-col items-center justify-center overflow-hidden bg-paper px-6 text-center"
     >
       <PaperInkBackdrop />
 

@@ -140,6 +140,13 @@ function DiagramEdgeInner({
     });
     segMidpoints = [{ x: baseAnchorX, y: baseAnchorY }];
   } else {
+    const isSameSideLoop = sourcePosition === targetPosition;
+    const stepOffset =
+      typeof sp.stepOffset === 'number' && sp.stepOffset > 0
+        ? sp.stepOffset
+        : isSameSideLoop
+          ? 52
+          : 20;
     [edgePath, baseAnchorX, baseAnchorY] = getSmoothStepPath({
       sourceX,
       sourceY,
@@ -148,6 +155,7 @@ function DiagramEdgeInner({
       targetY,
       targetPosition,
       borderRadius: roundedCorners ? cornerRadius : 0,
+      offset: stepOffset,
     });
     segMidpoints = [{ x: baseAnchorX, y: baseAnchorY }];
   }
@@ -376,7 +384,7 @@ function DiagramEdgeInner({
           <button
             type="button"
             onMouseDown={(e) => startEndpointReconnect('source', e)}
-            style={{ transform: `translate(-50%, -50%) translate(${sourceX}px, ${sourceY}px)` }}
+            style={{ left: sourceX, top: sourceY, transform: 'translate(-50%, -50%)' }}
             title="Drag start endpoint to reconnect"
             aria-label="Drag start endpoint to reconnect"
             className="nodrag nopan group/ep pointer-events-auto absolute z-40 flex size-6 cursor-grab items-center justify-center rounded-full bg-transparent active:cursor-grabbing"
@@ -389,7 +397,7 @@ function DiagramEdgeInner({
               key={`seg-mid-${segIdx}`}
               type="button"
               onPointerDown={(e) => startWaypointDrag({ kind: 'mid', segIdx }, e)}
-              style={{ transform: `translate(-50%, -50%) translate(${mp.x}px, ${mp.y}px)` }}
+              style={{ left: mp.x, top: mp.y, transform: 'translate(-50%, -50%)' }}
               title={
                 bendMode === 'arc'
                   ? 'Drag to arc connector'
@@ -398,8 +406,10 @@ function DiagramEdgeInner({
                     : 'Drag to split & curve spline'
               }
               aria-label={`Bend connector segment ${segIdx + 1}`}
-              className="nodrag nopan pointer-events-auto absolute z-30 size-3 cursor-grab rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform hover:scale-125 active:cursor-grabbing"
-            />
+              className="nodrag nopan group/mid pointer-events-auto absolute z-30 flex size-5 cursor-grab items-center justify-center rounded-full bg-transparent active:cursor-grabbing"
+            >
+              <span className="size-3 rounded-full border-[1.5px] border-[#29b6f6] bg-[#29b6f6]/55 shadow-xs transition-transform group-hover/mid:scale-125 group-hover/mid:bg-[#29b6f6]/80" />
+            </button>
           ))}
 
           {activeWaypoints.map((wp, wpIdx) => (
@@ -411,17 +421,19 @@ function DiagramEdgeInner({
                 e.stopPropagation();
                 removeWaypoint(wpIdx);
               }}
-              style={{ transform: `translate(-50%, -50%) translate(${wp.x}px, ${wp.y}px)` }}
+              style={{ left: wp.x, top: wp.y, transform: 'translate(-50%, -50%)' }}
               title="Drag bend point (double-click to remove)"
               aria-label={`Move bend point ${wpIdx + 1}`}
-              className="nodrag nopan pointer-events-auto absolute z-40 size-3 cursor-move rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform hover:scale-125"
-            />
+              className="nodrag nopan group/wp pointer-events-auto absolute z-40 flex size-5 cursor-move items-center justify-center rounded-full bg-transparent"
+            >
+              <span className="size-3 rounded-full border-[1.5px] border-white bg-[#29b6f6] shadow-sm transition-transform group-hover/wp:scale-125" />
+            </button>
           ))}
 
           <button
             type="button"
             onMouseDown={(e) => startEndpointReconnect('target', e)}
-            style={{ transform: `translate(-50%, -50%) translate(${targetX}px, ${targetY}px)` }}
+            style={{ left: targetX, top: targetY, transform: 'translate(-50%, -50%)' }}
             title="Drag end endpoint to reconnect"
             aria-label="Drag end endpoint to reconnect"
             className="nodrag nopan group/ep pointer-events-auto absolute z-40 flex size-6 cursor-grab items-center justify-center rounded-full bg-transparent active:cursor-grabbing"

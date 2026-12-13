@@ -21,8 +21,11 @@ const {
   sanitizeUpdateError,
 } = require('../src/updater');
 const {
+  DESKTOP_TITLEBAR_HEIGHT,
   readDesktopPrefs,
+  resolveNativeThemeSource,
   resolveThemeSplashPalette,
+  resolveTitleBarOverlay,
   sanitizeWindowBounds,
   updateDesktopPrefs,
 } = require('../src/desktopPrefs');
@@ -467,6 +470,30 @@ describe('desktopPrefs', () => {
       assert.equal(resolveThemeSplashPalette('sage', false).isDark, false);
       assert.equal(resolveThemeSplashPalette('system', true).bg, '#0F141B');
       assert.equal(resolveThemeSplashPalette('system', false).bg, '#FFFDF7');
+
+      assert.equal(resolveNativeThemeSource('midnight'), 'dark');
+      assert.equal(resolveNativeThemeSource('nord'), 'dark');
+      assert.equal(resolveNativeThemeSource('dark'), 'dark');
+      assert.equal(resolveNativeThemeSource('paper'), 'light');
+      assert.equal(resolveNativeThemeSource('sepia'), 'light');
+      assert.equal(resolveNativeThemeSource('sage'), 'light');
+      assert.equal(resolveNativeThemeSource('system'), 'system');
+
+      assert.deepEqual(resolveTitleBarOverlay('midnight', false), {
+        color: '#07090D',
+        symbolColor: '#EDF2F8',
+        height: DESKTOP_TITLEBAR_HEIGHT,
+      });
+      assert.deepEqual(resolveTitleBarOverlay('sage', true), {
+        color: '#EEF3EE',
+        symbolColor: '#1E2D24',
+        height: DESKTOP_TITLEBAR_HEIGHT,
+      });
+      assert.deepEqual(resolveTitleBarOverlay('system', true), {
+        color: '#0F141B',
+        symbolColor: '#E8EDF4',
+        height: DESKTOP_TITLEBAR_HEIGHT,
+      });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

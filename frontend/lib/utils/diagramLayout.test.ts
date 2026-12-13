@@ -220,4 +220,69 @@ describe('diagramLayout helpers', () => {
     expect(rById.get('e1')!.source_handle).not.toBe(rById.get('e7')!.target_handle);
     expect(rById.get('e1')!.target_handle).not.toBe(rById.get('e7')!.source_handle);
   });
+
+  it('routes do-while loop back-edges cleanly out the right side without crossing or overlapping labels', () => {
+    const loopNodes: DiagramNodeSpec[] = [
+      { id: 'start', label: 'Start', subtitle: 'Entry point', shape: 'terminal', shape_id: 'flowchart.terminator', color: 'mint' },
+      { id: 'init', label: 'Initialize Variables', subtitle: 'Set starting values', shape: 'process', shape_id: 'flowchart.process', color: 'mint' },
+      { id: 'body', label: 'Execute Body', subtitle: 'Perform actions', shape: 'process', shape_id: 'flowchart.process', color: 'mint' },
+      { id: 'cond', label: 'Condition Met?', subtitle: 'Check loop criteria', shape: 'decision', shape_id: 'flowchart.decision', color: 'amber' },
+      { id: 'end', label: 'End', subtitle: 'Exit loop', shape: 'terminal', shape_id: 'flowchart.terminator', color: 'coral' },
+    ];
+    const loopEdges: DiagramEdgeSpec[] = [
+      { id: 'e1', source: 'start', target: 'init', label: 'proceed' },
+      { id: 'e2', source: 'init', target: 'body', label: 'enter loop' },
+      { id: 'e3', source: 'body', target: 'cond', label: 'evaluate' },
+      { id: 'e4', source: 'cond', target: 'body', label: 'True' },
+      { id: 'e5', source: 'cond', target: 'end', label: 'False' },
+    ];
+
+    const laidOut = layoutFlowGraph(loopNodes, loopEdges, 'TB');
+    const byId = new Map(laidOut.map((n) => [n.id, n]));
+    // Strict vertical forward progression: Start -> Init -> Body -> Cond -> End
+    expect((byId.get('start')!.position?.y ?? 0) < (byId.get('init')!.position?.y ?? 0)).toBe(true);
+    expect((byId.get('init')!.position?.y ?? 0) < (byId.get('body')!.position?.y ?? 0)).toBe(true);
+    expect((byId.get('body')!.position?.y ?? 0) < (byId.get('cond')!.position?.y ?? 0)).toBe(true);
+    expect((byId.get('cond')!.position?.y ?? 0) < (byId.get('end')!.position?.y ?? 0)).toBe(true);
+
+    const routed = assignOptimalEdgeHandles(laidOut, loopEdges, {
+      forceReassign: true,
+      direction: 'TB',
+    });
+    const rById = new Map(routed.map((e) => [e.id, e]));
+    // Forward edge goes straight down center (bottom -> top)
+    expect(rById.get('e3')!.source_handle).toBe('s-2');
+    expect(rById.get('e3')!.target_handle).toBe('n-0');
+    // Back-edge routes out the RIGHT side of Condition diamond into RIGHT side of Execute Body
+    expect(rById.get('e4')!.source_handle).toMatch(/e-1|right/);
+    expect(rById.get('e4')!.target_handle).toMatch(/e-1|right/);
+    expect(rById.get('e4')!.style_props?.stepOffset).toBeGreaterThanOrEqual(52);
+  });
+
+  it('keeps parallel horizontal bidirectional edges parallel without X-crossing and separates overlapping labels', () => {
+    const pairNodes: DiagramNodeSpec[] = [
+      { id: 'a', label: 'Client', shape: 'process', color: 'blue', position: { x: 40, y: 120 }, width: 180, height: 80 },
+      { id: 'b', label: 'Server', shape: 'process', color: 'mint', position: { x: 340, y: 120 }, width: 180, height: 80 },
+    ];
+    const pairEdges: DiagramEdgeSpec[] = [
+      { id: 'req', source: 'a', target: 'b', label: 'Request' },
+      { id: 'res', source: 'b', target: 'a', label: 'Response' },
+    ];
+
+    const routed = assignOptimalEdgeHandles(pairNodes, pairEdges, {
+      forceReassign: true,
+      direction: 'TB',
+    });
+    const req = routed.find((e) => e.id === 'req')!;
+    const res = routed.find((e) => e.id === 'res')!;
+    // Both edges occupy matching vertical slot indices on facing sides (no X crossing!)
+    expect(req.source_handle).toBe('right-s2');
+    expect(req.target_handle).toBe('left-s2');
+    expect(res.source_handle).toBe('left-s3');
+    expect(res.target_handle).toBe('right-s3');
+    // Overlapping mid-edge labels separate automatically
+    const reqOffX = req.style_props?.labelOffsetX ?? 0;
+    const resOffX = res.style_props?.labelOffsetX ?? 0;
+    expect(reqOffX).not.toBe(resOffX);
+  });
 });

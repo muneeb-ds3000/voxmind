@@ -651,7 +651,7 @@ export function RichEditor({
       onKeyDown={handleContainerKeyDown}
       className={cn(
         expanded
-          ? 'fixed inset-0 z-50 flex flex-col bg-paper'
+          ? 'fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] z-50 flex flex-col bg-paper'
           : seamless
           ? 'relative'
           : 'rounded-lg border bg-card shadow-card transition-colors',

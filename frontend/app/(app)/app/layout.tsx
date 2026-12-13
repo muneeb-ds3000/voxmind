@@ -233,9 +233,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-dvh">
+    <div className="flex min-h-[calc(100dvh-var(--desktop-tb-h,0px))]">
       {/* ≥1024: docked. 1024–1279 collapses to icons only. */}
-      <div className="sticky top-0 hidden h-dvh shrink-0 lg:block">
+      <div className="sticky top-[var(--desktop-tb-h,0px)] hidden h-[calc(100dvh-var(--desktop-tb-h,0px))] shrink-0 lg:block">
         <Sidebar collapsed={false} />
       </div>
 
@@ -253,7 +253,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               aria-hidden="true"
             />
             <motion.div
-              className="fixed inset-y-0 left-0 z-50 lg:hidden"
+              className="fixed bottom-0 left-0 top-[var(--desktop-tb-h,0px)] z-50 lg:hidden"
               initial={reduceMotion ? { opacity: 0 } : { x: '-100%' }}
               animate={reduceMotion ? { opacity: 1 } : { x: 0 }}
               exit={reduceMotion ? { opacity: 0 } : { x: '-100%' }}

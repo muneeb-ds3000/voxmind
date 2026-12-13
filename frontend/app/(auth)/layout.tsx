@@ -13,7 +13,7 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-x-clip">
+    <div className="relative flex min-h-[calc(100dvh-var(--desktop-tb-h,0px))] flex-col overflow-x-clip">
       <PaperInkBackdrop showFloatingFormats />
 
       {/* Minimal top window header: brand mark only */}

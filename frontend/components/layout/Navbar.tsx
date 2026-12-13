@@ -68,7 +68,7 @@ export function Navbar({
   const isDark = DARK_THEMES.has(resolveThemeName(prefs.theme));
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b-[1.5px] border-line bg-paper/95 px-4 backdrop-blur sm:px-6">
+    <header className="sticky top-[var(--desktop-tb-h,0px)] z-20 flex h-14 items-center gap-3 border-b-[1.5px] border-line bg-paper/95 px-4 backdrop-blur sm:px-6">
       <button
         type="button"
         onClick={onOpenSidebar}

@@ -707,7 +707,7 @@ export function DiagramStudioModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-paper text-ink"
+      className="fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] z-50 flex flex-col bg-paper text-ink"
       role="dialog"
       aria-modal="true"
       aria-label="Diagram Studio"

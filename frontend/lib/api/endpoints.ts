@@ -857,6 +857,7 @@ export interface DiagramEdgeStyleProps {
   bendMode?: DiagramLineBendMode;
   roundedCorners?: boolean;
   cornerRadius?: number;
+  stepOffset?: number;
   labelOffsetX?: number;
   labelOffsetY?: number;
   opacity?: number;

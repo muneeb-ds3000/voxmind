@@ -23,11 +23,11 @@ import {
   Type,
   Unlock,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import type { DiagramEdgeRouting, DiagramLineBendMode } from '@/lib/api/endpoints';
-import { cn } from '@/lib/utils/cn';
+import type { DiagramEdgeRouting, DiagramLineBendMode } from '../../../lib/api/endpoints';
+import { cn } from '../../../lib/utils/cn';
 
 export interface DiagramContextMenuState {
   kind: 'node' | 'line-node' | 'edge' | 'pane';
@@ -149,12 +149,31 @@ export function DiagramContextMenu({
   onFitView,
 }: DiagramContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const subTriggerRef = useRef<HTMLDivElement>(null);
+  const subMenuRef = useRef<HTMLDivElement>(null);
   const [lineSubOpen, setLineSubOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{
+    left: number;
+    top: number;
+    maxHeight?: number;
+  } | null>(null);
+  const [subPos, setSubPos] = useState<{ left: number; top: number } | null>(null);
+
+  const readTitleBarOffset = () => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+    const raw = window
+      .getComputedStyle(document.documentElement)
+      .getPropertyValue('--desktop-tb-h')
+      .trim();
+    const parsed = parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
 
   useEffect(() => {
     if (!menu) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (menuRef.current?.contains(e.target as Node)) return;
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target) || subMenuRef.current?.contains(target)) return;
       onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -168,14 +187,79 @@ export function DiagramContextMenu({
     };
   }, [menu, onClose]);
 
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+
+    const computePosition = () => {
+      const el = menuRef.current;
+      if (!el) return;
+      const margin = 8;
+      const minTop = readTitleBarOffset() + margin;
+      const availH = Math.max(120, window.innerHeight - minTop - margin);
+      const rect = el.getBoundingClientRect();
+      const width = rect.width > 0 ? rect.width : 224;
+      const height = rect.height > 0 ? rect.height : 520;
+
+      const left = Math.max(margin, Math.min(window.innerWidth - width - margin, menu.screenX));
+
+      let top: number;
+      if (menu.screenY + height + margin <= window.innerHeight) {
+        top = Math.max(minTop, menu.screenY);
+      } else if (menu.screenY - height >= minTop) {
+        top = menu.screenY - height;
+      } else {
+        top = Math.max(minTop, window.innerHeight - height - margin);
+      }
+
+      const needsScroll = height > availH;
+      setMenuPos({
+        left: Math.round(left),
+        top: Math.round(needsScroll ? minTop : top),
+        ...(needsScroll ? { maxHeight: Math.round(availH) } : {}),
+      });
+    };
+
+    computePosition();
+    window.addEventListener('resize', computePosition);
+    return () => window.removeEventListener('resize', computePosition);
+  }, [menu, locked, hasWaypoints]);
+
+  useLayoutEffect(() => {
+    if (!lineSubOpen || !subTriggerRef.current) return;
+    const triggerRect = subTriggerRef.current.getBoundingClientRect();
+    const subRect = subMenuRef.current?.getBoundingClientRect();
+    const subW = subRect && subRect.width > 0 ? subRect.width : 208;
+    const subH = subRect && subRect.height > 0 ? subRect.height : 300;
+    const margin = 8;
+    const minTop = readTitleBarOffset() + margin;
+
+    const openLeft = triggerRect.right + subW + margin > window.innerWidth;
+    const rawLeft = openLeft ? triggerRect.left - subW - 4 : triggerRect.right + 4;
+    const left = Math.max(margin, Math.min(window.innerWidth - subW - margin, rawLeft));
+    const top = Math.max(minTop, Math.min(window.innerHeight - subH - margin, triggerRect.top));
+    setSubPos({ left: Math.round(left), top: Math.round(top) });
+  }, [lineSubOpen, menuPos]);
+
   if (!menu || typeof document === 'undefined') return null;
 
   const isLine = menu.kind === 'edge' || menu.kind === 'line-node';
   const menuW = 224;
-  const estH = menu.kind === 'pane' ? 140 : isLine ? 420 : 445;
-  const clampedX = Math.max(8, Math.min(window.innerWidth - menuW - 8, menu.screenX));
-  const clampedY = Math.max(8, Math.min(window.innerHeight - estH - 8, menu.screenY));
-  const subLeft = clampedX + menuW + 178 > window.innerWidth;
+  const estH =
+    menu.kind === 'pane'
+      ? 156
+      : menu.kind === 'edge'
+        ? 470
+        : menu.kind === 'line-node'
+          ? 650
+          : 520;
+  const minTopFallback = readTitleBarOffset() + 8;
+  const fallbackX = Math.max(8, Math.min(window.innerWidth - menuW - 8, menu.screenX));
+  const fallbackY =
+    menu.screenY + estH + 8 <= window.innerHeight
+      ? Math.max(minTopFallback, menu.screenY)
+      : Math.max(minTopFallback, window.innerHeight - estH - 8);
+  const clampedX = menuPos?.left ?? fallbackX;
+  const clampedY = menuPos?.top ?? fallbackY;
 
   const exec = (fn: () => void) => {
     fn();
@@ -187,7 +271,12 @@ export function DiagramContextMenu({
       ref={menuRef}
       role="menu"
       aria-label="Diagram context menu"
-      style={{ top: clampedY, left: clampedX, width: menuW }}
+      style={{
+        top: clampedY,
+        left: clampedX,
+        width: menuW,
+        ...(menuPos?.maxHeight ? { maxHeight: menuPos.maxHeight, overflowY: 'auto' } : {}),
+      }}
       onContextMenu={(e) => e.preventDefault()}
       className="fixed z-[95] rounded-xl border border-line bg-card/95 p-1.5 shadow-2xl backdrop-blur-md"
     >
@@ -288,6 +377,7 @@ export function DiagramContextMenu({
             <>
               <div className="my-1 h-px bg-line/70" />
               <div
+                ref={subTriggerRef}
                 className="relative"
                 onMouseEnter={() => setLineSubOpen(true)}
                 onMouseLeave={() => setLineSubOpen(false)}
@@ -306,9 +396,15 @@ export function DiagramContextMenu({
 
                 {lineSubOpen && (
                   <div
+                    ref={subMenuRef}
+                    style={
+                      subPos
+                        ? { position: 'fixed', left: subPos.left, top: subPos.top }
+                        : undefined
+                    }
                     className={cn(
-                      'absolute top-0 z-[96] w-52 rounded-xl border border-line bg-card p-1.5 shadow-2xl',
-                      subLeft ? 'right-full mr-1' : 'left-full ml-1',
+                      'z-[96] w-52 rounded-xl border border-line bg-card p-1.5 shadow-2xl',
+                      !subPos && 'absolute top-0 left-full ml-1',
                     )}
                   >
                     <MenuItem

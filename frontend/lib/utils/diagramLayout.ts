@@ -110,6 +110,69 @@ export function resolveNodeDimensions(node: DiagramNodeSpec): {
 }
 
 /**
+ * Resolve any residual bounding-box overlaps among sibling nodes so no two
+ * shapes or frames can ever visually stack on top of each other.
+ */
+function resolveSiblingOverlaps(
+  ids: string[],
+  posById: Map<string, { x: number; y: number }>,
+  dimsById: Map<string, { width: number; height: number }>,
+  direction: 'TB' | 'LR',
+  minGap = 36,
+): void {
+  if (ids.length < 2) return;
+  const maxPasses = 12;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let moved = false;
+    for (let i = 0; i < ids.length; i++) {
+      const idA = ids[i];
+      const posA = posById.get(idA);
+      const dimA = dimsById.get(idA);
+      if (!posA || !dimA) continue;
+      for (let j = i + 1; j < ids.length; j++) {
+        const idB = ids[j];
+        const posB = posById.get(idB);
+        const dimB = dimsById.get(idB);
+        if (!posB || !dimB) continue;
+
+        const aCx = posA.x + dimA.width / 2;
+        const aCy = posA.y + dimA.height / 2;
+        const bCx = posB.x + dimB.width / 2;
+        const bCy = posB.y + dimB.height / 2;
+
+        const needX = (dimA.width + dimB.width) / 2 + minGap;
+        const needY = (dimA.height + dimB.height) / 2 + minGap;
+        const dx = bCx - aCx;
+        const dy = bCy - aCy;
+        const penX = needX - Math.abs(dx);
+        const penY = needY - Math.abs(dy);
+
+        if (penX > 0.5 && penY > 0.5) {
+          moved = true;
+          // Push along axis of smallest penetration (tie-break perpendicular to primary flow)
+          const pushHoriz =
+            Math.abs(penX - penY) > 4
+              ? penX < penY
+              : direction === 'TB';
+          if (pushHoriz) {
+            const sign = dx >= 0 ? 1 : -1;
+            const shift = Math.ceil(penX / 2);
+            posA.x -= sign * shift;
+            posB.x += sign * shift;
+          } else {
+            const sign = dy >= 0 ? 1 : -1;
+            const shift = Math.ceil(penY / 2);
+            posA.y -= sign * shift;
+            posB.y += sign * shift;
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+}
+
+/**
  * Compute crisp non-overlapping layout coordinates via Dagre for connected
  * nodes and hierarchical container frames (`parent_id`), stacking
  * unconnected/isolated nodes cleanly along the chosen axis (`TB` = vertical
@@ -248,7 +311,9 @@ export function layoutFlowGraph(
     const tTop = liftToTop(e.target);
     if (!topLevelIds.has(sTop) || !topLevelIds.has(tTop) || sTop === tTop) continue;
     const key = `${sTop}->${tTop}`;
-    if (!liftedSeen.has(key)) {
+    const revKey = `${tTop}->${sTop}`;
+    // Skip direct reverse back-edges in Dagre ranking so forward execution flow stays top-down / left-right
+    if (!liftedSeen.has(key) && !liftedSeen.has(revKey)) {
       liftedSeen.add(key);
       liftedEdges.push({ source: sTop, target: tTop });
     }
@@ -282,10 +347,10 @@ export function layoutFlowGraph(
     g.setDefaultEdgeLabel(() => ({}));
     g.setGraph({
       rankdir: direction,
-      nodesep: 76,
-      ranksep: 108,
-      marginx: 36,
-      marginy: 36,
+      nodesep: 88,
+      ranksep: 120,
+      marginx: 40,
+      marginy: 40,
     });
 
     for (const node of connectedNodes) {
@@ -384,6 +449,15 @@ export function layoutFlowGraph(
     }
   }
 
+  // Final guaranteed AABB de-overlap pass across all top-level shapes/frames
+  resolveSiblingOverlaps(
+    topLevelNodes.map((n) => n.id),
+    posById,
+    dimsById,
+    direction,
+    36,
+  );
+
   return sortNodesParentsFirst(
     nodes.map((node, index) => {
       if (node.parent_id && allIds.has(node.parent_id)) {
@@ -443,8 +517,11 @@ function pickSpreadSlotIndices(count: number): number[] {
  * Assign facing cardinal & multi-slot handles across edges based on node
  * absolute geometry so:
  *  - sequential chains enter one face and exit the opposite face cleanly,
+ *  - loop / backward edges against the primary flow route cleanly out the side
+ *    (e.g. `right -> right` in TB flowcharts) with obstacle-clearing step offsets,
  *  - multi-target fan-outs distribute sequentially without crossing lines,
- *  - bidirectional (`A <-> B`) pairs occupy separate parallel slots.
+ *  - parallel / bidirectional pairs stay parallel without X-crossings,
+ *  - edge labels automatically separate so pills never stack on top of each other.
  */
 export function assignOptimalEdgeHandles(
   nodes: DiagramNodeSpec[],
@@ -453,6 +530,8 @@ export function assignOptimalEdgeHandles(
 ): DiagramEdgeSpec[] {
   if (nodes.length === 0 || edges.length === 0) return edges;
 
+  const dir = options?.direction ?? 'TB';
+  const force = options?.forceReassign ?? false;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const absRect = new Map<
     string,
@@ -486,16 +565,33 @@ export function assignOptimalEdgeHandles(
   const chosen = edges.map((e) => {
     const sRect = absRect.get(e.source);
     const tRect = absRect.get(e.target);
-    let srcSide: Side = options?.direction === 'LR' ? 'right' : 'bottom';
-    let tgtSide: Side = options?.direction === 'LR' ? 'left' : 'top';
+    let srcSide: Side = dir === 'LR' ? 'right' : 'bottom';
+    let tgtSide: Side = dir === 'LR' ? 'left' : 'top';
+    let isBackLoop = false;
 
-    if (sRect && tRect) {
+    if (e.source === e.target) {
+      srcSide = dir === 'LR' ? 'bottom' : 'right';
+      tgtSide = dir === 'LR' ? 'right' : 'top';
+      isBackLoop = true;
+    } else if (sRect && tRect) {
       const dx = tRect.cx - sRect.cx;
       const dy = tRect.cy - sRect.cy;
       const horizGap = Math.abs(dx) - (sRect.w + tRect.w) / 2;
       const vertGap = Math.abs(dy) - (sRect.h + tRect.h) / 2;
 
-      if (horizGap > vertGap + 8) {
+      // Detect loop / backward edges flowing upstream against primary layout axis
+      if (dir === 'TB' && dy < -24 && tRect.y + tRect.h <= sRect.y + 16) {
+        // Route cleanly around the outer side instead of colliding with forward vertical flow
+        const side: Side = dx < -Math.max(sRect.w, tRect.w) * 0.35 ? 'left' : 'right';
+        srcSide = side;
+        tgtSide = side;
+        isBackLoop = true;
+      } else if (dir === 'LR' && dx < -24 && tRect.x + tRect.w <= sRect.x + 16) {
+        const side: Side = dy < -Math.max(sRect.h, tRect.h) * 0.35 ? 'top' : 'bottom';
+        srcSide = side;
+        tgtSide = side;
+        isBackLoop = true;
+      } else if (horizGap > vertGap + 8) {
         srcSide = dx >= 0 ? 'right' : 'left';
         tgtSide = dx >= 0 ? 'left' : 'right';
       } else if (vertGap > horizGap + 8) {
@@ -509,7 +605,7 @@ export function assignOptimalEdgeHandles(
         tgtSide = dx >= 0 ? 'left' : 'right';
       }
     }
-    return { edge: e, srcSide, tgtSide };
+    return { edge: e, srcSide, tgtSide, isBackLoop };
   });
 
   type EndAttach = {
@@ -550,8 +646,6 @@ export function assignOptimalEdgeHandles(
     target_handle: e.target_handle ?? null,
   }));
 
-  const force = options?.forceReassign ?? false;
-
   for (const group of attachmentsByNodeSide.values()) {
     const side = group[0].side;
     const nodeShapeId = byId.get(group[0].nodeId)?.shape_id;
@@ -564,8 +658,8 @@ export function assignOptimalEdgeHandles(
       const aCoord = horizontal ? (aOther?.cx ?? 0) : (aOther?.cy ?? 0);
       const bCoord = horizontal ? (bOther?.cx ?? 0) : (bOther?.cy ?? 0);
       if (Math.abs(aCoord - bCoord) > 2) return aCoord - bCoord;
-      // Separate outgoing vs incoming edges between the same node pair
-      if (a.role !== b.role) return a.role === 'source' ? -1 : 1;
+      // Use consistent edge-level ordering at BOTH endpoints so parallel or
+      // bidirectional edges stay parallel and NEVER cross in an X.
       return a.edgeIdx - b.edgeIdx;
     });
 
@@ -583,11 +677,204 @@ export function assignOptimalEdgeHandles(
     });
   }
 
-  return edges.map((e, i) => ({
-    ...e,
-    source_handle: resolvedHandles[i].source_handle,
-    target_handle: resolvedHandles[i].target_handle,
-  }));
+  // Compute obstacle-clearing loop corridor stepOffset for same-side loop edges
+  const stepOffsets = new Map<number, number>();
+  const loopCorridorCounts = new Map<Side, number>();
+  chosen.forEach((item, idx) => {
+    if (!item.isBackLoop || item.srcSide !== item.tgtSide) return;
+    if (!force && (item.edge.source_handle || item.edge.target_handle)) return;
+    const sRect = absRect.get(item.edge.source);
+    const tRect = absRect.get(item.edge.target);
+    if (!sRect || !tRect) return;
+
+    const side = item.srcSide;
+    const laneIdx = loopCorridorCounts.get(side) ?? 0;
+    loopCorridorCounts.set(side, laneIdx + 1);
+
+    let clearance = 52 + laneIdx * 34;
+    if (side === 'right' || side === 'left') {
+      const spanMinY = Math.min(sRect.y, tRect.y) - 8;
+      const spanMaxY = Math.max(sRect.y + sRect.h, tRect.y + tRect.h) + 8;
+      const baseAnchorX =
+        side === 'right'
+          ? Math.max(sRect.x + sRect.w, tRect.x + tRect.w)
+          : Math.min(sRect.x, tRect.x);
+      for (const [nid, nRect] of absRect.entries()) {
+        if (nid === item.edge.source || nid === item.edge.target) continue;
+        // Skip outer container frames so internal loops aren't pushed outside the whole diagram
+        const nSpec = byId.get(nid);
+        if (nSpec?.shape_id === 'core.frame') continue;
+        if (nRect.y + nRect.h < spanMinY || nRect.y > spanMaxY) continue;
+        if (side === 'right') {
+          const needed = nRect.x + nRect.w - baseAnchorX + 44 + laneIdx * 34;
+          if (needed > clearance) clearance = needed;
+        } else {
+          const needed = baseAnchorX - nRect.x + 44 + laneIdx * 34;
+          if (needed > clearance) clearance = needed;
+        }
+      }
+    } else {
+      const spanMinX = Math.min(sRect.x, tRect.x) - 8;
+      const spanMaxX = Math.max(sRect.x + sRect.w, tRect.x + tRect.w) + 8;
+      const baseAnchorY =
+        side === 'bottom'
+          ? Math.max(sRect.y + sRect.h, tRect.y + tRect.h)
+          : Math.min(sRect.y, tRect.y);
+      for (const [nid, nRect] of absRect.entries()) {
+        if (nid === item.edge.source || nid === item.edge.target) continue;
+        const nSpec = byId.get(nid);
+        if (nSpec?.shape_id === 'core.frame') continue;
+        if (nRect.x + nRect.w < spanMinX || nRect.x > spanMaxX) continue;
+        if (side === 'bottom') {
+          const needed = nRect.y + nRect.h - baseAnchorY + 44 + laneIdx * 34;
+          if (needed > clearance) clearance = needed;
+        } else {
+          const needed = baseAnchorY - nRect.y + 44 + laneIdx * 34;
+          if (needed > clearance) clearance = needed;
+        }
+      }
+    }
+    stepOffsets.set(idx, Math.round(clearance));
+  });
+
+  // De-collide overlapping edge labels (e.g. parallel edges or crowded fan-outs)
+  type LabelBox = {
+    idx: number;
+    ax: number;
+    ay: number;
+    halfW: number;
+    halfH: number;
+    offX: number;
+    offY: number;
+    vertical: boolean;
+  };
+  const labelBoxes: LabelBox[] = [];
+  chosen.forEach((item, idx) => {
+    const labelText = (item.edge.label ?? '').trim();
+    if (!labelText) return;
+    const sp = item.edge.style_props;
+    const hasManualOffset =
+      !force &&
+      (Math.abs(sp?.labelOffsetX ?? 0) > 0 || Math.abs(sp?.labelOffsetY ?? 0) > 0);
+    if (hasManualOffset) return;
+
+    const sRect = absRect.get(item.edge.source);
+    const tRect = absRect.get(item.edge.target);
+    if (!sRect || !tRect) return;
+
+    let ax = (sRect.cx + tRect.cx) / 2;
+    let ay = (sRect.cy + tRect.cy) / 2;
+    const loopOff = stepOffsets.get(idx);
+    if (item.isBackLoop && item.srcSide === item.tgtSide && loopOff) {
+      if (item.srcSide === 'right') {
+        ax = Math.max(sRect.x + sRect.w, tRect.x + tRect.w) + loopOff;
+      } else if (item.srcSide === 'left') {
+        ax = Math.min(sRect.x, tRect.x) - loopOff;
+      } else if (item.srcSide === 'bottom') {
+        ay = Math.max(sRect.y + sRect.h, tRect.y + tRect.h) + loopOff;
+      } else {
+        ay = Math.min(sRect.y, tRect.y) - loopOff;
+      }
+    } else {
+      const sPt =
+        item.srcSide === 'top'
+          ? { x: sRect.cx, y: sRect.y }
+          : item.srcSide === 'bottom'
+            ? { x: sRect.cx, y: sRect.y + sRect.h }
+            : item.srcSide === 'left'
+              ? { x: sRect.x, y: sRect.cy }
+              : { x: sRect.x + sRect.w, y: sRect.cy };
+      const tPt =
+        item.tgtSide === 'top'
+          ? { x: tRect.cx, y: tRect.y }
+          : item.tgtSide === 'bottom'
+            ? { x: tRect.cx, y: tRect.y + tRect.h }
+            : item.tgtSide === 'left'
+              ? { x: tRect.x, y: tRect.cy }
+              : { x: tRect.x + tRect.w, y: tRect.cy };
+      ax = (sPt.x + tPt.x) / 2;
+      ay = (sPt.y + tPt.y) / 2;
+    }
+
+    const halfW = Math.max(24, Math.min(92, labelText.length * 3.8 + 14));
+    const halfH = 14;
+    const vertical = Math.abs(tRect.cy - sRect.cy) >= Math.abs(tRect.cx - sRect.cx);
+    labelBoxes.push({ idx, ax, ay, halfW, halfH, offX: 0, offY: 0, vertical });
+  });
+
+  for (let pass = 0; pass < 4; pass++) {
+    let adjusted = false;
+    for (let i = 0; i < labelBoxes.length; i++) {
+      for (let j = i + 1; j < labelBoxes.length; j++) {
+        const a = labelBoxes[i];
+        const b = labelBoxes[j];
+        const cxA = a.ax + a.offX;
+        const cyA = a.ay + a.offY;
+        const cxB = b.ax + b.offX;
+        const cyB = b.ay + b.offY;
+        const overlapX = a.halfW + b.halfW + 8 - Math.abs(cxA - cxB);
+        const overlapY = a.halfH + b.halfH + 6 - Math.abs(cyA - cyB);
+        if (overlapX > 0 && overlapY > 0) {
+          adjusted = true;
+          if (a.vertical && b.vertical) {
+            const dy = Math.ceil(overlapY / 2) + 2;
+            a.offY -= dy;
+            b.offY += dy;
+          } else {
+            const dx = Math.ceil(overlapX / 2) + 2;
+            a.offX -= dx;
+            b.offX += dx;
+          }
+        }
+      }
+    }
+    if (!adjusted) break;
+  }
+
+  const labelAdjustments = new Map<number, { offX: number; offY: number }>();
+  for (const lb of labelBoxes) {
+    if (lb.offX !== 0 || lb.offY !== 0) {
+      labelAdjustments.set(lb.idx, { offX: Math.round(lb.offX), offY: Math.round(lb.offY) });
+    }
+  }
+
+  return edges.map((e, i) => {
+    const nextStepOffset = stepOffsets.get(i);
+    const lblAdj = labelAdjustments.get(i);
+    const hasSpUpdates =
+      nextStepOffset !== undefined ||
+      lblAdj !== undefined ||
+      (force && e.style_props?.stepOffset !== undefined);
+
+    if (!hasSpUpdates) {
+      return {
+        ...e,
+        source_handle: resolvedHandles[i].source_handle,
+        target_handle: resolvedHandles[i].target_handle,
+      };
+    }
+
+    const nextSp: DiagramEdgeStyleProps = { ...(e.style_props ?? {}) };
+    if (nextStepOffset !== undefined) {
+      nextSp.stepOffset = nextStepOffset;
+    } else if (force) {
+      delete nextSp.stepOffset;
+    }
+    if (lblAdj) {
+      nextSp.labelOffsetX = lblAdj.offX;
+      nextSp.labelOffsetY = lblAdj.offY;
+    } else if (force && !e.style_props?.labelOffsetX && !e.style_props?.labelOffsetY) {
+      delete nextSp.labelOffsetX;
+      delete nextSp.labelOffsetY;
+    }
+
+    return {
+      ...e,
+      source_handle: resolvedHandles[i].source_handle,
+      target_handle: resolvedHandles[i].target_handle,
+      ...(Object.keys(nextSp).length > 0 ? { style_props: nextSp } : {}),
+    };
+  });
 }
 
 export function toReactFlowNodes(nodes: DiagramNodeSpec[]): DiagramRFNode[] {

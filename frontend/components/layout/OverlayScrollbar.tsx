@@ -62,11 +62,13 @@ export function OverlayScrollbar() {
           return;
         }
 
-        const trackH = Math.max(120, winH - EDGE_MARGIN_PX * 2);
+        const tbOffset = doc.dataset.desktopTitlebar === '1' ? 32 : 0;
+        const topMargin = tbOffset + EDGE_MARGIN_PX;
+        const trackH = Math.max(120, winH - topMargin - EDGE_MARGIN_PX);
         const rawHeight = (winH / scrollH) * trackH;
         const height = Math.round(Math.max(MIN_THUMB_PX, Math.min(MAX_THUMB_PX, rawHeight)));
         const progress = Math.max(0, Math.min(1, window.scrollY / maxScroll));
-        const top = Math.round(EDGE_MARGIN_PX + progress * (trackH - height));
+        const top = Math.round(topMargin + progress * (trackH - height));
 
         setThumb((prev) => ({
           top,
@@ -133,7 +135,11 @@ export function OverlayScrollbar() {
     const doc = document.documentElement;
     const scrollH = Math.max(doc.scrollHeight, document.body?.scrollHeight ?? 0);
     const maxScroll = Math.max(1, scrollH - window.innerHeight);
-    const trackRange = Math.max(1, window.innerHeight - EDGE_MARGIN_PX * 2 - thumb.height);
+    const tbOffset = doc.dataset.desktopTitlebar === '1' ? 32 : 0;
+    const trackRange = Math.max(
+      1,
+      window.innerHeight - (tbOffset + EDGE_MARGIN_PX) - EDGE_MARGIN_PX - thumb.height,
+    );
     const deltaRatio = (e.clientY - dragStartYRef.current) / trackRange;
     window.scrollTo({
       top: Math.max(0, Math.min(maxScroll, dragStartScrollTopRef.current + deltaRatio * maxScroll)),

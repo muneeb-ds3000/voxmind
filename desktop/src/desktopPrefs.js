@@ -60,11 +60,19 @@ const THEME_PALETTES = {
   },
 };
 
+const DESKTOP_TITLEBAR_HEIGHT = 32;
+
 const VALID_THEMES = new Set([...Object.keys(THEME_PALETTES), 'system']);
 
 function normalizeThemeId(theme) {
   const key = typeof theme === 'string' ? theme.trim().toLowerCase() : '';
   return VALID_THEMES.has(key) ? key : 'paper';
+}
+
+function resolveNativeThemeSource(theme) {
+  const normalized = normalizeThemeId(theme);
+  if (normalized === 'system') return 'system';
+  return THEME_PALETTES[normalized].isDark ? 'dark' : 'light';
 }
 
 function resolveThemeSplashPalette(theme, systemDark = false) {
@@ -73,6 +81,15 @@ function resolveThemeSplashPalette(theme, systemDark = false) {
   return {
     theme: effective,
     ...THEME_PALETTES[effective],
+  };
+}
+
+function resolveTitleBarOverlay(theme, systemDark = false) {
+  const palette = resolveThemeSplashPalette(theme, systemDark);
+  return {
+    color: palette.bg,
+    symbolColor: palette.ink,
+    height: DESKTOP_TITLEBAR_HEIGHT,
   };
 }
 
@@ -149,9 +166,12 @@ function sanitizeWindowBounds(raw, displays = []) {
 }
 
 module.exports = {
+  DESKTOP_TITLEBAR_HEIGHT,
   THEME_PALETTES,
   normalizeThemeId,
+  resolveNativeThemeSource,
   resolveThemeSplashPalette,
+  resolveTitleBarOverlay,
   readDesktopPrefs,
   updateDesktopPrefs,
   sanitizeWindowBounds,
