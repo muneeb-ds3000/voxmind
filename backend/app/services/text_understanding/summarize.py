@@ -18,6 +18,7 @@ here). Both the LLM seam (``ollama_client``) and the extractive seam
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any
 
@@ -31,6 +32,7 @@ from app.services.text_understanding import chunker, preprocess
 from app.services.text_understanding.prompts import (
     _summary_word_budget,
     build_combine_summary_prompt,
+    build_document_outline_anchor,
     build_intermediate_merge_prompt,
     build_summarize_prompt,
 )
@@ -64,7 +66,12 @@ def summarize_text(
     # Engine.SUMY (Tier D / BELOW_MIN) — extractive, no model weights.
     if progress_id is not None:
         job_progress.configure(progress_id, "Summarizing", total=1)
-    summary = _summarize_extractive(cleaned)
+    summary = _summarize_extractive(
+        cleaned,
+        profile=profile,
+        detail_level=detail_level,
+        format_style=format_style,
+    )
     if progress_id is not None:
         job_progress.advance(progress_id)
     return summary
@@ -268,8 +275,9 @@ def _summarize_llm(
     if progress_id is not None:
         job_progress.configure(progress_id, "Summarizing", total=len(chunks) + 1)
 
+    outline_anchor = build_document_outline_anchor(text)
     partials: list[str] = []
-    for chunk in chunks:
+    for chunk_idx, chunk in enumerate(chunks, start=1):
         job_progress.raise_if_cancelled(progress_id)
         chunk_words = len(chunk.split())
         map_budget = _map_chunk_word_budget(
@@ -282,6 +290,9 @@ def _summarize_llm(
             format_style=format_style,
             source_words=chunk_words,
             word_budget=map_budget,
+            outline_anchor=outline_anchor,
+            chunk_index=chunk_idx,
+            total_chunks=len(chunks),
         )
         chunk_ctx = prof_kwargs.get(
             "num_ctx",
@@ -468,22 +479,198 @@ def _generate(
 
 
 # --------------------------------------------------------------------------- #
-# Extractive path (Tier C) — sumy sentence ranking
+# Extractive path (Tier D / BELOW_MIN) — section-aware sumy + MMR + formatting
 # --------------------------------------------------------------------------- #
-def _summarize_extractive(text: str) -> str:
+_SUMY_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_SUMY_WORD_RE = re.compile(r"[a-z0-9]+")
+_ACTION_HINT_RE = re.compile(
+    r"\b(?:must|should|need(?:s)? to|ensure|avoid|always|never|use|apply|implement|verify|check|define|decided|conclude|result(?:s|ed)? in|therefore|key takeaway)\b",
+    re.IGNORECASE,
+)
+
+
+def _summarize_extractive(
+    text: str,
+    *,
+    profile: str = "structured_clean",
+    detail_level: str = "balanced",
+    format_style: str = "hybrid",
+) -> str:
     if not text.strip():
         return ""
-    return run_sumy(text)
+    try:
+        return run_sumy(
+            text,
+            profile=profile,
+            detail_level=detail_level,
+            format_style=format_style,
+        )
+    except TypeError:
+        # Preserve backward compatibility with 1-argument `run_sumy` test mocks.
+        return run_sumy(text)
 
 
-def run_sumy(text: str) -> str:
-    """Extractive summary via ``sumy`` (LexRank/TextRank) — a mockable seam.
+def _sentence_token_set(sentence: str) -> set[str]:
+    return {t for t in _SUMY_WORD_RE.findall((sentence or "").lower()) if len(t) >= 3}
 
-    Selects ``clamp(round(SUMY_SENTENCE_RATIO * n), SUMY_MIN, SUMY_MAX)``
-    sentences from the ``n`` in the text, returned in original document order.
-    Imports (and the NLTK ``punkt`` data) are loaded lazily and from the
-    project-local ``NLTK_DATA_DIR`` so importing this module never needs sumy and
-    the runtime stays fully offline.
+
+def _mmr_deduplicate(sentences: list[str], limit: int, threshold: float = 0.58) -> list[str]:
+    """Keep diverse, non-redundant sentences while preserving original order."""
+    if len(sentences) <= 1 or limit <= 0:
+        return sentences[: max(0, limit)]
+    chosen: list[tuple[int, str, set[str]]] = []
+    for idx, sent in enumerate(sentences):
+        toks = _sentence_token_set(sent)
+        if not toks:
+            continue
+        is_dup = False
+        for _, _, prev_toks in chosen:
+            overlap = len(toks & prev_toks) / max(1, len(toks | prev_toks))
+            if overlap >= threshold:
+                is_dup = True
+                break
+        if not is_dup:
+            chosen.append((idx, sent, toks))
+            if len(chosen) >= limit:
+                break
+    if not chosen:
+        return sentences[:limit]
+    chosen.sort(key=lambda item: item[0])
+    return [item[1] for item in chosen]
+
+
+def _split_extractive_sections(text: str) -> list[tuple[str, str]]:
+    """Split Markdown text into ``(heading, body)`` sections for balanced extractive coverage."""
+    sections: list[tuple[str, list[str]]] = []
+    cur_heading = ""
+    cur_lines: list[str] = []
+
+    for raw_line in text.splitlines():
+        m = _SUMY_HEADING_RE.match(raw_line.strip())
+        if m:
+            body_text = "\n".join(cur_lines).strip()
+            if body_text:
+                sections.append((cur_heading, [body_text]))
+            cur_heading = m.group(2).strip(" #")[:100]
+            cur_lines = []
+        else:
+            cur_lines.append(raw_line)
+    tail_text = "\n".join(cur_lines).strip()
+    if tail_text:
+        sections.append((cur_heading, [tail_text]))
+
+    merged: list[tuple[str, str]] = [
+        (h, "\n".join(parts).strip()) for h, parts in sections if "\n".join(parts).strip()
+    ]
+    # Keep section count reasonable so tiny heading fragments don't create empty noise.
+    if len(merged) > 12:
+        step = max(1, (len(merged) + 11) // 12)
+        grouped: list[tuple[str, str]] = []
+        for i in range(0, len(merged), step):
+            chunk_secs = merged[i : i + step]
+            head = chunk_secs[0][0]
+            body = "\n\n".join(b for _, b in chunk_secs)
+            grouped.append((head, body))
+        merged = grouped
+    return merged or [("", text.strip())]
+
+
+def _extractive_sentence_budget(total_sentences: int, detail_level: str) -> int:
+    """Scale extractive sentence target smoothly across concise/balanced/detailed/complete."""
+    if detail_level == "concise":
+        target = round(0.15 * total_sentences)
+        return max(2, min(target, 10))
+    if detail_level == "detailed":
+        target = round(0.45 * total_sentences)
+        return max(5, min(target, min(settings.SUMY_MAX_SENTENCES, 32)))
+    if detail_level == "complete":
+        target = round(0.65 * total_sentences)
+        return max(6, min(target, settings.SUMY_MAX_SENTENCES))
+    return min(_sentence_count(total_sentences), 20)
+
+
+def _format_extractive_summary(
+    section_picks: list[tuple[str, list[str]]],
+    *,
+    profile: str,
+    format_style: str,
+) -> str:
+    """Format selected extractive sentences cleanly to honor profile and format_style."""
+    non_empty = [(h, sents) for h, sents in section_picks if sents]
+    if not non_empty:
+        return ""
+
+    if profile == "executive_tldr":
+        all_sents = [s for _, sents in non_empty for s in sents]
+        lead = all_sents[0]
+        rest = all_sents[1:]
+        lines = [f"**Bottom Line:** {lead}"]
+        if rest:
+            lines.append("")
+            lines.append("## Key Findings")
+            if format_style == "paragraphs":
+                lines.append(" ".join(rest))
+            else:
+                lines.extend(f"- {s}" for s in rest)
+        return "\n".join(lines).strip()
+
+    if profile == "action_takeaways":
+        lines: list[str] = []
+        for heading, sents in non_empty:
+            prioritized = sorted(
+                sents,
+                key=lambda s: (0 if _ACTION_HINT_RE.search(s) else 1),
+            )
+            title = heading or "Key Takeaways"
+            lines.append(f"## {title}")
+            lines.extend(f"- [ ] {s}" for s in prioritized)
+            lines.append("")
+        return "\n".join(lines).strip()
+
+    if profile == "qa_concepts":
+        lines = []
+        for idx, (heading, sents) in enumerate(non_empty, start=1):
+            topic = heading or f"Section {idx}"
+            lines.append(f"### Q: What are the key points of {topic}?")
+            lines.append(f"**A:** {' '.join(sents)}")
+            lines.append("")
+        return "\n".join(lines).strip()
+
+    # structured_clean / comprehensive_notes
+    has_named_sections = any(bool(h) for h, _ in non_empty)
+    blocks: list[str] = []
+    for idx, (heading, sents) in enumerate(non_empty, start=1):
+        sec_lines: list[str] = []
+        if has_named_sections:
+            sec_lines.append(f"## {heading or f'Overview {idx}'}")
+        if format_style == "bullets":
+            sec_lines.extend(f"- {s}" for s in sents)
+        elif format_style == "paragraphs":
+            sec_lines.append(" ".join(sents))
+        else:  # hybrid
+            if has_named_sections and len(sents) >= 3:
+                sec_lines.append(sents[0])
+                sec_lines.extend(f"- {s}" for s in sents[1:])
+            elif has_named_sections and len(sents) == 2:
+                sec_lines.extend(f"- {s}" for s in sents)
+            else:
+                sec_lines.append(" ".join(sents))
+        blocks.append("\n".join(sec_lines))
+    return "\n\n".join(blocks).strip()
+
+
+def run_sumy(
+    text: str,
+    *,
+    profile: str = "structured_clean",
+    detail_level: str = "balanced",
+    format_style: str = "hybrid",
+) -> str:
+    """Section-aware extractive summary via ``sumy`` (LexRank/TextRank) + MMR deduplication.
+
+    Selects high-salience sentences proportionally across document sections,
+    filters near-duplicates via MMR, and renders clean Markdown honoring the
+    requested ``profile``, ``detail_level``, and ``format_style`` (<30ms, 0 LLM).
     """
     import nltk
 
@@ -495,18 +682,60 @@ def run_sumy(text: str) -> str:
     from sumy.summarizers.lex_rank import LexRankSummarizer
     from sumy.summarizers.text_rank import TextRankSummarizer
 
-    parser = PlaintextParser.from_string(text, Tokenizer("english"))
-    document = parser.document
-    total = len(document.sentences)
-    if total == 0:
-        return ""
-
+    tokenizer = Tokenizer("english")
     algorithm = settings.SUMY_ALGORITHM.strip().lower()
     summarizer = (
         TextRankSummarizer() if algorithm == "textrank" else LexRankSummarizer()
     )
-    selected = summarizer(document, _sentence_count(total))
-    return " ".join(str(sentence) for sentence in selected).strip()
+
+    sections = _split_extractive_sections(text)
+    parsed_sections: list[tuple[str, Any, int]] = []
+    total_sentences = 0
+    for heading, body in sections:
+        plain = re.sub(r"^\s*[-*•]\s+", "", body, flags=re.MULTILINE)
+        parser = PlaintextParser.from_string(plain, tokenizer)
+        n_sents = len(parser.document.sentences)
+        if n_sents > 0:
+            parsed_sections.append((heading, parser.document, n_sents))
+            total_sentences += n_sents
+
+    if total_sentences == 0:
+        return ""
+
+    total_budget = _extractive_sentence_budget(total_sentences, detail_level)
+    if profile == "executive_tldr":
+        total_budget = min(total_budget, 8 if detail_level != "concise" else 5)
+
+    section_picks: list[tuple[str, list[str]]] = []
+    global_seen: list[set[str]] = []
+
+    for heading, document, n_sents in parsed_sections:
+        share = max(1, round((n_sents / total_sentences) * total_budget))
+        # Request a small oversample so MMR can prune redundant picks without under-filling.
+        oversample = min(n_sents, share + 2)
+        raw_selected = [str(s).strip() for s in summarizer(document, oversample) if str(s).strip()]
+        deduped = _mmr_deduplicate(raw_selected, share)
+        # Cross-section redundancy filter so repeated boilerplate doesn't echo across chapters.
+        final_sents: list[str] = []
+        for s in deduped:
+            toks = _sentence_token_set(s)
+            if toks and any(
+                len(toks & prev) / max(1, len(toks | prev)) >= 0.68 for prev in global_seen
+            ):
+                continue
+            if toks:
+                global_seen.append(toks)
+            final_sents.append(s)
+        if final_sents:
+            section_picks.append((heading, final_sents))
+
+    if not section_picks:
+        return ""
+    return _format_extractive_summary(
+        section_picks,
+        profile=profile,
+        format_style=format_style,
+    )
 
 
 def _sentence_count(total_sentences: int) -> int:

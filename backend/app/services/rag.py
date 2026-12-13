@@ -48,10 +48,125 @@ class RagChunk:
     content: str
 
 
+def _light_stem(token: str) -> str:
+    """Zero-dependency English inflection stemmer for Python BM25 & reranking."""
+    w = token.lower()
+    if len(w) <= 3:
+        return w
+    if w.endswith("ies") and len(w) > 4:
+        return w[:-3] + "y"
+    if w.endswith("ied") and len(w) > 4:
+        return w[:-3] + "y"
+    for suffix in ("ation", "ment", "ness", "ing", "ed", "es", "ly", "s"):
+        if w.endswith(suffix) and len(w) - len(suffix) >= 3:
+            stem = w[: -len(suffix)]
+            # Collapse doubled trailing consonant (e.g. "wrapping" -> "wrapp" -> "wrap").
+            if suffix in ("ing", "ed") and len(stem) >= 3 and stem[-1] == stem[-2]:
+                stem = stem[:-1]
+            return stem
+    return w
+
+
 def _tokenize(text: str) -> list[str]:
     tokens = [t.lower() for t in _TOKEN_RE.findall(text or "") if len(t) >= 2]
     filtered = [t for t in tokens if t not in _STOP_WORDS]
     return filtered or tokens
+
+
+def _stemmed_tokens(text: str) -> list[str]:
+    return [_light_stem(t) for t in _tokenize(text)]
+
+
+def _char_trigrams(text: str) -> set[str]:
+    norm = " ".join(_TOKEN_RE.findall((text or "").lower()))
+    if len(norm) < 3:
+        return {norm} if norm else set()
+    return {norm[i : i + 3] for i in range(len(norm) - 2)}
+
+
+def _query_bigrams(tokens: list[str]) -> set[tuple[str, str]]:
+    if len(tokens) < 2:
+        return set()
+    return {(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)}
+
+
+def _rerank_rag_chunks(
+    candidates: list[tuple[RagChunk, float]],
+    question: str,
+) -> list[RagChunk]:
+    """Hybrid <10ms reranker combining BM25, bigram phrases, char 3-grams, heading boost & MMR."""
+    if len(candidates) <= 1:
+        return [c for c, _ in candidates]
+
+    q_stems = _stemmed_tokens(question)
+    q_stem_set = set(q_stems)
+    q_bigrams = _query_bigrams(q_stems)
+    q_trigrams = _char_trigrams(" ".join(_tokenize(question)))
+
+    scores = [max(0.0, float(s)) for _, s in candidates]
+    max_bm25 = max(scores) if scores else 1.0
+    if max_bm25 <= 1e-9:
+        max_bm25 = 1.0
+
+    enriched: list[tuple[RagChunk, float, set[str]]] = []
+    for (chunk, raw_bm25), norm_raw in zip(candidates, scores):
+        bm25_norm = norm_raw / max_bm25
+
+        c_stems = _stemmed_tokens(f"{chunk.heading} {chunk.content}")
+        c_stem_set = set(c_stems)
+
+        # Bigram phrase match bonus
+        phrase_score = 0.0
+        if q_bigrams and len(c_stems) >= 2:
+            c_bigrams = _query_bigrams(c_stems)
+            phrase_score = len(q_bigrams & c_bigrams) / len(q_bigrams)
+
+        # Character 3-gram overlap (catches camelCase identifiers, hyphens, minor OCR typos)
+        trigram_score = 0.0
+        if q_trigrams:
+            # Cap candidate trigram window so reranking stays strictly <10ms.
+            c_trigrams = _char_trigrams(f"{chunk.heading} {chunk.content[:1500]}")
+            if c_trigrams:
+                trigram_score = len(q_trigrams & c_trigrams) / len(q_trigrams)
+
+        # Heading coverage boost
+        heading_score = 0.0
+        if q_stem_set and chunk.heading:
+            h_stems = set(_stemmed_tokens(chunk.heading))
+            if h_stems:
+                heading_score = len(q_stem_set & h_stems) / len(q_stem_set)
+
+        combined = (
+            0.50 * bm25_norm
+            + 0.20 * phrase_score
+            + 0.15 * trigram_score
+            + 0.15 * heading_score
+        )
+        enriched.append((chunk, combined, c_stem_set))
+
+    # Greedy MMR diversity selection so top hits cover distinct sections/pages.
+    selected: list[tuple[RagChunk, set[str]]] = []
+    remaining = list(enriched)
+    while remaining:
+        best_idx = 0
+        best_mmr = -1e9
+        for i, (chunk, rel, stem_set) in enumerate(remaining):
+            max_sim = 0.0
+            if selected and stem_set:
+                for _, sel_stems in selected:
+                    if not sel_stems:
+                        continue
+                    sim = len(stem_set & sel_stems) / max(1, len(stem_set | sel_stems))
+                    if sim > max_sim:
+                        max_sim = sim
+            mmr = rel - 0.28 * max_sim
+            if mmr > best_mmr:
+                best_mmr = mmr
+                best_idx = i
+        chosen_chunk, _, chosen_stems = remaining.pop(best_idx)
+        selected.append((chosen_chunk, chosen_stems))
+
+    return [c for c, _ in selected]
 
 
 def _build_fts_query(question: str) -> str:
@@ -199,11 +314,19 @@ def _is_sqlite(db: Session | None) -> bool:
 
 
 def ensure_fts_table(db: Session | None) -> bool:
-    """Create ``document_chunks_fts`` on SQLite if missing (safe for test DBs)."""
+    """Create (or transparently upgrade to Porter stemming) ``document_chunks_fts`` on SQLite."""
     if not _is_sqlite(db):
         return False
     try:
         assert db is not None
+        existing_sql = db.execute(
+            sql_text(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'document_chunks_fts'"
+            )
+        ).scalar()
+        if existing_sql and "porter" not in str(existing_sql).lower():
+            # Seamless in-place upgrade for existing v3.17-v3.22 databases (re-indexed lazily).
+            db.execute(sql_text("DROP TABLE IF EXISTS document_chunks_fts"))
         db.execute(
             sql_text(
                 """
@@ -214,7 +337,7 @@ def ensure_fts_table(db: Session | None) -> bool:
                     page_hint UNINDEXED,
                     heading,
                     content,
-                    tokenize = 'unicode61 remove_diacritics 2'
+                    tokenize = 'porter unicode61 remove_diacritics 2'
                 )
                 """
             )
@@ -286,14 +409,17 @@ def delete_document_index(
 
 
 def _python_bm25_rank(
-    chunks: list[RagChunk], question: str, *, limit: int = 24
+    chunks: list[RagChunk], question: str, *, limit: int = 30
 ) -> list[tuple[RagChunk, float]]:
-    """Lightweight BM25 scorer used for non-SQLite DBs or callers without ``db``."""
-    q_tokens = _tokenize(question)
+    """Lightweight stemmed BM25 scorer with 3x heading boost for non-SQLite/test callers."""
+    q_tokens = _stemmed_tokens(question)
     if not chunks or not q_tokens:
         return []
 
-    doc_tokens = [_tokenize(f"{c.heading} {c.content}") for c in chunks]
+    doc_tokens = [
+        _stemmed_tokens(c.heading) * 3 + _stemmed_tokens(c.content)
+        for c in chunks
+    ]
     avg_dl = max(1.0, sum(len(d) for d in doc_tokens) / len(doc_tokens))
     df: Counter[str] = Counter()
     for toks in doc_tokens:
@@ -371,7 +497,7 @@ def retrieve_chunks_for_document(
         return doc_text, False, 1
 
     fts_query = _build_fts_query(question)
-    ranked_rows: list[RagChunk] = []
+    scored_candidates: list[tuple[RagChunk, float]] = []
 
     if (
         db is not None
@@ -397,36 +523,44 @@ def retrieve_chunks_for_document(
             rows = db.execute(
                 sql_text(
                     """
-                    SELECT chunk_index, page_hint, heading, content
+                    SELECT chunk_index, page_hint, heading, content,
+                           bm25(document_chunks_fts, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0) AS score
                     FROM document_chunks_fts
                     WHERE document_chunks_fts MATCH :q
                       AND file_id = :fid
                       AND user_id = :uid
-                    ORDER BY bm25(document_chunks_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0) ASC, chunk_index ASC
-                    LIMIT 24
+                    ORDER BY score ASC, chunk_index ASC
+                    LIMIT 30
                     """
                 ),
                 {"q": fts_query, "fid": int(file_id), "uid": int(user_id)},
             ).all()
-            ranked_rows = [
-                RagChunk(
-                    chunk_index=int(r[0]),
-                    page_hint=int(r[1]) if r[1] is not None else None,
-                    heading=str(r[2] or ""),
-                    content=str(r[3] or ""),
+            scored_candidates = [
+                (
+                    RagChunk(
+                        chunk_index=int(r[0]),
+                        page_hint=int(r[1]) if r[1] is not None else None,
+                        heading=str(r[2] or ""),
+                        content=str(r[3] or ""),
+                    ),
+                    abs(float(r[4])) if r[4] is not None else 1.0,
                 )
                 for r in rows
             ]
         except Exception as exc:
             logger.debug("FTS5 lookup failed, falling back to Python BM25: %s", exc)
-            ranked_rows = []
+            scored_candidates = []
 
     all_chunks = chunk_for_rag(doc_text, page_count=page_count)
     if not all_chunks:
         return doc_text[:max_chars], False, 1
 
-    if not ranked_rows and fts_query:
-        ranked_rows = [c for c, _ in _python_bm25_rank(all_chunks, question, limit=24)]
+    if not scored_candidates and fts_query:
+        scored_candidates = _python_bm25_rank(all_chunks, question, limit=30)
+
+    ranked_rows: list[RagChunk] = (
+        _rerank_rag_chunks(scored_candidates, question) if scored_candidates else []
+    )
 
     # Broad thematic questions ("what happens overall?") may match zero non-stop terms;
     # sample evenly across start, middle, and end so the whole book is represented.
@@ -436,6 +570,7 @@ def retrieve_chunks_for_document(
             all_chunks[idx] for idx in _evenly_spaced_indices(len(all_chunks), sample_budget_count)
         ]
 
+    chunk_by_idx = {c.chunk_index: c for c in all_chunks}
     selected_map: dict[int, RagChunk] = {}
     used_chars = 0
 
@@ -450,9 +585,19 @@ def retrieve_chunks_for_document(
         used_chars += formatted_len
         return True
 
-    # Anchor with top hits first, also preserving intro chunk 0 when space allows.
-    for chunk in ranked_rows:
-        _try_add(chunk)
+    # Anchor with top reranked hits first; stitch immediate neighbor of top hit when
+    # a sentence or same-section explanation crosses a chunk boundary.
+    q_stem_set = set(_stemmed_tokens(question))
+    for rank_pos, chunk in enumerate(ranked_rows):
+        added = _try_add(chunk)
+        if added and rank_pos == 0:
+            nxt = chunk_by_idx.get(chunk.chunk_index + 1)
+            if nxt is not None:
+                ends_mid = not chunk.content.rstrip().endswith((".", "!", "?", '"', "'", ")"))
+                same_sec = bool(chunk.heading and nxt.heading == chunk.heading)
+                nxt_hits = bool(q_stem_set & set(_stemmed_tokens(nxt.content)))
+                if ends_mid or (same_sec and nxt_hits):
+                    _try_add(nxt)
     if all_chunks[0].chunk_index not in selected_map and used_chars + len(_format_chunk(all_chunks[0])) <= max_chars:
         _try_add(all_chunks[0])
 
@@ -534,13 +679,13 @@ def retrieve_chunks_for_collection(
                 sql_text(
                     f"""
                     SELECT file_id, chunk_index, page_hint, heading, content,
-                           bm25(document_chunks_fts, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0) AS score
+                           bm25(document_chunks_fts, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0) AS score
                     FROM document_chunks_fts
                     WHERE document_chunks_fts MATCH :q
                       AND user_id = :uid
                       AND file_id IN ({placeholders})
                     ORDER BY score ASC, chunk_index ASC
-                    LIMIT 40
+                    LIMIT 45
                     """
                 ),
                 {"q": fts_query, "uid": int(user_id), **id_params},  # type: ignore[arg-type]

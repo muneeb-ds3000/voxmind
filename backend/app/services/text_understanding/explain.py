@@ -25,7 +25,11 @@ from app.services.models import ollama_client, registry
 from app.services.models.registry import Engine, Task
 from app.services import job_progress, token_stream
 from app.services.text_understanding import chunker, preprocess
-from app.services.text_understanding.prompts import EXPLAIN_PROMPT, build_explain_prompt
+from app.services.text_understanding.prompts import (
+    EXPLAIN_PROMPT,
+    build_document_outline_anchor,
+    build_explain_prompt,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +81,27 @@ def _explain_num_predict(chunk: str, *, num_ctx: int, prompt: str) -> int:
     return min(raw, avail)
 
 
+def _extract_continuity_tail(previous_output: str, max_chars: int = 260) -> str:
+    """Extract the last heading + final 1-2 lines (~60 tokens) for seamless multi-chunk Explain."""
+    text = (previous_output or "").strip()
+    if not text:
+        return ""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    last_heading = ""
+    for ln in reversed(lines):
+        if ln.startswith("#"):
+            last_heading = ln[:90]
+            break
+    body_lines = [ln for ln in lines if not ln.startswith("#")]
+    tail_body = " ".join(body_lines[-2:]) if body_lines else lines[-1]
+    if len(tail_body) > max_chars - (len(last_heading) + 2 if last_heading else 0):
+        avail = max(80, max_chars - (len(last_heading) + 2 if last_heading else 0))
+        tail_body = "..." + tail_body[-avail:].lstrip()
+    return f"{last_heading}\n{tail_body}".strip() if last_heading else tail_body[:max_chars]
+
+
 def _explain_llm(
     text: str,
     model: str,
@@ -99,6 +124,7 @@ def _explain_llm(
 
     parts: list[str] = []
     total_chunks = len(chunks)
+    outline_anchor = build_document_outline_anchor(text) if total_chunks > 1 else ""
     for chunk_idx, chunk in enumerate(chunks, start=1):
         job_progress.raise_if_cancelled(progress_id)
         # Every chunk's output ends up in the result, so all of it streams.
@@ -109,12 +135,15 @@ def _explain_llm(
             and token_stream.is_active(progress_id)
         ):
             token_stream.publish(progress_id, "\n\n")
+        prev_tail = _extract_continuity_tail(parts[-1]) if (chunk_idx > 1 and parts) else ""
         chunk_prompt = build_explain_prompt(
             chunk,
             profile=profile,
             complexity=complexity,
             chunk_index=chunk_idx if total_chunks > 1 else None,
             total_chunks=total_chunks if total_chunks > 1 else None,
+            outline_anchor=outline_anchor or None,
+            previous_tail=prev_tail or None,
         )
         chunk_ctx = prof_kwargs.get(
             "num_ctx",

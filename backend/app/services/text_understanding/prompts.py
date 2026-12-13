@@ -28,6 +28,64 @@ give context — never to add outside facts, figures, or claims.
 
 from __future__ import annotations
 
+import re
+
+_OUTLINE_HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+_OUTLINE_SKIP_RE = re.compile(r"^(?:page\s+\d+|\d+|https?://|www\.)", re.IGNORECASE)
+
+
+def build_document_outline_anchor(
+    text: str,
+    *,
+    max_headings: int = 14,
+    max_chars: int = 440,
+) -> str:
+    """Deterministically build a compact (~60-110 token) structural roadmap (<3ms).
+
+    Injected into multi-chunk Summarize and Explain prompts so smaller 2B/4B
+    models maintain document-wide coherence without an extra LLM call.
+    """
+    if not text or not text.strip():
+        return ""
+
+    headings: list[str] = []
+    seen: set[str] = set()
+    first_prose = ""
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if not first_prose and len(line) >= 12 and not _OUTLINE_SKIP_RE.match(line):
+            first_prose = re.sub(r"^#{1,6}\s+", "", line)[:120]
+        m = _OUTLINE_HEADING_RE.match(line)
+        cand = ""
+        if m:
+            cand = m.group(2).strip(" #*_-:")
+        elif (
+            4 <= len(line) <= 64
+            and line.isupper()
+            and any(c.isalpha() for c in line)
+            and not _OUTLINE_SKIP_RE.match(line)
+        ):
+            cand = line.title()
+        if not cand or _OUTLINE_SKIP_RE.match(cand):
+            continue
+        norm = cand.lower()
+        if norm in seen:
+            continue
+        seen.add(norm)
+        headings.append(cand[:60])
+        if len(headings) >= max_headings:
+            break
+
+    if not headings:
+        return first_prose
+    joined = " -> ".join(headings)
+    if len(joined) > max_chars:
+        joined = joined[: max_chars - 3].rsplit(" -> ", 1)[0].rstrip() + " ..."
+    return joined
+
 # Shared tail: keeps the model from narrating what it is about to do.
 _NO_PREAMBLE = (
     "Output only the result itself. Do not begin with a sentence describing what "
@@ -352,19 +410,35 @@ def build_summarize_prompt(
     *,
     source_words: int | None = None,
     word_budget: tuple[int, int, int] | None = None,
+    outline_anchor: str | None = None,
+    chunk_index: int | None = None,
+    total_chunks: int | None = None,
 ) -> str:
     """Construct a tailored summarization prompt based on user-chosen profile and parameters."""
     words = source_words if source_words is not None else len(text.split())
     p_inst, specifics_rule, d_inst, f_inst = _summarize_rules(
         profile, detail_level, format_style, words, word_budget_override=word_budget
     )
+    chunk_context = ""
+    if chunk_index is not None and total_chunks is not None and total_chunks > 1:
+        chunk_context = (
+            f"- Section scope: You are summarizing part {chunk_index} of {total_chunks} of one document. "
+            "Focus strictly on this part's new substance without re-introducing earlier parts.\n"
+        )
+    outline_line = (
+        f"Document structure overview: {outline_anchor.strip()}\n\n"
+        if outline_anchor and outline_anchor.strip()
+        else ""
+    )
     return (
         "You are an expert document analyst and writer.\n\n"
         f"{p_inst}\n\n"
+        f"{outline_line}"
         "Requirements:\n"
         f"{specifics_rule}\n"
         f"{d_inst}\n"
         f"{f_inst}\n"
+        f"{chunk_context}"
         "- The text below is the only factual authority. Add no outside claims or fabricated facts.\n"
         f"- {_NO_PREAMBLE}\n\n"
         f"Text:\n{text}"
@@ -437,6 +511,8 @@ def build_explain_prompt(
     *,
     chunk_index: int | None = None,
     total_chunks: int | None = None,
+    outline_anchor: str | None = None,
+    previous_tail: str | None = None,
 ) -> str:
     """Construct a tailored explanation prompt with distinct structure per style."""
     profile_instructions = {
@@ -493,10 +569,22 @@ def build_explain_prompt(
             f"- Multi-part continuity: You are explaining part {chunk_index} of {total_chunks} of one document. "
             "Dive straight into this section's material without a document-wide introduction or premature final wrap-up.\n"
         )
+    outline_line = (
+        f"Document structure overview: {outline_anchor.strip()}\n\n"
+        if outline_anchor and outline_anchor.strip()
+        else ""
+    )
+    tail_section = (
+        "Previously explained (continue smoothly from here without repeating or re-introducing):\n"
+        f"\"\"\"\n{previous_tail.strip()}\n\"\"\"\n\n"
+        if previous_tail and previous_tail.strip()
+        else ""
+    )
 
     return (
         "You are an expert educator and clear communicator.\n\n"
         f"{p_inst}\n\n"
+        f"{outline_line}"
         "Requirements:\n"
         "- Make explicit what the text leaves implicit: unpack dense sentences and spell out the reasoning and connections between ideas.\n"
         f"{_KEEP_SPECIFICS}\n"
@@ -504,5 +592,6 @@ def build_explain_prompt(
         f"{chunk_note}"
         "- Grounding: Draw exclusively from the substance of the text. Do not invent facts, figures, or external claims.\n"
         f"- {_NO_PREAMBLE}\n\n"
+        f"{tail_section}"
         f"Text:\n{text}"
     )
