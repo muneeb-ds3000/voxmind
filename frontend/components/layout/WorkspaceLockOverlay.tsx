@@ -3,7 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Lock, LogOut } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Avatar } from '@/components/layout/Avatar';
 import { Button } from '@/components/ui/Button';
@@ -28,6 +28,7 @@ export function WorkspaceLockOverlay() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
 
   if (!locked || !user) return null;
 
@@ -45,6 +46,10 @@ export function WorkspaceLockOverlay() {
       setPassword('');
       unlock();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setPassword('');
+        window.requestAnimationFrame(() => passwordInputRef.current?.focus());
+      }
       setError(
         err instanceof ApiError && err.status === 401
           ? 'Incorrect password. Try again.'
@@ -86,6 +91,7 @@ export function WorkspaceLockOverlay() {
 
         <form onSubmit={(e) => void handleUnlock(e)} className="mt-5 space-y-4">
           <PasswordField
+            ref={passwordInputRef}
             label="Password"
             autoComplete="current-password"
             placeholder="Enter password to unlock"

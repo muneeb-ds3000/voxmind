@@ -2,12 +2,14 @@
 
 import {
   Bot,
+  FileImage,
   Folder,
   FolderPlus,
   LayoutGrid,
   List,
   Plus,
   Search,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -35,6 +37,7 @@ import {
 import { useDebounce } from '@/lib/hooks/useDebounce';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
+import { useMediaToken } from '@/lib/api/mediaToken';
 import { fileDetailHref } from '@/lib/utils/routes';
 import { cn } from '@/lib/utils/cn';
 import { STATUS_LABEL } from '@/lib/utils/format';
@@ -70,7 +73,8 @@ export default function DocumentsPage() {
   const assignCollection = useAssignCollection();
   const bulkAssignCollection = useBulkAssignCollection();
   const { stage } = useUndoableFileDelete();
-  const { libraryView } = usePrefs();
+  const { libraryView, libraryCardStyle } = usePrefs();
+  const mediaToken = useMediaToken();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProcessingStatus | 'ALL'>('ALL');
@@ -452,6 +456,45 @@ export default function DocumentsPage() {
             <option value="name">Name (A–Z)</option>
           </select>
 
+          {libraryView === 'grid' && (
+            <div
+              role="group"
+              aria-label="Card display style"
+              className="flex overflow-hidden rounded-md border-[1.5px] border-line"
+            >
+              <button
+                type="button"
+                onClick={() => setPref('libraryCardStyle', 'minimal')}
+                aria-pressed={libraryCardStyle === 'minimal'}
+                title="Minimal document cards"
+                className={cn(
+                  'inline-flex h-10 items-center gap-1.5 px-2.5 text-caption font-semibold transition-colors',
+                  libraryCardStyle === 'minimal'
+                    ? 'bg-blue text-white'
+                    : 'bg-card text-muted hover:text-ink',
+                )}
+              >
+                <Square className="size-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">Minimal</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPref('libraryCardStyle', 'preview')}
+                aria-pressed={libraryCardStyle === 'preview'}
+                title="Show Page 1 preview thumbnail on cards"
+                className={cn(
+                  'inline-flex h-10 items-center gap-1.5 border-l border-line px-2.5 text-caption font-semibold transition-colors',
+                  libraryCardStyle === 'preview'
+                    ? 'bg-blue text-white'
+                    : 'bg-card text-muted hover:text-ink',
+                )}
+              >
+                <FileImage className="size-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">Preview</span>
+              </button>
+            </div>
+          )}
+
           <div className="flex overflow-hidden rounded-md border-[1.5px] border-line">
             <ViewToggle
               active={libraryView === 'grid'}
@@ -613,6 +656,8 @@ export default function DocumentsPage() {
                   file={file}
                   selected={selected.has(file.id)}
                   collections={collections}
+                  cardStyle={libraryCardStyle}
+                  mediaToken={mediaToken}
                   onAssignCollection={(fId, cId) => void handleSingleAssign(fId, cId)}
                   onDelete={(f) => setDeleteTargetIds([f.id])}
                   onSelectChange={

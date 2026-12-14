@@ -3766,6 +3766,27 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
             ref={wrapperRef}
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
+            onDragStart={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (!target?.closest('[draggable="true"]')) {
+                e.preventDefault();
+              }
+            }}
+            onMouseDownCapture={(e) => {
+              if (
+                e.button === 0 &&
+                effectiveTool === 'select' &&
+                !tempHandActive &&
+                !e.ctrlKey &&
+                !e.altKey
+              ) {
+                const target = e.target as HTMLElement | null;
+                if (target?.classList?.contains('react-flow__pane')) {
+                  window.getSelection()?.removeAllRanges();
+                  e.preventDefault();
+                }
+              }
+            }}
             onPointerDownCapture={(e) => {
               if (e.button === 0 && !e.altKey && (tempHandActive || e.ctrlKey)) {
                 const target = e.target as HTMLElement | null;
@@ -3839,7 +3860,7 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                 : {}),
             }}
             className={cn(
-              'vm-canvas-root relative min-h-0 flex-1',
+              'vm-canvas-root relative min-h-0 flex-1 select-none',
               !canvasBg.enabled && 'vm-canvas-transparent',
               (effectiveTool === 'hand' || tempHandActive) &&
                 !isTempPanning &&

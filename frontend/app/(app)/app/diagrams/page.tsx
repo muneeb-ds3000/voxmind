@@ -218,7 +218,7 @@ export default function DiagramsLibraryPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 pb-12">
+    <div className="mx-auto w-full max-w-app space-y-6 px-5 py-5 pb-12 sm:px-8 sm:py-6 lg:px-10">
       <input
         ref={fileInputRef}
         type="file"

@@ -718,8 +718,9 @@ def get_page_image(
     page_num: int,
     db: DbSession,
     current_user: FlexibleUser,
+    thumb: bool = Query(False),
 ) -> FileResponse:
-    """Render and serve a specific page as a crisp PNG image (with disk caching)."""
+    """Render and serve a specific page as a crisp PNG image (or compact JPEG thumbnail when thumb=true)."""
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None or not uf.stored_path:
         raise _not_found()
@@ -732,15 +733,18 @@ def get_page_image(
     if pdf_path is None:
         raise _not_found()
 
-    # Cache pages under uploads/{user_id}/{file_id}/rendered_pages/page_{page_num}.png
+    # Cache pages under uploads/{user_id}/{file_id}/rendered_pages/
     pages_cache_dir = pdf_path.parent / "rendered_pages"
     pages_cache_dir.mkdir(parents=True, exist_ok=True)
-    cached_img = pages_cache_dir / f"page_{page_num}.png"
+    cached_img = pages_cache_dir / (
+        f"page_{page_num}_thumb.jpg" if thumb else f"page_{page_num}.png"
+    )
+    media_type = "image/jpeg" if thumb else "image/png"
 
     if cached_img.is_file() and cached_img.stat().st_size > 0:
         return FileResponse(
             str(cached_img),
-            media_type="image/png",
+            media_type=media_type,
             headers={
                 "Content-Disposition": "inline",
                 "Cache-Control": "private, max-age=86400",
@@ -755,15 +759,22 @@ def get_page_image(
             raise HTTPException(status_code=404, detail="Page number out of bounds")
 
         page = doc.load_page(page_num)
-        zoom = 150 / 72
-        mat = fitz.Matrix(zoom, zoom)
-        pix = page.get_pixmap(matrix=mat, alpha=False)
-        pix.save(str(cached_img))
+        if thumb:
+            rect = page.rect
+            base_w = max(rect.width, 1.0)
+            zoom = min(1.0, 480.0 / base_w)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+            pix.save(str(cached_img), jpg_quality=84)
+        else:
+            zoom = 150 / 72
+            mat = fitz.Matrix(zoom, zoom)
+            pix = page.get_pixmap(matrix=mat, alpha=False)
+            pix.save(str(cached_img))
         doc.close()
 
         return FileResponse(
             str(cached_img),
-            media_type="image/png",
+            media_type=media_type,
             headers={
                 "Content-Disposition": "inline",
                 "Cache-Control": "private, max-age=86400",

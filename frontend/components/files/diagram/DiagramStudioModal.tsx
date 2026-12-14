@@ -3,12 +3,13 @@
 import {
   Copy,
   Download,
+  FileCode2,
   FileImage,
   FilePlus2,
   FolderOpen,
   History,
-  Info,
   Loader2,
+  Menu,
   Network,
   Save,
   Search,
@@ -77,49 +78,6 @@ const EMPTY_WHITEBOARD: DiagramWhiteboardState = {
   app_state: {},
 };
 
-const DOC_CONTEXT_RE =
-  /\b(?:this|the|my|uploaded)\s+(?:doc|document|file|pdf|paper|book|novel|story|article|text|chapter|section|slides?|notes?)\b|\b(?:based\s+on|from\s+the\s+text|above|chapter\s+\d+|section\s+\d+|author|protagonist|characters?|summarize|summary\s+of)\b/i;
-
-const FILENAME_STOPWORDS = new Set([
-  'document',
-  'slides',
-  'lecture',
-  'notes',
-  'chapter',
-  'paper',
-  'article',
-  'study',
-  'guide',
-  'intro',
-  'introduction',
-  'overview',
-  'draft',
-  'final',
-  'version',
-]);
-
-function detectDocReference(prompt: string, filename?: string): boolean {
-  const cleaned = prompt.trim();
-  if (!cleaned) return true;
-  if (DOC_CONTEXT_RE.test(cleaned)) return true;
-  if (filename) {
-    const stem = filename.replace(/\.[^/.]+$/, '').toLowerCase();
-    const stemTokens = stem
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 5 && !FILENAME_STOPWORDS.has(t));
-    const promptTokens = new Set(
-      cleaned
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter((t) => t.length >= 4),
-    );
-    if (stemTokens.some((tok) => promptTokens.has(tok))) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function DiagramStudioModal({
   isOpen,
   onClose,
@@ -135,14 +93,14 @@ export function DiagramStudioModal({
 
   const flowRef = useRef<StructuredDiagramHandle>(null);
   const voxFileInputRef = useRef<HTMLInputElement>(null);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [showTips, setShowTips] = useState(true);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [useDocContext, setUseDocContext] = useState(typeof fileId === 'number');
-  const [docContextManual, setDocContextManual] = useState(false);
 
   const [activeDiagramId, setActiveDiagramId] = useState<number | null>(null);
   const [diagramType, setDiagramType] =
@@ -407,13 +365,34 @@ export function DiagramStudioModal({
     let active = true;
     void Promise.resolve().then(() => {
       if (!active) return;
-      setDocContextManual(false);
       setUseDocContext(typeof fileId === 'number');
+      setActionsMenuOpen(false);
     });
     return () => {
       active = false;
     };
   }, [isOpen, fileId]);
+
+  useEffect(() => {
+    if (!actionsMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (
+        actionsMenuRef.current &&
+        !actionsMenuRef.current.contains(ev.target as Node)
+      ) {
+        setActionsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setActionsMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [actionsMenuOpen]);
 
   // Ctrl+S inside modal
   useEffect(() => {
@@ -774,89 +753,161 @@ export function DiagramStudioModal({
           >
             Diagrams ({savedDiagrams.length})
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void handleCreateNewBlank()}
-            leadingIcon={<FilePlus2 className="size-3.5" aria-hidden="true" />}
-            title="Create a new blank diagram without overwriting existing ones"
-          >
-            New
-          </Button>
-          <Button
-            size="sm"
-            variant={dirty || activeDiagramId === null ? 'primary' : 'secondary'}
-            loading={saving}
-            onClick={() => void persistWorkspace()}
-            leadingIcon={<Save className="size-3.5" aria-hidden="true" />}
-            title="Save workspace to library (Ctrl+S)"
-          >
-            Save
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={saving}
-            onClick={() => void persistWorkspace({ forceNewCopy: true })}
-            title="Save a separate copy in your Diagrams library"
-          >
-            Save Copy
-          </Button>
 
-          <div className="mx-0.5 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
+          {/* Grouped File & Export Hamburger Menu */}
+          <div ref={actionsMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setActionsMenuOpen((v) => !v)}
+              aria-label="Diagram file and export menu"
+              aria-haspopup="menu"
+              aria-expanded={actionsMenuOpen}
+              title="File, save & export options"
+              className={cn(
+                'relative flex size-8 items-center justify-center rounded-lg border transition-colors',
+                actionsMenuOpen
+                  ? 'border-blue/50 bg-blue-wash text-blue-ink'
+                  : 'border-line bg-paper-alt text-ink hover:border-blue/40 hover:bg-card',
+              )}
+            >
+              <Menu className="size-4" aria-hidden="true" />
+              {dirty && (
+                <span
+                  className="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
 
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => voxFileInputRef.current?.click()}
-            leadingIcon={<FolderOpen className="size-3.5" aria-hidden="true" />}
-            title="Open an editable .voxdiagram file from disk"
-          >
-            Open File
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={handleSaveVoxFile}
-            leadingIcon={<Download className="size-3.5" aria-hidden="true" />}
-            title="Save an editable .voxdiagram file to your computer"
-          >
-            .voxdiagram
-          </Button>
+            {actionsMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Diagram actions"
+                className="absolute right-0 top-full z-50 mt-1.5 w-56 overflow-hidden rounded-xl border-[1.5px] border-line bg-card py-1.5 shadow-2xl"
+              >
+                <p className="px-3 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">
+                  Workspace
+                </p>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void handleCreateNewBlank();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt"
+                >
+                  <FilePlus2 className="size-3.5 text-muted" aria-hidden="true" />
+                  <span className="flex-1">New Blank Diagram</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={saving}
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void persistWorkspace();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt disabled:opacity-50"
+                >
+                  <Save className="size-3.5 text-blue-ink" aria-hidden="true" />
+                  <span className="flex-1">{saving ? 'Saving…' : 'Save'}</span>
+                  <kbd className="rounded bg-paper-alt px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+                    Ctrl+S
+                  </kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={saving}
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void persistWorkspace({ forceNewCopy: true });
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt disabled:opacity-50"
+                >
+                  <Copy className="size-3.5 text-muted" aria-hidden="true" />
+                  <span className="flex-1">Save Copy</span>
+                </button>
 
-          <div className="mx-0.5 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
+                <div className="my-1.5 h-px bg-line/80" />
+                <p className="px-3 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">
+                  Diagram File
+                </p>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    voxFileInputRef.current?.click();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt"
+                >
+                  <FolderOpen className="size-3.5 text-muted" aria-hidden="true" />
+                  <span className="flex-1">Open .voxdiagram…</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    handleSaveVoxFile();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt"
+                >
+                  <Download className="size-3.5 text-muted" aria-hidden="true" />
+                  <span className="flex-1">Download .voxdiagram</span>
+                </button>
 
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void handleCopyPng()}
-            leadingIcon={<Copy className="size-3.5" aria-hidden="true" />}
-            title="Copy diagram image as PNG"
-          >
-            Copy
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void handleExportPng()}
-            leadingIcon={<FileImage className="size-3.5" aria-hidden="true" />}
-            title="Download diagram as PNG"
-          >
-            PNG
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void handleExportSvg()}
-            title="Download crisp vector SVG"
-          >
-            SVG
-          </Button>
+                <div className="my-1.5 h-px bg-line/80" />
+                <p className="px-3 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">
+                  Export Image
+                </p>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void handleCopyPng();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt"
+                >
+                  <Copy className="size-3.5 text-muted" aria-hidden="true" />
+                  <span className="flex-1">Copy PNG</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void handleExportPng();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt"
+                >
+                  <FileImage className="size-3.5 text-muted" aria-hidden="true" />
+                  <span className="flex-1">Download PNG</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void handleExportSvg();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption font-medium text-ink transition-colors hover:bg-paper-alt"
+                >
+                  <FileCode2 className="size-3.5 text-muted" aria-hidden="true" />
+                  <span className="flex-1">Download SVG</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={handleCloseStudio}
             aria-label="Close Diagram Studio"
-            className="ml-1 rounded-lg border border-line bg-paper-alt p-1.5 text-muted transition-colors hover:text-ink"
+            className="ml-0.5 rounded-lg border border-line bg-paper-alt p-1.5 text-muted transition-colors hover:text-ink"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
@@ -887,13 +938,7 @@ export function DiagramStudioModal({
           <input
             type="text"
             value={customPrompt}
-            onChange={(e) => {
-              const val = e.target.value;
-              setCustomPrompt(val);
-              if (typeof fileId === 'number' && !docContextManual) {
-                setUseDocContext(detectDocReference(val, filename));
-              }
-            }}
+            onChange={(e) => setCustomPrompt(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !generating && canGenerate) {
                 e.preventDefault();
@@ -913,11 +958,8 @@ export function DiagramStudioModal({
               type="button"
               role="switch"
               aria-checked={useDocContext}
-              onClick={() => {
-                setDocContextManual(true);
-                setUseDocContext((prev) => !prev);
-              }}
-              title="Include document text as context for this diagram (auto-detected from prompt unless toggled manually)"
+              onClick={() => setUseDocContext((prev) => !prev)}
+              title="Include this document's content as context when generating the diagram"
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-caption font-medium transition-colors',
                 useDocContext
@@ -932,11 +974,6 @@ export function DiagramStudioModal({
                 )}
               />
               <span>Use document context</span>
-              {!docContextManual && (
-                <span className="rounded bg-paper-alt px-1 py-0.2 text-[10px] font-semibold text-muted">
-                  Auto
-                </span>
-              )}
             </button>
           )}
 
@@ -958,24 +995,6 @@ export function DiagramStudioModal({
               : 'Generate with AI'}
           </Button>
         </div>
-
-        {showTips && (
-          <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-blue/25 bg-blue-wash/45 px-3 py-1.5 text-[11px] text-ink">
-            <div className="flex items-center gap-2">
-              <Info className="size-3.5 shrink-0 text-blue-ink" aria-hidden="true" />
-              <span>
-                <strong>Tip:</strong> Ask for any diagram type naturally (frames, ERDs, sequences, flowcharts, or concepts) — AI uses file context when your prompt relates to it and draws independently otherwise. Click any line midpoint to bend, or right-click any item for quick actions.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowTips(false)}
-              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-muted hover:text-ink"
-            >
-              Hide
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Main Canvas Area + Slide-Over Saved Diagrams Drawer */}

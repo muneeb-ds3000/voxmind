@@ -382,6 +382,14 @@ export const filesApi = {
   /** Direct raw file URL (for download links or authenticated tokens) */
   rawUrl: (id: number) => api.url(`/api/files/${id}/raw`),
 
+  /** Direct raw media URL with short-lived media token (for image thumbnails) */
+  rawMediaUrl: (id: number, token?: string | null) => {
+    const activeToken = token ?? mediaTokenStore.getCached();
+    return api.url(
+      `/api/files/${id}/raw${activeToken ? `?mt=${encodeURIComponent(activeToken)}` : ''}`,
+    );
+  },
+
   /** Direct URL to serve extracted embedded diagram / slide images via short-lived media token */
   embeddedImageUrl: (fileId: number, imageName: string, token?: string | null) => {
     const activeToken = token ?? mediaTokenStore.getCached();
@@ -397,12 +405,19 @@ export const filesApi = {
   pageBlobUrl: (id: number, pageNum: number) =>
     api.blobUrl(`/api/files/${id}/pages/${pageNum}`),
 
-  /** Direct URL to serve rendered document preview page (supports ?mt=) */
-  pageImageUrl: (fileId: number, pageNum: number, token?: string | null) => {
+  /** Direct URL to serve rendered document preview page (supports ?mt= and ?thumb=true) */
+  pageImageUrl: (
+    fileId: number,
+    pageNum: number,
+    token?: string | null,
+    opts?: { thumb?: boolean },
+  ) => {
     const activeToken = token ?? mediaTokenStore.getCached();
-    return api.url(
-      `/api/files/${fileId}/pages/${pageNum}${activeToken ? `?mt=${encodeURIComponent(activeToken)}` : ''}`,
-    );
+    const qs = new URLSearchParams();
+    if (opts?.thumb) qs.set('thumb', 'true');
+    if (activeToken) qs.set('mt', activeToken);
+    const suffix = qs.toString();
+    return api.url(`/api/files/${fileId}/pages/${pageNum}${suffix ? `?${suffix}` : ''}`);
   },
 
   /** Search within document pages and get matching pages with snippets */

@@ -1,23 +1,24 @@
 'use client';
 
 /**
- * File card (grid) and file row (list) for the library (brief §9.2, §11).
+ * File card (grid — Minimal or Page 1 Preview) and file row (list) for the library.
  *
- * Both are the same data in two shapes; the library's grid/list toggle picks
- * which. Selection is opt-in: when `onSelectChange` is passed a checkbox
- * appears, and clicking the body toggles selection instead of navigating, so
- * multi-select and open never fight each other.
+ * Selection is opt-in: when `onSelectChange` is passed a checkbox appears, and
+ * clicking the body toggles selection instead of navigating, so multi-select
+ * and open never fight each other.
  */
 
 import { Folder, Trash2 } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { FileTypeIcon } from '@/components/files/FileTypeIcon';
 import { StatusChip } from '@/components/files/StatusChip';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { SpotlightCard } from '@/components/ui/Motion';
+import { filesApi } from '@/lib/api/endpoints';
+import type { LibraryCardStyle } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
-import { fileDetailHref } from '@/lib/utils/routes';
 import {
   formatBytes,
   formatFileType,
@@ -25,7 +26,10 @@ import {
   formatPageCount,
   formatRelative,
 } from '@/lib/utils/format';
+import { fileDetailHref } from '@/lib/utils/routes';
 import type { DocumentCollection, FileRead } from '@/types/api';
+
+const PAGE_PREVIEW_TYPES = new Set(['pdf', 'docx', 'doc', 'pptx', 'ppt']);
 
 function metaLine(file: FileRead): string {
   return [
@@ -38,6 +42,20 @@ function metaLine(file: FileRead): string {
     .join(' · ');
 }
 
+function resolveCardPreviewUrl(
+  file: FileRead,
+  mediaToken?: string | null,
+): string | null {
+  if (file.category === 'IMAGE') {
+    return filesApi.rawMediaUrl(file.id, mediaToken);
+  }
+  const ext = (file.file_type || '').trim().toLowerCase().replace(/^\./, '');
+  if (PAGE_PREVIEW_TYPES.has(ext)) {
+    return filesApi.pageImageUrl(file.id, 0, mediaToken, { thumb: true });
+  }
+  return null;
+}
+
 interface FileItemProps {
   file: FileRead;
   selected?: boolean;
@@ -45,6 +63,8 @@ interface FileItemProps {
   collections?: DocumentCollection[];
   onAssignCollection?: (fileId: number, collectionId: number | null) => void;
   onDelete?: (file: FileRead) => void;
+  cardStyle?: LibraryCardStyle;
+  mediaToken?: string | null;
 }
 
 export function FileCard({
@@ -54,74 +74,196 @@ export function FileCard({
   collections,
   onAssignCollection,
   onDelete,
+  cardStyle = 'minimal',
+  mediaToken,
 }: FileItemProps) {
   const selectable = onSelectChange !== undefined;
   const folder = collections?.find((c) => c.id === file.collection_id) ?? null;
+  const [imgState, setImgState] = useState<'loading' | 'loaded' | 'error'>('loading');
 
-  const body = (
-    <SpotlightCard
-      tone={file.status === 'COMPLETED' ? 'mint' : file.status === 'FAILED' ? 'coral' : 'blue'}
-      className={cn(
-        'flex h-full flex-col p-5',
-        selected && 'border-blue ring-2 ring-blue/20',
-      )}
-    >
-      <div className={cn('flex items-start justify-between gap-2', onDelete && !selectable && 'pr-8')}>
-        <span className="flex size-10 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
-          <FileTypeIcon fileType={file.file_type} category={file.category} />
-        </span>
-        {selectable ? (
-          <Checkbox
-            checked={Boolean(selected)}
-            onChange={onSelectChange}
-            aria-label={`Select ${file.original_filename}`}
-          />
-        ) : (
-          <StatusChip status={file.status} />
-        )}
-      </div>
+  const previewUrl =
+    cardStyle === 'preview' ? resolveCardPreviewUrl(file, mediaToken) : null;
+  const showImage = Boolean(previewUrl && imgState !== 'error');
 
-      <p className="mt-3.5 line-clamp-2 font-display text-h3 font-bold text-ink">
-        {file.original_filename}
-      </p>
-      <p className="mt-1 text-caption text-muted">{metaLine(file)}</p>
-
-      {folder && (
-        <div className="mt-2">
-          <span
-            className="inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
-            style={{
-              borderColor: `${folder.color}45`,
-              backgroundColor: `${folder.color}14`,
-              color: folder.color,
-            }}
-          >
-            <Folder className="size-2.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{folder.name}</span>
-          </span>
-        </div>
-      )}
-
-      <div
+  const body =
+    cardStyle === 'preview' ? (
+      <SpotlightCard
+        tone={file.status === 'COMPLETED' ? 'mint' : file.status === 'FAILED' ? 'coral' : 'blue'}
         className={cn(
-          'mt-auto flex items-center justify-between gap-2 pt-3 text-caption text-muted',
-          onAssignCollection && !selectable && collections?.length ? 'pr-28' : '',
+          'group flex h-full flex-col overflow-hidden p-0',
+          selected && 'border-blue ring-2 ring-blue/20',
         )}
       >
-        <span>{formatRelative(file.created_at)}</span>
-        {!selectable && (
-          <span className="font-semibold text-blue-ink opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-            Open in Studio →
-          </span>
-        )}
-      </div>
-      {selectable && (
-        <div className="pt-2">
-          <StatusChip status={file.status} />
+        {/* Page 1 Live Thumbnail Cover */}
+        <div className="relative h-44 w-full overflow-hidden border-b border-line bg-paper-alt">
+          {showImage && previewUrl ? (
+            <>
+              {imgState === 'loading' && (
+                <div className="absolute inset-0 animate-pulse bg-paper-alt" aria-hidden="true" />
+              )}
+              <div className="flex h-full w-full items-start justify-center bg-white/95">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={previewUrl}
+                  alt={`${file.original_filename} page 1 preview`}
+                  loading="lazy"
+                  onLoad={() => setImgState('loaded')}
+                  onError={() => setImgState('error')}
+                  className={cn(
+                    'h-full w-full object-cover object-top transition-all duration-300 group-hover:scale-[1.03]',
+                    imgState === 'loaded' ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+              </div>
+              <div
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/25 to-transparent"
+                aria-hidden="true"
+              />
+            </>
+          ) : (
+            /* Styled miniature sheet fallback for plain text / markdown / epub / rtf */
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 bg-paper-alt/80 px-6 text-center">
+              <div className="flex size-12 items-center justify-center rounded-xl border border-line bg-card text-blue-ink shadow-xs">
+                <FileTypeIcon fileType={file.file_type} category={file.category} />
+              </div>
+              <div className="w-full max-w-[140px] space-y-1.5 opacity-50" aria-hidden="true">
+                <div className="mx-auto h-1.5 w-3/4 rounded-full bg-muted/50" />
+                <div className="mx-auto h-1.5 w-full rounded-full bg-muted/35" />
+                <div className="mx-auto h-1.5 w-2/3 rounded-full bg-muted/35" />
+              </div>
+            </div>
+          )}
+
+          {/* Top-left format pill / selection checkbox */}
+          <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5">
+            {selectable ? (
+              <div className="rounded-md bg-card/90 p-0.5 shadow-xs backdrop-blur-xs">
+                <Checkbox
+                  checked={Boolean(selected)}
+                  onChange={onSelectChange}
+                  aria-label={`Select ${file.original_filename}`}
+                />
+              </div>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-md border border-line/80 bg-card/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink shadow-xs backdrop-blur-xs">
+                {formatFileType(file.file_type)}
+              </span>
+            )}
+          </div>
+
+          {/* Top-right status badge (leaves room for delete button when hovered/present) */}
+          <div
+            className={cn(
+              'absolute top-2.5 z-10',
+              onDelete && !selectable ? 'right-11' : 'right-2.5',
+            )}
+          >
+            <StatusChip status={file.status} />
+          </div>
         </div>
-      )}
-    </SpotlightCard>
-  );
+
+        {/* Metadata Footer */}
+        <div className="flex flex-1 flex-col p-4">
+          <p className="line-clamp-2 font-display text-body font-bold leading-snug text-ink">
+            {file.original_filename}
+          </p>
+          <p className="mt-1 text-caption text-muted">{metaLine(file)}</p>
+
+          {folder && (
+            <div className="mt-2">
+              <span
+                className="inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                style={{
+                  borderColor: `${folder.color}45`,
+                  backgroundColor: `${folder.color}14`,
+                  color: folder.color,
+                }}
+              >
+                <Folder className="size-2.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{folder.name}</span>
+              </span>
+            </div>
+          )}
+
+          <div
+            className={cn(
+              'mt-auto flex items-center justify-between gap-2 pt-3 text-caption text-muted',
+              onAssignCollection && !selectable && collections?.length ? 'pr-28' : '',
+            )}
+          >
+            <span>{formatRelative(file.created_at)}</span>
+            {!selectable && (
+              <span className="font-semibold text-blue-ink opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                Open →
+              </span>
+            )}
+          </div>
+        </div>
+      </SpotlightCard>
+    ) : (
+      <SpotlightCard
+        tone={file.status === 'COMPLETED' ? 'mint' : file.status === 'FAILED' ? 'coral' : 'blue'}
+        className={cn(
+          'group flex h-full flex-col p-5',
+          selected && 'border-blue ring-2 ring-blue/20',
+        )}
+      >
+        <div className={cn('flex items-start justify-between gap-2', onDelete && !selectable && 'pr-8')}>
+          <span className="flex size-10 items-center justify-center rounded-md bg-paper-alt text-blue-ink">
+            <FileTypeIcon fileType={file.file_type} category={file.category} />
+          </span>
+          {selectable ? (
+            <Checkbox
+              checked={Boolean(selected)}
+              onChange={onSelectChange}
+              aria-label={`Select ${file.original_filename}`}
+            />
+          ) : (
+            <StatusChip status={file.status} />
+          )}
+        </div>
+
+        <p className="mt-3.5 line-clamp-2 font-display text-h3 font-bold text-ink">
+          {file.original_filename}
+        </p>
+        <p className="mt-1 text-caption text-muted">{metaLine(file)}</p>
+
+        {folder && (
+          <div className="mt-2">
+            <span
+              className="inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+              style={{
+                borderColor: `${folder.color}45`,
+                backgroundColor: `${folder.color}14`,
+                color: folder.color,
+              }}
+            >
+              <Folder className="size-2.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{folder.name}</span>
+            </span>
+          </div>
+        )}
+
+        <div
+          className={cn(
+            'mt-auto flex items-center justify-between gap-2 pt-3 text-caption text-muted',
+            onAssignCollection && !selectable && collections?.length ? 'pr-28' : '',
+          )}
+        >
+          <span>{formatRelative(file.created_at)}</span>
+          {!selectable && (
+            <span className="font-semibold text-blue-ink opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+              Open in Studio →
+            </span>
+          )}
+        </div>
+        {selectable && (
+          <div className="pt-2">
+            <StatusChip status={file.status} />
+          </div>
+        )}
+      </SpotlightCard>
+    );
 
   // In selection mode the whole card toggles; otherwise it's a link to detail.
   if (selectable) {
@@ -151,7 +293,12 @@ export function FileCard({
           }}
           aria-label={`Remove ${file.original_filename}`}
           title="Remove document"
-          className="absolute right-3.5 top-4.5 z-10 flex size-7 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-coral/30 hover:bg-coral-wash hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral"
+          className={cn(
+            'absolute z-10 flex size-7 items-center justify-center rounded-md border transition-colors hover:border-coral/30 hover:bg-coral-wash hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral',
+            cardStyle === 'preview'
+              ? 'right-2.5 top-2.5 border-line/80 bg-card/90 text-muted shadow-xs backdrop-blur-xs'
+              : 'right-3.5 top-4.5 border-transparent text-muted',
+          )}
         >
           <Trash2 className="size-3.5" aria-hidden="true" />
         </button>
@@ -165,7 +312,7 @@ export function FileCard({
           }}
           aria-label={`Assign ${file.original_filename} to folder`}
           title="Move to subject folder"
-          className="absolute bottom-4 right-4 z-10 max-w-[104px] truncate rounded-md border border-line bg-paper-alt px-1.5 py-0.5 text-[10px] font-medium text-muted hover:border-blue hover:text-ink focus:border-blue focus:outline-none"
+          className="absolute bottom-3.5 right-3.5 z-10 max-w-[104px] truncate rounded-md border border-line bg-paper-alt px-1.5 py-0.5 text-[10px] font-medium text-muted hover:border-blue hover:text-ink focus:border-blue focus:outline-none"
         >
           <option value="">{file.collection_id != null ? 'Remove from folder' : 'No folder'}</option>
           {collections.map((c) => (

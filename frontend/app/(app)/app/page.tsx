@@ -55,7 +55,6 @@ export default function AppHomePage() {
   const { uploadFile, duplicateModal } = useDuplicateUpload();
 
   const recent = files?.slice(0, 6) ?? [];
-  const latestDoc = recent[0] ?? null;
   const firstRun = !isPending && (files?.length ?? 0) === 0;
   const totalDocs = files?.length ?? 0;
   const readyDocs = (files ?? []).filter(
@@ -219,48 +218,7 @@ export default function AppHomePage() {
         </div>
       </FadeInView>
 
-      {latestDoc && (
-        <FadeInView delay={0.04} className="mt-3">
-          <SpotlightCard
-            tone={latestDoc.status === 'COMPLETED' ? 'mint' : 'blue'}
-            className="bg-paper-alt px-5 py-3.5"
-          >
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-              <div className="flex min-w-0 items-center gap-3.5">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-blue-ink">
-                  <FileTypeIcon fileType={latestDoc.file_type} category={latestDoc.category} />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-blue-ink">
-                    Continue reading
-                  </p>
-                  <p className="truncate font-display text-h3 font-bold text-ink">
-                    {latestDoc.original_filename}
-                  </p>
-                  <p className="truncate text-caption text-muted">
-                    {[
-                      formatFileType(latestDoc.file_type),
-                      formatPageCount(latestDoc.page_count),
-                      formatRelative(latestDoc.created_at),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                </div>
-              </div>
-              <MagneticWrap strength={0.22} maxOffset={8} className="shrink-0 self-end">
-                <Link href={fileDetailHref(latestDoc.id)}>
-                  <Button size="sm" trailingIcon={<ArrowRight className="size-3.5" aria-hidden="true" />}>
-                    Resume
-                  </Button>
-                </Link>
-              </MagneticWrap>
-            </div>
-          </SpotlightCard>
-        </FadeInView>
-      )}
-
-      <FadeInView delay={0.06} className="mt-4">
+      <FadeInView delay={0.04} className="mt-4">
         <DropZone onFiles={handleFiles} />
       </FadeInView>
 

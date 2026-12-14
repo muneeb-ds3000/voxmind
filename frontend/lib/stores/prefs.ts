@@ -13,6 +13,7 @@ export type LineSpacing = '1.0' | '1.5' | '2.0';
 export type ReadingFont = 'sans' | 'serif';
 export type ReadingWidth = 'focused' | 'wide';
 export type ViewMode = 'grid' | 'list';
+export type LibraryCardStyle = 'minimal' | 'preview';
 export type MotionPref = 'system' | 'reduced';
 export type ReadingMode = 'standard' | 'bionic' | 'dyslexic';
 export type ReadAlongHighlightColor = 'blue' | 'mint' | 'violet' | 'amber' | 'rose';
@@ -140,6 +141,7 @@ export interface Prefs {
   autoAnalyzeImages: boolean;
   reduceMotion: MotionPref;
   libraryView: ViewMode;
+  libraryCardStyle: LibraryCardStyle;
   readingMode: ReadingMode;
   readAlongHighlightColor: ReadAlongHighlightColor;
   theme: AppTheme;
@@ -158,6 +160,7 @@ const DEFAULTS: Prefs = {
   autoAnalyzeImages: false,
   reduceMotion: 'system',
   libraryView: 'grid',
+  libraryCardStyle: 'minimal',
   readingMode: 'standard',
   readAlongHighlightColor: 'blue',
   theme: 'paper',
@@ -208,6 +211,12 @@ function read(): Prefs {
       !VALID_READ_HIGHLIGHTS.has(merged.readAlongHighlightColor)
     ) {
       merged.readAlongHighlightColor = 'blue';
+    }
+    if (
+      merged.libraryCardStyle !== 'minimal' &&
+      merged.libraryCardStyle !== 'preview'
+    ) {
+      merged.libraryCardStyle = 'minimal';
     }
     return merged;
   } catch {

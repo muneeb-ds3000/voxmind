@@ -96,6 +96,12 @@ html[data-desktop-titlebar='1'] body {
   app-region: drag;
 }
 
+/* Suppress Edge / WebView2 built-in password reveal button since PasswordField renders its own eye toggle */
+input[type='password']::-ms-reveal,
+input[type='password']::-ms-clear {
+  display: none;
+}
+
 @theme inline {
   /* Colors — every utility (bg-*, text-*, border-*) derives from :root above */
   --color-paper:      var(--paper);
@@ -1147,6 +1153,19 @@ mark[data-active-sentence='true'] {
 
 .vm-canvas-root .react-flow {
   background: transparent !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.vm-canvas-root .react-flow__pane {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+.vm-canvas-root input,
+.vm-canvas-root textarea,
+.vm-canvas-root [contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .vm-canvas-transparent {

@@ -19,6 +19,7 @@
  */
 
 import { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Bot,
@@ -369,8 +370,10 @@ export function DocumentChatDrawer({
         10,
         Math.min(maxX, dragRef.current.initialPosX + dx),
       );
+      const topFloor =
+        document.documentElement.dataset.desktopTitlebar === '1' ? 38 : 10;
       const nextY = Math.max(
-        10,
+        topFloor,
         Math.min(maxY, dragRef.current.initialPosY + dy),
       );
 
@@ -592,9 +595,9 @@ export function DocumentChatDrawer({
     refineInputRef.current?.focus();
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <AnimatePresence>
       <motion.aside
         initial={{ opacity: 0, scale: 0.94 }}
@@ -602,12 +605,19 @@ export function DocumentChatDrawer({
         exit={{ opacity: 0, scale: 0.94 }}
         transition={{ duration: 0.16 }}
         style={{
-          left: isMaximized ? 16 : pos.x,
-          top: isMaximized ? 16 : pos.y,
-          width: isMaximized ? 'calc(100vw - 32px)' : size.width,
-          height: isMaximized ? 'calc(100vh - 32px)' : size.height,
+          left: isMaximized ? 0 : pos.x,
+          top: isMaximized ? 'var(--desktop-tb-h, 0px)' : pos.y,
+          width: isMaximized ? '100vw' : size.width,
+          height: isMaximized
+            ? 'calc(100dvh - var(--desktop-tb-h, 0px))'
+            : size.height,
         }}
-        className="fixed z-40 flex flex-col overflow-hidden rounded-2xl border-[1.5px] border-line bg-card shadow-2xl backdrop-blur-md"
+        className={cn(
+          'fixed z-[95] flex flex-col overflow-hidden bg-card shadow-2xl',
+          isMaximized
+            ? 'rounded-none border-t border-line'
+            : 'rounded-2xl border-[1.5px] border-line backdrop-blur-md',
+        )}
       >
         {/* Drag Header Bar with Dual-Mode Tabs */}
         <div
@@ -1185,6 +1195,7 @@ export function DocumentChatDrawer({
           </>
         )}
       </motion.aside>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

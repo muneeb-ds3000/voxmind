@@ -109,6 +109,10 @@ function LoginWorkspaceEntry() {
           router.push(`/verify-email?email=${encodeURIComponent(email)}&pending=1`);
           return;
         }
+        if (error.status === 401) {
+          setValue('password', '', { shouldValidate: false });
+          window.requestAnimationFrame(() => setFocus('password'));
+        }
         setFormError(
           error.status === 401
             ? 'Email or password is incorrect.'

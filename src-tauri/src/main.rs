@@ -619,6 +619,7 @@ fn create_main_window(
             Theme::Light
         }))
         .data_directory(webview_data_dir)
+        .disable_drag_drop_handler()
         .initialization_script(&shim_script)
         .on_navigation(move |nav_url| {
             let origin = nav_url.origin().ascii_serialization();
