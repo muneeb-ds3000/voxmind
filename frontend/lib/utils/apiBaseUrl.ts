@@ -79,12 +79,23 @@ export interface OllamaAccelState {
   cudaDownload?: CudaDownloadState;
 }
 
+export interface VoxMindWindowControls {
+  minimize: () => Promise<void> | void;
+  toggleMaximize: () => Promise<boolean> | void;
+  close: () => Promise<void> | void;
+  isMaximized?: () => Promise<boolean>;
+  startDragging?: () => Promise<void> | void;
+  onMaximizedChange?: (callback: (maximized: boolean) => void) => () => void;
+}
+
 export interface VoxMindDesktopBridge {
   isDesktop: boolean;
+  shell?: 'electron' | 'tauri';
   apiBaseUrl: string;
   version?: string;
   platform?: string;
   systemRamGb?: number | null;
+  windowControls?: VoxMindWindowControls;
   setTheme?: (theme: string) => Promise<boolean> | void;
   getOllamaAccelState?: () => Promise<OllamaAccelState | null>;
   setIgpuAcceleration?: (enabled: boolean) => Promise<OllamaAccelState | null>;

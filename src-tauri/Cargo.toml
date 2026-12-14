@@ -1,0 +1,49 @@
+[package]
+name = "voxmind-tauri"
+version = "1.0.0"
+description = "VoxMind — Standalone Desktop Local AI Reading & Study Studio (Tauri v2)"
+authors = ["Muneeb Ahmad <muneebahmadse27@gmail.com>"]
+edition = "2021"
+default-run = "VoxMind"
+
+[[bin]]
+name = "VoxMind"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "fs", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream"] }
+futures-util = "0.3"
+flate2 = "1"
+crc32fast = "1"
+sha2 = "0.10"
+base64 = "0.22"
+url = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true

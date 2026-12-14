@@ -9,6 +9,8 @@ param(
     [switch]$SkipPythonStage,
     [switch]$SkipOllamaStage,
     [switch]$SkipInstaller,
+    [ValidateSet("tauri", "electron")]
+    [string]$Shell = "tauri",
     [ValidateSet("universal", "cuda")]
     [string]$OllamaProfile = "universal",
     [string]$OllamaSourceDir = "",
@@ -22,6 +24,7 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $FrontendDir = Join-Path $RepoRoot "frontend"
 $BackendDir = Join-Path $RepoRoot "backend"
 $DesktopDir = Join-Path $RepoRoot "desktop"
+$TauriDir = Join-Path $RepoRoot "src-tauri"
 $ResourcesDir = Join-Path $DesktopDir "resources"
 $CacheDir = Join-Path $DesktopDir ".build-cache"
 
@@ -344,9 +347,9 @@ Invoke-Checked -StepName "Verify staged Ollama version" -Command {
 }
 
 # ---------------------------------------------------------------------------
-# Stage 5: Staged Size Summary & Electron Builder
+# Stage 5: Staged Size Summary & Desktop Packaging (Tauri v2 or Electron)
 # ---------------------------------------------------------------------------
-Write-Host "`n=== Stage 5: Resource Footprint & Electron Packaging ===" -ForegroundColor Cyan
+Write-Host "`n=== Stage 5: Resource Footprint & $Shell Packaging ===" -ForegroundColor Cyan
 $FrontendMB = Get-DirectorySizeMB -Path $FrontendRes
 $BackendMB = Get-DirectorySizeMB -Path $BackendRes
 $PythonMB = Get-DirectorySizeMB -Path $PythonRes
@@ -359,13 +362,67 @@ Write-Host ("  resources/python   : {0,8:N1} MB" -f $PythonMB)
 Write-Host ("  resources/ollama   : {0,8:N1} MB" -f $OllamaMB)
 Write-Host ("  TOTAL STAGED       : {0,8:N1} MB" -f $TotalStagedMB)
 
-Push-Location $DesktopDir
-try {
-    Invoke-Checked -StepName "Electron unpacked build (pack:win)" -Command {
-        & npm.cmd run pack:win
+$DistDir = Join-Path $DesktopDir "dist"
+$UnpackedDir = Join-Path $DistDir "win-unpacked"
+$PkgJson = Get-Content -LiteralPath (Join-Path $DesktopDir "package.json") -Raw | ConvertFrom-Json
+$InstallerName = "VoxMind-Setup-$($PkgJson.version)-x64.exe"
+$InstallerPath = Join-Path $DistDir $InstallerName
+$LatestYml = Join-Path $DistDir "latest.yml"
+
+if ($Shell -eq "tauri") {
+    $CargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+    if (Test-Path -LiteralPath $CargoBin) {
+        $env:PATH = "$CargoBin;$env:PATH"
+    }
+    $TauriCli = Join-Path $DesktopDir "node_modules\.bin\tauri.cmd"
+    if (-not (Test-Path -LiteralPath $TauriCli)) {
+        throw "Tauri CLI missing at $TauriCli. Run 'npm install' inside desktop/ first."
     }
 
-    $UnpackedDir = Join-Path $DesktopDir "dist\win-unpacked"
+    Push-Location $RepoRoot
+    try {
+        if ($SkipInstaller) {
+            Push-Location $TauriDir
+            try {
+                Invoke-Checked -StepName "Tauri v2 Rust release binary (cargo build --release)" -Command {
+                    & cargo build --release
+                }
+            }
+            finally {
+                Pop-Location
+            }
+        }
+        else {
+            Invoke-Checked -StepName "Tauri v2 Release & NSIS Installer build" -Command {
+                & $TauriCli build --bundles nsis
+            }
+        }
+    }
+    finally {
+        Pop-Location
+    }
+
+    $TauriExe = Join-Path $TauriDir "target\release\VoxMind.exe"
+    if (-not (Test-Path -LiteralPath $TauriExe)) {
+        throw "Compiled Tauri binary missing at $TauriExe"
+    }
+    $TauriExeMB = [math]::Round(((Get-Item -LiteralPath $TauriExe).Length / 1MB), 2)
+    Write-Host ("  Tauri VoxMind.exe  : {0,8:N2} MB" -f $TauriExeMB) -ForegroundColor Cyan
+
+    # Assemble clean unpacked standalone directory (zero Electron/Chromium files!)
+    Reset-Directory -Path $UnpackedDir
+    Copy-Item -LiteralPath $TauriExe -Destination (Join-Path $UnpackedDir "VoxMind.exe") -Force
+    $UnpackedResourcesDir = Join-Path $UnpackedDir "resources"
+    New-Item -ItemType Directory -Path $UnpackedResourcesDir -Force | Out-Null
+    foreach ($sub in @("frontend", "backend", "python", "ollama")) {
+        $srcSub = Join-Path $ResourcesDir $sub
+        $dstSub = Join-Path $UnpackedResourcesDir $sub
+        & robocopy $srcSub $dstSub /E /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+        if ($LASTEXITCODE -ge 8) {
+            throw "robocopy failed staging unpacked $sub (exit $LASTEXITCODE)"
+        }
+    }
+
     $UnpackedExe = Join-Path $UnpackedDir "VoxMind.exe"
     if (-not (Test-Path -LiteralPath $UnpackedExe)) {
         throw "Unpacked desktop binary missing at $UnpackedExe"
@@ -388,36 +445,17 @@ try {
     if (Test-Path -LiteralPath $UnpackedNodeModules) {
         throw "Unexpected Node.js runtime dependency folder found in static frontend at $UnpackedNodeModules"
     }
-    $UnpackedTray = Join-Path $UnpackedDir "resources\app.asar.unpacked\assets\tray.png"
-    if (-not (Test-Path -LiteralPath $UnpackedTray)) {
-        throw "Unpacked desktop tray asset missing at $UnpackedTray"
-    }
 
     if (-not $SkipInstaller) {
-        Invoke-Checked -StepName "Windows NSIS Installer build (dist:win)" -Command {
-            & npm.cmd run dist:win
+        $NsisDir = Join-Path $TauriDir "target\release\bundle\nsis"
+        $BuiltNsis = Get-ChildItem -LiteralPath $NsisDir -Filter "*-setup.exe" -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if (-not $BuiltNsis) {
+            throw "Expected Tauri NSIS installer missing under $NsisDir"
         }
-
-        $PkgJson = Get-Content -LiteralPath (Join-Path $DesktopDir "package.json") -Raw | ConvertFrom-Json
-        $InstallerName = "VoxMind-Setup-$($PkgJson.version)-x64.exe"
-        $InstallerPath = Join-Path $DesktopDir "dist\$InstallerName"
-        if (-not (Test-Path -LiteralPath $InstallerPath)) {
-            throw "Expected NSIS installer missing at $InstallerPath"
-        }
-
-        $LatestYml = Join-Path $DesktopDir "dist\latest.yml"
-        if (-not (Test-Path -LiteralPath $LatestYml)) {
-            throw "Expected auto-update metadata missing at $LatestYml"
-        }
-        $LatestYmlRaw = Get-Content -LiteralPath $LatestYml -Raw
-        if ($LatestYmlRaw -notmatch "sha512:" -or $LatestYmlRaw -notmatch "VoxMind-Setup-") {
-            throw "Auto-update metadata in $LatestYml is missing expected NSIS fields."
-        }
-
-        $AppUpdateYml = Join-Path $UnpackedDir "resources\app-update.yml"
-        if (-not (Test-Path -LiteralPath $AppUpdateYml)) {
-            throw "Packaged app-update.yml missing at $AppUpdateYml"
-        }
+        New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+        Copy-Item -LiteralPath $BuiltNsis.FullName -Destination $InstallerPath -Force
 
         $InstallerBytes = (Get-Item -LiteralPath $InstallerPath).Length
         $InstallerMB = [math]::Round(($InstallerBytes / 1MB), 1)
@@ -436,10 +474,116 @@ try {
             throw "Installer size ($InstallerMB MB) reached/exceeded NSIS 2048 MB limit."
         }
 
-        Write-Host ("`nNSIS INSTALLER READY: {0} ({1:N1} MB / {2} bytes)" -f $InstallerPath, $InstallerMB, $InstallerBytes) -ForegroundColor Green
-        Write-Host ("AUTO-UPDATE MANIFEST : {0}" -f $LatestYml) -ForegroundColor Green
+        # Emit GitHub Releases compatible latest.yml (SHA-512 base64 + size)
+        $Sha512 = [System.Security.Cryptography.SHA512]::Create()
+        try {
+            $Stream = [System.IO.File]::OpenRead($InstallerPath)
+            try {
+                $HashBytes = $Sha512.ComputeHash($Stream)
+            }
+            finally {
+                $Stream.Dispose()
+            }
+        }
+        finally {
+            $Sha512.Dispose()
+        }
+        $Sha512B64 = [Convert]::ToBase64String($HashBytes)
+        $ReleaseDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+        $YmlContent = @"
+version: $($PkgJson.version)
+files:
+  - url: $InstallerName
+    sha512: $Sha512B64
+    size: $InstallerBytes
+path: $InstallerName
+sha512: $Sha512B64
+releaseDate: '$ReleaseDate'
+"@
+        Set-Content -LiteralPath $LatestYml -Value $YmlContent -Encoding UTF8
+
+        Write-Host ("`nNSIS INSTALLER READY (Tauri v2): {0} ({1:N1} MB / {2} bytes)" -f $InstallerPath, $InstallerMB, $InstallerBytes) -ForegroundColor Green
+        Write-Host ("AUTO-UPDATE MANIFEST           : {0}" -f $LatestYml) -ForegroundColor Green
     }
 }
-finally {
-    Pop-Location
+else {
+    Push-Location $DesktopDir
+    try {
+        Invoke-Checked -StepName "Electron unpacked build (pack:win)" -Command {
+            & npm.cmd run pack:win
+        }
+
+        $UnpackedExe = Join-Path $UnpackedDir "VoxMind.exe"
+        if (-not (Test-Path -LiteralPath $UnpackedExe)) {
+            throw "Unpacked desktop binary missing at $UnpackedExe"
+        }
+        foreach ($sub in @("frontend", "backend", "python", "ollama")) {
+            $subPath = Join-Path $UnpackedDir "resources\$sub"
+            if (-not (Test-Path -LiteralPath $subPath)) {
+                throw "Packaged resource folder missing at $subPath"
+            }
+        }
+        $UnpackedFrontendIndex = Join-Path $UnpackedDir "resources\frontend\index.html"
+        if (-not (Test-Path -LiteralPath $UnpackedFrontendIndex)) {
+            throw "Packaged static frontend index missing at $UnpackedFrontendIndex"
+        }
+        $UnpackedFileView = Join-Path $UnpackedDir "resources\frontend\app\files\view.html"
+        if (-not (Test-Path -LiteralPath $UnpackedFileView)) {
+            throw "Packaged static file detail route missing at $UnpackedFileView"
+        }
+        $UnpackedNodeModules = Join-Path $UnpackedDir "resources\frontend\node_modules"
+        if (Test-Path -LiteralPath $UnpackedNodeModules) {
+            throw "Unexpected Node.js runtime dependency folder found in static frontend at $UnpackedNodeModules"
+        }
+        $UnpackedTray = Join-Path $UnpackedDir "resources\app.asar.unpacked\assets\tray.png"
+        if (-not (Test-Path -LiteralPath $UnpackedTray)) {
+            throw "Unpacked desktop tray asset missing at $UnpackedTray"
+        }
+
+        if (-not $SkipInstaller) {
+            Invoke-Checked -StepName "Windows NSIS Installer build (dist:win)" -Command {
+                & npm.cmd run dist:win
+            }
+
+            if (-not (Test-Path -LiteralPath $InstallerPath)) {
+                throw "Expected NSIS installer missing at $InstallerPath"
+            }
+
+            if (-not (Test-Path -LiteralPath $LatestYml)) {
+                throw "Expected auto-update metadata missing at $LatestYml"
+            }
+            $LatestYmlRaw = Get-Content -LiteralPath $LatestYml -Raw
+            if ($LatestYmlRaw -notmatch "sha512:" -or $LatestYmlRaw -notmatch "VoxMind-Setup-") {
+                throw "Auto-update metadata in $LatestYml is missing expected NSIS fields."
+            }
+
+            $AppUpdateYml = Join-Path $UnpackedDir "resources\app-update.yml"
+            if (-not (Test-Path -LiteralPath $AppUpdateYml)) {
+                throw "Packaged app-update.yml missing at $AppUpdateYml"
+            }
+
+            $InstallerBytes = (Get-Item -LiteralPath $InstallerPath).Length
+            $InstallerMB = [math]::Round(($InstallerBytes / 1MB), 1)
+            $Header = New-Object byte[] 2
+            $Fs = [System.IO.File]::OpenRead($InstallerPath)
+            try {
+                [void]$Fs.Read($Header, 0, 2)
+            }
+            finally {
+                $Fs.Dispose()
+            }
+            if ($Header[0] -ne 0x4D -or $Header[1] -ne 0x5A) {
+                throw "Installer $InstallerPath does not have a valid PE MZ header."
+            }
+            if ($InstallerMB -ge 2048.0) {
+                throw "Installer size ($InstallerMB MB) reached/exceeded NSIS 2048 MB limit."
+            }
+
+            Write-Host ("`nNSIS INSTALLER READY (Electron): {0} ({1:N1} MB / {2} bytes)" -f $InstallerPath, $InstallerMB, $InstallerBytes) -ForegroundColor Green
+            Write-Host ("AUTO-UPDATE MANIFEST           : {0}" -f $LatestYml) -ForegroundColor Green
+        }
+    }
+    finally {
+        Pop-Location
+    }
 }

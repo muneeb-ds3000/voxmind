@@ -16,6 +16,7 @@
     "build:win": "powershell -ExecutionPolicy Bypass -File ../scripts/build_desktop.ps1"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0"
   },

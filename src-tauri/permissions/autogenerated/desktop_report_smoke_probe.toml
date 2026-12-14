@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-report-smoke-probe"
+description = "Enables the desktop_report_smoke_probe command without any pre-configured scope."
+commands.allow = ["desktop_report_smoke_probe"]
+
+[[permission]]
+identifier = "deny-desktop-report-smoke-probe"
+description = "Denies the desktop_report_smoke_probe command without any pre-configured scope."
+commands.deny = ["desktop_report_smoke_probe"]

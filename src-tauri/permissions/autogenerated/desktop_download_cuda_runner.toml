@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-download-cuda-runner"
+description = "Enables the desktop_download_cuda_runner command without any pre-configured scope."
+commands.allow = ["desktop_download_cuda_runner"]
+
+[[permission]]
+identifier = "deny-desktop-download-cuda-runner"
+description = "Denies the desktop_download_cuda_runner command without any pre-configured scope."
+commands.deny = ["desktop_download_cuda_runner"]
