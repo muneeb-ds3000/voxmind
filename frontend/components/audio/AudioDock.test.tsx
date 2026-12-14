@@ -53,6 +53,7 @@ const { seekToSpy, setPlayingSpy, resumeAnalyserSpy, mockState } = vi.hoisted(()
 vi.mock('@/lib/utils/cn', () => ({
   cn: (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' '),
 }));
+vi.mock('@/lib/utils/routes', () => import('../../lib/utils/routes'));
 vi.mock('@/lib/utils/readAlongSync', () => ({
   computeKaraokeWordIndex: vi.fn(() => 0),
   findActiveTimingSpan: vi.fn(() => null),

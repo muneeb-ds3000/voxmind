@@ -17,6 +17,7 @@ import { StatusChip } from '@/components/files/StatusChip';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { SpotlightCard } from '@/components/ui/Motion';
 import { cn } from '@/lib/utils/cn';
+import { fileDetailHref } from '@/lib/utils/routes';
 import {
   formatBytes,
   formatFileType,
@@ -137,7 +138,7 @@ export function FileCard({
   }
   return (
     <div className="relative h-full">
-      <Link href={`/app/files/${file.id}`} className="block h-full rounded-lg">
+      <Link href={fileDetailHref(file.id)} className="block h-full rounded-lg">
         {body}
       </Link>
       {onDelete && (
@@ -206,7 +207,7 @@ export function FileRow({
           />
         )}
         <Link
-          href={`/app/files/${file.id}`}
+          href={fileDetailHref(file.id)}
           onClick={
             selectable
               ? (e) => {

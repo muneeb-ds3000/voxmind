@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
 import { collectionsApi } from '@/lib/api/endpoints';
 import { cn } from '@/lib/utils/cn';
+import { fileDetailHref } from '@/lib/utils/routes';
 import type { CollectionCitation, DocumentCollection } from '@/types/api';
 
 interface CollectionChatModalProps {
@@ -212,7 +213,7 @@ export function CollectionChatModal({
                       {m.citations.map((c, idx) => (
                         <Link
                           key={`${c.file_id}-${idx}`}
-                          href={`/app/files/${c.file_id}`}
+                          href={fileDetailHref(c.file_id)}
                           onClick={onClose}
                           title={c.snippet}
                           className="inline-flex items-center gap-1 rounded-md border border-blue/25 bg-blue-wash/60 px-2 py-0.5 text-[11px] font-medium text-blue-ink hover:bg-blue-wash"

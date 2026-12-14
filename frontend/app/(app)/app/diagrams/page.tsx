@@ -29,6 +29,7 @@ import {
   parseVoxDiagramFile,
 } from '@/lib/diagram/diagramFileFormat';
 import { useTierValue } from '@/lib/hooks/queries';
+import { fileDetailHref } from '@/lib/utils/routes';
 import { cn } from '@/lib/utils/cn';
 import { formatRelative } from '@/lib/utils/format';
 import { hasLlm } from '@/types/api';
@@ -443,7 +444,7 @@ export default function DiagramsLibraryPage() {
                   <div className="mt-2">
                     {d.file_id && d.filename ? (
                       <Link
-                        href={`/app/files/${d.file_id}`}
+                        href={fileDetailHref(d.file_id)}
                         className="inline-flex max-w-full items-center gap-1 rounded-md border border-line/80 bg-paper-alt px-2 py-0.5 text-[10.5px] font-medium text-blue-ink hover:border-blue/40"
                       >
                         <ExternalLink className="size-2.5 shrink-0" aria-hidden="true" />

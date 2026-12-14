@@ -28,6 +28,7 @@ import { useFiles } from '@/lib/hooks/queries';
 import { setPref, usePrefs, type AppTheme } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
 import { formatFileType, formatRelative } from '@/lib/utils/format';
+import { fileDetailHref } from '@/lib/utils/routes';
 
 interface CommandItem {
   id: string;
@@ -113,7 +114,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         icon: FileText,
         run: () => {
           onClose();
-          router.push(`/app/files/${file.id}`);
+          router.push(fileDetailHref(file.id));
         },
       });
     }
@@ -129,7 +130,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         icon: Sparkles,
         run: () => {
           onClose();
-          router.push(`/app/files/${hit.file_id}`);
+          router.push(fileDetailHref(hit.file_id));
         },
       });
     }

@@ -70,13 +70,6 @@
         "to": "frontend"
       },
       {
-        "from": "resources/frontend/node_modules",
-        "to": "frontend/node_modules",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
         "from": "resources/backend",
         "to": "backend"
       },

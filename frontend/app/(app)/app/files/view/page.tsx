@@ -7,10 +7,10 @@ import type { ExplainOptions, SummarizeOptions } from '@/lib/api/endpoints';
 
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Columns2, Copy, Download, Headphones, History, Layers, ListPlus, ListTree, Network, Pencil, Play, Search, StickyNote, Type, VolumeX } from 'lucide-react';
 import { motion } from 'motion/react';
-import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Companion } from '@/components/companion/Companion';
@@ -88,6 +88,7 @@ import {
   replaceSingleMatch,
   type DocumentTextMatch,
 } from '@/lib/utils/documentSearch';
+import { fileDetailHref } from '@/lib/utils/routes';
 import {
   formatFileType,
 } from '@/lib/utils/format';
@@ -161,14 +162,29 @@ const MODES: { mode: OutputMode; label: string }[] = [
   { mode: 'explain', label: 'Explain' },
 ];
 
-export default function FileDetailPage({
-  params,
-}: {
-  // Next 16: params is a Promise and must be unwrapped.
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
-  const fileId = Number(id);
+export default function FileDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-4 p-2">
+          <Skeleton className="h-10 w-64" />
+          <Skeleton className="h-80 w-full" />
+        </div>
+      }
+    >
+      <FileDetailView />
+    </Suspense>
+  );
+}
+
+function FileDetailView() {
+  const searchParams = useSearchParams();
+  const rawId = searchParams.get('id');
+  const legacyPathMatch =
+    !rawId && typeof window !== 'undefined'
+      ? window.location.pathname.match(/^\/app\/files\/(\d+)\/?$/)
+      : null;
+  const fileId = Number(rawId ?? legacyPathMatch?.[1] ?? 0);
   const queryClient = useQueryClient();
   const tier = useTierValue();
   const track = useAudioStore((s) => s.track);
@@ -477,28 +493,28 @@ export default function FileDetailPage({
             ? 'Image analysis complete'
             : 'Document ready',
         description: file.original_filename,
-        href: `/app/files/${fileId}`,
+        href: fileDetailHref(fileId),
       });
     } else if (finishedText) {
       useNotificationsStore.getState().pushNotification({
         kind: 'ai',
         title: mode === 'explain' ? 'Explanation ready' : 'Summary ready',
         description: file.original_filename,
-        href: `/app/files/${fileId}`,
+        href: fileDetailHref(fileId),
       });
     } else if (finishedAudio) {
       useNotificationsStore.getState().pushNotification({
         kind: 'audio',
         title: 'Audio narration ready',
         description: file.original_filename,
-        href: `/app/files/${fileId}`,
+        href: fileDetailHref(fileId),
       });
     } else if (becameFailed) {
       useNotificationsStore.getState().pushNotification({
         kind: 'system',
         title: 'Processing failed',
         description: file.original_filename,
-        href: `/app/files/${fileId}`,
+        href: fileDetailHref(fileId),
       });
     }
 

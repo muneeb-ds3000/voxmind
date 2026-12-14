@@ -41,6 +41,7 @@ import {
   usePrefs,
 } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
+import { fileDetailHref, isViewingFileDetail } from '@/lib/utils/routes';
 import type { OutputMode } from '@/types/api';
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -563,7 +564,7 @@ export function AudioDock() {
                 <div className="flex items-center justify-between gap-3 text-xs">
                   <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                     <Link
-                      href={`/app/files/${track.fileId}`}
+                      href={fileDetailHref(track.fileId)}
                       className="truncate font-semibold text-ink hover:text-blue hover:underline"
                       title="Jump to this document"
                     >
@@ -594,9 +595,10 @@ export function AudioDock() {
                       type="button"
                       onClick={() => {
                         requestJumpToActive();
-                        const targetPath = `/app/files/${track.fileId}`;
-                        if (pathname !== targetPath) {
-                          router.push(targetPath);
+                        const currentSearch =
+                          typeof window !== 'undefined' ? window.location.search : '';
+                        if (!isViewingFileDetail(pathname, track.fileId, currentSearch)) {
+                          router.push(fileDetailHref(track.fileId));
                         }
                       }}
                       title="Scroll directly to the active sentence in this document"

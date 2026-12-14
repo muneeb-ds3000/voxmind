@@ -14,6 +14,7 @@ import { useHistory, useUndoableFileDelete } from '@/lib/hooks/queries';
 import { useDebounce } from '@/lib/hooks/useDebounce';
 import { useAudioStore } from '@/lib/stores/audio';
 import { dayGroupLabel, formatDuration, formatRelative } from '@/lib/utils/format';
+import { fileDetailHref } from '@/lib/utils/routes';
 import type { HistoryEntry, OutputMode, ProcessingStatus } from '@/types/api';
 
 const MODE_LABEL: Record<OutputMode, string> = {
@@ -248,7 +249,7 @@ function HistoryRow({
           </button>
         )}
         <Link
-          href={`/app/files/${entry.file_id}`}
+          href={fileDetailHref(entry.file_id)}
           aria-label={`Open ${entry.original_filename}`}
           className="rounded-sm p-2 text-muted transition-colors hover:text-ink"
         >

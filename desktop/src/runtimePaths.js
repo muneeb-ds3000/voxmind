@@ -71,6 +71,7 @@ function resolveRuntimePaths({
     return {
       mode: 'packaged',
       frontendDir,
+      frontendOutDir: frontendDir,
       frontendServer: path.join(frontendDir, 'server.js'),
       backendDir,
       backendRunner: path.join(backendDir, 'run_desktop_backend.py'),
@@ -97,6 +98,7 @@ function resolveRuntimePaths({
   return {
     mode: 'repo',
     frontendDir,
+    frontendOutDir: path.join(frontendDir, 'out'),
     frontendServer: path.join(frontendDir, '.next', 'standalone', 'server.js'),
     backendDir,
     backendRunner: path.join(backendDir, 'run_desktop_backend.py'),

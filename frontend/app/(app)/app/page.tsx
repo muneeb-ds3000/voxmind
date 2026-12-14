@@ -27,6 +27,7 @@ import { ApiError } from '@/lib/api/client';
 import { filesApi } from '@/lib/api/endpoints';
 import { queryKeys, useFiles, useTier } from '@/lib/hooks/queries';
 import { useAuthStore } from '@/lib/stores/auth';
+import { fileDetailHref } from '@/lib/utils/routes';
 import {
   formatBytes,
   formatFileType,
@@ -68,7 +69,7 @@ export default function AppHomePage() {
       const created = await filesApi.createSample();
       await queryClient.invalidateQueries({ queryKey: queryKeys.files });
       toast.success('Sample showcase document loaded.');
-      router.push(`/app/files/${created.id}`);
+      router.push(fileDetailHref(created.id));
     } catch (error) {
       toast.error(
         error instanceof ApiError
@@ -121,7 +122,7 @@ export default function AppHomePage() {
 
         // A single upload goes straight to its result; a batch stays put so the
         // queue remains visible.
-        if (incoming.length === 1) router.push(`/app/files/${uploaded.id}`);
+        if (incoming.length === 1) router.push(fileDetailHref(uploaded.id));
       } catch (error) {
         const message =
           error instanceof ApiError ? error.message : 'Upload failed. Try again.';
@@ -248,7 +249,7 @@ export default function AppHomePage() {
                 </div>
               </div>
               <MagneticWrap strength={0.22} maxOffset={8} className="shrink-0 self-end">
-                <Link href={`/app/files/${latestDoc.id}`}>
+                <Link href={fileDetailHref(latestDoc.id)}>
                   <Button size="sm" trailingIcon={<ArrowRight className="size-3.5" aria-hidden="true" />}>
                     Resume
                   </Button>
@@ -350,7 +351,7 @@ export default function AppHomePage() {
 
               return (
                 <StaggerItem key={file.id}>
-                  <Link href={`/app/files/${file.id}`} className="block h-full rounded-lg">
+                  <Link href={fileDetailHref(file.id)} className="block h-full rounded-lg">
                     <SpotlightCard
                       tone={file.status === 'COMPLETED' ? 'mint' : 'blue'}
                       className="flex h-full flex-col justify-between gap-4 p-5"

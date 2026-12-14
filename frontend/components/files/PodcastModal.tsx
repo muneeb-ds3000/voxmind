@@ -28,6 +28,7 @@ import {
 } from '@/lib/api/endpoints';
 import { useModalJobProgress } from '@/lib/hooks/useModalJobProgress';
 import { useNotificationsStore } from '@/lib/stores/notifications';
+import { fileDetailHref } from '@/lib/utils/routes';
 import { cn } from '@/lib/utils/cn';
 
 interface PodcastModalProps {
@@ -278,7 +279,7 @@ export function PodcastModal({
           kind: 'audio',
           title: 'Studio podcast ready',
           description: filename,
-          href: `/app/files/${fileId}`,
+          href: fileDetailHref(fileId),
         });
       } else {
         toast.info('Podcast script generated.');

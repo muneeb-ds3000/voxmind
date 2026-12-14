@@ -9,6 +9,7 @@ import { Modal } from '@/components/ui/Modal';
 import { ApiError } from '@/lib/api/client';
 import { filesApi } from '@/lib/api/endpoints';
 import { formatBytes, formatRelative } from '@/lib/utils/format';
+import { fileDetailHref } from '@/lib/utils/routes';
 import type { DuplicateFileExisting, FileRead } from '@/types/api';
 
 export type DuplicateChoice = 'open' | 'copy' | 'cancel';
@@ -135,7 +136,7 @@ export function useDuplicateUpload(options?: { onOpenExisting?: (fileId: number)
         const choice = await askDuplicate(file.name, existing);
         if (choice === 'open') {
           onOpenExistingRef?.(existing.id);
-          router.push(`/app/files/${existing.id}`);
+          router.push(fileDetailHref(existing.id));
           return { status: 'opened', fileId: existing.id };
         }
         if (choice === 'copy') {

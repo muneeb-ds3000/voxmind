@@ -35,6 +35,7 @@ import {
 import { useDebounce } from '@/lib/hooks/useDebounce';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
+import { fileDetailHref } from '@/lib/utils/routes';
 import { cn } from '@/lib/utils/cn';
 import { STATUS_LABEL } from '@/lib/utils/format';
 import { canExplain, type FileRead, type ProcessingStatus } from '@/types/api';
@@ -564,7 +565,7 @@ export default function DocumentsPage() {
             {searchResults.map((res) => (
               <Link
                 key={`${res.file_id}-${res.matched_field}`}
-                href={`/app/files/${res.file_id}`}
+                href={fileDetailHref(res.file_id)}
                 className="rounded-lg border border-line bg-card p-3 transition hover:border-blue hover:shadow-xs"
               >
                 <div className="flex items-center justify-between">

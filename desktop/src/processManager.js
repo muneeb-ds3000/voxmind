@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const { findFreePort, isHttpReachable, waitForHttp } = require('./ports');
 const { resolveRuntimePaths, syncStandaloneAssets } = require('./runtimePaths');
+const { startStaticServer } = require('./staticServer');
 const { updateDesktopPrefs } = require('./desktopPrefs');
 const {
   CudaRunnerInstaller,
@@ -186,6 +187,7 @@ class ProcessManager {
     this.desktopPrefsPath = options.desktopPrefsPath || null;
     this.managed = [];
     this.logStreams = [];
+    this.staticServer = null;
     this.stopped = false;
     this.apiOrigin = null;
     this.uiOrigin = null;
@@ -812,7 +814,7 @@ class ProcessManager {
     });
 
     onProgress?.('Starting VoxMind desktop workspace…');
-    let frontendEntry;
+    let frontendEntry = null;
     if (this.options.devMode) {
       const npmExe =
         process.platform === 'win32'
@@ -833,10 +835,18 @@ class ProcessManager {
           NEXT_PUBLIC_API_BASE_URL: this.apiOrigin,
         },
       });
+    } else if (paths.frontendOutDir && fs.existsSync(path.join(paths.frontendOutDir, 'index.html'))) {
+      // Zero-Node in-process static server serving Next.js `output: 'export'` (A7)
+      this.staticServer = await startStaticServer({
+        rootDir: paths.frontendOutDir,
+        host: '127.0.0.1',
+        port: uiPort,
+      });
+      this.uiOrigin = this.staticServer.origin;
     } else {
       if (!fs.existsSync(paths.frontendServer)) {
         throw new Error(
-          `Compiled Next.js standalone server missing at ${paths.frontendServer}. Run "npm run build" inside frontend/ first.`,
+          `Compiled static frontend (${paths.frontendOutDir}) or standalone server (${paths.frontendServer}) missing. Run "npm run build" inside frontend/ first.`,
         );
       }
       if (paths.mode === 'repo') {
@@ -859,15 +869,17 @@ class ProcessManager {
       });
     }
 
-    await waitForHttp(`${this.uiOrigin}/login`, {
-      timeoutMs: 45000,
-      pollMs: 250,
-      abortCheck: () => {
-        if (!frontendEntry.exited) return null;
-        const tail = frontendEntry.recentLines.slice(-8).join('\n');
-        return `Frontend server exited (code ${frontendEntry.exitCode}).\n${tail}`;
-      },
-    });
+    if (frontendEntry) {
+      await waitForHttp(`${this.uiOrigin}/login`, {
+        timeoutMs: 45000,
+        pollMs: 250,
+        abortCheck: () => {
+          if (!frontendEntry.exited) return null;
+          const tail = frontendEntry.recentLines.slice(-8).join('\n');
+          return `Frontend server exited (code ${frontendEntry.exitCode}).\n${tail}`;
+        },
+      });
+    }
 
     return {
       apiOrigin: this.apiOrigin,
@@ -883,6 +895,10 @@ class ProcessManager {
   stopAll() {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.staticServer) {
+      void this.staticServer.close();
+      this.staticServer = null;
+    }
     for (let i = this.managed.length - 1; i >= 0; i -= 1) {
       killProcessTree(this.managed[i].child);
     }

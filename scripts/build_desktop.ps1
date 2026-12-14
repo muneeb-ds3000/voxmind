@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Stages all portable runtimes (frontend, backend, Python 3.12, Ollama sidecar)
 and builds the standalone VoxMind desktop app and Windows NSIS installer.
@@ -136,13 +136,13 @@ New-Item -ItemType Directory -Path $ResourcesDir -Force | Out-Null
 New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null
 
 # ---------------------------------------------------------------------------
-# Stage 1: Frontend Next.js Standalone
+# Stage 1: Frontend Next.js Static Export (A7 — Zero-Node UI Bundle)
 # ---------------------------------------------------------------------------
-Write-Host "`n=== Stage 1: Staging Next.js Standalone Frontend ===" -ForegroundColor Cyan
+Write-Host "`n=== Stage 1: Staging Next.js Static Export Frontend ===" -ForegroundColor Cyan
 if (-not $SkipFrontendBuild) {
     Push-Location $FrontendDir
     try {
-        Invoke-Checked -StepName "Frontend build (npm run build)" -Command {
+        Invoke-Checked -StepName "Frontend static build (npm run build)" -Command {
             & npm.cmd run build
         }
     }
@@ -151,36 +151,24 @@ if (-not $SkipFrontendBuild) {
     }
 }
 
-$StandaloneSrc = Join-Path $FrontendDir ".next\standalone"
-if (-not (Test-Path -LiteralPath (Join-Path $StandaloneSrc "server.js"))) {
-    throw "Frontend standalone server missing at $StandaloneSrc\server.js"
+$StaticExportSrc = Join-Path $FrontendDir "out"
+if (-not (Test-Path -LiteralPath (Join-Path $StaticExportSrc "index.html"))) {
+    throw "Frontend static export missing at $StaticExportSrc\index.html"
 }
 
 $FrontendRes = Join-Path $ResourcesDir "frontend"
 Reset-Directory -Path $FrontendRes
 
-Get-ChildItem -LiteralPath $StandaloneSrc -Force | ForEach-Object {
+Get-ChildItem -LiteralPath $StaticExportSrc -Force | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $FrontendRes $_.Name) -Recurse -Force
 }
 
-$StaticSrc = Join-Path $FrontendDir ".next\static"
-if (Test-Path -LiteralPath $StaticSrc) {
-    $ResNextDir = Join-Path $FrontendRes ".next"
-    New-Item -ItemType Directory -Path $ResNextDir -Force | Out-Null
-    Copy-Item -LiteralPath $StaticSrc -Destination (Join-Path $ResNextDir "static") -Recurse -Force
-}
-
-$PublicSrc = Join-Path $FrontendDir "public"
-if (Test-Path -LiteralPath $PublicSrc) {
-    Copy-Item -LiteralPath $PublicSrc -Destination (Join-Path $FrontendRes "public") -Recurse -Force
-}
-
-# Strip any .env* files copied by Next.js standalone tracing
+# Strip any .env* files if present
 Get-ChildItem -LiteralPath $FrontendRes -Filter ".env*" -Recurse -Force -File -ErrorAction SilentlyContinue |
     Remove-Item -Force
 
-if (-not (Test-Path -LiteralPath (Join-Path $FrontendRes "server.js"))) {
-    throw "Failed to stage desktop/resources/frontend/server.js"
+if (-not (Test-Path -LiteralPath (Join-Path $FrontendRes "index.html"))) {
+    throw "Failed to stage desktop/resources/frontend/index.html"
 }
 
 # ---------------------------------------------------------------------------
@@ -388,9 +376,17 @@ try {
             throw "Packaged resource folder missing at $subPath"
         }
     }
-    $UnpackedNextPkg = Join-Path $UnpackedDir "resources\frontend\node_modules\next\package.json"
-    if (-not (Test-Path -LiteralPath $UnpackedNextPkg)) {
-        throw "Packaged Next.js runtime dependency missing at $UnpackedNextPkg"
+    $UnpackedFrontendIndex = Join-Path $UnpackedDir "resources\frontend\index.html"
+    if (-not (Test-Path -LiteralPath $UnpackedFrontendIndex)) {
+        throw "Packaged static frontend index missing at $UnpackedFrontendIndex"
+    }
+    $UnpackedFileView = Join-Path $UnpackedDir "resources\frontend\app\files\view.html"
+    if (-not (Test-Path -LiteralPath $UnpackedFileView)) {
+        throw "Packaged static file detail route missing at $UnpackedFileView"
+    }
+    $UnpackedNodeModules = Join-Path $UnpackedDir "resources\frontend\node_modules"
+    if (Test-Path -LiteralPath $UnpackedNodeModules) {
+        throw "Unexpected Node.js runtime dependency folder found in static frontend at $UnpackedNodeModules"
     }
     $UnpackedTray = Join-Path $UnpackedDir "resources\app.asar.unpacked\assets\tray.png"
     if (-not (Test-Path -LiteralPath $UnpackedTray)) {

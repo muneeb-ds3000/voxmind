@@ -27,6 +27,7 @@ import { Plus } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { fileDetailHref } from '@/lib/utils/routes';
 
 import { useDuplicateUpload } from '@/components/files/DuplicateFileModal';
 import { ApiError } from '@/lib/api/client';
@@ -89,7 +90,7 @@ export function SidebarUpload({
       );
       onNavigate?.();
       if (files.length === 1 && lastId) {
-        router.push(`/app/files/${lastId}`);
+        router.push(fileDetailHref(lastId));
       } else {
         router.push('/app/files');
       }

@@ -27,6 +27,7 @@ import {
 } from '@/components/files/diagram/StructuredDiagramCanvas';
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
+import { fileDetailHref } from '@/lib/utils/routes';
 import {
   type DiagramFlowState,
   type DiagramGenerateRequest,
@@ -631,7 +632,7 @@ export function DiagramStudioModal({
         kind: 'ai',
         title: 'Diagram ready',
         description: nextTitle,
-        href: typeof fileId === 'number' ? `/app/files/${fileId}` : '/app/diagrams',
+        href: typeof fileId === 'number' ? fileDetailHref(fileId) : '/app/diagrams',
       });
     } catch (err) {
       toast.error(
@@ -656,7 +657,7 @@ export function DiagramStudioModal({
         kind: 'download',
         title: 'Exported diagram PNG',
         description: `${fileStem}-diagram.png`,
-        href: typeof fileId === 'number' ? `/app/files/${fileId}` : '/app/diagrams',
+        href: typeof fileId === 'number' ? fileDetailHref(fileId) : '/app/diagrams',
       });
     } catch {
       toast.error('Could not export PNG.');
@@ -670,7 +671,7 @@ export function DiagramStudioModal({
         kind: 'download',
         title: 'Exported diagram SVG',
         description: `${fileStem}-diagram.svg`,
-        href: typeof fileId === 'number' ? `/app/files/${fileId}` : '/app/diagrams',
+        href: typeof fileId === 'number' ? fileDetailHref(fileId) : '/app/diagrams',
       });
     } catch {
       toast.error('Could not export SVG.');

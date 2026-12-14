@@ -9,6 +9,7 @@ const path = require('node:path');
 const { describe, it } = require('node:test');
 
 const { findFreePort, isPortFree } = require('../src/ports');
+const { startStaticServer } = require('../src/staticServer');
 const {
   resolveRuntimePaths,
   syncStandaloneAssets,
@@ -66,6 +67,7 @@ describe('runtimePaths', () => {
       repoPaths.frontendServer,
       path.join(repo, 'frontend', '.next', 'standalone', 'server.js'),
     );
+    assert.equal(repoPaths.frontendOutDir, path.join(repo, 'frontend', 'out'));
 
     const tmpRes = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-res-'));
     try {
@@ -148,6 +150,47 @@ describe('runtimePaths', () => {
       );
     } finally {
       fs.rmSync(tmpRes, { recursive: true, force: true });
+    }
+  });
+  it('staticServer serves clean HTML routes, immutable assets, legacy file redirects, and blocks path traversal', async () => {
+    const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'voxmind-static-'));
+    try {
+      fs.writeFileSync(path.join(tmpOut, 'index.html'), '<html>root</html>');
+      fs.writeFileSync(path.join(tmpOut, 'login.html'), '<html>login</html>');
+      fs.mkdirSync(path.join(tmpOut, 'app', 'files'), { recursive: true });
+      fs.writeFileSync(path.join(tmpOut, 'app', 'files', 'view.html'), '<html>viewer</html>');
+      fs.mkdirSync(path.join(tmpOut, '_next', 'static', 'chunks'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpOut, '_next', 'static', 'chunks', 'main.js'),
+        'console.log(1);',
+      );
+      fs.writeFileSync(path.join(tmpOut, '404.html'), '<html>missing</html>');
+
+      const srv = await startStaticServer({ rootDir: tmpOut, host: '127.0.0.1', port: 0 });
+      try {
+        const loginRes = await fetch(`${srv.origin}/login`);
+        assert.equal(loginRes.status, 200);
+        assert.equal(await loginRes.text(), '<html>login</html>');
+
+        const viewRes = await fetch(`${srv.origin}/app/files/view?id=42`);
+        assert.equal(viewRes.status, 200);
+        assert.equal(await viewRes.text(), '<html>viewer</html>');
+
+        const legacyRes = await fetch(`${srv.origin}/app/files/42`, { redirect: 'manual' });
+        assert.equal(legacyRes.status, 302);
+        assert.equal(legacyRes.headers.get('location'), '/app/files/view?id=42');
+
+        const chunkRes = await fetch(`${srv.origin}/_next/static/chunks/main.js`);
+        assert.equal(chunkRes.status, 200);
+        assert.match(chunkRes.headers.get('cache-control') || '', /immutable/);
+
+        const travRes = await fetch(`${srv.origin}/..%2f..%2fpackage.json`);
+        assert.equal(travRes.status, 404);
+      } finally {
+        await srv.close();
+      }
+    } finally {
+      fs.rmSync(tmpOut, { recursive: true, force: true });
     }
   });
 });

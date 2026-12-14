@@ -1,17 +1,37 @@
+'use client';
+
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect } from 'react';
+
 import { LogoMark } from '@/components/layout/Logo';
 import { PaperInkBackdrop } from '@/components/visuals/PaperInkBackdrop';
+import { useAuthStore } from '@/lib/stores/auth';
+
+const SIGNED_IN_REDIRECT_ROUTES = new Set(['/login', '/signup', '/forgot-password']);
 
 /**
  * Clean Desktop Entry Shell for onboarding slides and sign-in/signup cards.
  *
- * Keeps only the brand mark over the live cursor-reactive Paper-Ink backdrop
- * with floating supported-format icons — zero repetitive footer or badge copy.
+ * Also handles the client-side auth-route redirect previously in `proxy.ts`
+ * so `output: 'export'` static builds keep identical signed-in bounce UX
+ * while leaving `/verify-email` and `/reset-password` accessible mid-flow.
  */
 export default function AuthLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { ready, isAuthenticated } = useAuthStore();
+
+  useEffect(() => {
+    if (!ready || !isAuthenticated) return;
+    if (pathname && SIGNED_IN_REDIRECT_ROUTES.has(pathname)) {
+      router.replace('/app');
+    }
+  }, [ready, isAuthenticated, pathname, router]);
+
   return (
     <div className="relative flex min-h-[calc(100dvh-var(--desktop-tb-h,0px))] flex-col overflow-x-clip">
       <PaperInkBackdrop showFloatingFormats />

@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
 import { studyApi, type StudyPackResponse } from '@/lib/api/endpoints';
 import { useModalJobProgress } from '@/lib/hooks/useModalJobProgress';
+import { fileDetailHref } from '@/lib/utils/routes';
 import { useNotificationsStore } from '@/lib/stores/notifications';
 import { cn } from '@/lib/utils/cn';
 import { copyFormattedForWord } from '@/lib/utils/wordClipboard';
@@ -113,7 +114,7 @@ export function StudyPackModal({
               kind: 'ai',
               title: 'Study Pack ready',
               description: filename || `Document #${fileId}`,
-              href: `/app/files/${fileId}`,
+              href: fileDetailHref(fileId),
             });
           }
         }

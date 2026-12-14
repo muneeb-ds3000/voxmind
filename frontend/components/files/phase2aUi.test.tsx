@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 // Vitest runs without Next's `@/` path alias; map local transitive modules directly.
 vi.mock('@/lib/utils/cn', () => import('../../lib/utils/cn'));
+vi.mock('@/lib/utils/routes', () => import('../../lib/utils/routes'));
 vi.mock('@/lib/utils/format', () => import('../../lib/utils/format'));
 vi.mock('@/lib/utils/apiBaseUrl', () => import('../../lib/utils/apiBaseUrl'));
 vi.mock('@/lib/utils/parseExtractedText', () => import('../../lib/utils/parseExtractedText'));
