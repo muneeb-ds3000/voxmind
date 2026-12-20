@@ -23,6 +23,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
+import { usePrefs } from '@/lib/stores/prefs';
 import { cn } from '@/lib/utils/cn';
 
 interface MermaidDiagramProps {
@@ -42,6 +43,7 @@ export function MermaidDiagram({
 }: MermaidDiagramProps) {
   const rawId = useId();
   const domId = `mermaid-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const prefs = usePrefs();
   const [svgHtml, setSvgHtml] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(1);
@@ -75,9 +77,96 @@ export function MermaidDiagram({
         if (cancelled) return;
         const mermaid = mermaidMod.default;
         const themeMode =
-          typeof document !== 'undefined' ? document.documentElement.dataset.theme : 'paper';
-        const isDark = themeMode === 'dark';
-        const isSepia = themeMode === 'sepia';
+          (typeof document !== 'undefined' && document.documentElement.dataset.theme) ||
+          prefs.theme ||
+          'paper';
+
+        const themeVariablesByTheme: Record<string, Record<string, string>> = {
+          dark: {
+            background: '#171E28',
+            primaryColor: '#1E293B',
+            primaryBorderColor: '#60A5FA',
+            primaryTextColor: '#E8EDF4',
+            secondaryColor: '#1A2B45',
+            secondaryBorderColor: '#93C5FD',
+            secondaryTextColor: '#E8EDF4',
+            lineColor: '#94A3B8',
+            edgeLabelBackground: '#1C2430',
+            tertiaryColor: '#1C2430',
+            fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+            fontSize: '13px',
+          },
+          midnight: {
+            background: '#0C1017',
+            primaryColor: '#141B26',
+            primaryBorderColor: '#60A5FA',
+            primaryTextColor: '#EDF2F8',
+            secondaryColor: '#101827',
+            secondaryBorderColor: '#93C5FD',
+            secondaryTextColor: '#EDF2F8',
+            lineColor: '#8D9BB0',
+            edgeLabelBackground: '#10141C',
+            tertiaryColor: '#10141C',
+            fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+            fontSize: '13px',
+          },
+          nord: {
+            background: '#232A38',
+            primaryColor: '#2E3748',
+            primaryBorderColor: '#88C0D0',
+            primaryTextColor: '#E5ECF5',
+            secondaryColor: '#283040',
+            secondaryBorderColor: '#81A1C1',
+            secondaryTextColor: '#E5ECF5',
+            lineColor: '#99A8C2',
+            edgeLabelBackground: '#283040',
+            tertiaryColor: '#283040',
+            fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+            fontSize: '13px',
+          },
+          sepia: {
+            background: '#FAF4E6',
+            primaryColor: '#EFE6D3',
+            primaryBorderColor: '#2563EB',
+            primaryTextColor: '#2C241B',
+            secondaryColor: '#E5EAF4',
+            secondaryBorderColor: '#1E40AF',
+            secondaryTextColor: '#2C241B',
+            lineColor: '#6C5F51',
+            edgeLabelBackground: '#FAF4E6',
+            tertiaryColor: '#FAF4E6',
+            fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+            fontSize: '13px',
+          },
+          sage: {
+            background: '#F8FBF8',
+            primaryColor: '#E6F0E8',
+            primaryBorderColor: '#2F7D57',
+            primaryTextColor: '#1E2D24',
+            secondaryColor: '#EEF5EF',
+            secondaryBorderColor: '#4A7C64',
+            secondaryTextColor: '#1E2D24',
+            lineColor: '#556B5E',
+            edgeLabelBackground: '#F8FBF8',
+            tertiaryColor: '#EEF3EE',
+            fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+            fontSize: '13px',
+          },
+          paper: {
+            background: '#FFFFFF',
+            primaryColor: '#EEF5FF',
+            primaryBorderColor: '#2563EB',
+            primaryTextColor: '#1E293B',
+            secondaryColor: '#F8FAFC',
+            secondaryBorderColor: '#64748B',
+            secondaryTextColor: '#1E293B',
+            lineColor: '#475569',
+            edgeLabelBackground: '#FFFFFF',
+            tertiaryColor: '#F8FAFC',
+            fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
+            fontSize: '13px',
+          },
+        };
 
         mermaid.initialize({
           startOnLoad: false,
@@ -91,50 +180,7 @@ export function MermaidDiagram({
             rankSpacing: 52,
             padding: 14,
           },
-          themeVariables: isDark
-            ? {
-                background: '#171E28',
-                primaryColor: '#1E293B',
-                primaryBorderColor: '#60A5FA',
-                primaryTextColor: '#E8EDF4',
-                secondaryColor: '#1A2B45',
-                secondaryBorderColor: '#93C5FD',
-                secondaryTextColor: '#E8EDF4',
-                lineColor: '#94A3B8',
-                edgeLabelBackground: '#1C2430',
-                tertiaryColor: '#1C2430',
-                fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
-                fontSize: '13px',
-              }
-            : isSepia
-              ? {
-                  background: '#FAF4E6',
-                  primaryColor: '#EFE6D3',
-                  primaryBorderColor: '#2563EB',
-                  primaryTextColor: '#2C241B',
-                  secondaryColor: '#E5EAF4',
-                  secondaryBorderColor: '#1E40AF',
-                  secondaryTextColor: '#2C241B',
-                  lineColor: '#6C5F51',
-                  edgeLabelBackground: '#FAF4E6',
-                  tertiaryColor: '#FAF4E6',
-                  fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
-                  fontSize: '13px',
-                }
-              : {
-                  background: '#FFFFFF',
-                  primaryColor: '#EEF5FF',
-                  primaryBorderColor: '#2563EB',
-                  primaryTextColor: '#1E293B',
-                  secondaryColor: '#F8FAFC',
-                  secondaryBorderColor: '#64748B',
-                  secondaryTextColor: '#1E293B',
-                  lineColor: '#475569',
-                  edgeLabelBackground: '#FFFFFF',
-                  tertiaryColor: '#F8FAFC',
-                  fontFamily: 'Plus Jakarta Sans, Segoe UI, sans-serif',
-                  fontSize: '13px',
-                },
+          themeVariables: themeVariablesByTheme[themeMode] ?? themeVariablesByTheme.paper,
         });
 
         const renderTargetId = `${domId}-${Date.now()}`;
@@ -155,7 +201,7 @@ export function MermaidDiagram({
     return () => {
       cancelled = true;
     };
-  }, [code, domId]);
+  }, [code, domId, prefs.theme]);
 
   useEffect(() => {
     const attach = (el: HTMLDivElement | null) => {

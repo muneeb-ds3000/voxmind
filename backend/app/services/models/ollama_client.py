@@ -330,21 +330,31 @@ def ensure_ready(
 
         layers: dict[str, tuple[int, int]] = {}
         stream = client.pull(model, stream=True)
-        for chunk in stream:
-            raw_status = str(_chunk_field(chunk, "status", "") or "")
-            digest = str(_chunk_field(chunk, "digest", "") or "")
-            completed = int(_chunk_field(chunk, "completed", 0) or 0)
-            total = int(_chunk_field(chunk, "total", 0) or 0)
-            if total > 0 or completed > 0:
-                key = digest or "_default"
-                prev_c, prev_t = layers.get(key, (0, 0))
-                layers[key] = (max(prev_c, completed), max(prev_t, total))
-            sum_completed = sum(c for c, _ in layers.values())
-            sum_total = sum(t for _, t in layers.values())
-            detail = _friendly_pull_status(raw_status) if raw_status else None
-            on_progress(sum_completed, sum_total, detail)
+        try:
+            for chunk in stream:
+                raw_status = str(_chunk_field(chunk, "status", "") or "")
+                digest = str(_chunk_field(chunk, "digest", "") or "")
+                completed = int(_chunk_field(chunk, "completed", 0) or 0)
+                total = int(_chunk_field(chunk, "total", 0) or 0)
+                if total > 0 or completed > 0:
+                    key = digest or "_default"
+                    prev_c, prev_t = layers.get(key, (0, 0))
+                    layers[key] = (max(prev_c, completed), max(prev_t, total))
+                sum_completed = sum(c for c, _ in layers.values())
+                sum_total = sum(t for _, t in layers.values())
+                detail = _friendly_pull_status(raw_status) if raw_status else None
+                on_progress(sum_completed, sum_total, detail)
+        finally:
+            close_fn = getattr(stream, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:  # noqa: BLE001
+                    pass
         invalidate_models_cache(host)
     except Exception as exc:  # noqa: BLE001
+        if getattr(exc, "is_download_cancelled", False):
+            raise
         raise ModelUnavailableError(
             f"The model '{model}' is not available and could not be pulled. "
             f"Run `ollama pull {model}`."
@@ -493,8 +503,23 @@ def prewarm_model_async(tier: Any = None, host: str | None = None) -> bool:
         return False
 
 
-def unload_model(model: str | None = None, host: str | None = None) -> bool:
-    """Tell local Ollama to immediately evict ``model`` (``keep_alive=0``)."""
+def unload_model(
+    model: str | None = None,
+    host: str | None = None,
+    *,
+    stop_direct: bool = True,
+) -> bool:
+    """Tell local Ollama to immediately evict ``model`` (and stop direct ``llama-server`` if active)."""
+    stopped_direct = False
+    if stop_direct:
+        try:
+            from app.services.models import llama_server_client
+
+            if llama_server_client.is_server_running():
+                llama_server_client.stop_server()
+                stopped_direct = True
+        except Exception:
+            pass
     target = model
     if not target:
         try:
@@ -504,14 +529,25 @@ def unload_model(model: str | None = None, host: str | None = None) -> bool:
         except Exception:
             target = None
     if not target:
-        return False
+        return stopped_direct
     try:
         _fetch_client(host, short_timeout=True).generate(
             model=target, prompt="", keep_alive=0
         )
         return True
     except Exception:
-        return False
+        return stopped_direct
+
+
+def _stop_direct_llama_server_for_ollama() -> None:
+    """Ensure direct ``llama-server.exe`` releases VRAM before Ollama loads a model."""
+    try:
+        from app.services.models import llama_server_client
+
+        if llama_server_client.is_server_running():
+            llama_server_client.stop_server()
+    except Exception:
+        pass
 
 
 def _prepare_memory_for_llm(model: str) -> None:
@@ -519,7 +555,8 @@ def _prepare_memory_for_llm(model: str) -> None:
     try:
         from app.core.tiers import get_active_profile
 
-        if get_active_profile().strict_sequential:
+        prof = get_active_profile()
+        if prof.strict_sequential:
             from app.services.audio.tts.kokoro import evict_all_pipelines
             from app.services.speech_to_text import evict_whisper_cache
 
@@ -527,9 +564,16 @@ def _prepare_memory_for_llm(model: str) -> None:
             evict_whisper_cache()
             return
     except Exception:
-        pass
+        prof = None
 
-    if model == settings.OLLAMA_MODEL_TIER_A:
+    m_low = (model or "").strip().lower()
+    is_large_tier_a = (
+        model == settings.OLLAMA_MODEL_TIER_A
+        or (prof is not None and prof.model == model and "12b" in m_low)
+        or "12b" in m_low
+        or "14b" in m_low
+    )
+    if is_large_tier_a:
         try:
             from app.services.audio.tts.kokoro import evict_cuda_pipelines
 
@@ -554,9 +598,16 @@ def _resolve_runtime_defaults(
             from app.core.tiers import get_active_profile
 
             prof = get_active_profile()
-            fast_match = _fast_mode_active() and model == settings.OLLAMA_MODEL_TIER_C
-            if (prof.model == model or fast_match) and prof.num_ctx > 0:
-                prof_ctx = min(prof.num_ctx, 16384) if fast_match else prof.num_ctx
+            fm_tier = _fast_mode_tier()
+            fast_c = fm_tier == "C" and model == settings.OLLAMA_MODEL_TIER_C
+            fast_b = fm_tier == "B" and model == settings.OLLAMA_MODEL_TIER_B
+            if (prof.model == model or fast_b or fast_c) and prof.num_ctx > 0:
+                if fast_c:
+                    prof_ctx = min(prof.num_ctx, 8192)
+                elif fast_b:
+                    prof_ctx = min(prof.num_ctx, 16384)
+                else:
+                    prof_ctx = prof.num_ctx
                 prof_keep = prof.keep_alive
                 prof_threads = prof.num_thread
         except Exception:
@@ -667,6 +718,8 @@ def generate_text(
         }
         if format is not None:
             kwargs["format"] = format
+        if host is None:
+            _stop_direct_llama_server_for_ollama()
         resp = _fetch_client(host, short_timeout=False).generate(**kwargs)
         job_progress.raise_if_cancelled(active_id)
         wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -732,6 +785,8 @@ def generate_text_streamed(
                 raise
             except Exception:
                 pass
+        if host is None:
+            _stop_direct_llama_server_for_ollama()
         resp = _fetch_client(host, short_timeout=False).generate(
             model=effective_model,
             prompt=prompt,
@@ -893,6 +948,8 @@ def generate_with_image(
         t0 = time.perf_counter()
         data, downscaled, orig_size, sent_size = prepare_vision_image(image_path)
         encoded = base64.b64encode(data).decode("ascii")
+        if host is None:
+            _stop_direct_llama_server_for_ollama()
         resp = _fetch_client(host, short_timeout=False).generate(
             model=model,
             prompt=prompt,

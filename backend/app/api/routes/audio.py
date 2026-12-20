@@ -102,6 +102,7 @@ def generate_audio(
     # Flip to GENERATING_AUDIO synchronously so a concurrent request 409s race-free
     # and the response reflects the in-progress state; the task settles it.
     file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
+    job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
     job_progress.start(pc.id, "Generating audio")
     background_tasks.add_task(run_audio_generation, db.get_bind(), pc.id, mode)
     return AudioJobResponse(status=ProcessingStatus.GENERATING_AUDIO, mode=mode)

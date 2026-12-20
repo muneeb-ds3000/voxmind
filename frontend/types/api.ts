@@ -433,13 +433,14 @@ export interface TierInfo {
   profile?: RuntimeProfile;
 }
 
-/** pending | downloading | done | skipped | failed — reported per artifact. */
+/** pending | downloading | done | skipped | failed | cancelled — reported per artifact. */
 export type ArtifactStatus =
   | 'pending'
   | 'downloading'
   | 'done'
   | 'skipped'
-  | 'failed';
+  | 'failed'
+  | 'cancelled';
 
 export interface ArtifactReadiness {
   name: string;
@@ -563,6 +564,7 @@ export interface DownloadProgress {
   running: boolean;
   finished: boolean;
   failed: boolean;
+  cancelled?: boolean;
   started_at: string | null;
   finished_at: string | null;
   overall_percent?: number;
@@ -571,6 +573,27 @@ export interface DownloadProgress {
   bytes_per_second?: number;
   eta_seconds?: number | null;
   artifacts: ArtifactProgress[];
+}
+
+export interface CacheBucketStats {
+  entries: number;
+  bytes: number;
+  max_bytes?: number;
+  max_entries?: number;
+}
+
+export interface CacheStatsResponse {
+  total_bytes: number;
+  total_entries: number;
+  tts_segments: CacheBucketStats;
+  extraction: CacheBucketStats;
+  voice_samples: CacheBucketStats;
+}
+
+export interface CacheClearResponse {
+  cleared_entries: number;
+  freed_bytes: number;
+  remaining_bytes: number;
 }
 
 /* ==========================================================================

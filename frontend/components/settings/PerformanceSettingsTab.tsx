@@ -456,11 +456,13 @@ export function PerformanceSettingsTab() {
 
   useEffect(() => {
     if (!anyBackendDownloading || !progress.data) return;
-    const outcomeKey = `${progress.data.started_at ?? 'active'}:${progress.data.finished ? 'done' : progress.data.failed ? 'failed' : ''}`;
+    const outcomeKey = `${progress.data.started_at ?? 'active'}:${progress.data.cancelled ? 'cancelled' : progress.data.finished ? 'done' : progress.data.failed ? 'failed' : ''}`;
     if (progress.data.finished || progress.data.failed) {
       if (handledOutcomeRef.current === outcomeKey) return;
       handledOutcomeRef.current = outcomeKey;
       const finished = Boolean(progress.data.finished);
+      const cancelled = Boolean(progress.data.cancelled);
+      const failed = Boolean(progress.data.failed);
       const finishedKind = activeBackendDl;
       const timer = window.setTimeout(() => {
         setActiveBackendDl(null);
@@ -470,7 +472,9 @@ export function PerformanceSettingsTab() {
         void queryClient.invalidateQueries({ queryKey: ['system', 'embeddings'] });
         void queryClient.invalidateQueries({ queryKey: ['system', 'stt'] });
         void queryClient.invalidateQueries({ queryKey: ['system', 'vision-cpu'] });
-        if (finished) {
+        if (cancelled) {
+          toast('Download cancelled.');
+        } else if (finished && !failed) {
           const msgByKind: Record<string, string> = {
             fast_mode: 'Quick-Reply AI model is ready.',
             tts_weights: 'Studio voice weights are ready.',
@@ -768,6 +772,15 @@ export function PerformanceSettingsTab() {
       }
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const handleCancelBackendDownload = async () => {
+    try {
+      const res = await systemApi.cancelDownload();
+      queryClient.setQueryData(queryKeys.setupProgress, res);
+    } catch {
+      toast.error('Could not cancel download.');
     }
   };
 
@@ -1119,6 +1132,7 @@ export function PerformanceSettingsTab() {
                   totalBytes={progress.data?.total_bytes}
                   bytesPerSecond={progress.data?.bytes_per_second}
                   etaSeconds={progress.data?.eta_seconds}
+                  onCancel={() => void handleCancelBackendDownload()}
                 />
               ) : (
                 <Button
@@ -1241,6 +1255,7 @@ export function PerformanceSettingsTab() {
                   totalBytes={progress.data?.total_bytes}
                   bytesPerSecond={progress.data?.bytes_per_second}
                   etaSeconds={progress.data?.eta_seconds}
+                  onCancel={() => void handleCancelBackendDownload()}
                 />
               )}
             </div>
@@ -1322,6 +1337,7 @@ export function PerformanceSettingsTab() {
                       totalBytes={progress.data?.total_bytes}
                       bytesPerSecond={progress.data?.bytes_per_second}
                       etaSeconds={progress.data?.eta_seconds}
+                      onCancel={() => void handleCancelBackendDownload()}
                     />
                   ) : !ttsStatus.hw_runtime_installed ? (
                     <Button
@@ -1418,6 +1434,7 @@ export function PerformanceSettingsTab() {
                 totalBytes={progress.data?.total_bytes}
                 bytesPerSecond={progress.data?.bytes_per_second}
                 etaSeconds={progress.data?.eta_seconds}
+                onCancel={() => void handleCancelBackendDownload()}
               />
             ) : piperStatus.installed ? (
               <div className="space-y-2.5">
@@ -1539,6 +1556,7 @@ export function PerformanceSettingsTab() {
                 totalBytes={progress.data?.total_bytes}
                 bytesPerSecond={progress.data?.bytes_per_second}
                 etaSeconds={progress.data?.eta_seconds}
+                onCancel={() => void handleCancelBackendDownload()}
               />
             ) : !selectedPrecisionInstalled ? (
               <Button
@@ -1686,6 +1704,7 @@ export function PerformanceSettingsTab() {
                 totalBytes={progress.data?.total_bytes}
                 bytesPerSecond={progress.data?.bytes_per_second}
                 etaSeconds={progress.data?.eta_seconds}
+                onCancel={() => void handleCancelBackendDownload()}
               />
             )}
           </div>
@@ -1757,6 +1776,7 @@ export function PerformanceSettingsTab() {
                 totalBytes={progress.data?.total_bytes}
                 bytesPerSecond={progress.data?.bytes_per_second}
                 etaSeconds={progress.data?.eta_seconds}
+                onCancel={() => void handleCancelBackendDownload()}
               />
             )}
           </div>

@@ -45,7 +45,44 @@ _PROC: subprocess.Popen[Any] | None = None
 _LOADED_KEY: tuple[str, int, str | None, str | None] | None = None
 _ACTIVE_BASE_URL: str | None = None
 _ACTIVE_GPU_BACKEND: str | None = None
+_IDLE_TIMER: threading.Timer | None = None
 _RECENT_STDERR: deque[str] = deque(maxlen=30)
+
+
+def _idle_timeout_seconds() -> float:
+    raw = str(getattr(settings, "OLLAMA_KEEP_ALIVE", "25m") or "25m").strip().lower()
+    try:
+        if raw.endswith("h"):
+            return max(60.0, float(raw[:-1]) * 3600.0)
+        if raw.endswith("m"):
+            return max(60.0, float(raw[:-1]) * 60.0)
+        if raw.endswith("s"):
+            return max(60.0, float(raw[:-1]))
+        val = float(raw)
+        return max(60.0, val) if val > 0 else 1500.0
+    except ValueError:
+        return 1500.0
+
+
+def _schedule_idle_reaper_locked() -> None:
+    """Caller holds ``_LOCK``. Auto-stop ``llama-server.exe`` after inactivity so VRAM is reclaimed."""
+    global _IDLE_TIMER
+    if _IDLE_TIMER is not None:
+        _IDLE_TIMER.cancel()
+        _IDLE_TIMER = None
+    if _PROC is None or _PROC.poll() is not None:
+        return
+    timeout_s = _idle_timeout_seconds()
+    timer = threading.Timer(timeout_s, stop_server)
+    timer.daemon = True
+    timer.name = "voxmind-llama-server-idle"
+    timer.start()
+    _IDLE_TIMER = timer
+
+
+def is_server_running() -> bool:
+    with _LOCK:
+        return bool(_PROC is not None and _PROC.poll() is None and _ACTIVE_BASE_URL)
 
 
 def _config_path() -> Path:
@@ -327,8 +364,11 @@ def _pick_free_port(preferred: int = 11435) -> int:
 
 def stop_server() -> None:
     """Terminate managed ``llama-server.exe`` cleanly."""
-    global _PROC, _LOADED_KEY, _ACTIVE_BASE_URL, _ACTIVE_GPU_BACKEND
+    global _PROC, _LOADED_KEY, _ACTIVE_BASE_URL, _ACTIVE_GPU_BACKEND, _IDLE_TIMER
     with _LOCK:
+        if _IDLE_TIMER is not None:
+            _IDLE_TIMER.cancel()
+            _IDLE_TIMER = None
         proc = _PROC
         _PROC = None
         _LOADED_KEY = None
@@ -410,15 +450,24 @@ def ensure_server_for_model(
             and _ACTIVE_BASE_URL
             and _health_ok(_ACTIVE_BASE_URL)
         ):
+            _schedule_idle_reaper_locked()
             return _ACTIVE_BASE_URL
 
         stop_server()
 
-        # Unload Ollama's copy first so we never double-allocate VRAM/RAM.
+        # Unload ALL resident Ollama models first so we never double-allocate VRAM/RAM.
         try:
             from app.services.models import ollama_client
 
-            ollama_client.unload_model(model_tag)
+            running = ollama_client.list_running_models()
+            unloaded_any = False
+            for item in running:
+                mname = item.get("name")
+                if mname:
+                    ollama_client.unload_model(str(mname), stop_direct=False)
+                    unloaded_any = True
+            if not unloaded_any:
+                ollama_client.unload_model(model_tag, stop_direct=False)
         except Exception:
             pass
 
@@ -511,6 +560,7 @@ def ensure_server_for_model(
         _LOADED_KEY = desired_key
         _ACTIVE_BASE_URL = base_url
         _ACTIVE_GPU_BACKEND = gpu_label
+        _schedule_idle_reaper_locked()
         logger.info(
             "Direct llama-server ready on %s for %s (backend=%s, ctx=%d, draft=%s)",
             base_url,
@@ -583,6 +633,8 @@ def try_generate_text(
         with urllib.request.urlopen(req, timeout=1200) as resp:  # noqa: S310
             data = json.loads(resp.read().decode("utf-8"))
         choices = data.get("choices") or []
+        with _LOCK:
+            _schedule_idle_reaper_locked()
         if choices and isinstance(choices[0], dict):
             msg = choices[0].get("message") or {}
             content = msg.get("content")
@@ -656,6 +708,8 @@ def try_generate_text_streamed(
                         break
             finally:
                 job_progress.clear_abort(active_job_id)
+        with _LOCK:
+            _schedule_idle_reaper_locked()
         return "".join(parts).strip()
     except job_progress.JobCancelledError:
         raise

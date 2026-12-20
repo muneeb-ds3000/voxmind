@@ -7,11 +7,12 @@ live job progress, ETA, queue state, and progressive audio chunk readiness.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import queue
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 _LOCK = threading.Lock()
@@ -88,5 +89,49 @@ def iter_sse_events(
                 sent += 1
             except queue.Empty:
                 yield ": heartbeat\n\n"
+    finally:
+        unsubscribe(q, user_id=user_id)
+
+
+async def aiter_sse_events(
+    request: Any = None,
+    *,
+    user_id: int | None = None,
+    heartbeat_seconds: float = 15.0,
+    max_events: int | None = None,
+) -> AsyncIterator[str]:
+    """Async SSE generator using zero sync threadpool workers and instant disconnect cleanup."""
+    q = subscribe(user_id=user_id)
+    sent = 0
+    last_emit = time.monotonic()
+    try:
+        yield 'event: connected\ndata: {"ok": true}\n\n'
+        while max_events is None or sent < max_events:
+            if request is not None:
+                try:
+                    if await request.is_disconnected():
+                        break
+                except Exception:
+                    break
+            emitted = False
+            while max_events is None or sent < max_events:
+                try:
+                    item = q.get_nowait()
+                except queue.Empty:
+                    break
+                ev_name = str(item.get("event") or "message")
+                data_json = json.dumps(item.get("data") or {}, default=str)
+                yield f"event: {ev_name}\ndata: {data_json}\n\n"
+                sent += 1
+                last_emit = time.monotonic()
+                emitted = True
+            if max_events is not None and sent >= max_events:
+                break
+            if not emitted:
+                now = time.monotonic()
+                if now - last_emit >= heartbeat_seconds:
+                    yield ": heartbeat\n\n"
+                    last_emit = now
+                await asyncio.sleep(0.15)
     finally:
         unsubscribe(q, user_id=user_id)

@@ -123,7 +123,7 @@ impl WinJobObject {
         unsafe {
             let _ = AssignProcessToJobObject(
                 self.0 as *mut std::ffi::c_void,
-                child.as_raw_handle() as *mut std::ffi::c_void,
+                child.as_raw_handle(),
             );
         }
     }

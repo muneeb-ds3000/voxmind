@@ -300,6 +300,8 @@ def _download_wheel(
                                 out_fh.write(buf)
                         return want
                     except Exception as exc:  # noqa: BLE001
+                        if getattr(exc, "is_download_cancelled", False):
+                            raise
                         if attempt_got:
                             with progress_lock:
                                 got_total = max(0, got_total - attempt_got)
@@ -314,8 +316,10 @@ def _download_wheel(
                     list(pool.map(_fetch_range, ranges))
                 return expected_size
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Parallel wheel download failed (%s); falling back to single stream.", exc)
                 dest.unlink(missing_ok=True)
+                if getattr(exc, "is_download_cancelled", False):
+                    raise
+                logger.warning("Parallel wheel download failed (%s); falling back to single stream.", exc)
 
     req = urllib.request.Request(url, headers={"User-Agent": "VoxMind/1.0"})
     with urllib.request.urlopen(req, timeout=120) as resp:  # noqa: S310

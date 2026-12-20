@@ -278,7 +278,7 @@ def rotate_my_recovery_key(
     response_model=UserRead,
     summary="Upload or replace my profile picture",
 )
-async def upload_avatar(
+def upload_avatar(
     current_user: CurrentUser,
     db: DbSession,
     file: UploadFile = File(...),
@@ -295,7 +295,8 @@ async def upload_avatar(
             detail="Please choose a PNG, JPEG, WebP, or GIF image.",
         )
 
-    content = await file.read()
+    max_avatar_bytes = settings.AVATAR_MAX_UPLOAD_KB * 1024
+    content = file.file.read(max_avatar_bytes + 1)
     if not content:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="That file is empty."

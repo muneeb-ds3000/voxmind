@@ -14,7 +14,8 @@ mod updater;
 
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::image::Image;
@@ -22,7 +23,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{DownloadEvent, PageLoadEvent};
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::oneshot;
 
 use crate::bridge_shim::build_bridge_init_script;
@@ -400,7 +401,7 @@ fn desktop_report_smoke_probe(state: tauri::State<'_, Arc<AppState>>, result: Va
     }
 }
 
-fn create_splash_window(app: &AppHandle, prefs_path: &PathBuf) {
+fn create_splash_window(app: &AppHandle, prefs_path: &Path, state: &Arc<AppState>) {
     let prefs = read_desktop_prefs(prefs_path);
     let theme = prefs.get("theme").and_then(|v| v.as_str());
     let palette = resolve_theme_palette(theme, is_windows_dark_mode());
@@ -414,7 +415,7 @@ fn create_splash_window(app: &AppHandle, prefs_path: &PathBuf) {
         url::form_urlencoded::byte_serialize(palette.track.as_bytes()).collect::<String>(),
         if palette.is_dark { "1" } else { "0" }
     );
-    let _ = WebviewWindowBuilder::new(app, "splash", WebviewUrl::App(PathBuf::from(qs)))
+    if let Ok(splash) = WebviewWindowBuilder::new(app, "splash", WebviewUrl::App(PathBuf::from(qs)))
         .title("VoxMind — Starting")
         .inner_size(460.0, 300.0)
         .resizable(false)
@@ -422,7 +423,21 @@ fn create_splash_window(app: &AppHandle, prefs_path: &PathBuf) {
         .center()
         .background_color(Color(r, g, b, 255))
         .visible(true)
-        .build();
+        .build()
+    {
+        let app_for_splash = app.clone();
+        let mgr_for_splash = Arc::clone(&state.manager);
+        splash.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { .. } = event {
+                // If the user closes the splash screen before the main window has opened,
+                // stop sidecar services and exit cleanly instead of leaving orphan processes.
+                if app_for_splash.get_webview_window("main").is_none() {
+                    mgr_for_splash.stop_all();
+                    app_for_splash.exit(0);
+                }
+            }
+        });
+    }
 }
 
 fn setup_tray(app: &AppHandle, state: Arc<AppState>) {
@@ -512,7 +527,7 @@ fn setup_tray(app: &AppHandle, state: Arc<AppState>) {
         .build(app);
 }
 
-fn persist_window_bounds(win: &WebviewWindow, prefs_path: &PathBuf) {
+fn persist_window_bounds(win: &WebviewWindow, prefs_path: &Path) {
     let is_maximized = win.is_maximized().unwrap_or(false);
     if is_maximized {
         let existing = read_desktop_prefs(prefs_path);
@@ -533,7 +548,7 @@ fn persist_window_bounds(win: &WebviewWindow, prefs_path: &PathBuf) {
         return;
     }
 
-    if let (Ok(size), Ok(pos)) = (win.outer_size(), win.outer_position()) {
+    if let (Ok(size), Ok(pos)) = (win.inner_size(), win.outer_position()) {
         let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
         let logical_w = ((size.width as f64) / scale).round() as i32;
         let logical_h = ((size.height as f64) / scale).round() as i32;
@@ -606,7 +621,7 @@ fn create_main_window(
     let api_origin_nav = runtime.api_origin.clone();
     let app_for_dl = app.clone();
 
-    let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start_url))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start_url))
         .title("VoxMind")
         .inner_size(init_w, init_h)
         .min_inner_size(960.0, 620.0)
@@ -654,38 +669,47 @@ fn create_main_window(
             }
         });
 
-    if let Some(ref b) = saved_bounds {
-        if let (Some(x), Some(y)) = (b.x, b.y) {
-            builder = builder.position(x as f64, y as f64);
-        }
-    }
-
     let win = builder
         .build()
         .map_err(|e| format!("Failed creating main window: {e}"))?;
 
     if show_window {
+        // Apply saved physical screen position while the window is still hidden so there
+        // is no logical/physical DPI mismatch or visible jump; `inner_size(init_w, init_h)`
+        // already configured the exact logical dimensions for the monitor's scale factor.
         if let Some(ref b) = saved_bounds {
             if let (Some(x), Some(y)) = (b.x, b.y) {
                 let _ = win.set_position(PhysicalPosition::new(x, y));
             }
-            let _ = win.set_size(PhysicalSize::new(
-                (b.width as f64 * win.scale_factor().unwrap_or(1.0)).round() as u32,
-                (b.height as f64 * win.scale_factor().unwrap_or(1.0)).round() as u32,
-            ));
         }
 
+        let initial_max = saved_bounds.as_ref().map(|b| b.is_maximized).unwrap_or(true);
         let prefs_for_events = state.desktop_prefs_path.clone();
         let win_for_events = win.clone();
         let app_for_events = app.clone();
         let mgr_for_close = Arc::clone(&state.manager);
+        let bounds_gen = Arc::new(AtomicU64::new(0));
+        let last_maximized = Arc::new(AtomicBool::new(initial_max));
+
         win.on_window_event(move |event| match event {
             WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-                persist_window_bounds(&win_for_events, &prefs_for_events);
                 let is_max = win_for_events.is_maximized().unwrap_or(false);
-                dispatch_to_main(&app_for_events, "desktop:windowMaximized", &json!(is_max));
+                if last_maximized.swap(is_max, Ordering::Relaxed) != is_max {
+                    dispatch_to_main(&app_for_events, "desktop:windowMaximized", &json!(is_max));
+                }
+                let seq = bounds_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                let gen_ref = Arc::clone(&bounds_gen);
+                let win_ref = win_for_events.clone();
+                let prefs_ref = prefs_for_events.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    if gen_ref.load(Ordering::SeqCst) == seq {
+                        persist_window_bounds(&win_ref, &prefs_ref);
+                    }
+                });
             }
             WindowEvent::CloseRequested { .. } => {
+                bounds_gen.fetch_add(1, Ordering::SeqCst);
                 persist_window_bounds(&win_for_events, &prefs_for_events);
                 mgr_for_close.stop_all();
             }
@@ -695,7 +719,7 @@ fn create_main_window(
         if let Some(splash) = app.get_webview_window("splash") {
             let _ = splash.close();
         }
-        if saved_bounds.as_ref().map(|b| b.is_maximized).unwrap_or(true) {
+        if initial_max {
             let _ = win.maximize();
             dispatch_to_main(app, "desktop:windowMaximized", &json!(true));
         }
@@ -998,7 +1022,7 @@ fn main() {
                 }));
 
             if !cli_for_setup.smoke_test {
-                create_splash_window(&handle, &state_for_setup.desktop_prefs_path);
+                create_splash_window(&handle, &state_for_setup.desktop_prefs_path, &state_for_setup);
                 setup_tray(&handle, Arc::clone(&state_for_setup));
             }
 

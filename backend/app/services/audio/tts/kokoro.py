@@ -401,6 +401,12 @@ def evict_all_pipelines() -> int:
             if getattr(eng, "_pipeline", None) is not None:
                 eng._pipeline = None
                 evicted_refs += 1
+        try:
+            from app.services.audio import voice_sample
+
+            evicted_refs += voice_sample.evict_engines(cuda_only=False)
+        except Exception:
+            pass
         if keys or evicted_refs or onnx_evicted:
             gc.collect()
             try:
@@ -438,6 +444,12 @@ def evict_cuda_pipelines() -> int:
             if getattr(eng, "_device", None) == "cuda" and getattr(eng, "_pipeline", None) is not None:
                 eng._pipeline = None
                 evicted_refs += 1
+        try:
+            from app.services.audio import voice_sample
+
+            evicted_refs += voice_sample.evict_engines(cuda_only=True)
+        except Exception:
+            pass
         if cuda_keys or evicted_refs or onnx_evicted:
             gc.collect()
             try:

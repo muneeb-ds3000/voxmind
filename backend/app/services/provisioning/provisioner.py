@@ -230,6 +230,7 @@ class DownloadState:
     running: bool
     started_at: str
     finished_at: str | None = None
+    cancelled: bool = False
     _by_name: dict[str, Artifact] = field(default_factory=dict, repr=False)
 
     @property
@@ -257,7 +258,7 @@ class DownloadState:
     @property
     def overall_percent(self) -> float:
         active = self._active_artifacts()
-        if not active or (self.done and not self.failed):
+        if not active or (self.done and not self.failed and not self.cancelled):
             return 100.0
         tot = self.total_bytes
         if tot <= 0:
@@ -276,7 +277,7 @@ class DownloadState:
 
     @property
     def eta_seconds(self) -> int | None:
-        if self.failed:
+        if self.failed or self.cancelled:
             return None
         if self.done:
             return 0
@@ -291,6 +292,13 @@ class DownloadState:
 _state: DownloadState | None = None
 _active_progress: ArtifactProgress | None = None
 _progress_lock = threading.Lock()
+_cancel_event = threading.Event()
+
+
+class DownloadCancelledError(RuntimeError):
+    """Raised cooperatively when the user cancels an active model/runtime download."""
+
+    is_download_cancelled = True
 
 
 def _update_artifact_progress(
@@ -354,6 +362,8 @@ def _update_artifact_progress(
 def _report_active_progress(
     downloaded_bytes: int, total_bytes: int, detail: str | None = None
 ) -> None:
+    if _cancel_event.is_set():
+        raise DownloadCancelledError("Download cancelled by user.")
     prog = _active_progress
     if prog is not None:
         _update_artifact_progress(prog, downloaded_bytes, total_bytes, detail)
@@ -361,6 +371,26 @@ def _report_active_progress(
 
 class DownloadInProgressError(RuntimeError):
     """Raised when a download is requested while one is already running."""
+
+
+def cancel_download() -> DownloadState | None:
+    """Cooperatively cancel an active download job (or return the last state)."""
+    state = _state
+    if state is None:
+        return None
+    _cancel_event.set()
+    with _progress_lock:
+        if state.running:
+            state.cancelled = True
+            for prog in state.artifacts:
+                if prog.status == "downloading":
+                    prog.detail = "Cancelling…"
+                    prog.bytes_per_second = 0.0
+                    prog.eta_seconds = None
+                elif prog.status == "pending":
+                    prog.status = "cancelled"
+                    prog.detail = "Cancelled"
+    return state
 
 
 def get_download_state() -> DownloadState | None:
@@ -390,6 +420,7 @@ def begin_download(tier: Tier) -> DownloadState:
     global _state
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
+    _cancel_event.clear()
 
     raw_weights = weights_for(tier)
     # In pure kokoro-onnx desktop builds (torch/kokoro stripped, A1), expand the
@@ -474,6 +505,7 @@ def begin_fast_mode_download(tier: str = "C") -> DownloadState:
         raise ValueError(f"Unsupported Fast Mode tier: {tier!r}")
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
+    _cancel_event.clear()
 
     target_tier = Tier.B if norm == "B" else Tier.C
     target_model = (
@@ -539,6 +571,7 @@ def begin_tts_accel_download(precision: str = "fp32") -> DownloadState:
         raise ValueError(f"Unsupported Kokoro ONNX precision: {precision!r}")
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
+    _cancel_event.clear()
 
     if normalized == "int8":
         model_art = Artifact(
@@ -619,6 +652,7 @@ def begin_tts_runtime_download(
         raise ValueError(f"Unsupported speech runtime kind: {kind!r}")
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
+    _cancel_event.clear()
 
     art = Artifact(
         name=f"tts-runtime-{norm}",
@@ -659,6 +693,7 @@ def _begin_custom_artifacts_download(
     global _state
     if is_running():
         raise DownloadInProgressError("A model download is already in progress.")
+    _cancel_event.clear()
     progresses: list[ArtifactProgress] = []
     by_name: dict[str, Artifact] = {}
     for art in artifacts:
@@ -800,6 +835,14 @@ def run_download() -> None:
         return
     try:
         for prog in state.artifacts:
+            if _cancel_event.is_set():
+                with _progress_lock:
+                    state.cancelled = True
+                    for rem in state.artifacts:
+                        if rem.status == "pending":
+                            rem.status = "cancelled"
+                            rem.detail = "Cancelled"
+                break
             if prog.status != "pending":
                 continue
             art = state._by_name.get(prog.name)
@@ -828,6 +871,20 @@ def run_download() -> None:
                     prog.bytes_per_second = 0.0
                     prog.eta_seconds = 0
                     prog.detail = "Ready"
+            except DownloadCancelledError:
+                with _progress_lock:
+                    prog.status = "cancelled"
+                    prog.error = None
+                    prog.bytes_per_second = 0.0
+                    prog.eta_seconds = None
+                    prog.detail = "Cancelled"
+                    state.cancelled = True
+                    for rem in state.artifacts:
+                        if rem.status == "pending":
+                            rem.status = "cancelled"
+                            rem.detail = "Cancelled"
+                logger.info("Download cancelled by user during %s", art.name)
+                break
             except Exception as exc:  # noqa: BLE001 - report, don't crash the job
                 with _progress_lock:
                     prog.status = "failed"
@@ -839,7 +896,9 @@ def run_download() -> None:
             finally:
                 _active_progress = None
         if (
-            state.tier == Tier.D.value
+            not state.cancelled
+            and not _cancel_event.is_set()
+            and state.tier == Tier.D.value
             and not nltk_punkt_present()
             and "pytest" not in sys.modules
         ):
@@ -1035,30 +1094,39 @@ def _download_url(
     if resume_from:
         req.add_header("Range", f"bytes={resume_from}-")
 
-    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
-        resp_status = getattr(resp, "status", None)
-        if resume_from and resp_status == 200:
-            # Origin ignored Range and returned the full body from offset 0.
-            resume_from = 0
-        mode = "ab" if resume_from else "wb"
-        downloaded = resume_from
-        content_len = resp.headers.get("Content-Length")
-        total = (
-            (resume_from + int(content_len))
-            if content_len and content_len.isdigit()
-            else 0
-        )
-        with open(part, mode) as fh:
-            if on_progress is not None:
-                on_progress(downloaded, total, "Downloading…")
-            while True:
-                block = resp.read(chunk_size)
-                if not block:
-                    break
-                fh.write(block)
-                downloaded += len(block)
+    if _cancel_event.is_set():
+        raise DownloadCancelledError("Download cancelled by user.")
+
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
+            resp_status = getattr(resp, "status", None)
+            if resume_from and resp_status == 200:
+                # Origin ignored Range and returned the full body from offset 0.
+                resume_from = 0
+            mode = "ab" if resume_from else "wb"
+            downloaded = resume_from
+            content_len = resp.headers.get("Content-Length")
+            total = (
+                (resume_from + int(content_len))
+                if content_len and content_len.isdigit()
+                else 0
+            )
+            with open(part, mode) as fh:
                 if on_progress is not None:
                     on_progress(downloaded, total, "Downloading…")
+                while True:
+                    if _cancel_event.is_set():
+                        raise DownloadCancelledError("Download cancelled by user.")
+                    block = resp.read(chunk_size)
+                    if not block:
+                        break
+                    fh.write(block)
+                    downloaded += len(block)
+                    if on_progress is not None:
+                        on_progress(downloaded, total, "Downloading…")
+    except DownloadCancelledError:
+        part.unlink(missing_ok=True)
+        raise
 
     if art.sha256:
         hasher = hashlib.sha256()

@@ -12,6 +12,9 @@ import hashlib
 import json
 import logging
 import os
+import shutil
+import threading
+import uuid
 from pathlib import Path
 
 from app.core.config import settings
@@ -21,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 _CACHE_VERSION = "v1"
 _MAX_CACHE_ENTRIES = 2000
+_MAX_CACHE_BYTES = 500 * 1024 * 1024  # 500 MB automatic LRU disk ceiling
+_PRUNE_LOCK = threading.Lock()
+_WRITES_SINCE_PRUNE = 0
+_PRUNE_EVERY_N_WRITES = 20
 
 
 def _cache_root() -> Path:
@@ -86,15 +93,81 @@ def load_cached_segment(engine: object, text: str) -> AudioData | None:
         return None
 
 
+def _prune_cache_if_needed(*, force: bool = False) -> int:
+    """Enforce ``_MAX_CACHE_ENTRIES`` and ``_MAX_CACHE_BYTES`` via oldest-mtime LRU eviction."""
+    global _WRITES_SINCE_PRUNE
+    if not _PRUNE_LOCK.acquire(blocking=force):
+        return 0
+    try:
+        if not force:
+            _WRITES_SINCE_PRUNE += 1
+            if _WRITES_SINCE_PRUNE < _PRUNE_EVERY_N_WRITES:
+                return 0
+        _WRITES_SINCE_PRUNE = 0
+        root = _cache_root()
+        if not root.is_dir():
+            return 0
+        entries: list[tuple[float, int, Path]] = []
+        total_bytes = 0
+        for pcm_file in root.rglob("*.pcm"):
+            if pcm_file.name.startswith("."):
+                continue
+            try:
+                st = pcm_file.stat()
+                sz = int(st.st_size)
+                entries.append((st.st_mtime, sz, pcm_file))
+                total_bytes += sz
+            except OSError:
+                continue
+        if len(entries) <= _MAX_CACHE_ENTRIES and total_bytes <= _MAX_CACHE_BYTES:
+            return 0
+        entries.sort(key=lambda item: item[0])  # oldest first
+        removed = 0
+        remaining = len(entries)
+        for _mtime, sz, pcm_file in entries:
+            if remaining <= _MAX_CACHE_ENTRIES and total_bytes <= _MAX_CACHE_BYTES:
+                break
+            try:
+                pcm_file.unlink(missing_ok=True)
+                pcm_file.with_suffix(".json").unlink(missing_ok=True)
+                total_bytes = max(0, total_bytes - sz)
+                remaining -= 1
+                removed += 1
+            except OSError:
+                pass
+        return removed
+    finally:
+        _PRUNE_LOCK.release()
+
+
+def cache_stats() -> dict[str, int]:
+    """Return current on-disk byte size and segment count of the TTS segment cache."""
+    root = _cache_root()
+    if not root.is_dir():
+        return {"bytes": 0, "entries": 0}
+    total_bytes = 0
+    entries = 0
+    for p in root.rglob("*"):
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        try:
+            total_bytes += int(p.stat().st_size)
+            if p.suffix == ".pcm":
+                entries += 1
+        except OSError:
+            pass
+    return {"bytes": total_bytes, "entries": entries}
+
+
 def save_cached_segment(engine: object, text: str, audio: AudioData) -> None:
     """Atomically store one synthesized segment's PCM + timings on disk."""
     if not _is_cacheable_engine(engine) or not audio.pcm:
         return
     key = segment_cache_key(engine, text)
     pcm_path, meta_path = _paths_for(key)
-    pid = os.getpid()
-    tmp_pcm = pcm_path.with_name(f".{key}.{pid}.tmp.pcm")
-    tmp_meta = meta_path.with_name(f".{key}.{pid}.tmp.json")
+    nonce = f"{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}"
+    tmp_pcm = pcm_path.with_name(f".{key}.{nonce}.tmp.pcm")
+    tmp_meta = meta_path.with_name(f".{key}.{nonce}.tmp.json")
     try:
         pcm_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_pcm.write_bytes(audio.pcm)
@@ -110,6 +183,7 @@ def save_cached_segment(engine: object, text: str, audio: AudioData) -> None:
         tmp_meta.write_text(json.dumps(meta_payload), encoding="utf-8")
         os.replace(tmp_pcm, pcm_path)
         os.replace(tmp_meta, meta_path)
+        _prune_cache_if_needed()
     except Exception as exc:
         logger.debug("TTS segment cache write skipped for %s: %s", key[:12], exc)
         tmp_pcm.unlink(missing_ok=True)
@@ -121,12 +195,6 @@ def clear_cache() -> int:
     root = _cache_root()
     if not root.is_dir():
         return 0
-    count = 0
-    for f in root.rglob("*.pcm"):
-        try:
-            f.unlink(missing_ok=True)
-            f.with_suffix(".json").unlink(missing_ok=True)
-            count += 1
-        except OSError:
-            pass
+    count = sum(1 for p in root.rglob("*.pcm") if not p.name.startswith("."))
+    shutil.rmtree(root, ignore_errors=True)
     return count

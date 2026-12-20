@@ -13,6 +13,7 @@ import { systemApi } from '@/lib/api/endpoints';
 
 export interface JobProgressPush {
   processed_content_id: number;
+  file_id?: number | null;
   stage: string;
   current: number;
   total: number;

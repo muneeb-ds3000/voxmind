@@ -199,6 +199,7 @@ def refine_file_endpoint(
 
     # Flip synchronously so a concurrent request 409s race-free (as elsewhere).
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
     job_progress.start(
         pc.id,
         "Refining summary" if mode is OutputMode.SUMMARIZE else "Refining explanation",

@@ -555,19 +555,38 @@ function DownloadStep({
   const progress = useDownloadProgress(started);
   const data = progress.data;
 
+  const [cancelling, setCancelling] = useState(false);
+
   const artifacts = data?.artifacts ?? [];
   const allDone = data?.finished ?? false;
   const failed = data?.failed ?? false;
+  const cancelled = data?.cancelled ?? false;
 
   const overallPercent = Math.max(0, Math.min(100, data?.overall_percent ?? 0));
   const downloadedBytes = data?.downloaded_bytes ?? 0;
   const totalBytes = data?.total_bytes ?? 0;
   const speedText = formatTransferSpeed(data?.bytes_per_second ?? 0);
   const etaText = allDone
-    ? failed
-      ? 'Download interrupted'
-      : 'All models ready'
-    : formatEta(data?.eta_seconds);
+    ? cancelled
+      ? 'Download cancelled'
+      : failed
+        ? 'Download interrupted'
+        : 'All models ready'
+    : cancelled
+      ? 'Cancelling…'
+      : formatEta(data?.eta_seconds);
+
+  const handleCancel = async () => {
+    setCancelling(true);
+    try {
+      const res = await systemApi.cancelDownload();
+      queryClient.setQueryData(queryKeys.setupProgress, res);
+    } catch {
+      toast.error('Could not cancel download.');
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   useEffect(() => {
     if (!allDone) return;
@@ -579,21 +598,23 @@ function DownloadStep({
     <div>
       <div className="text-center">
         <Companion
-          mood={allDone && !failed ? 'happy' : started ? 'thinking' : 'idle'}
+          mood={allDone && !failed && !cancelled ? 'happy' : started && !allDone ? 'thinking' : 'idle'}
           size="lg"
           className="mx-auto"
         />
         <h1 className="mt-5 font-display text-h1 font-bold text-ink">
           {allDone
-            ? failed
-              ? 'Download paused on an item'
-              : 'All set!'
+            ? cancelled
+              ? 'Download cancelled'
+              : failed
+                ? 'Download paused on an item'
+                : 'All set!'
             : started
               ? 'Downloading models…'
               : 'Ready to download'}
         </h1>
         <p className="mt-2 text-body text-muted">
-          {allDone && !failed
+          {allDone && !failed && !cancelled
             ? 'Your models are ready. Everything runs on this computer from here.'
             : 'We’ll fetch only the models your setup needs. You can keep using the app once it’s done.'}
         </p>
@@ -646,14 +667,16 @@ function DownloadStep({
                 <div
                   className={cn(
                     'h-full rounded-full transition-[width] duration-300',
-                    allDone && !failed
+                    allDone && !failed && !cancelled
                       ? 'bg-mint'
                       : failed
                         ? 'bg-coral'
-                        : 'bg-gradient-to-r from-mint to-blue',
+                        : cancelled
+                          ? 'bg-muted/50'
+                          : 'bg-gradient-to-r from-mint to-blue',
                   )}
                   style={{
-                    width: `${allDone && !failed ? 100 : Math.max(overallPercent > 0 ? 3 : 0, overallPercent)}%`,
+                    width: `${allDone && !failed && !cancelled ? 100 : Math.max(overallPercent > 0 ? 3 : 0, overallPercent)}%`,
                   }}
                 />
               </div>
@@ -708,6 +731,9 @@ function DownloadStep({
                           Failed
                         </p>
                       )}
+                      {artifact.status === 'cancelled' && (
+                        <p className="text-caption text-muted">Cancelled</p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -721,7 +747,17 @@ function DownloadStep({
       <PrereqNote />
 
       <div className="mt-7 flex justify-end gap-2.5">
-        {started && allDone && failed && (
+        {started && !allDone && (
+          <Button
+            variant="secondary"
+            loading={cancelling}
+            disabled={cancelled}
+            onClick={() => void handleCancel()}
+          >
+            {cancelled ? 'Cancelling…' : 'Cancel download'}
+          </Button>
+        )}
+        {started && allDone && (failed || cancelled) && (
           <Button
             variant="secondary"
             leadingIcon={<Download className="size-4" aria-hidden="true" />}
@@ -733,10 +769,10 @@ function DownloadStep({
         <Button
           disabled={started && !allDone}
           onClick={onFinish}
-          trailingIcon={allDone && !failed ? undefined : <ChevronRight className="size-4" aria-hidden="true" />}
+          trailingIcon={allDone && !failed && !cancelled ? undefined : <ChevronRight className="size-4" aria-hidden="true" />}
         >
           {allDone
-            ? failed
+            ? failed || cancelled
               ? 'Continue anyway'
               : 'Start using VoxMind'
             : started

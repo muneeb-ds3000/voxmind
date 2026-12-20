@@ -84,7 +84,12 @@ def run_audio_generation(
             return
 
         prof = get_active_profile(tier)
-        onnx_active = kokoro_onnx_backend.status_dict().get("active_backend")
+        engine_mode = getattr(uf.user, "tts_engine_mode", "kokoro") or "kokoro"
+        onnx_active = (
+            kokoro_onnx_backend.status_dict().get("active_backend")
+            if engine_mode != "piper_turbo"
+            else "piper-onnx-cpu"
+        )
         tts_lane: ai_queue.LaneName = (
             "llm"
             if prof.strict_sequential or onnx_active == "kokoro-onnx-cuda"
@@ -92,6 +97,7 @@ def run_audio_generation(
         )
 
         file_crud.update_status(db, pc, ProcessingStatus.GENERATING_AUDIO)
+        job_progress.set_owner(pc.id, uf.user_id, file_id=uf.id)
         job_progress.ensure_started(pc.id, "Generating audio")
 
         try:
@@ -121,10 +127,16 @@ def run_audio_generation(
                     ),
                 )
 
-                # Release resident Ollama LLM on strict-sequential profiles before
-                # loading Kokoro into RAM/VRAM.
+                # Release resident Ollama/llama-server LLM on strict-sequential profiles
+                # OR on <=12 GB VRAM GPUs before starting CUDA Kokoro to prevent VRAM OOM.
                 prof = get_active_profile(tier)
-                if prof.strict_sequential and has_llm(tier) and prof.model:
+                vram_gb = getattr(getattr(decision, "signals", None), "vram_gb", None)
+                tight_gpu_for_cuda_tts = (
+                    onnx_active == "kokoro-onnx-cuda"
+                    and vram_gb is not None
+                    and float(vram_gb) <= 13.0
+                )
+                if (prof.strict_sequential or tight_gpu_for_cuda_tts) and has_llm(tier):
                     ollama_client.unload_model(prof.model)
 
                 new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)

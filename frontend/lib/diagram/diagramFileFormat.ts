@@ -1,4 +1,5 @@
 import type { DiagramCanvasBackground, DiagramStudioState } from '@/lib/api/endpoints';
+import { sanitizeSvgMarkup } from './svgSanitize';
 
 export interface VoxDiagramFileV1 {
   format: 'voxmind-diagram';
@@ -89,6 +90,19 @@ function normalizeState(raw: Record<string, unknown>, fallbackTitle: string): Di
   const direction: 'TB' | 'LR' = rawDir === 'LR' ? 'LR' : 'TB';
   const background = normalizeBackground(flowObj.background);
 
+  const rawNodes = Array.isArray(flowObj.nodes) ? flowObj.nodes : [];
+  const sanitizedNodes = rawNodes.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return entry;
+    }
+    const nodeObj = entry as Record<string, unknown>;
+    if (typeof nodeObj.custom_svg === 'string') {
+      const cleaned = sanitizeSvgMarkup(nodeObj.custom_svg);
+      return { ...nodeObj, custom_svg: cleaned || null };
+    }
+    return entry;
+  });
+
   return {
     active_engine: raw.active_engine === 'whiteboard' ? 'whiteboard' : 'flow',
     diagram_type:
@@ -100,7 +114,7 @@ function normalizeState(raw: Record<string, unknown>, fallbackTitle: string): Di
         ? raw.title.trim()
         : fallbackTitle,
     flow: {
-      nodes: Array.isArray(flowObj.nodes) ? flowObj.nodes : [],
+      nodes: sanitizedNodes,
       edges: Array.isArray(flowObj.edges) ? flowObj.edges : [],
       direction,
       ...(background ? { background } : {}),

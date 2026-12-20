@@ -199,12 +199,32 @@ export function useFileDetail(
   const status = detail.data?.status;
   const isRunning = status !== undefined && !isTerminalStatus(status);
 
-  // Multiplexed SSE push bus (A3): instant progress & completion push while a job is running.
+  // Multiplexed SSE push bus (A3): patch step progress directly in memory without
+  // triggering redundant HTTP /status refetches on every tick.
   useAppEvents({
     enabled: isRunning,
     onJobProgress: (ev) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.fileStatus(id), exact: true });
+      if (ev.file_id != null && ev.file_id !== id) {
+        return;
+      }
+      queryClient.setQueryData<FileStatus>(queryKeys.fileStatus(id), (prev) => ({
+        status: prev?.status ?? status ?? 'EXTRACTING',
+        error_message: prev?.error_message ?? null,
+        progress: {
+          stage: ev.stage,
+          current: ev.current,
+          total: ev.total,
+          determinate: ev.determinate,
+          elapsed_seconds: ev.elapsed_seconds,
+          eta_seconds: ev.eta_seconds,
+          done: ev.done,
+          queued: ev.queued,
+          queue_position: ev.queue_position,
+          waiting_for: ev.waiting_for,
+        },
+      }));
       if (ev.done || ev.cancelled) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.fileStatus(id), exact: true });
         void queryClient.invalidateQueries({ queryKey: queryKeys.file(id), exact: true });
         void queryClient.invalidateQueries({ queryKey: queryKeys.audioInfo(id) });
       }

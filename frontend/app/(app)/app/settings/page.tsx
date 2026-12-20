@@ -19,7 +19,7 @@ import { useMotionDisabled } from '@/components/ui/Motion';
 import { Segmented } from '@/components/ui/Segmented';
 import { Skeleton } from '@/components/ui/States';
 import { ApiError } from '@/lib/api/client';
-import { authApi, filesApi, userApi } from '@/lib/api/endpoints';
+import { authApi, filesApi, systemApi, userApi } from '@/lib/api/endpoints';
 import { queryKeys, useFiles } from '@/lib/hooks/queries';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
@@ -452,9 +452,35 @@ function DataTab() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+
+  const cacheQuery = useQuery({
+    queryKey: ['system', 'cache'],
+    queryFn: systemApi.cacheStats,
+    staleTime: 15_000,
+  });
 
   const count = files?.length ?? 0;
   const totalBytes = (files ?? []).reduce((sum, f) => sum + f.size_bytes, 0);
+  const cacheBytes = cacheQuery.data?.total_bytes ?? 0;
+  const cacheEntries = cacheQuery.data?.total_entries ?? 0;
+
+  const handleClearCaches = async () => {
+    setClearingCache(true);
+    try {
+      const res = await systemApi.clearCaches();
+      await queryClient.invalidateQueries({ queryKey: ['system', 'cache'] });
+      toast.success(
+        res.freed_bytes > 0
+          ? `Cleared ${formatBytes(res.freed_bytes)} of temporary caches.`
+          : 'Temporary caches are already empty.',
+      );
+    } catch {
+      toast.error('Could not clear temporary caches. Try again.');
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   const deleteAll = async () => {
     setDeleting(true);
@@ -494,6 +520,57 @@ function DataTab() {
           Everything is stored on this computer. There is no cloud copy to export
           — your files are already local.
         </p>
+      </Card>
+
+      <Card className="p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h3 className="font-display text-h3 font-bold text-ink">
+              Temporary caches
+            </h3>
+            <p className="mt-1 text-caption text-muted">
+              Cached audio segments, document extraction snapshots, and voice
+              previews speed up repeat actions. Clearing them never deletes your
+              documents or notes.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            loading={clearingCache}
+            disabled={cacheEntries === 0 && cacheBytes === 0}
+            onClick={() => void handleClearCaches()}
+          >
+            Clear cache
+          </Button>
+        </div>
+        {cacheQuery.data && (
+          <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl border border-line bg-paper-alt/60 p-3 text-caption">
+            <div>
+              <p className="font-semibold text-ink tabular">
+                {formatBytes(cacheQuery.data.tts_segments.bytes)}
+              </p>
+              <p className="text-[11px] text-muted">
+                Audio cache ({cacheQuery.data.tts_segments.entries})
+              </p>
+            </div>
+            <div>
+              <p className="font-semibold text-ink tabular">
+                {formatBytes(cacheQuery.data.extraction.bytes)}
+              </p>
+              <p className="text-[11px] text-muted">
+                Extraction ({cacheQuery.data.extraction.entries})
+              </p>
+            </div>
+            <div>
+              <p className="font-semibold text-ink tabular">
+                {formatBytes(cacheQuery.data.voice_samples.bytes)}
+              </p>
+              <p className="text-[11px] text-muted">
+                Voice previews ({cacheQuery.data.voice_samples.entries})
+              </p>
+            </div>
+          </div>
+        )}
       </Card>
 
       <Card className="border-coral/30 p-6">

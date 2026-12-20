@@ -88,6 +88,20 @@ def get_or_render(voice_id: str) -> Path:
     return path
 
 
+def evict_engines(*, cuda_only: bool = False) -> int:
+    """Release cached voice-preview ``KokoroEngine`` instances to reclaim RAM/VRAM."""
+    with _lock:
+        if cuda_only:
+            keys = [k for k in list(_engines) if k.endswith(":cuda")]
+        else:
+            keys = list(_engines)
+        for k in keys:
+            eng = _engines.pop(k, None)
+            if eng is not None and getattr(eng, "_pipeline", None) is not None:
+                eng._pipeline = None
+        return len(keys)
+
+
 def render_preview_wav_bytes(voice_id: str | None, spoken_text: str) -> bytes:
     """Synthesize a custom pronunciation preview phrase to in-memory WAV bytes."""
     clean = (spoken_text or "").strip()

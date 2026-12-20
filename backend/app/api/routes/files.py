@@ -111,7 +111,7 @@ router = APIRouter(prefix="/files", tags=["files"])
     status_code=status.HTTP_201_CREATED,
     summary="Upload a file for processing",
 )
-async def upload_file(
+def upload_file(
     current_user: CurrentUser,
     db: DbSession,
     background_tasks: BackgroundTasks,
@@ -129,16 +129,16 @@ async def upload_file(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)
         ) from exc
 
-    content = await file.read()
+    # 1b-c. Bounded chunked read: reject files exceeding MAX_UPLOAD_SIZE_MB immediately
+    # without buffering an arbitrarily large upload into Python RAM.
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    content = file.file.read(max_bytes + 1)
 
-    # 1b. Non-empty (else 400).
     if len(content) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty."
         )
 
-    # 1c. Within the size limit (else 413).
-    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     if len(content) > max_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -220,8 +220,8 @@ Every file you drop into VoxMind flows through five modular stages without ever 
 
 - **Format Normalization:** Accepts PDF, DOCX, PPTX, EPUB, RTF, TXT, Markdown, and 5 image formats up to 50 MB.
 - **Structure & Layout Extraction:** Preserves headings, lists, emphasis, and tables while automatically routing scanned pages to local OCR.
-- **Optional Image Understanding:** Describes diagrams and embedded figures when running on Tier A or Tier B hardware.
-- **AI Text Understanding:** Generates structured **Summaries** (all tiers) or plain-language **Explanations** (Tier A and Tier B).
+- **Optional Image Understanding:** Describes diagrams and embedded figures when running on Tier A, Tier B, or Tier C hardware.
+- **AI Text Understanding:** Generates structured **Summaries** (all tiers) or plain-language **Explanations** (Tier A, Tier B, and Tier C).
 - **Neural Speech Synthesis:** Converts any output mode into natural spoken audio with per-line mute control.
 
 ## 2. Hardware-Adaptive Four-Tier Architecture
@@ -1075,6 +1075,7 @@ def process_file_endpoint(
 
     is_document_pass = pc.status is not ProcessingStatus.PENDING_OCR
     file_crud.update_status(db, pc, ProcessingStatus.EXTRACTING)
+    job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
     job_progress.start(
         pc.id,
         "Analyzing images" if is_document_pass else "Reading pages",
@@ -1144,6 +1145,7 @@ def summarize_file_endpoint(
     )
 
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
     job_progress.start(pc.id, "Summarizing")
     background_tasks.add_task(run_summarize, db.get_bind(), pc.id, options)
     return _file_detail(db, uf)
@@ -1208,6 +1210,7 @@ def explain_file_endpoint(
             ) from exc
 
     file_crud.update_status(db, pc, ProcessingStatus.SUMMARIZING)
+    job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
     job_progress.start(pc.id, "Explaining")
     background_tasks.add_task(run_explain, db.get_bind(), pc.id, options)
     return _file_detail(db, uf)

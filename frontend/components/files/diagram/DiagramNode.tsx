@@ -45,6 +45,7 @@ import {
   ensureSvgContourMeasured,
   useSvgContourVersion,
 } from '@/lib/diagram/svgContourSampler';
+import { sanitizeSvgMarkup } from '@/lib/diagram/svgSanitize';
 import { cssBorderStyleFor, strokeDashArrayFor } from '@/lib/diagram/strokePatterns';
 import type { NormalizedPort } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
@@ -392,7 +393,8 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
     </div>
   ) : null;
 
-  const resolvedCustomSvg = data.customSvg || customStored?.svgBody;
+  const rawCustomSvg = data.customSvg || customStored?.svgBody;
+  const resolvedCustomSvg = rawCustomSvg ? sanitizeSvgMarkup(rawCustomSvg) : undefined;
   const resolvedCustomVb = data.customViewBox || customStored?.viewBox || '0 0 120 100';
   const contourKey =
     shapeId === 'core.custom_svg'
@@ -513,7 +515,7 @@ function DiagramNodeInner({ id, data, selected, width, height }: NodeProps<Diagr
   // 0a. Freehand Pen Sketch Node (`core.freehand`)
   // ---------------------------------------------------------------------------
   if (shapeId === 'core.freehand' || def?.cardKind === 'freehand') {
-    const svgContent = data.customSvg || '';
+    const svgContent = sanitizeSvgMarkup(data.customSvg || '');
     const vb = data.customViewBox || '0 0 100 100';
     return (
       <div

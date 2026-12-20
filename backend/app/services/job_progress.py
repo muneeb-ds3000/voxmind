@@ -31,10 +31,14 @@ from app.services import event_bus
 
 def _emit_snapshot(processed_content_id: int, job: "JobProgress") -> None:
     """Publish a lightweight snapshot to the multiplexed SSE bus (never blocks)."""
+    pc_id = int(processed_content_id)
+    owner_id = _owners.get(pc_id)
+    file_id = _file_ids.get(pc_id)
     event_bus.publish(
         "job_progress",
         {
-            "processed_content_id": int(processed_content_id),
+            "processed_content_id": pc_id,
+            "file_id": file_id,
             "stage": job.stage,
             "current": job.current,
             "total": job.total,
@@ -47,11 +51,14 @@ def _emit_snapshot(processed_content_id: int, job: "JobProgress") -> None:
             "elapsed_seconds": round(job.elapsed_seconds, 2),
             "eta_seconds": job.eta_seconds,
         },
+        user_id=owner_id,
     )
 
 # One entry per in-flight job. A dict rather than a cache: entries are removed
 # when the job ends, so it cannot grow without bound.
 _jobs: dict[int, "JobProgress"] = {}
+_owners: dict[int, int] = {}
+_file_ids: dict[int, int] = {}
 _abort_callbacks: dict[int, Callable[[], None]] = {}
 _FINISHED_TTL_SECONDS = 300.0
 _MAX_JOBS = 256
@@ -60,6 +67,21 @@ _ACTIVE_JOB_ID: ContextVar[int | None] = ContextVar("voxmind_active_job_id", def
 # BackgroundTasks may run on a worker thread, so mutation is guarded. The
 # critical sections are a few field writes — contention is not a concern.
 _lock = threading.RLock()
+
+
+def set_owner(
+    processed_content_id: int,
+    user_id: int | None,
+    *,
+    file_id: int | None = None,
+) -> None:
+    """Associate a job with its owning ``user_id`` (and optional ``file_id``) for SSE."""
+    with _lock:
+        pc_id = int(processed_content_id)
+        if user_id is not None:
+            _owners[pc_id] = int(user_id)
+        if file_id is not None:
+            _file_ids[pc_id] = int(file_id)
 
 
 class JobCancelledError(RuntimeError):
@@ -76,12 +98,16 @@ def _prune_locked(now: float | None = None) -> None:
     ]
     for k in expired:
         _jobs.pop(k, None)
+        _owners.pop(k, None)
+        _file_ids.pop(k, None)
     if len(_jobs) > _MAX_JOBS:
         finished = sorted(
             ((job.finished_at or 0.0, k) for k, job in _jobs.items() if job.finished_at is not None)
         )
         for _, k in finished[: max(0, len(_jobs) - _MAX_JOBS)]:
             _jobs.pop(k, None)
+            _owners.pop(k, None)
+            _file_ids.pop(k, None)
 
 
 @dataclass
@@ -328,6 +354,8 @@ def clear(processed_content_id: int) -> None:
     with _lock:
         _abort_callbacks.pop(processed_content_id, None)
         _jobs.pop(processed_content_id, None)
+        _owners.pop(processed_content_id, None)
+        _file_ids.pop(processed_content_id, None)
 
 
 def discard_if_unfinished(processed_content_id: int) -> None:

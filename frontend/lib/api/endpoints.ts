@@ -29,6 +29,8 @@ import type {
   AudioLiveStatus,
   AudioTimingsResponse,
   AuthConfigResponse,
+  CacheClearResponse,
+  CacheStatsResponse,
   CodeStudyResponse,
   CollectionChatResponse,
   CollectionCreate,
@@ -691,6 +693,15 @@ export const systemApi = {
 
   /** 404 until a download has been started at least once. */
   progress: () => api.get<DownloadProgress>('/api/system/setup/progress'),
+
+  /** Cooperatively cancel an active backend model or accelerator download. */
+  cancelDownload: () => api.post<DownloadProgress>('/api/system/setup/cancel'),
+
+  /** Disk usage statistics for temporary audio, extraction, and voice-sample caches. */
+  cacheStats: () => api.get<CacheStatsResponse>('/api/system/cache'),
+
+  /** Clear temporary audio, extraction, and voice-sample caches without touching user documents. */
+  clearCaches: () => api.delete<CacheClearResponse>('/api/system/cache'),
 
   /** Removes other tiers' weights after a switch. */
   cleanup: () => api.post<{ detail: string }>('/api/system/setup/cleanup'),

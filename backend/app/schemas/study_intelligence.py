@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.services.svg_sanitize import sanitize_svg_markup
 
 
 class DocumentChatRequest(BaseModel):
@@ -143,6 +145,11 @@ class DiagramNodeSpec(BaseModel):
     z_index: int | None = None
     locked: bool | None = None
 
+    @field_validator("custom_svg", mode="after")
+    @classmethod
+    def _sanitize_custom_svg(cls, value: str | None) -> str | None:
+        return sanitize_svg_markup(value)
+
 
 class DiagramEdgeSpec(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
@@ -206,3 +213,8 @@ class DiagramSketchRecognizeResponse(BaseModel):
     search_keywords: list[str] = Field(default_factory=list)
     suggested_shape_ids: list[str] = Field(default_factory=list)
     reconstructed_svg: str | None = Field(default=None, max_length=8000)
+
+    @field_validator("reconstructed_svg", mode="after")
+    @classmethod
+    def _sanitize_reconstructed_svg(cls, value: str | None) -> str | None:
+        return sanitize_svg_markup(value)

@@ -53,7 +53,7 @@ impl Default for CudaDownloadState {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct InstalledCudaInfo {
     pub installed: bool,
     pub version: Option<String>,
@@ -61,19 +61,6 @@ pub struct InstalledCudaInfo {
     pub version_matches: bool,
     pub size_bytes: u64,
     pub ollama_bin: Option<PathBuf>,
-}
-
-impl Default for InstalledCudaInfo {
-    fn default() -> Self {
-        Self {
-            installed: false,
-            version: None,
-            backend: None,
-            version_matches: false,
-            size_bytes: 0,
-            ollama_bin: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]

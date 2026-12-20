@@ -1,8 +1,11 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+
+const KEEP_ALIVE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct StaticServerHandle {
     pub origin: String,
@@ -150,22 +153,24 @@ async fn write_simple_response(
     stream.flush().await
 }
 
-async fn handle_connection(mut stream: TcpStream, root_canon: Arc<PathBuf>) {
+async fn handle_connection(stream: TcpStream, root_canon: Arc<PathBuf>) {
+    // Keep BufReader alive across HTTP/1.1 keep-alive requests so pipelined bytes
+    // already read from the socket are never discarded between loop iterations.
+    let mut reader = BufReader::new(stream);
     loop {
-        let mut reader = BufReader::new(&mut stream);
         let mut request_line = String::new();
-        match reader.read_line(&mut request_line).await {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
+        match tokio::time::timeout(KEEP_ALIVE_IDLE_TIMEOUT, reader.read_line(&mut request_line)).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
+            Ok(Ok(_)) => {}
         }
 
         let mut keep_alive = true;
         // Consume request headers
         loop {
             let mut line = String::new();
-            match reader.read_line(&mut line).await {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {
+            match tokio::time::timeout(KEEP_ALIVE_IDLE_TIMEOUT, reader.read_line(&mut line)).await {
+                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
+                Ok(Ok(_)) => {
                     if line == "\r\n" || line == "\n" {
                         break;
                     }
@@ -179,12 +184,11 @@ async fn handle_connection(mut stream: TcpStream, root_canon: Arc<PathBuf>) {
                 }
             }
         }
-        drop(reader);
 
         let parts: Vec<&str> = request_line.split_whitespace().collect();
         if parts.len() < 2 {
             let _ = write_simple_response(
-                &mut stream,
+                reader.get_mut(),
                 "400 Bad Request",
                 "text/plain; charset=utf-8",
                 b"Bad Request",
@@ -203,7 +207,7 @@ async fn handle_connection(mut stream: TcpStream, root_canon: Arc<PathBuf>) {
 
         if method != "GET" && method != "HEAD" {
             let _ = write_simple_response(
-                &mut stream,
+                reader.get_mut(),
                 "405 Method Not Allowed",
                 "text/plain; charset=utf-8",
                 b"Method Not Allowed",
@@ -228,7 +232,7 @@ async fn handle_connection(mut stream: TcpStream, root_canon: Arc<PathBuf>) {
             let loc = build_legacy_redirect_location(legacy_id, raw_query);
             let extra = format!("Location: {loc}\r\n");
             let _ = write_simple_response(
-                &mut stream,
+                reader.get_mut(),
                 "302 Found",
                 "text/plain; charset=utf-8",
                 b"",
@@ -250,7 +254,7 @@ async fn handle_connection(mut stream: TcpStream, root_canon: Arc<PathBuf>) {
 
         let Some(file_path) = target_path else {
             let _ = write_simple_response(
-                &mut stream,
+                reader.get_mut(),
                 "404 Not Found",
                 "text/plain; charset=utf-8",
                 b"Not Found",
@@ -284,7 +288,7 @@ async fn handle_connection(mut stream: TcpStream, root_canon: Arc<PathBuf>) {
             Ok(m) if m.is_file() => m,
             _ => {
                 let _ = write_simple_response(
-                    &mut stream,
+                    reader.get_mut(),
                     "404 Not Found",
                     "text/plain; charset=utf-8",
                     b"Not Found",
@@ -305,20 +309,20 @@ async fn handle_connection(mut stream: TcpStream, root_canon: Arc<PathBuf>) {
             "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: {conn}\r\n{extra}\r\n",
             meta.len()
         );
-        if stream.write_all(header.as_bytes()).await.is_err() {
+        if reader.get_mut().write_all(header.as_bytes()).await.is_err() {
             return;
         }
         if !head_only {
             match tokio::fs::File::open(&file_path).await {
                 Ok(mut f) => {
-                    if tokio::io::copy(&mut f, &mut stream).await.is_err() {
+                    if tokio::io::copy(&mut f, reader.get_mut()).await.is_err() {
                         return;
                     }
                 }
                 Err(_) => return,
             }
         }
-        if stream.flush().await.is_err() {
+        if reader.get_mut().flush().await.is_err() {
             return;
         }
         if !keep_alive {

@@ -137,6 +137,23 @@ def download_progress(current_user: CurrentUser) -> DownloadProgress:
     return DownloadProgress.from_state(state)
 
 
+@router.post(
+    "/setup/cancel",
+    response_model=DownloadProgress,
+    summary="Cancel an active model or runtime download",
+)
+def cancel_download_endpoint(current_user: CurrentUser) -> DownloadProgress:
+    """Cooperatively cancel an in-flight provisioning download. ``404`` if none has run."""
+    _ = current_user
+    state = provisioner.cancel_download()
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No model download has been started.",
+        )
+    return DownloadProgress.from_state(state)
+
+
 @router.post("/setup/cleanup", summary="Remove other tiers' downloaded weights")
 def cleanup(current_user: CurrentUser) -> dict:
     """Free disk by deleting weights for tiers other than the selected one (§7.4).

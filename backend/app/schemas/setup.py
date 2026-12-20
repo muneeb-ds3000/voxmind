@@ -225,6 +225,7 @@ class DownloadProgress(BaseModel):
     running: bool
     finished: bool
     failed: bool
+    cancelled: bool = False
     started_at: str
     finished_at: str | None
     overall_percent: float = 0.0
@@ -241,6 +242,7 @@ class DownloadProgress(BaseModel):
             running=s.running,
             finished=s.done,
             failed=s.failed,
+            cancelled=s.cancelled,
             started_at=s.started_at,
             finished_at=s.finished_at,
             overall_percent=s.overall_percent,
