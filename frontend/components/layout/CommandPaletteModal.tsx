@@ -209,6 +209,18 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         },
       },
       {
+        id: 'nav-settings-performance',
+        title: 'Go to Performance & Boosters',
+        subtitle: 'GPU acceleration, Express Voice, Quick-Reply AI, and smart search',
+        badge: 'Navigation',
+        icon: Sparkles,
+        keywords: 'performance speed gpu cuda openvino piper turbo fast mode voice acceleration boost',
+        run: () => {
+          onClose();
+          router.push('/app/settings?tab=performance');
+        },
+      },
+      {
         id: 'act-theme',
         title: 'Switch Theme (Paper / Sepia / Night)',
         subtitle: `Current theme: ${prefs.theme}`,

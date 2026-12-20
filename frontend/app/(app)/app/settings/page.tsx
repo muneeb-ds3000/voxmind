@@ -9,6 +9,7 @@ import { Check, Copy, Download, KeyRound, Lock } from 'lucide-react';
 import { AboutSettingsTab } from '@/components/settings/AboutSettingsTab';
 import { AvatarPanel } from '@/components/settings/AvatarPanel';
 import { ChangePasswordPanel } from '@/components/settings/ChangePasswordPanel';
+import { PerformanceSettingsTab } from '@/components/settings/PerformanceSettingsTab';
 import { ReadingSettingsTab } from '@/components/settings/ReadingSettingsTab';
 import { Button } from '@/components/ui/Button';
 import { Card, Chip } from '@/components/ui/Card';
@@ -28,11 +29,12 @@ import { getDesktopBridge } from '@/lib/utils/apiBaseUrl';
 import { cn } from '@/lib/utils/cn';
 import { formatBytes } from '@/lib/utils/format';
 
-type TabId = 'profile' | 'security' | 'reading' | 'data' | 'about';
+type TabId = 'profile' | 'security' | 'reading' | 'performance' | 'data' | 'about';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'profile', label: 'Profile' },
   { id: 'security', label: 'Security' },
   { id: 'reading', label: 'Reading & audio' },
+  { id: 'performance', label: 'Performance' },
   { id: 'data', label: 'Data' },
   { id: 'about', label: 'About' },
 ];
@@ -108,6 +110,7 @@ function SettingsInner() {
             {active === 'profile' && <ProfileTab />}
             {active === 'security' && <SecurityTab />}
             {active === 'reading' && <ReadingSettingsTab />}
+            {active === 'performance' && <PerformanceSettingsTab />}
             {active === 'data' && <DataTab />}
             {active === 'about' && <AboutSettingsTab />}
           </>

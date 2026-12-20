@@ -661,6 +661,7 @@ export const systemApi = {
       llama_server_available: boolean;
       llama_server_binary: string | null;
       llama_server_running: boolean;
+      llama_server_backend?: string;
       kv_prefix_reuse: boolean;
     }>('/api/system/llm-engine/status'),
 
@@ -676,6 +677,7 @@ export const systemApi = {
       llama_server_available: boolean;
       llama_server_binary: string | null;
       llama_server_running: boolean;
+      llama_server_backend?: string;
       kv_prefix_reuse: boolean;
     }>('/api/system/llm-engine/config', payload),
 
