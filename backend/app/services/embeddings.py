@@ -17,6 +17,7 @@ import re
 import shutil
 import threading
 import unicodedata
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -34,6 +35,8 @@ _MAX_SEQ_LEN = 256
 _LOCK = threading.RLock()
 _SESSION: Any = None
 _TOKENIZER: "WordPieceTokenizer | None" = None
+_DOC_MATRIX_CACHE: "OrderedDict[tuple[int, str], tuple[list[int], Any]]" = OrderedDict()
+_MAX_CACHED_DOCS = 24
 
 
 def _weights_root() -> Path:
@@ -64,6 +67,7 @@ def evict_session() -> int:
         was = 1 if _SESSION is not None else 0
         _SESSION = None
         _TOKENIZER = None
+        _DOC_MATRIX_CACHE.clear()
     if was:
         gc.collect()
     return was
@@ -104,6 +108,7 @@ class WordPieceTokenizer:
         self.sep_id = self.vocab.get("[SEP]", 102)
         self.unk_id = self.vocab.get("[UNK]", 100)
         self.pad_id = self.vocab.get("[PAD]", 0)
+        self._wp_cache: dict[str, list[int]] = {}
 
     def _basic_tokenize(self, text: str) -> list[str]:
         norm = unicodedata.normalize("NFD", (text or "").lower())
@@ -111,27 +116,36 @@ class WordPieceTokenizer:
         return re.findall(r"[a-z0-9]+|[^\s\w]", stripped)
 
     def _wordpiece(self, token: str) -> list[int]:
+        cached = self._wp_cache.get(token)
+        if cached is not None:
+            return cached
         if token in self.vocab:
-            return [self.vocab[token]]
-        if len(token) > 100:
-            return [self.unk_id]
-        ids: list[int] = []
-        start = 0
-        n = len(token)
-        while start < n:
-            end = n
-            found: int | None = None
-            while start < end:
-                sub = token[start:end] if start == 0 else "##" + token[start:end]
-                if sub in self.vocab:
-                    found = self.vocab[sub]
+            res = [self.vocab[token]]
+        elif len(token) > 100:
+            res = [self.unk_id]
+        else:
+            ids: list[int] = []
+            start = 0
+            n = len(token)
+            while start < n:
+                end = n
+                found: int | None = None
+                while start < end:
+                    sub = token[start:end] if start == 0 else "##" + token[start:end]
+                    if sub in self.vocab:
+                        found = self.vocab[sub]
+                        break
+                    end -= 1
+                if found is None:
+                    ids = [self.unk_id]
                     break
-                end -= 1
-            if found is None:
-                return [self.unk_id]
-            ids.append(found)
-            start = end
-        return ids
+                ids.append(found)
+                start = end
+            res = ids
+        if len(self._wp_cache) >= 8192:
+            self._wp_cache.clear()
+        self._wp_cache[token] = res
+        return res
 
     def encode_batch(
         self, texts: Sequence[str], max_len: int = _MAX_SEQ_LEN
@@ -207,11 +221,15 @@ def embed_texts(texts: Sequence[str], *, batch_size: int = 16):
 
 
 def clear_document_vectors(db: Session | None, file_id: int) -> None:
+    fid = int(file_id)
+    with _LOCK:
+        for k in [k for k in _DOC_MATRIX_CACHE if k[0] == fid]:
+            _DOC_MATRIX_CACHE.pop(k, None)
     if db is None:
         return
     try:
         db.execute(
-            delete(DocumentChunkVector).where(DocumentChunkVector.file_id == int(file_id))
+            delete(DocumentChunkVector).where(DocumentChunkVector.file_id == fid)
         )
     except Exception:
         pass
@@ -285,6 +303,39 @@ def ensure_document_vectors(
     return vectors
 
 
+def _get_or_build_matrix(
+    db: Session | None,
+    file_id: int | None,
+    chunks: Sequence[Any],
+) -> tuple[list[int], Any] | None:
+    """Return ``(chunk_indices, 2D float32 matrix)`` with an in-process LRU cache."""
+    import numpy as np
+
+    model_id = settings.EMBEDDING_MODEL_ID
+    cache_key = (int(file_id), model_id) if file_id is not None else None
+    expected_n = len(chunks)
+    if cache_key is not None:
+        with _LOCK:
+            hit = _DOC_MATRIX_CACHE.get(cache_key)
+            if hit is not None and len(hit[0]) == expected_n:
+                _DOC_MATRIX_CACHE.move_to_end(cache_key)
+                return hit
+
+    vectors = ensure_document_vectors(db, file_id, chunks)
+    if not vectors:
+        return None
+    ordered_ids = sorted(vectors.keys())
+    matrix = np.vstack([vectors[idx] for idx in ordered_ids]).astype(np.float32, copy=False)
+    entry = (ordered_ids, matrix)
+    if cache_key is not None:
+        with _LOCK:
+            _DOC_MATRIX_CACHE[cache_key] = entry
+            _DOC_MATRIX_CACHE.move_to_end(cache_key)
+            while len(_DOC_MATRIX_CACHE) > _MAX_CACHED_DOCS:
+                _DOC_MATRIX_CACHE.popitem(last=False)
+    return entry
+
+
 def dense_search_document(
     db: Session | None,
     *,
@@ -293,21 +344,21 @@ def dense_search_document(
     question: str,
     top_k: int = 25,
 ) -> list[tuple[int, float]]:
-    """Return top ``(chunk_index, cosine_similarity)`` hits via cached MiniLM vectors."""
-    import numpy as np
-
+    """Return top ``(chunk_index, cosine_similarity)`` hits via cached BLAS matrix dot."""
     if not chunks or not question.strip() or not is_installed():
         return []
     try:
-        vectors = ensure_document_vectors(db, file_id, chunks)
-        if not vectors:
+        mat_entry = _get_or_build_matrix(db, file_id, chunks)
+        if mat_entry is None:
             return []
+        ordered_ids, matrix = mat_entry
         q_vec = embed_texts([question])[0]
-        scored: list[tuple[int, float]] = []
-        for idx, vec in vectors.items():
-            sim = float(np.dot(q_vec, vec))
-            if sim > 0.08:
-                scored.append((idx, sim))
+        sims = matrix @ q_vec
+        scored = [
+            (ordered_ids[i], float(sim))
+            for i, sim in enumerate(sims)
+            if sim > 0.08
+        ]
         scored.sort(key=lambda item: (-item[1], item[0]))
         return scored[:top_k]
     except Exception as exc:

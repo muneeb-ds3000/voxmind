@@ -66,6 +66,18 @@ def _register_runtime_paths(runtime_dir: Path, dll_handles: list[object]) -> Non
                 seen.add(abs_dir)
                 dll_dirs.append(abs_dir)
 
+    # Also register shared VoxMind CUDA Ollama DLL dirs when present so
+    # cublas/cudart/nvrtc DLLs are reused without 435 MB duplicate downloads.
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        for sub in ("cuda_v13", "cuda_v12"):
+            shared = Path(local_app) / "VoxMind" / "ollama-cuda" / "lib" / "ollama" / sub
+            if shared.is_dir():
+                abs_shared = str(shared.resolve())
+                if abs_shared not in seen:
+                    seen.add(abs_shared)
+                    dll_dirs.append(abs_shared)
+
     if dll_dirs:
         cur_path = os.environ.get("PATH", "")
         os.environ["PATH"] = os.pathsep.join(dll_dirs + ([cur_path] if cur_path else []))
@@ -92,6 +104,7 @@ def _create_kokoro_session(backend: str, model_file: Path, voices_file: Path):
             str(model_file),
             sess_options=opts,
             providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+            provider_options=[{"cudnn_conv_algo_search": "HEURISTIC"}, {}],
         )
         active = sess.get_providers()[0] if sess.get_providers() else ""
         if active != "CUDAExecutionProvider":

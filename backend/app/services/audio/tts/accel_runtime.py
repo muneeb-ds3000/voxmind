@@ -11,6 +11,8 @@ run Kokoro natively via CUDA (`onnxruntime-gpu`) or Intel OpenVINO
 from __future__ import annotations
 
 import base64
+import collections
+import concurrent.futures
 import json
 import logging
 import os
@@ -35,6 +37,8 @@ _MANIFEST_NAME = "manifest.json"
 _INSTALL_LOCK = threading.Lock()
 _WORKER_LOCK = threading.Lock()
 _ACTIVE_WORKER: "HardwareTtsWorkerClient | None" = None
+_HW_PROBE_LOCK = threading.Lock()
+_HW_PROBE_CACHE: tuple[str, str, int | None] | None = None
 
 
 def runtime_root() -> Path:
@@ -64,25 +68,49 @@ def is_runtime_installed(kind: str) -> bool:
     return read_runtime_manifest(kind) is not None
 
 
+def _cached_hw_gpu_info() -> tuple[str, str, int | None]:
+    """Probe GPU vendor/name/CUDA major once per process (hardware is static while running)."""
+    global _HW_PROBE_CACHE
+    cached = _HW_PROBE_CACHE
+    if cached is not None:
+        return cached
+    with _HW_PROBE_LOCK:
+        if _HW_PROBE_CACHE is not None:
+            return _HW_PROBE_CACHE
+        gpu_vendor = ""
+        gpu_name = ""
+        cuda_major: int | None = None
+        try:
+            from app.core.tiers import detect_hardware
+
+            sig = detect_hardware()
+            gpu_vendor = str(getattr(sig, "gpu_vendor", "") or "").lower()
+            gpu_name = str(getattr(sig, "gpu_name", "") or "").lower()
+            cuda_major = getattr(sig, "cuda_driver_major", None)
+        except Exception:  # noqa: BLE001
+            pass
+        _HW_PROBE_CACHE = (gpu_vendor, gpu_name, cuda_major)
+        return _HW_PROBE_CACHE
+
+
+def reset_hw_probe_cache() -> None:
+    """Clear cached hardware probe (intended for unit tests)."""
+    global _HW_PROBE_CACHE
+    with _HW_PROBE_LOCK:
+        _HW_PROBE_CACHE = None
+
+
 def detect_recommended_hw_runtime() -> dict[str, Any] | None:
     """Recommend CUDA speech runtime (NVIDIA) or OpenVINO runtime (Intel), if applicable."""
-    gpu_vendor = ""
-    gpu_name = ""
-    cuda_major: int | None = None
-    try:
-        from app.core.tiers import detect_hardware_signals
-
-        sig = detect_hardware_signals()
-        gpu_vendor = str(getattr(sig, "gpu_vendor", "") or "").lower()
-        gpu_name = str(getattr(sig, "gpu_name", "") or "").lower()
-        cuda_major = getattr(sig, "cuda_driver_major", None)
-    except Exception:  # noqa: BLE001
-        pass
+    gpu_vendor, gpu_name, cuda_major = _cached_hw_gpu_info()
 
     if gpu_vendor == "nvidia" or "nvidia" in gpu_name or "geforce" in gpu_name or "rtx" in gpu_name:
         if cuda_major is not None and cuda_major < 12:
             return None
         use_cu12 = cuda_major is not None and cuda_major < 13
+        eff_major = 12 if use_cu12 else 13
+        has_shared = _shared_ollama_cuda_dir(eff_major) is not None
+        approx_mb = (1080 if has_shared else 1520) if use_cu12 else (770 if has_shared else 1180)
         return {
             "kind": "cuda",
             "label": (
@@ -90,8 +118,8 @@ def detect_recommended_hw_runtime() -> dict[str, Any] | None:
                 if use_cu12
                 else "NVIDIA CUDA 13 GPU Speech Runtime"
             ),
-            "approx_size_mb": 1520 if use_cu12 else 1180,
-            "cuda_major": 12 if use_cu12 else 13,
+            "approx_size_mb": approx_mb,
+            "cuda_major": eff_major,
         }
 
     cpu_id = platform.processor().lower()
@@ -106,6 +134,21 @@ def detect_recommended_hw_runtime() -> dict[str, Any] | None:
     return None
 
 
+def _shared_ollama_cuda_dir(cuda_major: int) -> Path | None:
+    """Return existing VoxMind ``ollama-cuda`` DLL dir matching ``cuda_major`` if present."""
+    local_app = os.environ.get("LOCALAPPDATA")
+    if not local_app:
+        return None
+    sub = "cuda_v12" if cuda_major == 12 else "cuda_v13"
+    cand = Path(local_app) / "VoxMind" / "ollama-cuda" / "lib" / "ollama" / sub
+    try:
+        if cand.is_dir() and any(cand.glob("cublas64_*.dll")):
+            return cand
+    except OSError:
+        pass
+    return None
+
+
 def _packages_for_runtime(kind: str, *, cuda_major: int | None = None) -> list[tuple[str, str | None]]:
     if kind == "openvino":
         return [
@@ -113,25 +156,42 @@ def _packages_for_runtime(kind: str, *, cuda_major: int | None = None) -> list[t
             ("openvino", None),
         ]
     if kind == "cuda":
-        if cuda_major == 12:
-            return [
-                ("onnxruntime-gpu", "1.24.4"),
-                ("nvidia-cuda-runtime-cu12", None),
-                ("nvidia-cublas-cu12", "12.9.2.10"),
-                ("nvidia-cufft-cu12", None),
-                ("nvidia-curand-cu12", None),
-                ("nvidia-cuda-nvrtc-cu12", None),
-                ("nvidia-cudnn-cu12", None),
+        eff_major = 12 if cuda_major == 12 else 13
+        shared_dir = _shared_ollama_cuda_dir(eff_major)
+        has_cublas = bool(shared_dir and any(shared_dir.glob(f"cublas64_{eff_major}.dll")))
+        has_cudart = bool(shared_dir and any(shared_dir.glob(f"cudart64_{eff_major}.dll")))
+        has_nvrtc = bool(shared_dir and any(shared_dir.glob(f"nvrtc64_{eff_major}*.dll")))
+        if eff_major == 12:
+            pkgs: list[tuple[str, str | None]] = [("onnxruntime-gpu", "1.24.4")]
+            if not has_cudart:
+                pkgs.append(("nvidia-cuda-runtime-cu12", None))
+            if not has_cublas:
+                pkgs.append(("nvidia-cublas-cu12", "12.9.2.10"))
+            pkgs.extend(
+                [
+                    ("nvidia-cufft-cu12", None),
+                    ("nvidia-curand-cu12", None),
+                ]
+            )
+            if not has_nvrtc:
+                pkgs.append(("nvidia-cuda-nvrtc-cu12", None))
+            pkgs.append(("nvidia-cudnn-cu12", None))
+            return pkgs
+        pkgs = [("onnxruntime-gpu", "1.32.0")]
+        if not has_cudart:
+            pkgs.append(("nvidia-cuda-runtime", None))
+        if not has_cublas:
+            pkgs.append(("nvidia-cublas", None))
+        pkgs.extend(
+            [
+                ("nvidia-cufft", None),
+                ("nvidia-curand", None),
             ]
-        return [
-            ("onnxruntime-gpu", "1.32.0"),
-            ("nvidia-cuda-runtime", None),
-            ("nvidia-cublas", None),
-            ("nvidia-cufft", None),
-            ("nvidia-curand", None),
-            ("nvidia-cuda-nvrtc", None),
-            ("nvidia-cudnn-cu13", None),
-        ]
+        )
+        if not has_nvrtc:
+            pkgs.append(("nvidia-cuda-nvrtc", None))
+        pkgs.append(("nvidia-cudnn-cu13", None))
+        return pkgs
     raise ValueError(f"Unsupported runtime kind: {kind!r}")
 
 
@@ -164,6 +224,112 @@ def _resolve_wheel_url(pkg: str, version: str | None = None) -> tuple[str, int, 
 
     chosen = candidates[0]
     return str(chosen["url"]), int(chosen.get("size") or 0), resolved_ver
+
+
+def _download_wheel(
+    url: str,
+    dest: Path,
+    expected_size: int,
+    *,
+    progress_cb: Callable[[int], None] | None = None,
+    streams: int = 8,
+) -> int:
+    """Download a wheel using parallel HTTP Range requests when supported, falling back to single-stream."""
+    if expected_size >= 8 * 1024 * 1024 and streams > 1:
+        try:
+            probe_req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "VoxMind/1.0", "Range": "bytes=0-0"},
+            )
+            with urllib.request.urlopen(probe_req, timeout=30) as probe_resp:  # noqa: S310
+                supports_range = getattr(probe_resp, "status", 200) == 206
+        except Exception:  # noqa: BLE001
+            supports_range = False
+
+        if supports_range:
+            # Slice into ~4 MB parts downloaded concurrently by `streams` workers so
+            # per-connection ISP throttling doesn't cap PyPI CDN throughput.
+            part_size = 4 * 1024 * 1024
+            ranges: list[tuple[int, int]] = []
+            off = 0
+            while off < expected_size:
+                end = min(off + part_size - 1, expected_size - 1)
+                ranges.append((off, end))
+                off = end + 1
+
+            with open(dest, "wb") as fh:
+                fh.truncate(expected_size)
+
+            progress_lock = threading.Lock()
+            write_lock = threading.Lock()
+            got_total = 0
+
+            def _fetch_range(bounds: tuple[int, int]) -> int:
+                nonlocal got_total
+                start_b, end_b = bounds
+                want = end_b - start_b + 1
+                last_err: Exception | None = None
+                for _attempt in range(3):
+                    attempt_got = 0
+                    try:
+                        req = urllib.request.Request(
+                            url,
+                            headers={
+                                "User-Agent": "VoxMind/1.0",
+                                "Range": f"bytes={start_b}-{end_b}",
+                            },
+                        )
+                        with urllib.request.urlopen(req, timeout=90) as resp:  # noqa: S310
+                            buf = bytearray()
+                            while len(buf) < want:
+                                chunk = resp.read(min(1 << 17, want - len(buf)))
+                                if not chunk:
+                                    break
+                                buf.extend(chunk)
+                                attempt_got += len(chunk)
+                                with progress_lock:
+                                    got_total += len(chunk)
+                                    cur = got_total
+                                if progress_cb is not None:
+                                    progress_cb(cur)
+                            if len(buf) != want:
+                                raise IOError(f"Short range read: got {len(buf)}/{want}")
+                        with write_lock:
+                            with open(dest, "r+b") as out_fh:
+                                out_fh.seek(start_b)
+                                out_fh.write(buf)
+                        return want
+                    except Exception as exc:  # noqa: BLE001
+                        if attempt_got:
+                            with progress_lock:
+                                got_total = max(0, got_total - attempt_got)
+                        last_err = exc
+                raise last_err or IOError(f"Range download failed for {start_b}-{end_b}")
+
+            try:
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(streams, len(ranges)),
+                    thread_name_prefix="voxmind-whl",
+                ) as pool:
+                    list(pool.map(_fetch_range, ranges))
+                return expected_size
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Parallel wheel download failed (%s); falling back to single stream.", exc)
+                dest.unlink(missing_ok=True)
+
+    req = urllib.request.Request(url, headers={"User-Agent": "VoxMind/1.0"})
+    with urllib.request.urlopen(req, timeout=120) as resp:  # noqa: S310
+        got = 0
+        with open(dest, "wb") as out_fh:
+            while True:
+                chunk = resp.read(1 << 17)
+                if not chunk:
+                    break
+                out_fh.write(chunk)
+                got += len(chunk)
+                if progress_cb is not None:
+                    progress_cb(got)
+        return got
 
 
 def install_runtime(
@@ -204,27 +370,19 @@ def install_runtime(
             downloaded_base = 0
             for pkg, url, size, ver in resolved_specs:
                 whl_path = wheels_dir / f"{pkg}-{ver}.whl"
-                req = urllib.request.Request(url, headers={"User-Agent": "VoxMind/1.0"})
-                with urllib.request.urlopen(req, timeout=120) as resp:  # noqa: S310
-                    cl = resp.headers.get("Content-Length")
-                    file_total = int(cl) if cl and cl.isdigit() else size
-                    if file_total > size and size == 0:
-                        total_bytes += file_total
-                    got = 0
-                    with open(whl_path, "wb") as out_fh:
-                        while True:
-                            chunk = resp.read(1 << 19)
-                            if not chunk:
-                                break
-                            out_fh.write(chunk)
-                            got += len(chunk)
-                            if on_progress is not None:
-                                on_progress(
-                                    downloaded_base + got,
-                                    total_bytes,
-                                    f"Downloading {pkg}…",
-                                )
-                    downloaded_base += got
+
+                def _report(got_bytes: int, _base: int = downloaded_base, _pkg: str = pkg) -> None:
+                    if on_progress is not None:
+                        on_progress(
+                            min(total_bytes, _base + got_bytes) if total_bytes else _base + got_bytes,
+                            total_bytes,
+                            f"Downloading {_pkg}…",
+                        )
+
+                got = _download_wheel(url, whl_path, size, progress_cb=_report)
+                if size == 0 and got > 0:
+                    total_bytes += got
+                downloaded_base += got
 
                 if on_progress is not None:
                     on_progress(downloaded_base, total_bytes, f"Extracting {pkg}…")
@@ -286,11 +444,28 @@ class HardwareTtsWorkerClient:
         self.runtime_dir = rt_dir
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
+        self._stderr_tail: collections.deque[str] = collections.deque(maxlen=40)
         self.active_provider: str | None = None
+
+    @staticmethod
+    def _drain_stderr(pipe: Any, tail: collections.deque[str]) -> None:
+        try:
+            for raw in iter(pipe.readline, ""):
+                line = raw.strip()
+                if line:
+                    tail.append(line)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            try:
+                pipe.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _ensure_started(self) -> subprocess.Popen[str]:
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
+        self._stderr_tail.clear()
         backend_root = Path(__file__).resolve().parents[4]
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
@@ -310,10 +485,18 @@ class HardwareTtsWorkerClient:
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            errors="replace",
             cwd=str(backend_root),
             env=env,
             creationflags=creationflags,
         )
+        if self._proc.stderr is not None:
+            threading.Thread(
+                target=self._drain_stderr,
+                args=(self._proc.stderr, self._stderr_tail),
+                name=f"voxmind-tts-{self.backend}-stderr",
+                daemon=True,
+            ).start()
         return self._proc
 
     def synthesize(
@@ -350,12 +533,7 @@ class HardwareTtsWorkerClient:
                 if stripped:
                     logger.debug("Speech worker stdout (%s): %s", self.backend, stripped[:200])
             if not resp_line:
-                err_tail = ""
-                if proc.stderr is not None:
-                    try:
-                        err_tail = proc.stderr.read().strip()[:250]
-                    except Exception:
-                        pass
+                err_tail = " | ".join(list(self._stderr_tail)[-5:])[:250]
                 self._terminate_locked()
                 raise RuntimeError(
                     f"Speech worker ({self.backend}) exited unexpectedly"

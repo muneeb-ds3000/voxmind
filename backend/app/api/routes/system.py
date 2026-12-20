@@ -26,14 +26,14 @@ def get_tier(current_user: CurrentUser) -> TierInfo:
     "/transcribe",
     summary="Offline local voice-to-text transcription for Copilot Voice Q&A",
 )
-async def transcribe_voice_query(
+def transcribe_voice_query(
     current_user: CurrentUser,
     file: UploadFile = File(...),
 ) -> dict:
-    """Transcribe a locally recorded WAV clip completely offline."""
+    """Transcribe a locally recorded WAV clip completely offline (runs in threadpool)."""
     from app.services.speech_to_text import SpeechToTextUnavailableError, transcribe_wav_bytes
 
-    data = await file.read()
+    data = file.file.read()
     try:
         text, engine = transcribe_wav_bytes(data)
     except SpeechToTextUnavailableError as exc:

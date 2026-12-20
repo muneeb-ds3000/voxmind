@@ -224,13 +224,14 @@ Every file you drop into VoxMind flows through five modular stages without ever 
 - **AI Text Understanding:** Generates structured **Summaries** (all tiers) or plain-language **Explanations** (Tier A and Tier B).
 - **Neural Speech Synthesis:** Converts any output mode into natural spoken audio with per-line mute control.
 
-## 2. Hardware-Adaptive Three-Tier Architecture
+## 2. Hardware-Adaptive Four-Tier Architecture
 
 | Tier | Target Hardware | Text & Vision Stack | Speech Engine |
 | --- | --- | --- | --- |
-| Tier A | 16 GB+ RAM & 16 GB+ VRAM | Unified VLM (Gemma 4 12B, 32K ctx) + RapidOCR | Kokoro-82M Neural TTS |
-| Tier B | 8 GB+ RAM (Mid-range) | Multimodal VLM (Qwen 3.5 4B, 16K ctx) + RapidOCR | Kokoro-82M Neural TTS |
-| Tier C | 4 GB+ RAM (CPU lightweight) | Compact Summarizer (sumy) + RapidOCR | Kokoro-82M Neural TTS |
+| Tier A | 16 GB+ RAM & 12–16 GB+ VRAM | Unified VLM (Gemma 4 12B, 16K–32K ctx) + RapidOCR | Kokoro-82M / Piper Turbo ONNX |
+| Tier B | 12–16 GB RAM or 6–8 GB VRAM | Multimodal VLM (Qwen 3.5 4B, 16K ctx) + RapidOCR | Kokoro-82M / Piper Turbo ONNX |
+| Tier C | 8 GB RAM or 4 GB VRAM | Compact VLM (Qwen 3.5 2B, 8K ctx) + RapidOCR | Kokoro-82M / Piper Turbo ONNX |
+| Tier D | 4 GB+ RAM (CPU lightweight) | Extractive Summarizer (sumy) + Instant Q&A + RapidOCR | Kokoro-82M / Piper Turbo ONNX |
 
 ## 3. Try Interactive Reading & Narration Controls
 
@@ -292,51 +293,132 @@ def search_user_files(
     db: DbSession,
     q: str = Query(..., min_length=1),
 ) -> list[FileSearchResult]:
+    """Search user files via SQL snippet extraction + FTS5 without hydrating full books into RAM."""
+    from sqlalchemy import func, select, text as sql_text
+    from app.models.processed_content import ProcessedContent
+    from app.models.uploaded_file import UploadedFile
+    from app.services import rag
+
     query_str = q.strip().lower()
     if not query_str:
         return []
 
-    files = file_crud.get_user_files(db, current_user.id, include_text=True)
+    # 1. Load only lightweight metadata rows (zero extracted_text/summary/explanation blobs).
+    meta_rows = db.execute(
+        select(
+            UploadedFile.id,
+            UploadedFile.original_filename,
+            UploadedFile.created_at,
+        )
+        .where(UploadedFile.user_id == current_user.id)
+        .order_by(UploadedFile.created_at.desc(), UploadedFile.id.desc())
+    ).all()
+    if not meta_rows:
+        return []
+
+    meta_by_id = {
+        int(r[0]): (str(r[1]), r[2].isoformat() if r[2] else "")
+        for r in meta_rows
+    }
+    matched: dict[int, tuple[str, str]] = {}
+
+    # Filename hits first (instant in-memory scan of short titles).
+    for fid, (fname, _created) in meta_by_id.items():
+        if query_str in fname.lower():
+            matched[fid] = ("Filename", f"File name contains '{q}'")
+
+    remaining_ids = [fid for fid in meta_by_id if fid not in matched]
+    q_len = len(query_str)
+
+    # 2. SQLite-side snippet extraction for Summary -> Explanation -> Full Text
+    #    (pulls only ~100 chars per hit instead of multi-MB book columns).
+    is_sqlite = False
+    try:
+        is_sqlite = db.get_bind().dialect.name == "sqlite"
+    except Exception:
+        is_sqlite = False
+
+    if remaining_ids and is_sqlite:
+        field_specs = (
+            ("Summary", ProcessedContent.summary),
+            ("Explanation", ProcessedContent.explanation),
+            ("Full Text", ProcessedContent.extracted_text),
+        )
+        for label, col in field_specs:
+            if not remaining_ids:
+                break
+            pos_expr = func.instr(func.lower(col), query_str)
+            start_expr = func.max(1, pos_expr - 40)
+            snip_expr = func.substr(col, start_expr, q_len + 80)
+            rows = db.execute(
+                select(ProcessedContent.uploaded_file_id, snip_expr)
+                .where(
+                    ProcessedContent.uploaded_file_id.in_(remaining_ids),
+                    col.is_not(None),
+                    pos_expr > 0,
+                )
+            ).all()
+            for uf_id, snip in rows:
+                fid = int(uf_id)
+                if fid not in matched:
+                    matched[fid] = (label, f"…{str(snip or '')}…")
+            remaining_ids = [fid for fid in remaining_ids if fid not in matched]
+
+        # 3. Porter-stemmed FTS5 bonus fallback (e.g. "decorators" matches "decorator").
+        if remaining_ids and rag.ensure_fts_table(db):
+            fts_q = rag._build_fts_query(q)
+            if fts_q:
+                try:
+                    fts_rows = db.execute(
+                        sql_text(
+                            """
+                            SELECT file_id, snippet(document_chunks_fts, 5, '', '', '…', 18)
+                            FROM document_chunks_fts
+                            WHERE document_chunks_fts MATCH :q
+                              AND user_id = :uid
+                            GROUP BY file_id
+                            LIMIT 50
+                            """
+                        ),
+                        {"q": fts_q, "uid": int(current_user.id)},
+                    ).all()
+                    for uf_id, snip in fts_rows:
+                        fid = int(uf_id)
+                        if fid in meta_by_id and fid not in matched:
+                            matched[fid] = ("Full Text", str(snip or ""))
+                except Exception:
+                    pass
+    elif remaining_ids:
+        # Portable fallback for non-SQLite databases (e.g. Postgres).
+        for f in file_crud.get_user_files(db, current_user.id, include_text=True):
+            if f.id in matched:
+                continue
+            pc = f.processed_content
+            for label, blob in (
+                ("Summary", pc.summary if pc else None),
+                ("Explanation", pc.explanation if pc else None),
+                ("Full Text", pc.extracted_text if pc else None),
+            ):
+                if blob and query_str in blob.lower():
+                    idx = blob.lower().find(query_str)
+                    start = max(0, idx - 40)
+                    end = min(len(blob), idx + q_len + 40)
+                    matched[f.id] = (label, f"…{blob[start:end]}…")
+                    break
+
     results: list[FileSearchResult] = []
-
-    for f in files:
-        pc = f.processed_content
-        match_field = ""
-        snippet = ""
-
-        if query_str in f.original_filename.lower():
-            match_field = "Filename"
-            snippet = f"File name contains '{q}'"
-        elif pc and pc.summary and query_str in pc.summary.lower():
-            match_field = "Summary"
-            idx = pc.summary.lower().find(query_str)
-            start = max(0, idx - 40)
-            end = min(len(pc.summary), idx + len(query_str) + 40)
-            snippet = f"…{pc.summary[start:end]}…"
-        elif pc and pc.explanation and query_str in pc.explanation.lower():
-            match_field = "Explanation"
-            idx = pc.explanation.lower().find(query_str)
-            start = max(0, idx - 40)
-            end = min(len(pc.explanation), idx + len(query_str) + 40)
-            snippet = f"…{pc.explanation[start:end]}…"
-        elif pc and pc.extracted_text and query_str in pc.extracted_text.lower():
-            match_field = "Full Text"
-            idx = pc.extracted_text.lower().find(query_str)
-            start = max(0, idx - 40)
-            end = min(len(pc.extracted_text), idx + len(query_str) + 40)
-            snippet = f"…{pc.extracted_text[start:end]}…"
-
-        if match_field:
+    for fid, (fname, created_iso) in meta_by_id.items():
+        hit = matched.get(fid)
+        if hit is not None:
             results.append(
                 FileSearchResult(
-                    file_id=f.id,
-                    filename=f.original_filename,
-                    matched_field=match_field,
-                    snippet=snippet,
-                    created_at=f.created_at.isoformat() if hasattr(f, "created_at") and f.created_at else "",
+                    file_id=fid,
+                    filename=fname,
+                    matched_field=hit[0],
+                    snippet=hit[1],
+                    created_at=created_iso,
                 )
             )
-
     return results
 
 
@@ -348,6 +430,17 @@ def get_file(file_id: int, current_user: CurrentUser, db: DbSession) -> FileDeta
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
+    if (
+        os.environ.get("VOXMIND_DESKTOP_MODE", "").strip() == "1"
+        and uf.processed_content is not None
+        and uf.processed_content.extracted_text
+    ):
+        try:
+            from app.services.models import ollama_client
+
+            ollama_client.prewarm_model_async()
+        except Exception:
+            pass
     return _file_detail(db, uf)
 
 

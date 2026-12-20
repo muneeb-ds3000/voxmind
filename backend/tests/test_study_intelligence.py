@@ -78,8 +78,8 @@ def test_generate_mermaid_concept_map():
         assert "Process 1" in res
 
 
-def test_selective_thinking_enabled_only_for_study_pack_on_full_gpu_tier_a(monkeypatch):
-    """think=True is passed ONLY by generate_study_pack on 16GB+ GPU Tier A."""
+def test_selective_thinking_disabled_for_study_pack_and_fast_paths(monkeypatch):
+    """think=False is passed across all Study AI tasks (including Study Pack JSON) to eliminate hidden reasoning stalls."""
     from app.services import study_intelligence
 
     monkeypatch.setattr(
@@ -102,7 +102,8 @@ def test_selective_thinking_enabled_only_for_study_pack_on_full_gpu_tier_a(monke
 
     with patch("app.services.study_intelligence._call_llm", return_value="{}") as mock_llm:
         generate_study_pack("OS synchronization text", tier=Tier.A)
-        assert mock_llm.call_args.kwargs.get("think") is True
+        assert mock_llm.call_args.kwargs.get("think") is False
+        assert (mock_llm.call_args.kwargs.get("num_predict") or 0) <= 2000
 
     with patch("app.services.study_intelligence._call_llm", return_value="{}") as mock_llm:
         generate_study_pack("OS synchronization text", tier=Tier.B)

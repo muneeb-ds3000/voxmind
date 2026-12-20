@@ -31,7 +31,12 @@ _PIPER_ARTIFACT_NAMES = frozenset({"piper-turbo-onnx", "piper-turbo-config"})
 _PIPER_APPROX_MB = 63
 
 _LOCK = threading.RLock()
-_SESSION_CACHE: dict[str, tuple[Any, dict[str, Any]]] = {}
+_ESPEAK_LOCK = threading.Lock()
+_ESPEAK_CONFIGURED = False
+_ESPEAK_BACKENDS: dict[str, Any] = {}
+_SESSION_CACHE: dict[str, tuple[Any, dict[str, Any], bool]] = {}
+_WORKER_LOCAL = threading.local()
+_WORKER_SESSION_REGISTRY: list[tuple[dict[str, Any], str]] = []
 
 
 def _weights_root() -> Path:
@@ -60,6 +65,11 @@ def evict_sessions() -> int:
     with _LOCK:
         n = len(_SESSION_CACHE)
         _SESSION_CACHE.clear()
+        for cache_dict, key in _WORKER_SESSION_REGISTRY:
+            if key in cache_dict:
+                cache_dict.pop(key, None)
+                n += 1
+        _WORKER_SESSION_REGISTRY.clear()
     if n:
         gc.collect()
     return n
@@ -86,32 +96,59 @@ def status_dict() -> dict[str, Any]:
     }
 
 
-def _phonemize_sentence(text: str, espeak_voice: str = "en-us") -> str:
-    """Convert English text to IPA phonemes using bundled espeak-ng/phonemizer."""
-    cleaned = (text or "").strip()
-    if not cleaned:
-        return ""
+def _get_espeak_backend(espeak_voice: str = "en-us") -> Any | None:
+    """Return a cached EspeakBackend instance (avoids per-sentence C library re-init)."""
+    global _ESPEAK_CONFIGURED
+    voice_key = (espeak_voice or "en-us").strip() or "en-us"
+    cached = _ESPEAK_BACKENDS.get(voice_key)
+    if cached is not None:
+        return cached
     try:
         import espeakng_loader  # type: ignore[import-not-found]
         from phonemizer.backend import EspeakBackend  # type: ignore[import-not-found]
         from phonemizer.backend.espeak.wrapper import EspeakWrapper  # type: ignore[import-not-found]
 
-        if hasattr(espeakng_loader, "get_library_path"):
-            EspeakWrapper.set_library(espeakng_loader.get_library_path())
-        if hasattr(espeakng_loader, "get_data_path"):
-            EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
+        if not _ESPEAK_CONFIGURED:
+            if hasattr(espeakng_loader, "get_library_path"):
+                EspeakWrapper.set_library(espeakng_loader.get_library_path())
+            if hasattr(espeakng_loader, "get_data_path"):
+                EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
+            _ESPEAK_CONFIGURED = True
         backend = EspeakBackend(
-            language=espeak_voice or "en-us",
+            language=voice_key,
             preserve_punctuation=True,
             with_stress=True,
         )
-        out = backend.phonemize([cleaned], strip=True)
-        if out and out[0]:
-            return str(out[0])
+        _ESPEAK_BACKENDS[voice_key] = backend
+        return backend
+    except Exception:
+        return None
+
+
+def _phonemize_batch(sentences: list[str], espeak_voice: str = "en-us") -> list[str]:
+    """Batch-phonemize sentences using a cached EspeakBackend under a short lock."""
+    if not sentences:
+        return []
+    cleaned = [(s or "").strip() for s in sentences]
+    try:
+        with _ESPEAK_LOCK:
+            backend = _get_espeak_backend(espeak_voice)
+            if backend is not None:
+                out = backend.phonemize(cleaned, strip=True)
+                if out and len(out) == len(cleaned):
+                    return [str(p or "").strip() for p in out]
     except Exception:
         pass
-    # Safe ASCII fallback if espeak-ng binary is unavailable in minimal test envs
-    return cleaned.lower()
+    return [c.lower() for c in cleaned]
+
+
+def _phonemize_sentence(text: str, espeak_voice: str = "en-us") -> str:
+    """Convert English text to IPA phonemes using cached espeak-ng/phonemizer."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    res = _phonemize_batch([cleaned], espeak_voice=espeak_voice)
+    return res[0] if res else cleaned.lower()
 
 
 def _phonemes_to_ids(phonemes: str, id_map: dict[str, list[int]]) -> list[int]:
@@ -128,7 +165,20 @@ def _phonemes_to_ids(phonemes: str, id_map: dict[str, list[int]]) -> list[int]:
     return ids
 
 
-def _load_session() -> tuple[Any, dict[str, Any]]:
+def _physical_cores() -> int:
+    try:
+        import psutil
+
+        cnt = psutil.cpu_count(logical=False)
+        if cnt:
+            return max(1, int(cnt))
+    except Exception:
+        pass
+    return max(1, (os.cpu_count() or 2) // 2)
+
+
+def _load_session(*, workers_hint: int = 1) -> tuple[Any, dict[str, Any], bool]:
+    """Return a thread-local ONNX session sized cleanly for ``workers_hint`` parallel threads."""
     mpath = model_path()
     cpath = config_path()
     if not (mpath.is_file() and cpath.is_file()):
@@ -136,7 +186,34 @@ def _load_session() -> tuple[Any, dict[str, Any]]:
             "Piper Turbo voice weights are not downloaded yet. "
             "Download Turbo Audiobook from Settings -> Audio first."
         )
-    key = f"{mpath}:{cpath}"
+    workers = max(1, int(workers_hint))
+    key = f"{mpath}:{cpath}:w{workers}"
+    if workers > 1:
+        local_cache: dict[str, Any] | None = getattr(_WORKER_LOCAL, "sessions", None)
+        if local_cache is None:
+            local_cache = {}
+            _WORKER_LOCAL.sessions = local_cache
+        if key in local_cache:
+            return local_cache[key]
+        import onnxruntime as ort  # type: ignore[import-not-found]
+
+        cfg = json.loads(cpath.read_text(encoding="utf-8"))
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = max(1, _physical_cores() // workers)
+        if hasattr(ort, "ExecutionMode"):
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        sess = ort.InferenceSession(
+            str(mpath),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
+        has_sid = "sid" in {i.name for i in sess.get_inputs()}
+        entry = (sess, cfg, has_sid)
+        local_cache[key] = entry
+        with _LOCK:
+            _WORKER_SESSION_REGISTRY.append((local_cache, key))
+        return entry
+
     with _LOCK:
         if key in _SESSION_CACHE:
             return _SESSION_CACHE[key]
@@ -144,14 +221,17 @@ def _load_session() -> tuple[Any, dict[str, Any]]:
 
         cfg = json.loads(cpath.read_text(encoding="utf-8"))
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = max(1, min(4, (os.cpu_count() or 2)))
+        opts.intra_op_num_threads = max(1, min(4, _physical_cores()))
+        if hasattr(ort, "ExecutionMode"):
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         sess = ort.InferenceSession(
             str(mpath),
             sess_options=opts,
             providers=["CPUExecutionProvider"],
         )
-        _SESSION_CACHE[key] = (sess, cfg)
-        return sess, cfg
+        has_sid = "sid" in {i.name for i in sess.get_inputs()}
+        _SESSION_CACHE[key] = (sess, cfg, has_sid)
+        return sess, cfg, has_sid
 
 
 class PiperTurboEngine:
@@ -167,8 +247,12 @@ class PiperTurboEngine:
         self._lang_code = "a"
 
     def parallel_workers(self) -> int:
-        cores = os.cpu_count() or 2
-        return min(3, max(1, cores // 2))
+        cores = _physical_cores()
+        if cores >= 6:
+            return 3
+        if cores >= 4:
+            return 2
+        return 1
 
     def set_voice(self, voice: str | None) -> None:
         if voice:
@@ -177,7 +261,7 @@ class PiperTurboEngine:
     def synthesize(self, text: str) -> AudioData:
         import numpy as np
 
-        sess, cfg = _load_session()
+        sess, cfg, has_sid = _load_session(workers_hint=self.parallel_workers())
         audio_cfg = cfg.get("audio") or {}
         sr = int(audio_cfg.get("sample_rate") or 22050)
         self.sample_rate = sr
@@ -196,25 +280,26 @@ class PiperTurboEngine:
         if not sentences:
             return AudioData(pcm=b"", sample_rate=sr)
 
+        phoneme_batch = _phonemize_batch(sentences, espeak_voice=espeak_voice)
+        scales = np.array([noise_scale, length_scale, noise_w], dtype=np.float32)
+        sid_arr = np.array([0], dtype=np.int64) if has_sid else None
+
         pcm_parts: list[bytes] = []
         timings: list[ChunkTiming] = []
         cursor = 0.0
-        for sentence in sentences:
-            phonemes = _phonemize_sentence(sentence, espeak_voice=espeak_voice)
+        for sentence, phonemes in zip(sentences, phoneme_batch):
             ids = _phonemes_to_ids(phonemes, id_map)
             if len(ids) <= 2:
                 continue
             inp = np.array([ids], dtype=np.int64)
             inp_len = np.array([len(ids)], dtype=np.int64)
-            scales = np.array([noise_scale, length_scale, noise_w], dtype=np.float32)
             feed: dict[str, Any] = {
                 "input": inp,
                 "input_lengths": inp_len,
                 "scales": scales,
             }
-            input_names = {i.name for i in sess.get_inputs()}
-            if "sid" in input_names:
-                feed["sid"] = np.array([0], dtype=np.int64)
+            if sid_arr is not None:
+                feed["sid"] = sid_arr
             outputs = sess.run(None, feed)
             wav = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
             if wav.size == 0:

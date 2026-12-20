@@ -99,6 +99,42 @@ class KokoroEngine:
             return 1
         return kokoro_onnx_backend.recommended_cpu_workers()
 
+    def synthesize_with_voice(self, text: str, voice: str | None) -> AudioData:
+        """Thread-safe synthesis for an explicit ``voice`` (used by parallel podcast workers)."""
+        from app.services.audio.tts import kokoro_onnx_backend
+
+        resolved = voices.resolve(voice) if voice else self._voice
+        lang = voices.lang_code_for(resolved)
+        if kokoro_onnx_backend.should_use_onnx(requested_device=self._device):
+            try:
+                use_gpu = None if self._device is None else (self._device != "cpu")
+                pcm, timings, engine_label = kokoro_onnx_backend.synthesize_sentences(
+                    text,
+                    resolved,
+                    lang,
+                    use_gpu=use_gpu,
+                    workers_hint=self.parallel_workers(),
+                )
+                self.name = engine_label
+                return AudioData(
+                    pcm=pcm, sample_rate=self.sample_rate, timings=timings
+                )
+            except Exception as exc:  # noqa: BLE001 - safe PyTorch fallback
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "Kokoro ONNX synthesis failed (%s); falling back to PyTorch pipeline.",
+                    exc,
+                )
+                self.name = "kokoro"
+
+        with _KOKORO_LOCK:
+            self._voice = resolved
+            if lang != self._lang_code:
+                self._lang_code = lang
+                self._pipeline = None
+            return self.synthesize(text)
+
     def synthesize(self, text: str) -> AudioData:
         from app.services.audio.tts import kokoro_onnx_backend
 

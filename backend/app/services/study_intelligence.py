@@ -126,7 +126,11 @@ def _call_llm(
 
 
 def _focused_qa_budget(prof: Any, tier_enum: Tier, *, is_collection: bool = False) -> int:
-    """Keep Tier B/C CPU Q&A tightly focused on top reranked chunks (~25-35% faster prefill)."""
+    """Keep Q&A context tightly focused on top reranked RAG chunks across all tiers.
+
+    Prevents Tier A / Tier B GPU from stuffing 30+ tail chunks (~7.5K prompt tokens)
+    on single-question turns, cutting prefill latency ~2.5-3x while sharpening precision.
+    """
     if is_collection:
         base = (
             prof.collection_chat_chars
@@ -138,7 +142,9 @@ def _focused_qa_budget(prof: Any, tier_enum: Tier, *, is_collection: bool = Fals
             return min(base, 7200)
         if tier_enum == Tier.B and getattr(prof, "gpu_offload", "none") == "none":
             return min(base, 8500)
-        return base
+        if tier_enum == Tier.B or fm_tier == "B":
+            return min(base, 11000)
+        return min(base, 14000)
 
     base = (
         prof.anchor_chars
@@ -150,7 +156,9 @@ def _focused_qa_budget(prof: Any, tier_enum: Tier, *, is_collection: bool = Fals
         return min(base, 6000)
     if tier_enum == Tier.B and getattr(prof, "gpu_offload", "none") == "none":
         return min(base, 7500)
-    return base
+    if tier_enum == Tier.B or fm_tier == "B":
+        return min(base, 9500)
+    return min(base, 12000)
 
 
 def answer_document_question(
@@ -525,18 +533,20 @@ JSON:"""
 
     t0 = time.perf_counter()
     temp = 0.6 if avoid_items else 0.3
-    # Enable deeper thinking only when the host profile supports it efficiently.
-    allow_thinking = prof.allow_thinking
+    # Structured GBNF JSON output does not benefit from hidden chain-of-thought
+    # tokens (which burned ~1,800 extra tokens / +28s on Gemma 4 12B).
+    study_predict = min(2048, max(950, (int(num_cards) + int(num_quiz)) * 165))
     try:
         raw_response = _call_llm(
             prompt,
             tier=tier,
             temperature=temp,
-            think=allow_thinking,
+            think=False,
             format=STUDY_PACK_JSON_SCHEMA,
+            num_predict=study_predict,
         )
     except TypeError:
-        raw_response = _call_llm(prompt, tier=tier, temperature=temp, think=allow_thinking)
+        raw_response = _call_llm(prompt, tier=tier, temperature=temp, think=False)
     record_perf(
         "study_pack",
         tier=getattr(tier, "value", str(tier)),
@@ -805,6 +815,10 @@ def synthesize_podcast_audio(
                 total=max(1, len(speakable_turns)),
             )
 
+        from concurrent.futures import ThreadPoolExecutor
+        from app.services.audio import segment_cache
+
+        prepared_turns: list[tuple[str, str, str, str]] = []
         for speaker, line in speakable_turns:
             spoken_line = strip_markdown_for_speech(
                 line,
@@ -812,15 +826,64 @@ def synthesize_podcast_audio(
                 apply_lexicon=True,
                 custom_lexicon=custom_lexicon,
             )
-            if not spoken_line:
+            voice = duo_cfg.get(speaker, first_voice)
+            prepared_turns.append((speaker, line, spoken_line, voice))
+
+        def _synth_turn(spoken: str, voice: str) -> AudioData:
+            if not spoken:
+                return AudioData(pcm=b"", sample_rate=sample_rate)
+            # Scope segment cache key by voice so Alex and Jordan never collide.
+            cache_proxy = type(
+                "_VoiceCacheProxy",
+                (),
+                {
+                    "enable_segment_cache": getattr(engine, "enable_segment_cache", False),
+                    "name": getattr(engine, "name", "tts"),
+                    "_voice": voice,
+                    "sample_rate": sample_rate,
+                },
+            )()
+            cached = segment_cache.load_cached_segment(cache_proxy, spoken)
+            if cached is not None:
+                return cached
+            synth_with_v = getattr(engine, "synthesize_with_voice", None)
+            if callable(synth_with_v):
+                blk = synth_with_v(spoken, voice)
+            else:
+                if hasattr(engine, "set_voice"):
+                    engine.set_voice(voice)
+                blk = engine.synthesize(spoken)
+            segment_cache.save_cached_segment(cache_proxy, spoken, blk)
+            return blk
+
+        probe_workers = getattr(engine, "parallel_workers", None)
+        workers = 1
+        if callable(probe_workers) and callable(getattr(engine, "synthesize_with_voice", None)):
+            try:
+                workers = max(1, min(int(probe_workers()), len(prepared_turns)))
+            except Exception:
+                workers = 1
+
+        turn_audios: list[AudioData] = []
+        if workers > 1 and len(prepared_turns) > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [
+                    pool.submit(_synth_turn, spoken, voice)
+                    for _spk, _line, spoken, voice in prepared_turns
+                ]
+                for fut in futs:
+                    turn_audios.append(fut.result())
+                    if progress_id is not None:
+                        job_progress.advance(progress_id)
+        else:
+            for _spk, _line, spoken, voice in prepared_turns:
+                turn_audios.append(_synth_turn(spoken, voice))
                 if progress_id is not None:
                     job_progress.advance(progress_id)
-                continue
-            voice = duo_cfg.get(speaker, first_voice)
-            if hasattr(engine, "set_voice"):
-                engine.set_voice(voice)
-            turn_audio = engine.synthesize(spoken_line)
 
+        for (speaker, line, spoken_line, _voice), turn_audio in zip(prepared_turns, turn_audios):
+            if not spoken_line or not turn_audio.pcm:
+                continue
             sr = int(getattr(turn_audio, "sample_rate", sample_rate) or sample_rate)
             sample_rate = sr
             duration = len(turn_audio.pcm) / (sr * 2)  # 16-bit mono = 2 bytes/sample
@@ -842,8 +905,6 @@ def synthesize_podcast_audio(
             })
 
             current_time = end_time + 0.35
-            if progress_id is not None:
-                job_progress.advance(progress_id)
 
     if not parts:
         raise ValueError("No audio segments synthesized.")

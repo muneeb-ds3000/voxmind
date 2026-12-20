@@ -188,7 +188,7 @@ class Settings(BaseSettings):
     # A) coexist with Chatterbox (~3.1 GB) inside 16 GB, but a machine that is
     # tighter than its tier assumes can set this to "0" to restore strict
     # one-model-at-a-time behavior.
-    OLLAMA_KEEP_ALIVE: str = "12m"
+    OLLAMA_KEEP_ALIVE: str = "25m"
 
     # Kokoro TTS execution device ("auto", "cpu", or "cuda").
     # "auto" selects CUDA when a usable GPU is present and automatically evicts

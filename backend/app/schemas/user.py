@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from app.services.audio.tts import voices
 
 # Shared password constraint: min 8 chars, no complexity rules.
-_Password = Field(..., min_length=8, description="Minimum 8 characters.")
+_Password = Field(..., min_length=8, max_length=128, description="8 to 128 characters.")
 
 
 class UserBase(BaseModel):

@@ -429,6 +429,70 @@ def profile_kwargs_for(tier: Any = None) -> dict[str, Any]:
     return {}
 
 
+_PREWARM_LOCK = threading.Lock()
+_LAST_PREWARM_AT: dict[str, float] = {}
+_PREWARM_COOLDOWN_S = 240.0
+
+
+def prewarm_model_async(tier: Any = None, host: str | None = None) -> bool:
+    """Fire a debounced, non-blocking background keep-alive warm-up on full-GPU hosts.
+
+    Hides cold 15-26 s HDD model loads while the user reads a newly opened document.
+    Never blocks interactive requests (skips immediately when the LLM queue is busy
+    or on strict-sequential / CPU-only profiles).
+    """
+    try:
+        from app.core.tiers import get_active_profile
+        from app.services import ai_queue
+
+        prof = get_active_profile(tier)
+        if (
+            not prof.model
+            or prof.gpu_offload != "full"
+            or prof.strict_sequential
+        ):
+            return False
+        if ai_queue.status_snapshot().get("llm", {}).get("busy"):
+            return False
+
+        model = resolve_quant_model(prof.model)
+        now = time.monotonic()
+        with _PREWARM_LOCK:
+            last = _LAST_PREWARM_AT.get(model, 0.0)
+            if now - last < _PREWARM_COOLDOWN_S:
+                return False
+            _LAST_PREWARM_AT[model] = now
+
+        def _worker() -> None:
+            try:
+                if ai_queue.status_snapshot().get("llm", {}).get("busy"):
+                    return
+                from app.services.models import llama_server_client
+
+                if host is None and llama_server_client.is_direct_mode_enabled():
+                    llama_server_client.ensure_server_for_model(
+                        model,
+                        num_ctx=prof.num_ctx or num_ctx_for_model(model),
+                        num_thread=prof.num_thread,
+                    )
+                    return
+                if not is_model_available(model, host=host):
+                    return
+                _fetch_client(host, short_timeout=False).generate(
+                    model=model,
+                    prompt="",
+                    keep_alive=prof.keep_alive,
+                    options={"num_ctx": prof.num_ctx or num_ctx_for_model(model), "num_predict": 0},
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, name="voxmind-llm-prewarm", daemon=True).start()
+        return True
+    except Exception:
+        return False
+
+
 def unload_model(model: str | None = None, host: str | None = None) -> bool:
     """Tell local Ollama to immediately evict ``model`` (``keep_alive=0``)."""
     target = model

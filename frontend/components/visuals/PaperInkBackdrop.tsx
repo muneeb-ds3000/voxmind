@@ -379,9 +379,14 @@ export function PaperInkBackdrop({
       opacity: spec.baseOpacity,
     }));
 
+    const cachedRect = { left: 0, top: 0, width: 1, height: 1 };
     const syncSize = () => {
-      if (!gl || !program) return;
       const rect = container.getBoundingClientRect();
+      cachedRect.left = rect.left;
+      cachedRect.top = rect.top;
+      cachedRect.width = Math.max(1, rect.width);
+      cachedRect.height = Math.max(1, rect.height);
+      if (!gl || !program) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const width = Math.max(1, Math.floor(rect.width * dpr));
       const height = Math.max(1, Math.floor(rect.height * dpr));
@@ -397,10 +402,11 @@ export function PaperInkBackdrop({
     resizeObserver.observe(container);
 
     let inViewport = true;
+    let windowFocused = typeof document === 'undefined' ? true : document.hasFocus();
     const intersectionObserver = new IntersectionObserver(
       ([entry]) => {
         inViewport = Boolean(entry?.isIntersecting);
-        if (inViewport && !document.hidden) {
+        if (inViewport && !document.hidden && windowFocused) {
           scheduleFrame();
         }
       },
@@ -408,26 +414,29 @@ export function PaperInkBackdrop({
     );
     intersectionObserver.observe(container);
 
+    let lastInteractionAt = performance.now();
     const onPointerMove = (e: MouseEvent) => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      const w = cachedRect.width;
+      const h = cachedRect.height;
+      if (w <= 0 || h <= 0) return;
 
-      pointerClient.x = e.clientX - rect.left;
-      pointerClient.y = e.clientY - rect.top;
+      lastInteractionAt = performance.now();
+      pointerClient.x = e.clientX - cachedRect.left;
+      pointerClient.y = e.clientY - cachedRect.top;
       pointerClient.active =
         pointerClient.x >= -40 &&
-        pointerClient.x <= rect.width + 40 &&
+        pointerClient.x <= w + 40 &&
         pointerClient.y >= -40 &&
-        pointerClient.y <= rect.height + 40;
+        pointerClient.y <= h + 40;
 
-      const nx = (e.clientX - rect.left) / rect.width;
-      const ny = 1.0 - (e.clientY - rect.top) / rect.height;
+      const nx = (e.clientX - cachedRect.left) / w;
+      const ny = 1.0 - (e.clientY - cachedRect.top) / h;
       if (nx < -0.1 || nx > 1.1 || ny < -0.1 || ny > 1.1) return;
 
       pointerTarget.x = Math.max(0, Math.min(1, nx));
       pointerTarget.y = Math.max(0, Math.min(1, ny));
 
-      const now = performance.now();
+      const now = lastInteractionAt;
       const dist = Math.hypot(
         pointerTarget.x - pointerPrev.x,
         pointerTarget.y - pointerPrev.y,
@@ -449,15 +458,28 @@ export function PaperInkBackdrop({
     };
 
     window.addEventListener('mousemove', onPointerMove, { passive: true });
+    window.addEventListener('scroll', syncSize, { passive: true });
     document.documentElement.addEventListener('mouseleave', onPointerLeave);
 
     let rafId: number | null = null;
     let lastTimestamp = performance.now();
+    let lastDrawAt = 0;
     let elapsed = 0;
 
     const renderFrame = (now: number) => {
       rafId = null;
-      if (!inViewport || document.hidden) return;
+      if (!inViewport || document.hidden || !windowFocused) return;
+
+      // Full 60 fps while cursor/trails are active; ~24 fps during idle drift
+      // to minimize GPU/iGPU contention with local Ollama & TTS inference.
+      const hasActiveTrail = trails.some((tr) => tr.age < 1);
+      const isActive = now - lastInteractionAt < 1800 || hasActiveTrail;
+      const minFrameMs = isActive ? 14 : 42;
+      if (now - lastDrawAt < minFrameMs) {
+        scheduleFrame();
+        return;
+      }
+      lastDrawAt = now;
 
       const dt = Math.min(0.05, (now - lastTimestamp) / 1000);
       lastTimestamp = now;
@@ -507,9 +529,8 @@ export function PaperInkBackdrop({
 
       // Randomized Lissajous drift + cursor fluid-wake repulsion for floating icons
       if (showFloatingFormats) {
-        const rect = container.getBoundingClientRect();
-        const w = Math.max(1, rect.width);
-        const h = Math.max(1, rect.height);
+        const w = cachedRect.width;
+        const h = cachedRect.height;
         const radiusPx = 260;
         const opacityScale = isDarkRef.current ? 0.78 : 1;
 
@@ -572,27 +593,47 @@ export function PaperInkBackdrop({
     };
 
     const scheduleFrame = () => {
-      if (rafId === null && inViewport && !document.hidden) {
-        lastTimestamp = performance.now();
+      if (rafId === null && inViewport && !document.hidden && windowFocused) {
         rafId = window.requestAnimationFrame(renderFrame);
       }
     };
 
     const onVisibilityChange = () => {
-      if (!document.hidden && inViewport) {
+      if (!document.hidden && inViewport && windowFocused) {
+        lastTimestamp = performance.now();
         scheduleFrame();
       } else if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
     };
+    const onWindowFocus = () => {
+      windowFocused = true;
+      if (!document.hidden && inViewport) {
+        lastTimestamp = performance.now();
+        scheduleFrame();
+      }
+    };
+    const onWindowBlur = () => {
+      windowFocused = false;
+      pointerClient.active = false;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('blur', onWindowBlur);
 
     scheduleFrame();
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener('mousemove', onPointerMove);
+      window.removeEventListener('scroll', syncSize);
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('blur', onWindowBlur);
       document.documentElement.removeEventListener('mouseleave', onPointerLeave);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();

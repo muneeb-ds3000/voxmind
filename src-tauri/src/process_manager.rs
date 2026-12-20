@@ -942,21 +942,19 @@ impl ProcessManager {
         Ok(self.get_ollama_accel_state())
     }
 
-    async fn ensure_ollama<F: Fn(&str)>(
+    async fn prepare_ollama_launch(
         self: &Arc<Self>,
         paths: &RuntimePaths,
-        on_progress: &F,
         used_ports: &mut HashSet<u16>,
-    ) -> Result<String, String> {
+    ) -> Result<(String, Option<Arc<ManagedChild>>), String> {
         if self.options.smoke_test && !self.options.verify_ollama {
-            return Ok("http://127.0.0.1:11434".into());
+            return Ok(("http://127.0.0.1:11434".into(), None));
         }
 
         if self.options.verify_ollama {
             if paths.ollama_bin.as_ref().map(|p| !p.is_file()).unwrap_or(true) {
                 return Err("Bundled Ollama binary missing under resources/ollama.".into());
             }
-            on_progress("Verifying bundled Ollama engine…");
             let port = find_free_port(0, used_ports)?;
             used_ports.insert(port);
             let igpu = {
@@ -968,8 +966,54 @@ impl ProcessManager {
                 g.igpu_acceleration
             };
             let (entry, origin) = self.spawn_managed_ollama(paths, port, igpu)?;
+            self.inner.lock().unwrap().ollama_origin = origin.clone();
+            return Ok((origin, Some(entry)));
+        }
+
+        let default_origin = "http://127.0.0.1:11434".to_string();
+        if is_http_reachable(&format!("{default_origin}/api/tags"), 350).await {
+            let mut g = self.inner.lock().unwrap();
+            g.ollama_managed = false;
+            g.ollama_kv_quantized = false;
+            g.ollama_vulkan_enabled = false;
+            g.ollama_origin = default_origin.clone();
+            return Ok((default_origin, None));
+        }
+
+        if paths.ollama_bin.as_ref().map(|p| !p.is_file()).unwrap_or(true) {
+            let mut g = self.inner.lock().unwrap();
+            g.ollama_managed = false;
+            g.ollama_origin = default_origin.clone();
+            return Ok((default_origin, None));
+        }
+
+        let port = find_free_port(11434, used_ports)?;
+        used_ports.insert(port);
+        let igpu = {
+            let mut g = self.inner.lock().unwrap();
+            g.ollama_port = port;
+            g.ollama_paths = Some(paths.clone());
+            g.ollama_bundled = paths.ollama_bundled;
+            g.ollama_managed = true;
+            g.igpu_acceleration
+        };
+
+        let (entry, origin) = self.spawn_managed_ollama(paths, port, igpu)?;
+        self.inner.lock().unwrap().ollama_origin = origin.clone();
+        Ok((origin, Some(entry)))
+    }
+
+    async fn await_ollama_ready(
+        self: &Arc<Self>,
+        origin: String,
+        entry_opt: Option<Arc<ManagedChild>>,
+    ) -> Result<String, String> {
+        let Some(entry) = entry_opt else {
+            return Ok(origin);
+        };
+        if self.options.verify_ollama {
             let e_ref = Arc::clone(&entry);
-            wait_for_http(&format!("{origin}/api/tags"), 25000, 250, move || {
+            wait_for_http(&format!("{origin}/api/tags"), 25000, 100, move || {
                 if e_ref.exited.load(Ordering::SeqCst) {
                     let tail = e_ref
                         .recent_lines
@@ -993,43 +1037,11 @@ impl ProcessManager {
                 }
             })
             .await?;
-            self.inner.lock().unwrap().ollama_origin = origin.clone();
             return Ok(origin);
         }
 
-        let default_origin = "http://127.0.0.1:11434".to_string();
-        if is_http_reachable(&format!("{default_origin}/api/tags"), 1200).await {
-            let mut g = self.inner.lock().unwrap();
-            g.ollama_managed = false;
-            g.ollama_kv_quantized = false;
-            g.ollama_vulkan_enabled = false;
-            g.ollama_origin = default_origin.clone();
-            return Ok(default_origin);
-        }
-
-        if paths.ollama_bin.as_ref().map(|p| !p.is_file()).unwrap_or(true) {
-            let mut g = self.inner.lock().unwrap();
-            g.ollama_managed = false;
-            g.ollama_origin = default_origin.clone();
-            return Ok(default_origin);
-        }
-
-        on_progress("Starting local Ollama engine…");
-        let port = find_free_port(11434, used_ports)?;
-        used_ports.insert(port);
-        let igpu = {
-            let mut g = self.inner.lock().unwrap();
-            g.ollama_port = port;
-            g.ollama_paths = Some(paths.clone());
-            g.ollama_bundled = paths.ollama_bundled;
-            g.ollama_managed = true;
-            g.igpu_acceleration
-        };
-
-        let (entry, origin) = self.spawn_managed_ollama(paths, port, igpu)?;
-        self.inner.lock().unwrap().ollama_origin = origin.clone();
         let e_ref = Arc::clone(&entry);
-        let wait_res = wait_for_http(&format!("{origin}/api/tags"), 12000, 250, move || {
+        let wait_res = wait_for_http(&format!("{origin}/api/tags"), 12000, 100, move || {
             if e_ref.exited.load(Ordering::SeqCst) {
                 Some(format!(
                     "Ollama exited early with code {:?}",
@@ -1069,25 +1081,6 @@ impl ProcessManager {
 
         let paths = resolve_runtime_paths(&self.options.exe_dir, &self.options.fallback_cwd)?;
 
-        let mut used_ports = HashSet::new();
-        let ollama_origin = self
-            .ensure_ollama(&paths, &on_progress, &mut used_ports)
-            .await?;
-
-        let api_preferred = if self.options.smoke_test { 0 } else { 8000 };
-        let ui_preferred = if self.options.smoke_test { 0 } else { 3000 };
-        let api_port = find_free_port(api_preferred, &used_ports)?;
-        used_ports.insert(api_port);
-        let ui_port = find_free_port(ui_preferred, &used_ports)?;
-        used_ports.insert(ui_port);
-
-        let api_origin = format!("http://127.0.0.1:{api_port}");
-
-        on_progress("Starting VoxMind desktop workspace…");
-        let static_srv = start_static_server(&paths.frontend_out_dir, ui_port).await?;
-        let ui_origin = static_srv.origin.clone();
-        self.inner.lock().unwrap().static_server = Some(static_srv);
-
         if !paths.backend_python.is_file() {
             return Err(format!(
                 "Bundled Python runtime not found at {}",
@@ -1101,7 +1094,26 @@ impl ProcessManager {
             ));
         }
 
-        on_progress("Preparing local database & AI backend…");
+        on_progress("Starting VoxMind workspace & AI engines…");
+        let mut used_ports = HashSet::new();
+
+        // Launch Ollama immediately (without blocking for HTTP readiness yet) so
+        // static server + Python FastAPI/Alembic boot concurrently alongside it.
+        let (ollama_origin_init, ollama_entry) =
+            self.prepare_ollama_launch(&paths, &mut used_ports).await?;
+
+        let api_preferred = if self.options.smoke_test { 0 } else { 8000 };
+        let ui_preferred = if self.options.smoke_test { 0 } else { 3000 };
+        let api_port = find_free_port(api_preferred, &used_ports)?;
+        used_ports.insert(api_port);
+        let ui_port = find_free_port(ui_preferred, &used_ports)?;
+        used_ports.insert(ui_port);
+
+        let api_origin = format!("http://127.0.0.1:{api_port}");
+        let static_srv = start_static_server(&paths.frontend_out_dir, ui_port).await?;
+        let ui_origin = static_srv.origin.clone();
+        self.inner.lock().unwrap().static_server = Some(static_srv);
+
         let (eff_ollama_bin, kv_quantized) = {
             let g = self.inner.lock().unwrap();
             (
@@ -1123,7 +1135,7 @@ impl ProcessManager {
             "--data-dir".into(),
             self.data_dir.to_string_lossy().to_string(),
             "--ollama-host".into(),
-            ollama_origin.clone(),
+            ollama_origin_init.clone(),
         ];
         if let Some(ref obin) = eff_ollama_bin {
             backend_args.push("--ollama-bin".into());
@@ -1155,8 +1167,11 @@ impl ProcessManager {
             false,
         )?;
 
+        on_progress("Waiting for local database & AI engines…");
         let be_ref = Arc::clone(&backend_entry);
-        wait_for_http(&format!("{api_origin}/health"), 60000, 250, move || {
+        let backend_health_url = format!("{api_origin}/health");
+        let ollama_fut = self.await_ollama_ready(ollama_origin_init, ollama_entry);
+        let backend_fut = wait_for_http(&backend_health_url, 60000, 100, move || {
             if be_ref.exited.load(Ordering::SeqCst) {
                 let tail = be_ref
                     .recent_lines
@@ -1178,8 +1193,11 @@ impl ProcessManager {
             } else {
                 None
             }
-        })
-        .await?;
+        });
+
+        let (ollama_res, backend_res) = tokio::join!(ollama_fut, backend_fut);
+        let ollama_origin = ollama_res?;
+        backend_res?;
 
         Ok(RuntimeOrigins {
             api_origin,

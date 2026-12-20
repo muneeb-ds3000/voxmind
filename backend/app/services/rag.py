@@ -10,7 +10,10 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections import Counter
+import threading
+import weakref
+import zlib
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 _CHUNK_TARGET_CHARS = 1200
 _CHUNK_OVERLAP_CHARS = 150
+_CACHE_LOCK = threading.RLock()
+_CHUNK_CACHE: "OrderedDict[tuple[int, int, int | None, int, int], tuple[RagChunk, ...]]" = OrderedDict()
+_MAX_CHUNK_CACHE = 24
+_FTS_INITIALIZED_BINDS: "weakref.WeakSet[Any]" = weakref.WeakSet()
 _HEADING_LINE_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _PAGE_HINT_RE = re.compile(r"\b(?:Page|Slide)\s+(\d+)\b", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -213,9 +220,22 @@ def chunk_for_rag(
     overlap_chars: int = _CHUNK_OVERLAP_CHARS,
     page_count: int | None = None,
 ) -> list[RagChunk]:
-    """Split document Markdown into overlapping paragraph-aligned chunks."""
+    """Split document Markdown into overlapping paragraph-aligned chunks (LRU cached)."""
     if not text or not text.strip():
         return []
+
+    cache_key = (
+        len(text),
+        zlib.adler32(text.encode("utf-8", errors="ignore")),
+        page_count,
+        int(target_chars),
+        int(overlap_chars),
+    )
+    with _CACHE_LOCK:
+        cached = _CHUNK_CACHE.get(cache_key)
+        if cached is not None:
+            _CHUNK_CACHE.move_to_end(cache_key)
+            return list(cached)
 
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     units: list[tuple[str, int | None, str]] = []
@@ -301,6 +321,11 @@ def chunk_for_rag(
         consumed_chars = max(0, consumed_chars - back)
         i = next_i
 
+    with _CACHE_LOCK:
+        _CHUNK_CACHE[cache_key] = tuple(chunks)
+        _CHUNK_CACHE.move_to_end(cache_key)
+        while len(_CHUNK_CACHE) > _MAX_CHUNK_CACHE:
+            _CHUNK_CACHE.popitem(last=False)
     return chunks
 
 
@@ -317,8 +342,12 @@ def ensure_fts_table(db: Session | None) -> bool:
     """Create (or transparently upgrade to Porter stemming) ``document_chunks_fts`` on SQLite."""
     if not _is_sqlite(db):
         return False
+    assert db is not None
+    bind = db.get_bind()
+    with _CACHE_LOCK:
+        if bind in _FTS_INITIALIZED_BINDS:
+            return True
     try:
-        assert db is not None
         existing_sql = db.execute(
             sql_text(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'document_chunks_fts'"
@@ -342,6 +371,8 @@ def ensure_fts_table(db: Session | None) -> bool:
                 """
             )
         )
+        with _CACHE_LOCK:
+            _FTS_INITIALIZED_BINDS.add(bind)
         return True
     except Exception as exc:  # pragma: no cover - e.g. FTS5 disabled build
         logger.warning("SQLite FTS5 unavailable, using Python BM25 fallback: %s", exc)

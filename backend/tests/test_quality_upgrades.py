@@ -340,6 +340,7 @@ def test_focused_qa_budget_trims_tier_b_cpu_and_tier_c_while_preserving_tier_a()
     prof_b_cpu = compute_runtime_profile(laptop_sig, Tier.B)
     prof_c_cpu = compute_runtime_profile(laptop_sig, Tier.C)
 
-    assert study_intelligence._focused_qa_budget(prof_a, Tier.A) == prof_a.anchor_chars
+    assert study_intelligence._focused_qa_budget(prof_a, Tier.A) <= 12000
+    assert study_intelligence._focused_qa_budget(prof_a, Tier.A, is_collection=True) <= 14000
     assert study_intelligence._focused_qa_budget(prof_b_cpu, Tier.B) <= 7500
     assert study_intelligence._focused_qa_budget(prof_c_cpu, Tier.C) <= 6000

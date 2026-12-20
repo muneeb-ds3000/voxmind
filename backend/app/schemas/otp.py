@@ -15,7 +15,7 @@ from app.models.enums import OtpPurpose
 # A code is digits-only and its length is configurable; the bounds here are
 # deliberately loose so changing OTP_LENGTH needs no schema edit.
 _Code = Field(..., min_length=4, max_length=12)
-_Password = Field(..., min_length=8, description="Minimum 8 characters.")
+_Password = Field(..., min_length=8, max_length=128, description="8 to 128 characters.")
 
 
 class SignupResponse(BaseModel):
