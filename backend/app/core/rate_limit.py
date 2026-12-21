@@ -47,6 +47,30 @@ class SlidingWindowLimiter:
             hits.append(now)
             return True, 0
 
+    def is_limited(self, key: str) -> tuple[bool, int]:
+        """Inspect whether ``key`` is currently over the limit without recording a hit."""
+        now = time.monotonic()
+        cutoff = now - self._window
+        with self._lock:
+            hits = self._hits[key]
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if len(hits) >= self._limit:
+                retry_after = int(hits[0] + self._window - now) + 1
+                return True, max(retry_after, 1)
+            return False, 0
+
+    def record(self, key: str) -> None:
+        """Record a hit (e.g. a failed credential attempt) for ``key``."""
+        now = time.monotonic()
+        cutoff = now - self._window
+        with self._lock:
+            hits = self._hits[key]
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if len(hits) < self._limit:
+                hits.append(now)
+
     def reset(self, key: str | None = None) -> None:
         """Clear one key, or every key. Used by tests."""
         with self._lock:

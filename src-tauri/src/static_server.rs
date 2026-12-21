@@ -6,6 +6,52 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 const KEEP_ALIVE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_REQUEST_LINE_BYTES: usize = 8192;
+const MAX_HEADER_LINE_BYTES: usize = 8192;
+const MAX_HEADER_COUNT: usize = 64;
+
+enum ReadLineStatus {
+    Eof,
+    Line(String),
+    TooLong,
+}
+
+async fn read_bounded_line(
+    reader: &mut BufReader<TcpStream>,
+    max_bytes: usize,
+) -> std::io::Result<ReadLineStatus> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(ReadLineStatus::Eof);
+            }
+            return Ok(ReadLineStatus::Line(
+                String::from_utf8_lossy(&buf).into_owned(),
+            ));
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if buf.len() + take > max_bytes {
+                reader.consume(take);
+                return Ok(ReadLineStatus::TooLong);
+            }
+            buf.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            return Ok(ReadLineStatus::Line(
+                String::from_utf8_lossy(&buf).into_owned(),
+            ));
+        }
+        let avail_len = available.len();
+        if buf.len() + avail_len > max_bytes {
+            reader.consume(avail_len);
+            return Ok(ReadLineStatus::TooLong);
+        }
+        buf.extend_from_slice(available);
+        reader.consume(avail_len);
+    }
+}
 
 pub struct StaticServerHandle {
     pub origin: String,
@@ -158,21 +204,56 @@ async fn handle_connection(stream: TcpStream, root_canon: Arc<PathBuf>) {
     // already read from the socket are never discarded between loop iterations.
     let mut reader = BufReader::new(stream);
     loop {
-        let mut request_line = String::new();
-        match tokio::time::timeout(KEEP_ALIVE_IDLE_TIMEOUT, reader.read_line(&mut request_line)).await {
-            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
-            Ok(Ok(_)) => {}
-        }
+        let request_line = match tokio::time::timeout(
+            KEEP_ALIVE_IDLE_TIMEOUT,
+            read_bounded_line(&mut reader, MAX_REQUEST_LINE_BYTES),
+        )
+        .await
+        {
+            Ok(Ok(ReadLineStatus::Line(line))) => line,
+            Ok(Ok(ReadLineStatus::TooLong)) => {
+                let _ = write_simple_response(
+                    reader.get_mut(),
+                    "414 URI Too Long",
+                    "text/plain; charset=utf-8",
+                    b"URI Too Long",
+                    "",
+                    false,
+                    false,
+                )
+                .await;
+                return;
+            }
+            Ok(Ok(ReadLineStatus::Eof)) | Ok(Err(_)) | Err(_) => return,
+        };
 
         let mut keep_alive = true;
-        // Consume request headers
+        let mut header_count: usize = 0;
+        // Consume request headers with strict line-length and count bounds.
         loop {
-            let mut line = String::new();
-            match tokio::time::timeout(KEEP_ALIVE_IDLE_TIMEOUT, reader.read_line(&mut line)).await {
-                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
-                Ok(Ok(_)) => {
+            match tokio::time::timeout(
+                KEEP_ALIVE_IDLE_TIMEOUT,
+                read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES),
+            )
+            .await
+            {
+                Ok(Ok(ReadLineStatus::Line(line))) => {
                     if line == "\r\n" || line == "\n" {
                         break;
+                    }
+                    header_count += 1;
+                    if header_count > MAX_HEADER_COUNT {
+                        let _ = write_simple_response(
+                            reader.get_mut(),
+                            "431 Request Header Fields Too Large",
+                            "text/plain; charset=utf-8",
+                            b"Request Header Fields Too Large",
+                            "",
+                            false,
+                            false,
+                        )
+                        .await;
+                        return;
                     }
                     if let Some((name, val)) = line.split_once(':') {
                         if name.eq_ignore_ascii_case("connection")
@@ -182,6 +263,20 @@ async fn handle_connection(stream: TcpStream, root_canon: Arc<PathBuf>) {
                         }
                     }
                 }
+                Ok(Ok(ReadLineStatus::TooLong)) => {
+                    let _ = write_simple_response(
+                        reader.get_mut(),
+                        "431 Request Header Fields Too Large",
+                        "text/plain; charset=utf-8",
+                        b"Request Header Fields Too Large",
+                        "",
+                        false,
+                        false,
+                    )
+                    .await;
+                    return;
+                }
+                Ok(Ok(ReadLineStatus::Eof)) | Ok(Err(_)) | Err(_) => return,
             }
         }
 
@@ -447,6 +542,41 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r_trav.status(), 404);
+
+        srv.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_request_line_and_headers() {
+        use tokio::io::AsyncReadExt;
+
+        let dir = std::env::temp_dir().join(format!("voxmind-static-lim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("index.html"), "<html>ok</html>").unwrap();
+
+        let srv = start_static_server(&dir, 0).await.unwrap();
+
+        // 1. Oversized request line -> 414 URI Too Long
+        let mut stream = TcpStream::connect(("127.0.0.1", srv.port)).await.unwrap();
+        let huge_path = "a".repeat(MAX_REQUEST_LINE_BYTES + 256);
+        let req = format!("GET /{huge_path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        let _ = stream.read_to_end(&mut resp).await;
+        let text = String::from_utf8_lossy(&resp);
+        assert!(text.starts_with("HTTP/1.1 414"), "got: {text}");
+
+        // 2. Oversized header line -> 431 Request Header Fields Too Large
+        let mut stream2 = TcpStream::connect(("127.0.0.1", srv.port)).await.unwrap();
+        let huge_hdr = "x".repeat(MAX_HEADER_LINE_BYTES + 256);
+        let req2 = format!("GET / HTTP/1.1\r\nX-Pad: {huge_hdr}\r\n\r\n");
+        stream2.write_all(req2.as_bytes()).await.unwrap();
+        let mut resp2 = Vec::new();
+        let _ = stream2.read_to_end(&mut resp2).await;
+        let text2 = String::from_utf8_lossy(&resp2);
+        assert!(text2.starts_with("HTTP/1.1 431"), "got: {text2}");
 
         srv.shutdown();
         let _ = fs::remove_dir_all(&dir);

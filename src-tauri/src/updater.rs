@@ -40,7 +40,7 @@ pub struct DesktopUpdateState {
 struct ParsedLatestYml {
     version: String,
     path: String,
-    sha512: Option<String>,
+    sha512: String,
     release_date: Option<String>,
 }
 
@@ -73,6 +73,27 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
     parse_semver(candidate) > parse_semver(current)
 }
 
+fn is_safe_manifest_path(p: &str) -> bool {
+    let trimmed = p.trim();
+    !trimmed.is_empty()
+        && !trimmed.contains("..")
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains("://")
+        && trimmed.to_ascii_lowercase().ends_with(".exe")
+}
+
+fn is_allowed_update_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    match parsed.scheme() {
+        "https" => true,
+        "http" => matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost")),
+        _ => false,
+    }
+}
+
 fn parse_latest_yml(body: &str) -> Option<ParsedLatestYml> {
     let mut version = None;
     let mut path = None;
@@ -82,14 +103,23 @@ fn parse_latest_yml(body: &str) -> Option<ParsedLatestYml> {
     for raw_line in body.lines() {
         let line = raw_line.trim();
         if let Some(rest) = line.strip_prefix("version:") {
-            version = Some(rest.trim().trim_matches(['\'', '"']).to_string());
+            let val = rest.trim().trim_matches(['\'', '"']).to_string();
+            if !val.is_empty() {
+                version = Some(val);
+            }
         } else if let Some(rest) = line.strip_prefix("path:") {
             if path.is_none() {
-                path = Some(rest.trim().trim_matches(['\'', '"']).to_string());
+                let val = rest.trim().trim_matches(['\'', '"']).to_string();
+                if is_safe_manifest_path(&val) {
+                    path = Some(val);
+                }
             }
         } else if let Some(rest) = line.strip_prefix("sha512:") {
             if sha512.is_none() {
-                sha512 = Some(rest.trim().trim_matches(['\'', '"']).to_string());
+                let val = rest.trim().trim_matches(['\'', '"']).to_string();
+                if !val.is_empty() {
+                    sha512 = Some(val);
+                }
             }
         } else if let Some(rest) = line.strip_prefix("releaseDate:") {
             release_date = Some(rest.trim().trim_matches(['\'', '"']).to_string());
@@ -99,7 +129,7 @@ fn parse_latest_yml(body: &str) -> Option<ParsedLatestYml> {
     Some(ParsedLatestYml {
         version: version?,
         path: path?,
-        sha512,
+        sha512: sha512?,
         release_date,
     })
 }
@@ -243,7 +273,12 @@ impl AutoUpdateController {
             }
         };
 
-        let resp = match client.get(self.manifest_url()).send().await {
+        let manifest_url = self.manifest_url();
+        if !is_allowed_update_url(&manifest_url) {
+            return self.handle_check_error(silent, "Blocked insecure update feed URL.");
+        }
+
+        let resp = match client.get(&manifest_url).send().await {
             Ok(r) => r,
             Err(e) => return self.handle_check_error(silent, &e.to_string()),
         };
@@ -342,6 +377,9 @@ impl AutoUpdateController {
             .unwrap_or("VoxMind-Update.exe");
         let dest_path = updates_dir.join(safe_name);
         let download_url = format!("{}/{}", self.download_base_url(), manifest.path);
+        if !is_allowed_update_url(&download_url) {
+            return self.handle_check_error(false, "Blocked insecure update download URL.");
+        }
 
         let client = match reqwest::Client::builder()
             .user_agent("VoxMind/1.0")
@@ -407,12 +445,10 @@ impl AutoUpdateController {
         }
         drop(file);
 
-        if let Some(ref expected_b64) = manifest.sha512 {
-            let actual_b64 = base64::engine::general_purpose::STANDARD.encode(hasher.finalize());
-            if actual_b64.trim() != expected_b64.trim() {
-                let _ = fs::remove_file(&dest_path);
-                return self.handle_check_error(false, "Downloaded update failed integrity check.");
-            }
+        let actual_b64 = base64::engine::general_purpose::STANDARD.encode(hasher.finalize());
+        if actual_b64.trim() != manifest.sha512.trim() {
+            let _ = fs::remove_file(&dest_path);
+            return self.handle_check_error(false, "Downloaded update failed integrity check.");
         }
 
         *self.downloaded_installer.lock().unwrap() = Some(dest_path);
@@ -451,10 +487,27 @@ mod tests {
         let parsed = parse_latest_yml(yml).unwrap();
         assert_eq!(parsed.version, "1.2.0");
         assert_eq!(parsed.path, "VoxMind-Setup-1.2.0-x64.exe");
-        assert_eq!(parsed.sha512.as_deref(), Some("abc123=="));
+        assert_eq!(parsed.sha512, "abc123==");
         assert!(is_newer_version("1.2.0", "1.0.0"));
         assert!(!is_newer_version("1.0.0", "1.0.0"));
         assert!(!is_newer_version("0.9.9", "1.0.0"));
+    }
+
+    #[test]
+    fn rejects_manifest_without_sha512_or_unsafe_path_and_blocks_plain_http() {
+        let no_hash = "version: 1.2.0\npath: VoxMind-Setup-1.2.0-x64.exe\n";
+        assert!(parse_latest_yml(no_hash).is_none());
+
+        let traversal = "version: 1.2.0\npath: ../evil.exe\nsha512: abc123==\n";
+        assert!(parse_latest_yml(traversal).is_none());
+
+        let non_exe = "version: 1.2.0\npath: payload.ps1\nsha512: abc123==\n";
+        assert!(parse_latest_yml(non_exe).is_none());
+
+        assert!(is_allowed_update_url("https://github.com/muneeb-ds3000/voxmind/releases/latest/download/latest.yml"));
+        assert!(is_allowed_update_url("http://127.0.0.1:41234/latest.yml"));
+        assert!(!is_allowed_update_url("http://evil.example.com/latest.yml"));
+        assert!(!is_allowed_update_url("file:///C:/Windows/System32/cmd.exe"));
     }
 
     #[test]

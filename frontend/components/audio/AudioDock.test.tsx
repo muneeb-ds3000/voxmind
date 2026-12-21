@@ -82,6 +82,11 @@ vi.mock('@/lib/stores/audio', () => {
   });
   return { useAudioStore: hook };
 });
+vi.mock('@/lib/stores/lock', () => ({
+  useLockStore: {
+    getState: () => ({ locked: false }),
+  },
+}));
 vi.mock('@/lib/stores/prefs', () => ({
   READ_ALONG_HIGHLIGHT_COLORS: [
     { id: 'blue', label: 'Blue', swatch: '#DBEAFE', darkSwatch: '#3B82F6' },

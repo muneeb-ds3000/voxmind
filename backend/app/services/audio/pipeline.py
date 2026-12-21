@@ -183,7 +183,7 @@ def run_audio_generation(
                     total_segs: int,
                 ) -> None:
                     nonlocal pending_dur
-                    if not live_active:
+                    if not live_active or job_progress.is_cancelled(pc.id):
                         return
                     audio_meta.setdefault("sample_rate", block.sample_rate)
                     audio_meta.setdefault("sample_width", block.sample_width)
@@ -222,7 +222,7 @@ def run_audio_generation(
                         )
 
                 def _on_priority_segment(seg_idx: int, blk: AudioData) -> None:
-                    if not live_active or not blk.pcm:
+                    if not live_active or not blk.pcm or job_progress.is_cancelled(pc.id):
                         return
                     live_stream.publish_priority_segment(
                         pc.id,
@@ -277,6 +277,10 @@ def run_audio_generation(
                     wall_ms=round((time.perf_counter() - t_tts) * 1000.0, 1),
                 )
 
+                if job_progress.is_cancelled(pc.id) or db.get(ProcessedContent, pc.id) is None:
+                    out_path.unlink(missing_ok=True)
+                    raise job_progress.JobCancelledError("Audio target deleted or cancelled.")
+
                 # Per-mode upsert. Only THIS mode's previous file is replaced — the
                 # other modes' recordings are left alone, which is the whole point
                 # of keying audio on (document, mode). Regenerating full text used
@@ -305,6 +309,10 @@ def run_audio_generation(
         except job_progress.JobCancelledError:
             live_stream.abort_session(pc.id, mode, cancelled=True)
             logger.info("Audio generation cancelled for pc_id=%s (mode=%s)", pc.id, mode)
+            if db.get(ProcessedContent, pc.id) is None:
+                live_stream.cleanup_for_file(uf.user_id, pc.id)
+                audio_file.delete_audio_dir(uf.user_id, pc.id)
+                return
             pc.status = (
                 ProcessingStatus.COMPLETED if had_audio else ProcessingStatus.EXTRACTED
             )

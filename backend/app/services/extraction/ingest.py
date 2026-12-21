@@ -20,6 +20,8 @@ from pathlib import Path
 
 from app.models.enums import FileType
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 class IngestError(Exception):
     """A conversion shim could not produce its output (-> sanitized FAILED)."""
@@ -84,6 +86,7 @@ def convert_legacy_office(file_path: Path, file_type: FileType) -> Path:
             check=True,
             capture_output=True,
             timeout=120,
+            creationflags=_NO_WINDOW,
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         raise IngestError(

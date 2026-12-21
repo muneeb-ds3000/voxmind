@@ -485,7 +485,9 @@ function DataTab() {
   const deleteAll = async () => {
     setDeleting(true);
     try {
-      await Promise.allSettled((files ?? []).map((f) => filesApi.remove(f.id)));
+      const targetIds = (files ?? []).map((f) => f.id);
+      await Promise.allSettled(targetIds.map((id) => filesApi.remove(id)));
+      useAudioStore.getState().removeFiles(targetIds);
       await queryClient.invalidateQueries({ queryKey: queryKeys.files });
       await queryClient.invalidateQueries({ queryKey: ['history'] });
       toast.success('All documents deleted.');

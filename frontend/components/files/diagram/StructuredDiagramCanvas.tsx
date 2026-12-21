@@ -137,6 +137,7 @@ import {
   resolveLineGeometry,
 } from '@/lib/diagram/lineGeometry';
 import { strokeDashArrayFor } from '@/lib/diagram/strokePatterns';
+import { sanitizeSvgMarkup } from '@/lib/diagram/svgSanitize';
 import { defaultInitialLabelForShape } from '@/lib/diagram/shapeDefaults';
 import {
   ensureShapeLoaded,
@@ -4340,7 +4341,9 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                               preserveAspectRatio="none"
                               className="h-full w-full overflow-visible"
                               aria-hidden="true"
-                              dangerouslySetInnerHTML={{ __html: armedDef.svgBody }}
+                              dangerouslySetInnerHTML={{
+                                __html: sanitizeSvgMarkup(armedDef.svgBody),
+                              }}
                             />
                           ) : armedDef.renderKind === 'parametric' ? (
                             <ParametricShapeSvg
@@ -4356,7 +4359,9 @@ const InnerCanvas = forwardRef<StructuredDiagramHandle, StructuredDiagramCanvasP
                               preserveAspectRatio="none"
                               className="h-full w-full overflow-visible"
                               aria-hidden="true"
-                              dangerouslySetInnerHTML={{ __html: armedDef.svgBody }}
+                              dangerouslySetInnerHTML={{
+                                __html: sanitizeSvgMarkup(armedDef.svgBody),
+                              }}
                             />
                           ) : null}
                         </div>

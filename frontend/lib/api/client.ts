@@ -94,6 +94,7 @@ export const tokenStore = {
 
   set(token: string): void {
     if (typeof window === 'undefined') return;
+    unauthorizedTriggered = false;
     window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
     // 7-day persistent cookie matching ACCESS_TOKEN_EXPIRE_MINUTES=10080 so
     // desktop relaunches open directly into the active workspace.
@@ -123,6 +124,7 @@ export const tokenStore = {
 
 type UnauthorizedHandler = () => void;
 let onUnauthorized: UnauthorizedHandler | null = null;
+let unauthorizedTriggered = false;
 
 /**
  * Registered once by the auth provider. Kept as a hook rather than a direct
@@ -131,6 +133,14 @@ let onUnauthorized: UnauthorizedHandler | null = null;
  */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   onUnauthorized = handler;
+  unauthorizedTriggered = false;
+}
+
+function triggerUnauthorized(): void {
+  if (unauthorizedTriggered) return;
+  unauthorizedTriggered = true;
+  tokenStore.clear();
+  onUnauthorized?.();
 }
 
 /* ==========================================================================
@@ -181,8 +191,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (response.status === 401 && !skipUnauthorizedHandler) {
-    tokenStore.clear();
-    onUnauthorized?.();
+    triggerUnauthorized();
   }
 
   if (!response.ok) {
@@ -321,8 +330,7 @@ export const api = {
           return;
         }
         if (xhr.status === 401) {
-          tokenStore.clear();
-          onUnauthorized?.();
+          triggerUnauthorized();
         }
         let message = defaultMessage(xhr.status);
         let code: ApiErrorCode | null = null;

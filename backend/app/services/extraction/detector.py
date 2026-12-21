@@ -15,7 +15,9 @@ the app boots even if it is not installed.
 
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 from dataclasses import dataclass
 
 from app.models.enums import FileCategory, FileType
@@ -98,6 +100,40 @@ _FILETYPE_FAMILY: dict[FileType, frozenset[str]] = {
 _ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
+# Guardrails against OOXML/EPUB zip decompression bombs before python-docx/pptx/ebooklib unpack them.
+_MAX_ZIP_ENTRIES = 2000
+_MAX_ZIP_MEMBER_BYTES = 100 * 1024 * 1024
+_MAX_ZIP_TOTAL_BYTES = 250 * 1024 * 1024
+
+
+def _verify_zip_safety(content: bytes) -> None:
+    """Reject corrupt archives and extreme zip decompression bombs."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            infos = zf.infolist()
+    except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+        raise InvalidFileError(
+            "File is not a valid Office/EPUB (zip) document."
+        ) from exc
+
+    if len(infos) > _MAX_ZIP_ENTRIES:
+        raise InvalidFileError(
+            f"Archive contains too many entries ({len(infos)} > {_MAX_ZIP_ENTRIES})."
+        )
+
+    total_uncompressed = 0
+    for info in infos:
+        size = max(0, int(info.file_size))
+        if size > _MAX_ZIP_MEMBER_BYTES:
+            raise InvalidFileError(
+                "Archive contains an entry that exceeds the safe uncompressed size limit."
+            )
+        total_uncompressed += size
+        if total_uncompressed > _MAX_ZIP_TOTAL_BYTES:
+            raise InvalidFileError(
+                "Archive exceeds the safe uncompressed size limit."
+            )
+
 
 def file_type_for_filename(filename: str) -> FileType:
     """Resolve the declared FileType from the extension, or raise 415."""
@@ -154,6 +190,7 @@ def _verify_signature(file_type: FileType, content: bytes) -> str:
             raise InvalidFileError(
                 "File is not a valid Office/EPUB (zip) document."
             )
+        _verify_zip_safety(content)
         return _ZIP_BASED[file_type]
 
     # --- legacy OLE compound documents (DOC / PPT) ---

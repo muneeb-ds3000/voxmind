@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { CARDINAL_PORTS } from './shapeCatalogCore';
+import { sanitizeSvgMarkup } from './svgSanitize';
 import type { DiagramShapeDefinition } from './types';
 
 export interface CustomInkShape {
@@ -42,15 +43,20 @@ export function readCustomShapes(): CustomInkShape[] {
       cachedList = EMPTY_LIST;
       return EMPTY_LIST;
     }
-    cachedList = parsed.filter(
-      (item): item is CustomInkShape =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof item.id === 'string' &&
-        typeof item.name === 'string' &&
-        typeof item.svgBody === 'string' &&
-        typeof item.viewBox === 'string',
-    );
+    cachedList = parsed
+      .filter(
+        (item): item is CustomInkShape =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof item.id === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.svgBody === 'string' &&
+          typeof item.viewBox === 'string',
+      )
+      .map((item) => ({
+        ...item,
+        svgBody: sanitizeSvgMarkup(item.svgBody),
+      }));
     return cachedList;
   } catch {
     return EMPTY_LIST;
@@ -79,7 +85,7 @@ export function saveCustomShape(input: {
   const item: CustomInkShape = {
     id,
     name: input.name.trim() || 'Custom Shape',
-    svgBody: input.svgBody,
+    svgBody: sanitizeSvgMarkup(input.svgBody),
     viewBox: input.viewBox || '0 0 120 100',
     defaultWidth: Math.max(48, Math.round(input.defaultWidth ?? 148)),
     defaultHeight: Math.max(40, Math.round(input.defaultHeight ?? 116)),

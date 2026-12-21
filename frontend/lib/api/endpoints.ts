@@ -704,7 +704,8 @@ export const systemApi = {
   clearCaches: () => api.delete<CacheClearResponse>('/api/system/cache'),
 
   /** Removes other tiers' weights after a switch. */
-  cleanup: () => api.post<{ detail: string }>('/api/system/setup/cleanup'),
+  cleanup: () =>
+    api.post<{ kept_tier: string; removed: string[] }>('/api/system/setup/cleanup'),
 
   transcribe: (audioBlob: Blob) => {
     const form = new FormData();

@@ -307,6 +307,24 @@ export function StudyPackModal({
     return { total: list.length, answered, correct, missedIndices, weakTopics };
   }, [data?.quiz, progress.quiz_answers]);
 
+  // Escape-to-close + scroll lock while modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen || typeof document === 'undefined') return null;
 
   const cards = data?.flashcards ?? [];
@@ -324,6 +342,7 @@ export function StudyPackModal({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
+      aria-label="AI Study Pack & Retention Deck"
     >
       <div
         className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl"

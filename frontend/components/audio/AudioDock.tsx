@@ -35,6 +35,7 @@ import {
   resumeAudioAnalyser,
 } from '@/lib/audio/analyserBridge';
 import { useAudioStore } from '@/lib/stores/audio';
+import { useLockStore } from '@/lib/stores/lock';
 import {
   READ_ALONG_HIGHLIGHT_COLORS,
   setPref,
@@ -829,6 +830,7 @@ export function AudioDock() {
 export function useAudioKeyboard() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (useLockStore.getState().locked) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&

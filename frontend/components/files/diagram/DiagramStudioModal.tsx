@@ -122,6 +122,7 @@ export function DiagramStudioModal({
   const [drawerSearch, setDrawerSearch] = useState('');
   const [savedDiagrams, setSavedDiagrams] = useState<DiagramSummary[]>([]);
   const [loadingDrawer, setLoadingDrawer] = useState(false);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
   const defaultDocTitle = filename
     ? filename.replace(/\.[^.]+$/, '')
@@ -157,7 +158,7 @@ export function DiagramStudioModal({
   }, [aiGenerated, defaultDocTitle, diagramType, flowState, title]);
 
   const persistWorkspace = useCallback(
-    async (opts?: { silent?: boolean; forceNewCopy?: boolean }) => {
+    async (opts?: { silent?: boolean; forceNewCopy?: boolean }): Promise<boolean> => {
       const payload = buildCurrentState();
       const targetTitle = opts?.forceNewCopy
         ? `${payload.title} (Copy)`
@@ -209,12 +210,12 @@ export function DiagramStudioModal({
             href: '/app/diagrams',
           });
         }
+        return true;
       } catch (err) {
-        if (!opts?.silent) {
-          toast.error(
-            err instanceof ApiError ? err.message : 'Could not save diagram.',
-          );
-        }
+        toast.error(
+          err instanceof ApiError ? err.message : 'Could not save diagram.',
+        );
+        return false;
       } finally {
         setSaving(false);
       }
@@ -394,6 +395,24 @@ export function DiagramStudioModal({
     };
   }, [actionsMenuOpen]);
 
+  // Lock body scroll while Diagram Studio is open; Escape closes unsaved-changes confirm
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && confirmCloseOpen) {
+        e.preventDefault();
+        setConfirmCloseOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, confirmCloseOpen]);
+
   // Ctrl+S inside modal
   useEffect(() => {
     if (!isOpen) return;
@@ -409,7 +428,8 @@ export function DiagramStudioModal({
 
   const handleOpenSavedDiagram = async (diagramId: number) => {
     if (dirty) {
-      await persistWorkspace({ silent: true });
+      const ok = await persistWorkspace({ silent: true });
+      if (!ok) return;
     }
     setLoading(true);
     try {
@@ -426,7 +446,8 @@ export function DiagramStudioModal({
   const handleCreateNewBlank = async () => {
     const current = buildCurrentState();
     if (dirty && (current.flow.nodes.length > 0 || activeDiagramId !== null)) {
-      await persistWorkspace({ silent: true });
+      const ok = await persistWorkspace({ silent: true });
+      if (!ok) return;
     }
     const nextNum = savedDiagrams.length + 1;
     const nextTitle =
@@ -668,8 +689,23 @@ export function DiagramStudioModal({
   const handleCloseStudio = () => {
     const cur = buildCurrentState();
     if (dirty && (cur.flow.nodes.length > 0 || activeDiagramId !== null)) {
-      void persistWorkspace({ silent: true });
+      setConfirmCloseOpen(true);
+      return;
     }
+    onClose();
+  };
+
+  const handleSaveAndClose = async () => {
+    const ok = await persistWorkspace();
+    if (ok) {
+      setConfirmCloseOpen(false);
+      onClose();
+    }
+  };
+
+  const handleDiscardAndClose = () => {
+    setConfirmCloseOpen(false);
+    setDirty(false);
     onClose();
   };
 
@@ -1156,6 +1192,52 @@ export function DiagramStudioModal({
           </aside>
         )}
       </div>
+
+      {confirmCloseOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Unsaved diagram changes"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-ink/45 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-line bg-card p-5 shadow-2xl">
+            <h3 className="font-display text-base font-bold text-ink">
+              Save changes before closing?
+            </h3>
+            <p className="mt-1.5 text-caption text-muted">
+              You have unsaved edits in “{title.trim() || defaultDocTitle}”. Save
+              them to My Diagrams or discard your changes.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-coral-ink hover:bg-coral-wash/50"
+                disabled={saving}
+                onClick={handleDiscardAndClose}
+              >
+                Discard changes
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={saving}
+                onClick={() => setConfirmCloseOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={saving}
+                onClick={() => void handleSaveAndClose()}
+              >
+                Save &amp; Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>,
     document.body,
   );

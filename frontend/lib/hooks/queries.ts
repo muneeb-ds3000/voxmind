@@ -370,7 +370,8 @@ export function useDeleteFile() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => filesApi.remove(id),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
+      useAudioStore.getState().removeFiles([id]);
       void queryClient.invalidateQueries({ queryKey: queryKeys.files });
       void queryClient.invalidateQueries({ queryKey: ['history'] });
     },
@@ -414,10 +415,7 @@ export function useUndoableFileDelete() {
         const results = await Promise.allSettled(ids.map((id) => filesApi.remove(id)));
         void queryClient.invalidateQueries({ queryKey: ['history'] });
         void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
-        const audio = useAudioStore.getState();
-        if (audio.track && ids.includes(audio.track.fileId)) {
-          audio.clear();
-        }
+        useAudioStore.getState().removeFiles(ids);
         if (results.some((r) => r.status === 'rejected')) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.files });
           return false;

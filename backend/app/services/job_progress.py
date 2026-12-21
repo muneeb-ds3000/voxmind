@@ -59,8 +59,10 @@ def _emit_snapshot(processed_content_id: int, job: "JobProgress") -> None:
 _jobs: dict[int, "JobProgress"] = {}
 _owners: dict[int, int] = {}
 _file_ids: dict[int, int] = {}
+_deleted_ids: dict[int, float] = {}
 _abort_callbacks: dict[int, Callable[[], None]] = {}
 _FINISHED_TTL_SECONDS = 300.0
+_DELETED_TTL_SECONDS = 600.0
 _MAX_JOBS = 256
 _ACTIVE_JOB_ID: ContextVar[int | None] = ContextVar("voxmind_active_job_id", default=None)
 
@@ -100,6 +102,11 @@ def _prune_locked(now: float | None = None) -> None:
         _jobs.pop(k, None)
         _owners.pop(k, None)
         _file_ids.pop(k, None)
+    stale_deleted = [
+        k for k, deleted_ts in _deleted_ids.items() if (ts - deleted_ts) > _DELETED_TTL_SECONDS
+    ]
+    for k in stale_deleted:
+        _deleted_ids.pop(k, None)
     if len(_jobs) > _MAX_JOBS:
         finished = sorted(
             ((job.finished_at or 0.0, k) for k, job in _jobs.items() if job.finished_at is not None)
@@ -180,6 +187,7 @@ def start(processed_content_id: int, stage: str, total: int = 1) -> None:
     now = time.monotonic()
     with _lock:
         _prune_locked(now)
+        _deleted_ids.pop(processed_content_id, None)
         _abort_callbacks.pop(processed_content_id, None)
         job = JobProgress(
             stage=stage,
@@ -463,12 +471,31 @@ def request_cancel(processed_content_id: int) -> bool:
     return active
 
 
+def mark_deleted(processed_content_id: int) -> None:
+    """Cancel any in-flight worker for a deleted record and tombstone its ID.
+
+    Unlike ``clear()``, keeping a short-lived tombstone ensures a background task
+    still running when the DB row and storage folder are deleted immediately
+    observes ``is_cancelled(pc_id) == True`` instead of recreating orphan files.
+    """
+    pc_id = int(processed_content_id)
+    request_cancel(pc_id)
+    with _lock:
+        _deleted_ids[pc_id] = time.monotonic()
+        _abort_callbacks.pop(pc_id, None)
+        _jobs.pop(pc_id, None)
+        _owners.pop(pc_id, None)
+        _file_ids.pop(pc_id, None)
+
+
 def is_cancelled(processed_content_id: int | None = None) -> bool:
     """Return True if the specified (or context-scoped) job has been cancelled."""
     pc_id = processed_content_id if processed_content_id is not None else _ACTIVE_JOB_ID.get()
     if pc_id is None:
         return False
     with _lock:
+        if pc_id in _deleted_ids:
+            return True
         job = _jobs.get(pc_id)
         return bool(job is not None and job.cancelled)
 

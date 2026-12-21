@@ -3,21 +3,50 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const BLOCKED_EXECUTABLE_EXTS = new Set([
+  '.exe', '.bat', '.cmd', '.com', '.ps1', '.psm1', '.vbs', '.vbe', '.js', '.jse',
+  '.wsf', '.wsh', '.msi', '.msp', '.scr', '.hta', '.lnk', '.pif', '.cpl', '.reg',
+  '.dll', '.jar', '.msc', '.inf', '.scf', '.url',
+]);
+
+function isBlockedExecutableExt(filePath) {
+  return BLOCKED_EXECUTABLE_EXTS.has(path.extname(String(filePath || '')).toLowerCase());
+}
+
 /**
- * Validate that a file path exists and points to a regular file before opening
- * it via `shell.openPath`.
+ * Validate that a file path exists, points to a regular non-executable file,
+ * and (when ``allowedPaths`` is provided) was downloaded in the current session.
  *
  * @param {unknown} filePath
+ * @param {Set<string> | null} [allowedPaths]
  * @returns {{ ok: true, resolvedPath: string } | { ok: false, error: string }}
  */
-function validateOpenFileTarget(filePath) {
+function validateOpenFileTarget(filePath, allowedPaths = null) {
   if (typeof filePath !== 'string' || !filePath.trim()) {
     return { ok: false, error: 'File path is missing.' };
   }
-  const resolvedPath = path.resolve(filePath.trim());
+  let resolvedPath = path.resolve(filePath.trim());
   try {
     if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
       return { ok: false, error: 'File no longer exists at this location.' };
+    }
+    try {
+      resolvedPath = fs.realpathSync(resolvedPath);
+    } catch {
+      // Fall back to path.resolve if realpath fails on virtual mount.
+    }
+    if (isBlockedExecutableExt(resolvedPath)) {
+      return {
+        ok: false,
+        error:
+          'Opening executable or script files directly is blocked for safety. Use Show in folder instead.',
+      };
+    }
+    if (allowedPaths instanceof Set && !allowedPaths.has(resolvedPath)) {
+      return {
+        ok: false,
+        error: 'Only files downloaded in this VoxMind session can be opened directly.',
+      };
     }
     return { ok: true, resolvedPath };
   } catch {
@@ -100,7 +129,7 @@ function buildDownloadPayload(item) {
  * @param {() => import('electron').BrowserWindow | null | undefined} getWindow
  * @returns {() => void}
  */
-function attachDownloadTracking(ses, getWindow) {
+function attachDownloadTracking(ses, getWindow, recordedDownloads = null) {
   if (!ses || typeof ses.on !== 'function') return () => {};
 
   const onWillDownload = (_event, item) => {
@@ -109,6 +138,13 @@ function attachDownloadTracking(ses, getWindow) {
       if (state !== 'completed') return;
       const payload = buildDownloadPayload(item);
       if (!payload.filePath) return;
+      if (recordedDownloads instanceof Set) {
+        try {
+          recordedDownloads.add(fs.realpathSync(path.resolve(payload.filePath)));
+        } catch {
+          recordedDownloads.add(path.resolve(payload.filePath));
+        }
+      }
       const win = typeof getWindow === 'function' ? getWindow() : null;
       if (
         win &&
@@ -132,6 +168,7 @@ function attachDownloadTracking(ses, getWindow) {
 module.exports = {
   attachDownloadTracking,
   buildDownloadPayload,
+  isBlockedExecutableExt,
   validateOpenFileTarget,
   validateRevealTarget,
 };

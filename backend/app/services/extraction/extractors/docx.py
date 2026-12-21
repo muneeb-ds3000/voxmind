@@ -18,6 +18,7 @@ from pathlib import Path
 
 from app.services.extraction import headings, image_positions, tables
 from app.services.extraction.extractors import ExtractionResult
+from app.services.extraction.media_safety import ALLOWED_MEDIA_EXTS, sanitize_svg_bytes
 from app.services.extraction.typography import emphasise
 
 # "Heading 1".."Heading 9" in the default template. Word localises style names,
@@ -166,16 +167,20 @@ def _heading_level(paragraph) -> int:
 
 
 def _extract_media(file_path: Path, embedded_dir: Path) -> int:
-    """Copy ``word/media/*`` entries out of the docx zip; return how many."""
+    """Copy allowlisted ``word/media/*`` images out of the docx zip; return how many."""
     saved = 0
     with zipfile.ZipFile(file_path) as zf:
         for name in zf.namelist():
             if name.startswith("word/media/") and not name.endswith("/"):
+                ext = Path(name).suffix.lower()
+                if ext not in ALLOWED_MEDIA_EXTS:
+                    continue
                 data = zf.read(name)
                 if not data:
                     continue
+                if ext == ".svg":
+                    data = sanitize_svg_bytes(data)
                 embedded_dir.mkdir(parents=True, exist_ok=True)
-                ext = Path(name).suffix or ".bin"
                 saved += 1
                 (embedded_dir / f"img_{saved}{ext}").write_bytes(data)
     return saved

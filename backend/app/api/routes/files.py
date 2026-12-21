@@ -339,12 +339,11 @@ def search_user_files(
         is_sqlite = False
 
     if remaining_ids and is_sqlite:
-        field_specs = (
+        # 2a. Check short derived fields (Summary / Explanation) via SQLite instr().
+        for label, col in (
             ("Summary", ProcessedContent.summary),
             ("Explanation", ProcessedContent.explanation),
-            ("Full Text", ProcessedContent.extracted_text),
-        )
-        for label, col in field_specs:
+        ):
             if not remaining_ids:
                 break
             pos_expr = func.instr(func.lower(col), query_str)
@@ -364,9 +363,23 @@ def search_user_files(
                     matched[fid] = (label, f"…{str(snip or '')}…")
             remaining_ids = [fid for fid in remaining_ids if fid not in matched]
 
-        # 3. Porter-stemmed FTS5 bonus fallback (e.g. "decorators" matches "decorator").
+        # 2b. Indexed Porter-stemmed FTS5 FIRST for Full Text so large books never
+        #     force full-table overflow scans on HDD when already indexed.
+        indexed_ids: set[int] = set()
+        fts_q = ""
         if remaining_ids and rag.ensure_fts_table(db):
             fts_q = rag._build_fts_query(q)
+            try:
+                idx_rows = db.execute(
+                    sql_text(
+                        "SELECT DISTINCT file_id FROM document_chunks_fts WHERE user_id = :uid"
+                    ),
+                    {"uid": int(current_user.id)},
+                ).all()
+                indexed_ids = {int(r[0]) for r in idx_rows}
+            except Exception:
+                indexed_ids = set()
+
             if fts_q:
                 try:
                     fts_rows = db.execute(
@@ -376,8 +389,8 @@ def search_user_files(
                             FROM document_chunks_fts
                             WHERE document_chunks_fts MATCH :q
                               AND user_id = :uid
-                            GROUP BY file_id
-                            LIMIT 50
+                            ORDER BY bm25(document_chunks_fts)
+                            LIMIT 200
                             """
                         ),
                         {"q": fts_q, "uid": int(current_user.id)},
@@ -388,6 +401,32 @@ def search_user_files(
                             matched[fid] = ("Full Text", str(snip or ""))
                 except Exception:
                     pass
+                remaining_ids = [fid for fid in remaining_ids if fid not in matched]
+
+        # 2c. Fall back to SQLite instr() on extracted_text ONLY for unindexed files
+        #     (e.g. brand-new sample docs) or non-tokenizable punctuation queries.
+        scan_ids = (
+            remaining_ids
+            if not fts_q
+            else [fid for fid in remaining_ids if fid not in indexed_ids]
+        )
+        if scan_ids:
+            col = ProcessedContent.extracted_text
+            pos_expr = func.instr(func.lower(col), query_str)
+            start_expr = func.max(1, pos_expr - 40)
+            snip_expr = func.substr(col, start_expr, q_len + 80)
+            rows = db.execute(
+                select(ProcessedContent.uploaded_file_id, snip_expr)
+                .where(
+                    ProcessedContent.uploaded_file_id.in_(scan_ids),
+                    col.is_not(None),
+                    pos_expr > 0,
+                )
+            ).all()
+            for uf_id, snip in rows:
+                fid = int(uf_id)
+                if fid not in matched:
+                    matched[fid] = ("Full Text", f"…{str(snip or '')}…")
     elif remaining_ids:
         # Portable fallback for non-SQLite databases (e.g. Postgres).
         for f in file_crud.get_user_files(db, current_user.id, include_text=True):
@@ -612,50 +651,75 @@ def list_embedded_images(
 @router.get(
     "/{file_id}/embedded/{image_name}",
     summary="Serve an extracted embedded diagram or slide image",
-    response_class=FileResponse,
 )
 def get_embedded_image(
     file_id: int,
     image_name: str,
     db: DbSession,
     current_user: FlexibleUser,
-) -> FileResponse:
-    """Stream an embedded image by filename (e.g. img_1.png or img_1)."""
+) -> Response:
+    """Stream an allowlisted embedded image by filename (e.g. img_1.png or img_1)."""
+    import re
+    from app.services.extraction.media_safety import (
+        SERVABLE_MEDIA_TYPES,
+        sanitize_svg_bytes,
+    )
+
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
 
     clean_name = os.path.basename(image_name)
-    embed_dir = storage.embedded_dir(current_user.id, file_id)
+    if (
+        not clean_name
+        or clean_name != image_name
+        or clean_name in (".", "..")
+        or not re.fullmatch(r"[A-Za-z0-9._-]+", clean_name)
+    ):
+        raise _not_found()
 
-    direct_path = embed_dir / clean_name
-    if direct_path.is_file():
+    embed_dir = storage.embedded_dir(current_user.id, file_id).resolve()
+    img_path: Path | None = None
+
+    direct_path = (embed_dir / clean_name).resolve()
+    if (
+        direct_path.is_relative_to(embed_dir)
+        and direct_path.is_file()
+        and direct_path.suffix.lower() in SERVABLE_MEDIA_TYPES
+    ):
         img_path = direct_path
-    else:
-        stem = os.path.splitext(clean_name)[0]
-        matches = list(embed_dir.glob(f"{stem}.*"))
-        if matches and matches[0].is_file():
-            img_path = matches[0]
-        else:
-            raise _not_found()
+    elif os.path.splitext(clean_name)[1] == "":
+        # Extensionless lookup (e.g. img_1) — check allowlisted extensions explicitly,
+        # never using unescaped Path.glob().
+        for cand_ext in SERVABLE_MEDIA_TYPES:
+            cand = (embed_dir / f"{clean_name}{cand_ext}").resolve()
+            if cand.is_relative_to(embed_dir) and cand.is_file():
+                img_path = cand
+                break
+
+    if img_path is None:
+        raise _not_found()
 
     ext = img_path.suffix.lower()
-    media_types = {
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".webp": "image/webp",
-        ".gif": "image/gif",
-        ".svg": "image/svg+xml",
+    media_type = SERVABLE_MEDIA_TYPES[ext]
+    headers = {
+        "Content-Disposition": "inline",
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
     }
-    media_type = media_types.get(ext, "image/png")
+    if ext == ".svg":
+        headers["Content-Security-Policy"] = (
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
+        )
+        return Response(
+            content=sanitize_svg_bytes(img_path.read_bytes()),
+            media_type=media_type,
+            headers=headers,
+        )
     return FileResponse(
         str(img_path),
         media_type=media_type,
-        headers={
-            "Content-Disposition": "inline",
-            "Cache-Control": "private, max-age=86400",
-        },
+        headers=headers,
     )
 
 
@@ -1238,20 +1302,28 @@ def delete_file(
     if uf is None:
         raise _not_found()
     user_id = uf.user_id
-    # Capture the ProcessedContent id BEFORE deletion — the audio directory is
-    # keyed by it, and the row is gone (cascade) once we delete.
+    # Capture the ProcessedContent id BEFORE deletion — cancel and tombstone any
+    # active background worker first so it aborts immediately instead of recreating
+    # deleted audio directories or inserting orphan FTS5 rows after deletion.
     pc_id = uf.processed_content.id if uf.processed_content is not None else None
+    if pc_id is not None:
+        job_progress.mark_deleted(pc_id)
     try:
         rag.delete_document_index(db, file_id, commit=False)
     except Exception as exc:
         logger.warning("RAG index delete skipped for file %s: %s", file_id, exc)
+    try:
+        from app.services import embeddings
+
+        embeddings.clear_document_vectors(db, file_id)
+    except Exception:
+        pass
     file_crud.delete_file(db, uf)
     storage.delete_file_dir(user_id, file_id)
     if pc_id is not None:
         live_stream.cleanup_for_file(user_id, pc_id)
         audio_file.delete_audio_dir(user_id, pc_id)
         token_stream.clear(pc_id)
-        job_progress.clear(pc_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

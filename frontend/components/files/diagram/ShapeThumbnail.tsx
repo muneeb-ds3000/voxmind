@@ -3,6 +3,7 @@
 import type { CSSProperties } from 'react';
 
 import { ParametricShapeSvg } from '@/components/files/diagram/ParametricShapeSvg';
+import { sanitizeSvgMarkup } from '@/lib/diagram/svgSanitize';
 import type { DiagramShapeDefinition } from '@/lib/diagram/types';
 import { cn } from '@/lib/utils/cn';
 
@@ -46,7 +47,7 @@ export function ShapeThumbnail({
         viewBox={shape.viewBox || '0 0 100 100'}
         className="h-full w-full overflow-visible"
         aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: shape.svgBody || '' }}
+        dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(shape.svgBody) }}
       />
     </div>
   );

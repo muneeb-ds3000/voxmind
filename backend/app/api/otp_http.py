@@ -27,6 +27,11 @@ otp_limiter = SlidingWindowLimiter(
     limit=settings.OTP_RATE_LIMIT_PER_HOUR, window_seconds=3600
 )
 
+# Brute-force protection on password login and OTP redemption endpoints.
+login_limiter = SlidingWindowLimiter(limit=10, window_seconds=900)
+login_ip_limiter = SlidingWindowLimiter(limit=40, window_seconds=900)
+verify_limiter = SlidingWindowLimiter(limit=20, window_seconds=900)
+
 
 def enforce_rate_limit(request: Request) -> None:
     """429 when this client has asked for too many codes in the last hour."""
@@ -35,6 +40,44 @@ def enforce_rate_limit(request: Request) -> None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many code requests. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def _login_key(request: Request, email: str) -> str:
+    return f"{client_ip(request)}:{(email or '').strip().lower()}"
+
+
+def enforce_login_rate_limit(request: Request, email: str) -> None:
+    """429 before password hashing when too many recent logins failed."""
+    ip = client_ip(request)
+    limited_ip, retry_ip = login_ip_limiter.is_limited(ip)
+    limited_acct, retry_acct = login_limiter.is_limited(_login_key(request, email))
+    if limited_ip or limited_acct:
+        retry_after = max(retry_ip, retry_acct, 1)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed sign-in attempts. Please wait and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def record_login_failure(request: Request, email: str) -> None:
+    login_limiter.record(_login_key(request, email))
+    login_ip_limiter.record(client_ip(request))
+
+
+def clear_login_failures(request: Request, email: str) -> None:
+    login_limiter.reset(_login_key(request, email))
+
+
+def enforce_verify_rate_limit(request: Request) -> None:
+    """429 when a client hammers OTP verification or password-reset endpoints."""
+    allowed, retry_after = verify_limiter.check(client_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many verification attempts. Try again later.",
             headers={"Retry-After": str(retry_after)},
         )
 

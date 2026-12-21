@@ -29,7 +29,12 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import app.models  # noqa: E402,F401  (registers tables on Base.metadata)
 from app.services.provisioning import provisioner  # noqa: E402
-from app.api.otp_http import otp_limiter  # noqa: E402
+from app.api.otp_http import (  # noqa: E402
+    login_ip_limiter,
+    login_limiter,
+    otp_limiter,
+    verify_limiter,
+)
 from app.api.routes.contact import contact_limiter  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import get_db  # noqa: E402
@@ -45,9 +50,15 @@ def _reset_rate_limiters():
     tenth — so clear the windows around every test.
     """
     otp_limiter.reset()
+    login_limiter.reset()
+    login_ip_limiter.reset()
+    verify_limiter.reset()
     contact_limiter.reset()
     yield
     otp_limiter.reset()
+    login_limiter.reset()
+    login_ip_limiter.reset()
+    verify_limiter.reset()
     contact_limiter.reset()
 
 

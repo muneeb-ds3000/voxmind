@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import (
     datetime,
     timedelta,
@@ -220,6 +221,32 @@ def chat_with_document_extractive(
     return DocumentChatResponse(**res)
 
 
+def _merge_narration_labels(
+    db: DbSession,
+    pc: ProcessedContent,
+    updates: dict,
+    *,
+    remove_keys: tuple[str, ...] = (),
+) -> None:
+    """Reload ``pc.narration_labels`` fresh before merging to prevent lost updates
+    from concurrent mutes, ratings, or study artifacts saved during long LLM calls."""
+    try:
+        db.refresh(pc)
+    except Exception:
+        pass
+    fresh = narration_prefs.load_labels(pc)
+    for k in remove_keys:
+        fresh.pop(k, None)
+    fresh.update(updates)
+    narration_prefs.save_labels(pc, fresh)
+    db.add(pc)
+    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
 @router.post(
     "/{file_id}/study-pack",
     response_model=StudyPackResponse,
@@ -253,11 +280,12 @@ def generate_study_pack_endpoint(
 
     tracking = _can_track_study_progress(pc)
     if tracking:
+        job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
         job_progress.start(pc.id, "Synthesizing study flashcards & quiz", total=2)
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with (
-            job_progress.job_scope(pc.id),
+            job_progress.job_scope(pc.id) if tracking else nullcontext(),
             registry.fast_mode_scope(fast_mode),
             ai_queue.slot(
                 "llm",
@@ -278,20 +306,20 @@ def generate_study_pack_endpoint(
             job_progress.set_stage(pc.id, "Saving study pack")
 
         if not pack.get("is_fallback"):
-            labels_dict["study_pack"] = {
-                "flashcards": pack["flashcards"],
-                "quiz": pack["quiz"],
-            }
-            labels_dict["study_pack_hash"] = narration_prefs.compute_study_pack_hash(pc)
-            labels_dict.pop("study_pack_dirty", None)
-            # Fresh card/quiz set invalidates prior answer indices cleanly.
-            labels_dict["study_pack_progress"] = {"card_ratings": {}, "quiz_answers": {}}
-            narration_prefs.save_labels(pc, labels_dict)
-            db.add(pc)
-            try:
-                db.commit()
-            except Exception:
-                db.rollback()
+            _merge_narration_labels(
+                db,
+                pc,
+                {
+                    "study_pack": {
+                        "flashcards": pack["flashcards"],
+                        "quiz": pack["quiz"],
+                    },
+                    "study_pack_hash": narration_prefs.compute_study_pack_hash(pc),
+                    # Fresh card/quiz set invalidates prior answer indices cleanly.
+                    "study_pack_progress": {"card_ratings": {}, "quiz_answers": {}},
+                },
+                remove_keys=("study_pack_dirty",),
+            )
 
         if tracking:
             job_progress.finish(pc.id)
@@ -513,11 +541,12 @@ def generate_podcast_script_endpoint(
 
     tracking = _can_track_study_progress(pc)
     if tracking:
+        job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
         job_progress.start(pc.id, "Writing two-host podcast script", total=2)
 
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
-        with job_progress.job_scope(pc.id):
+        with job_progress.job_scope(pc.id) if tracking else nullcontext():
             # 1. Generate multi-speaker dialogue script with requested depth & topics
             with (
                 registry.fast_mode_scope(fast_mode),
@@ -584,14 +613,7 @@ def generate_podcast_script_endpoint(
         res["duo"] = req.duo
         res["depth"] = req.depth
 
-        labels_dict = narration_prefs.load_labels(pc)
-        labels_dict["podcast_script"] = res
-        narration_prefs.save_labels(pc, labels_dict)
-        db.add(pc)
-        try:
-            db.commit()
-        except Exception:
-            db.rollback()
+        _merge_narration_labels(db, pc, {"podcast_script": res})
 
         if tracking:
             job_progress.finish(pc.id)
@@ -685,11 +707,12 @@ def generate_concept_map_endpoint(
     doc_text = pc.summary or pc.extracted_text or ""
     tracking = _can_track_study_progress(pc)
     if tracking:
+        job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
         job_progress.start(pc.id, "Mapping document concepts to Mermaid", total=2)
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
         with (
-            job_progress.job_scope(pc.id),
+            job_progress.job_scope(pc.id) if tracking else nullcontext(),
             registry.fast_mode_scope(fast_mode),
             ai_queue.slot(
                 "llm",
@@ -702,16 +725,16 @@ def generate_concept_map_endpoint(
         if tracking:
             job_progress.advance(pc.id)
             job_progress.set_stage(pc.id, "Saving concept map")
-        labels_dict["concept_map"] = {
-            "mermaid": mermaid_code,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-        narration_prefs.save_labels(pc, labels_dict)
-        db.add(pc)
-        try:
-            db.commit()
-        except Exception:
-            db.rollback()
+        _merge_narration_labels(
+            db,
+            pc,
+            {
+                "concept_map": {
+                    "mermaid": mermaid_code,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            },
+        )
         if tracking:
             job_progress.finish(pc.id)
         return ConceptMapResponse(mermaid=mermaid_code)
@@ -894,12 +917,13 @@ def generate_diagram_studio_endpoint(
 
     tracking = _can_track_study_progress(pc)
     if tracking:
+        job_progress.set_owner(pc.id, current_user.id, file_id=uf.id)
         job_progress.start(pc.id, "Designing structured diagram with local AI", total=2)
     fast_mode = registry.fast_mode_for_user(current_user)
     try:
         try:
             with (
-                job_progress.job_scope(pc.id),
+                job_progress.job_scope(pc.id) if tracking else nullcontext(),
                 registry.fast_mode_scope(fast_mode),
                 ai_queue.slot(
                     "llm",
@@ -929,6 +953,10 @@ def generate_diagram_studio_endpoint(
             job_progress.advance(pc.id)
             job_progress.set_stage(pc.id, "Saving diagram")
 
+        try:
+            db.refresh(pc)
+        except Exception:
+            pass
         labels_dict = narration_prefs.load_labels(pc)
         existing_saved = labels_dict.get("diagram_studio")
         existing_state = (
@@ -947,13 +975,7 @@ def generate_diagram_studio_endpoint(
             updated_at=datetime.now(timezone.utc).isoformat(),
             ai_generated=not bool(generated.get("is_fallback")),
         )
-        labels_dict["diagram_studio"] = merged_state.model_dump()
-        narration_prefs.save_labels(pc, labels_dict)
-        db.add(pc)
-        try:
-            db.commit()
-        except Exception:
-            db.rollback()
+        _merge_narration_labels(db, pc, {"diagram_studio": merged_state.model_dump()})
         if tracking:
             job_progress.finish(pc.id)
         return DiagramGenerateResponse.model_validate(generated)

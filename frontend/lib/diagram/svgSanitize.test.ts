@@ -1,5 +1,7 @@
+import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 
+import { readCustomShapes, saveCustomShape } from './customShapesStore';
 import { parseVoxDiagramFile } from './diagramFileFormat';
 import { sanitizeSvgMarkup } from './svgSanitize';
 
@@ -72,5 +74,47 @@ describe('sanitizeSvgMarkup', () => {
     expect(svg.toLowerCase()).not.toContain('script');
     expect(svg.toLowerCase()).not.toContain('onload');
     expect(svg).toContain('M0 0 L10 10');
+  });
+
+  it('sanitizes custom shapes both on save and when read from poisoned localStorage', () => {
+    const domWin = new Window({ url: 'http://127.0.0.1:3000/app/diagrams' });
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = domWin;
+    try {
+      window.localStorage.clear();
+      const saved = saveCustomShape({
+        name: 'Poison Sketch',
+        svgBody: '<script>evil()</script><path d="M 1 1 L 9 9" onerror="pwn()" />',
+        viewBox: '0 0 20 20',
+      });
+      expect(saved.svgBody.toLowerCase()).not.toContain('script');
+      expect(saved.svgBody.toLowerCase()).not.toContain('onerror');
+      expect(saved.svgBody).toContain('M 1 1 L 9 9');
+
+      // Also verify direct localStorage tampering is stripped on readCustomShapes().
+      window.localStorage.setItem(
+        'voxmind.diagram.customShapes.v1',
+        JSON.stringify([
+          {
+            id: 'custom.tampered',
+            name: 'Tampered',
+            svgBody: '<foreignObject><img src=x onerror=alert(1)></foreignObject><circle cx="5" cy="5" r="4"/>',
+            viewBox: '0 0 20 20',
+            defaultWidth: 100,
+            defaultHeight: 100,
+            createdAt: '2026-12-21T00:00:00Z',
+          },
+        ]),
+      );
+      const shapes = readCustomShapes();
+      const tampered = shapes.find((s) => s.id === 'custom.tampered');
+      expect(tampered).toBeDefined();
+      expect(tampered!.svgBody.toLowerCase()).not.toContain('foreignobject');
+      expect(tampered!.svgBody.toLowerCase()).not.toContain('onerror');
+      expect(tampered!.svgBody).toContain('<circle');
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      domWin.close();
+    }
   });
 });

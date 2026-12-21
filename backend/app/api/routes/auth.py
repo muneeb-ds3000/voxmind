@@ -29,10 +29,14 @@ from fastapi.security import OAuth2PasswordRequestForm
 
 from app.api.deps import CurrentUser, DbSession
 from app.api.otp_http import (
+    clear_login_failures,
+    enforce_login_rate_limit,
     enforce_rate_limit,
+    enforce_verify_rate_limit,
     invalid_code,
     issue_and_send,
     raise_for_verify_failure,
+    record_login_failure,
 )
 from app.core.config import settings
 from app.core.security import (
@@ -140,8 +144,9 @@ def signup(
     response_model=Token,
     summary="Verify an email address with its code and sign in",
 )
-def verify_email(data: VerifyEmailRequest, db: DbSession) -> Token:
+def verify_email(data: VerifyEmailRequest, db: DbSession, request: Request) -> Token:
     """Redeem a signup code. This is where a new account's first token is issued."""
+    enforce_verify_rate_limit(request)
     user = user_crud.get_by_email(db, str(data.email))
     if user is None:
         # The code can't be valid for an address with no account; answer exactly
@@ -247,13 +252,16 @@ def forgot_password(
 
 
 @router.post("/reset-password", summary="Set a new password using a mailed code")
-def reset_password(data: ResetPasswordRequest, db: DbSession) -> dict[str, str]:
+def reset_password(
+    data: ResetPasswordRequest, db: DbSession, request: Request
+) -> dict[str, str]:
     """Redeem a reset code and set the new password.
 
     Sessions already open elsewhere stay valid until their tokens expire
     (brief §7.0 Q12) — stateless JWT has nothing to revoke. The UI must not
     claim otherwise.
     """
+    enforce_verify_rate_limit(request)
     user = user_crud.get_by_email(db, str(data.email))
     if user is None:
         raise invalid_code()
@@ -311,6 +319,7 @@ def reset_password_with_recovery(
 def login(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: DbSession,
+    request: Request,
 ) -> Token:
     """OAuth2 password flow: ``username`` is the email, ``password`` the password.
 
@@ -319,14 +328,17 @@ def login(
     the frontend can route to the verification screen instead of showing a dead
     error the user has no way to act on.
     """
+    enforce_login_rate_limit(request, form_data.username)
     user = user_crud.authenticate(db, form_data.username, form_data.password)
     if user is None:
+        record_login_failure(request, form_data.username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    clear_login_failures(request, form_data.username)
     if not user.is_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

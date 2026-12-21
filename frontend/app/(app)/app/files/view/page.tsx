@@ -172,12 +172,12 @@ export default function FileDetailPage() {
         </div>
       }
     >
-      <FileDetailView />
+      <FileDetailRouter />
     </Suspense>
   );
 }
 
-function FileDetailView() {
+function FileDetailRouter() {
   const searchParams = useSearchParams();
   const rawId = searchParams.get('id');
   const legacyPathMatch =
@@ -185,6 +185,12 @@ function FileDetailView() {
       ? window.location.pathname.match(/^\/app\/files\/(\d+)\/?$/)
       : null;
   const fileId = Number(rawId ?? legacyPathMatch?.[1] ?? 0);
+  // Keying by fileId guarantees switching /app/files/view?id=A -> ?id=B
+  // cleanly remounts editor, chat drawer, search bar, and job refs without bleed.
+  return <FileDetailView key={fileId} fileId={fileId} />;
+}
+
+function FileDetailView({ fileId }: { fileId: number }) {
   const queryClient = useQueryClient();
   const tier = useTierValue();
   const track = useAudioStore((s) => s.track);
@@ -457,7 +463,12 @@ function FileDetailView() {
 
       const url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (url.pathname === window.location.pathname) return;
+      if (
+        url.pathname === window.location.pathname &&
+        url.search === window.location.search
+      ) {
+        return;
+      }
 
       event.preventDefault();
       event.stopPropagation();

@@ -292,6 +292,7 @@ class DownloadState:
 _state: DownloadState | None = None
 _active_progress: ArtifactProgress | None = None
 _progress_lock = threading.Lock()
+_state_lock = threading.RLock()
 _cancel_event = threading.Event()
 
 
@@ -375,10 +376,11 @@ class DownloadInProgressError(RuntimeError):
 
 def cancel_download() -> DownloadState | None:
     """Cooperatively cancel an active download job (or return the last state)."""
-    state = _state
-    if state is None:
-        return None
-    _cancel_event.set()
+    with _state_lock:
+        state = _state
+        if state is None:
+            return None
+        _cancel_event.set()
     with _progress_lock:
         if state.running:
             state.cancelled = True
@@ -395,19 +397,65 @@ def cancel_download() -> DownloadState | None:
 
 def get_download_state() -> DownloadState | None:
     """The current/last download job's progress, or ``None`` if none has run."""
-    return _state
+    with _state_lock:
+        return _state
 
 
 def is_running() -> bool:
-    return _state is not None and _state.running
+    with _state_lock:
+        return _state is not None and _state.running
 
 
 def is_running_for(names: set[str] | frozenset[str]) -> bool:
     """True when an active download includes any artifact name in ``names``."""
-    st = _state
-    if st is None or not st.running:
-        return False
-    return any(prog.name in names for prog in st.artifacts)
+    with _state_lock:
+        st = _state
+        if st is None or not st.running:
+            return False
+        return any(prog.name in names for prog in st.artifacts)
+
+
+def _commit_new_state_locked(
+    *,
+    tier_value: str,
+    artifacts: list[Artifact],
+    present_fn: Callable[[Artifact], bool] | None = None,
+) -> DownloadState:
+    """Caller holds ``_state_lock``. Atomically reserve the singular download job."""
+    global _state
+    if _state is not None and _state.running:
+        raise DownloadInProgressError("A model download is already in progress.")
+    check_present = present_fn if present_fn is not None else _artifact_present
+    _cancel_event.clear()
+    progresses: list[ArtifactProgress] = []
+    by_name: dict[str, Artifact] = {}
+    for art in artifacts:
+        by_name[art.name] = art
+        present = check_present(art)
+        approx_b = _approx_bytes(art.approx_size_mb)
+        progresses.append(
+            ArtifactProgress(
+                name=art.name,
+                label=art.label,
+                kind=art.kind.value,
+                total_mb=art.approx_size_mb,
+                status="skipped" if present else "pending",
+                downloaded_bytes=approx_b if present else 0,
+                total_bytes=approx_b,
+                percent=100.0 if present else 0.0,
+                bytes_per_second=0.0,
+                eta_seconds=0 if present else None,
+                detail="Already installed" if present else "Waiting…",
+            )
+        )
+    _state = DownloadState(
+        tier=tier_value,
+        artifacts=progresses,
+        running=True,
+        started_at=datetime.now(timezone.utc).isoformat(),
+        _by_name=by_name,
+    )
+    return _state
 
 
 def begin_download(tier: Tier) -> DownloadState:
@@ -417,312 +465,177 @@ def begin_download(tier: Tier) -> DownloadState:
     Raises ``DownloadInProgressError`` if a job is already active. The actual
     fetching happens in ``run_download`` (a BackgroundTask).
     """
-    global _state
-    if is_running():
-        raise DownloadInProgressError("A model download is already in progress.")
-    _cancel_event.clear()
+    with _state_lock:
+        if is_running():
+            raise DownloadInProgressError("A model download is already in progress.")
 
-    raw_weights = weights_for(tier)
-    # In pure kokoro-onnx desktop builds (torch/kokoro stripped, A1), expand the
-    # logical "kokoro" TTS artifact into kokoro-onnx voices + tier-matched ONNX model.
-    use_pure_onnx = (
-        importlib.util.find_spec("kokoro") is None
-        and importlib.util.find_spec("kokoro_onnx") is not None
-    )
-    weights: list[Artifact] = []
-    for art in raw_weights:
-        if use_pure_onnx and art.name == "kokoro":
-            weights.append(
-                Artifact(
-                    name="kokoro-onnx-voices",
-                    label="Kokoro ONNX Voices Bundle (v1.0)",
-                    task="TTS",
-                    kind=ArtifactKind.URL,
-                    identifier=settings.KOKORO_ONNX_VOICES_URL,
-                    approx_size_mb=27,
-                )
-            )
-            if tier is Tier.A:
-                weights.append(
-                    Artifact(
-                        name="kokoro-onnx-fp32",
-                        label="Kokoro v1.0 ONNX (FP32 Studio)",
-                        task="TTS",
-                        kind=ArtifactKind.URL,
-                        identifier=settings.KOKORO_ONNX_FP32_URL,
-                        approx_size_mb=311,
-                    )
-                )
-            else:
-                weights.append(
-                    Artifact(
-                        name="kokoro-onnx-int8",
-                        label="Kokoro v1.0 ONNX (INT8 Fast CPU)",
-                        task="TTS",
-                        kind=ArtifactKind.URL,
-                        identifier=settings.KOKORO_ONNX_INT8_URL,
-                        approx_size_mb=88,
-                    )
-                )
-        else:
-            weights.append(art)
-    progresses: list[ArtifactProgress] = []
-    by_name: dict[str, Artifact] = {}
-    for art in weights:
-        by_name[art.name] = art
-        present = _artifact_present(art)
-        approx_b = _approx_bytes(art.approx_size_mb)
-        progresses.append(
-            ArtifactProgress(
-                name=art.name,
-                label=art.label,
-                kind=art.kind.value,
-                total_mb=art.approx_size_mb,
-                status="skipped" if present else "pending",
-                downloaded_bytes=approx_b if present else 0,
-                total_bytes=approx_b,
-                percent=100.0 if present else 0.0,
-                bytes_per_second=0.0,
-                eta_seconds=0 if present else None,
-                detail="Already installed" if present else "Waiting…",
-            )
+        raw_weights = weights_for(tier)
+        # In pure kokoro-onnx desktop builds (torch/kokoro stripped, A1), expand the
+        # logical "kokoro" TTS artifact into kokoro-onnx voices + tier-matched ONNX model.
+        use_pure_onnx = (
+            importlib.util.find_spec("kokoro") is None
+            and importlib.util.find_spec("kokoro_onnx") is not None
         )
-    _state = DownloadState(
-        tier=tier.value,
-        artifacts=progresses,
-        running=True,
-        started_at=datetime.now(timezone.utc).isoformat(),
-        _by_name=by_name,
-    )
-    return _state
+        weights: list[Artifact] = []
+        for art in raw_weights:
+            if use_pure_onnx and art.name == "kokoro":
+                weights.append(
+                    Artifact(
+                        name="kokoro-onnx-voices",
+                        label="Kokoro ONNX Voices Bundle (v1.0)",
+                        task="TTS",
+                        kind=ArtifactKind.URL,
+                        identifier=settings.KOKORO_ONNX_VOICES_URL,
+                        approx_size_mb=27,
+                    )
+                )
+                if tier is Tier.A:
+                    weights.append(
+                        Artifact(
+                            name="kokoro-onnx-fp32",
+                            label="Kokoro v1.0 ONNX (FP32 Studio)",
+                            task="TTS",
+                            kind=ArtifactKind.URL,
+                            identifier=settings.KOKORO_ONNX_FP32_URL,
+                            approx_size_mb=311,
+                        )
+                    )
+                else:
+                    weights.append(
+                        Artifact(
+                            name="kokoro-onnx-int8",
+                            label="Kokoro v1.0 ONNX (INT8 Fast CPU)",
+                            task="TTS",
+                            kind=ArtifactKind.URL,
+                            identifier=settings.KOKORO_ONNX_INT8_URL,
+                            approx_size_mb=88,
+                        )
+                    )
+            else:
+                weights.append(art)
+        return _commit_new_state_locked(tier_value=tier.value, artifacts=weights)
 
 
 def begin_fast_mode_download(tier: str = "C") -> DownloadState:
     """Start a targeted background download for optional Fast Mode weights (tier 'B' or 'C')."""
-    global _state
     norm = (tier or "C").strip().upper()
     if norm not in ("B", "C"):
         raise ValueError(f"Unsupported Fast Mode tier: {tier!r}")
-    if is_running():
-        raise DownloadInProgressError("A model download is already in progress.")
-    _cancel_event.clear()
+    with _state_lock:
+        if is_running():
+            raise DownloadInProgressError("A model download is already in progress.")
 
-    target_tier = Tier.B if norm == "B" else Tier.C
-    target_model = (
-        settings.OLLAMA_MODEL_TIER_B if norm == "B" else settings.OLLAMA_MODEL_TIER_C
-    )
-    fast_artifacts = [
-        art
-        for art in weights_for(target_tier)
-        if art.kind is ArtifactKind.OLLAMA and art.identifier == target_model
-    ]
-    if not fast_artifacts:
-        fast_artifacts = [
-            Artifact(
-                name="qwen3.5-4b" if norm == "B" else "qwen3.5-2b",
-                label=(
-                    "Qwen 3.5 4B (Q4) — balanced Fast Mode LLM"
-                    if norm == "B"
-                    else "Qwen 3.5 2B (Q4) — ultra-fast compact LLM"
-                ),
-                task="IMAGE/TEXT",
-                kind=ArtifactKind.OLLAMA,
-                identifier=target_model,
-                approx_size_mb=3300 if norm == "B" else 1950,
-            )
-        ]
-
-    progresses: list[ArtifactProgress] = []
-    by_name: dict[str, Artifact] = {}
-    for art in fast_artifacts:
-        by_name[art.name] = art
-        present = _artifact_present(art)
-        approx_b = _approx_bytes(art.approx_size_mb)
-        progresses.append(
-            ArtifactProgress(
-                name=art.name,
-                label=art.label,
-                kind=art.kind.value,
-                total_mb=art.approx_size_mb,
-                status="skipped" if present else "pending",
-                downloaded_bytes=approx_b if present else 0,
-                total_bytes=approx_b,
-                percent=100.0 if present else 0.0,
-                bytes_per_second=0.0,
-                eta_seconds=0 if present else None,
-                detail="Already installed" if present else "Waiting…",
-            )
+        target_tier = Tier.B if norm == "B" else Tier.C
+        target_model = (
+            settings.OLLAMA_MODEL_TIER_B if norm == "B" else settings.OLLAMA_MODEL_TIER_C
         )
-    _state = DownloadState(
-        tier=target_tier.value,
-        artifacts=progresses,
-        running=True,
-        started_at=datetime.now(timezone.utc).isoformat(),
-        _by_name=by_name,
-    )
-    return _state
+        fast_artifacts = [
+            art
+            for art in weights_for(target_tier)
+            if art.kind is ArtifactKind.OLLAMA and art.identifier == target_model
+        ]
+        if not fast_artifacts:
+            fast_artifacts = [
+                Artifact(
+                    name="qwen3.5-4b" if norm == "B" else "qwen3.5-2b",
+                    label=(
+                        "Qwen 3.5 4B (Q4) — balanced Fast Mode LLM"
+                        if norm == "B"
+                        else "Qwen 3.5 2B (Q4) — ultra-fast compact LLM"
+                    ),
+                    task="IMAGE/TEXT",
+                    kind=ArtifactKind.OLLAMA,
+                    identifier=target_model,
+                    approx_size_mb=3300 if norm == "B" else 1950,
+                )
+            ]
+        return _commit_new_state_locked(
+            tier_value=target_tier.value, artifacts=fast_artifacts
+        )
 
 
 def begin_tts_accel_download(precision: str = "fp32") -> DownloadState:
     """Start a background download of Kokoro ONNX voice & model weights (FP32, FP16, or INT8)."""
-    global _state
     normalized = (precision or "fp32").strip().lower()
     if normalized not in ("fp32", "fp16", "int8"):
         raise ValueError(f"Unsupported Kokoro ONNX precision: {precision!r}")
-    if is_running():
-        raise DownloadInProgressError("A model download is already in progress.")
-    _cancel_event.clear()
+    with _state_lock:
+        if is_running():
+            raise DownloadInProgressError("A model download is already in progress.")
 
-    if normalized == "int8":
-        model_art = Artifact(
-            name="kokoro-onnx-int8",
-            label="Kokoro v1.0 ONNX (INT8 Fast CPU)",
-            task="TTS",
-            kind=ArtifactKind.URL,
-            identifier=settings.KOKORO_ONNX_INT8_URL,
-            approx_size_mb=88,
-        )
-    elif normalized == "fp16":
-        model_art = Artifact(
-            name="kokoro-onnx-fp16",
-            label="Kokoro v1.0 ONNX (FP16 Compact)",
-            task="TTS",
-            kind=ArtifactKind.URL,
-            identifier=settings.KOKORO_ONNX_FP16_URL,
-            approx_size_mb=169,
-        )
-    else:
-        model_art = Artifact(
-            name="kokoro-onnx-fp32",
-            label="Kokoro v1.0 ONNX (FP32 Studio)",
-            task="TTS",
-            kind=ArtifactKind.URL,
-            identifier=settings.KOKORO_ONNX_FP32_URL,
-            approx_size_mb=311,
-        )
-    voices_art = Artifact(
-        name="kokoro-onnx-voices",
-        label="Kokoro ONNX Voices Bundle (v1.0)",
-        task="TTS",
-        kind=ArtifactKind.URL,
-        identifier=settings.KOKORO_ONNX_VOICES_URL,
-        approx_size_mb=27,
-    )
-
-    progresses: list[ArtifactProgress] = []
-    by_name: dict[str, Artifact] = {}
-    for art in (voices_art, model_art):
-        by_name[art.name] = art
-        present = _artifact_present(art)
-        approx_b = _approx_bytes(art.approx_size_mb)
-        progresses.append(
-            ArtifactProgress(
-                name=art.name,
-                label=art.label,
-                kind=art.kind.value,
-                total_mb=art.approx_size_mb,
-                status="skipped" if present else "pending",
-                downloaded_bytes=approx_b if present else 0,
-                total_bytes=approx_b,
-                percent=100.0 if present else 0.0,
-                bytes_per_second=0.0,
-                eta_seconds=0 if present else None,
-                detail="Already installed" if present else "Waiting…",
+        if normalized == "int8":
+            model_art = Artifact(
+                name="kokoro-onnx-int8",
+                label="Kokoro v1.0 ONNX (INT8 Fast CPU)",
+                task="TTS",
+                kind=ArtifactKind.URL,
+                identifier=settings.KOKORO_ONNX_INT8_URL,
+                approx_size_mb=88,
             )
+        elif normalized == "fp16":
+            model_art = Artifact(
+                name="kokoro-onnx-fp16",
+                label="Kokoro v1.0 ONNX (FP16 Compact)",
+                task="TTS",
+                kind=ArtifactKind.URL,
+                identifier=settings.KOKORO_ONNX_FP16_URL,
+                approx_size_mb=169,
+            )
+        else:
+            model_art = Artifact(
+                name="kokoro-onnx-fp32",
+                label="Kokoro v1.0 ONNX (FP32 Studio)",
+                task="TTS",
+                kind=ArtifactKind.URL,
+                identifier=settings.KOKORO_ONNX_FP32_URL,
+                approx_size_mb=311,
+            )
+        voices_art = Artifact(
+            name="kokoro-onnx-voices",
+            label="Kokoro ONNX Voices Bundle (v1.0)",
+            task="TTS",
+            kind=ArtifactKind.URL,
+            identifier=settings.KOKORO_ONNX_VOICES_URL,
+            approx_size_mb=27,
         )
-    _state = DownloadState(
-        tier=Tier.B.value,
-        artifacts=progresses,
-        running=True,
-        started_at=datetime.now(timezone.utc).isoformat(),
-        _by_name=by_name,
-    )
-    return _state
+        return _commit_new_state_locked(
+            tier_value=Tier.B.value, artifacts=[voices_art, model_art]
+        )
 
 
 def begin_tts_runtime_download(
     kind: str, label: str | None = None, approx_size_mb: int = 96
 ) -> DownloadState:
     """Start a background download of an isolated CUDA or OpenVINO speech runtime."""
-    global _state
     from app.services.audio.tts import accel_runtime
 
     norm = (kind or "").strip().lower()
     if norm not in ("cuda", "openvino"):
         raise ValueError(f"Unsupported speech runtime kind: {kind!r}")
-    if is_running():
-        raise DownloadInProgressError("A model download is already in progress.")
-    _cancel_event.clear()
+    with _state_lock:
+        if is_running():
+            raise DownloadInProgressError("A model download is already in progress.")
 
-    art = Artifact(
-        name=f"tts-runtime-{norm}",
-        label=label or f"Speech Accelerator Runtime ({norm.upper()})",
-        task="TTS",
-        kind=ArtifactKind.URL,
-        identifier=f"tts-runtime://{norm}",
-        approx_size_mb=max(1, int(approx_size_mb)),
-    )
-    present = accel_runtime.is_runtime_installed(norm)
-    approx_b = _approx_bytes(art.approx_size_mb)
-    prog = ArtifactProgress(
-        name=art.name,
-        label=art.label,
-        kind=art.kind.value,
-        total_mb=art.approx_size_mb,
-        status="skipped" if present else "pending",
-        downloaded_bytes=approx_b if present else 0,
-        total_bytes=approx_b,
-        percent=100.0 if present else 0.0,
-        bytes_per_second=0.0,
-        eta_seconds=0 if present else None,
-        detail="Already installed" if present else "Waiting…",
-    )
-    _state = DownloadState(
-        tier=Tier.B.value,
-        artifacts=[prog],
-        running=True,
-        started_at=datetime.now(timezone.utc).isoformat(),
-        _by_name={art.name: art},
-    )
-    return _state
+        art = Artifact(
+            name=f"tts-runtime-{norm}",
+            label=label or f"Speech Accelerator Runtime ({norm.upper()})",
+            task="TTS",
+            kind=ArtifactKind.URL,
+            identifier=f"tts-runtime://{norm}",
+            approx_size_mb=max(1, int(approx_size_mb)),
+        )
+        return _commit_new_state_locked(
+            tier_value=Tier.B.value,
+            artifacts=[art],
+            present_fn=lambda _a: accel_runtime.is_runtime_installed(norm),
+        )
 
 
 def _begin_custom_artifacts_download(
     artifacts: list[Artifact], *, tier_label: str = "B"
 ) -> DownloadState:
-    global _state
-    if is_running():
-        raise DownloadInProgressError("A model download is already in progress.")
-    _cancel_event.clear()
-    progresses: list[ArtifactProgress] = []
-    by_name: dict[str, Artifact] = {}
-    for art in artifacts:
-        by_name[art.name] = art
-        present = _artifact_present(art)
-        approx_b = _approx_bytes(art.approx_size_mb)
-        progresses.append(
-            ArtifactProgress(
-                name=art.name,
-                label=art.label,
-                kind=art.kind.value,
-                total_mb=art.approx_size_mb,
-                status="skipped" if present else "pending",
-                downloaded_bytes=approx_b if present else 0,
-                total_bytes=approx_b,
-                percent=100.0 if present else 0.0,
-                bytes_per_second=0.0,
-                eta_seconds=0 if present else None,
-                detail="Already installed" if present else "Waiting…",
-            )
-        )
-    _state = DownloadState(
-        tier=tier_label,
-        artifacts=progresses,
-        running=True,
-        started_at=datetime.now(timezone.utc).isoformat(),
-        _by_name=by_name,
-    )
-    return _state
+    with _state_lock:
+        return _commit_new_state_locked(tier_value=tier_label, artifacts=artifacts)
 
 
 def begin_piper_turbo_download() -> DownloadState:
@@ -830,7 +743,8 @@ def run_download() -> None:
     finished at the end regardless.
     """
     global _active_progress
-    state = _state
+    with _state_lock:
+        state = _state
     if state is None:  # pragma: no cover - guarded by the route
         return
     try:
@@ -907,8 +821,9 @@ def run_download() -> None:
             except Exception:  # noqa: BLE001 - extractive fallback still surfaces hint if offline
                 logger.warning("Optional NLTK punkt download failed", exc_info=True)
     finally:
-        state.running = False
-        state.finished_at = datetime.now(timezone.utc).isoformat()
+        with _state_lock:
+            state.running = False
+            state.finished_at = datetime.now(timezone.utc).isoformat()
 
 
 def download_nltk_punkt() -> None:

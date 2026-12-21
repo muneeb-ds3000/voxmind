@@ -27,6 +27,7 @@ import {
   type PodcastResponse,
 } from '@/lib/api/endpoints';
 import { useModalJobProgress } from '@/lib/hooks/useModalJobProgress';
+import { useAudioStore } from '@/lib/stores/audio';
 import { useNotificationsStore } from '@/lib/stores/notifications';
 import { fileDetailHref } from '@/lib/utils/routes';
 import { cn } from '@/lib/utils/cn';
@@ -115,6 +116,8 @@ export function PodcastModal({
 
   // Studio Audio Player states
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [audioSrc, setAudioSrc] = useState<string | null>(null);
+  const retriedAudioErrRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -178,6 +181,24 @@ export function PodcastModal({
     };
   }, [fileId, isOpen]);
 
+  // Escape-to-close + scroll lock while modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   // Stop audio on close
   useEffect(() => {
     if (!isOpen && audioRef.current) {
@@ -186,12 +207,28 @@ export function PodcastModal({
     }
   }, [isOpen]);
 
-  // Connect audio events and sync active turn
+  // Bind synthesized audio URL whenever the modal reopens or audioSrc changes
+  // (covers closing the modal mid-generation and reopening after synthesis finishes).
   useEffect(() => {
+    if (!isOpen || !audioSrc) return;
+    const el = audioRef.current;
+    if (!el) return;
+    if (el.src !== audioSrc) {
+      el.src = audioSrc;
+      el.load();
+    }
+  }, [isOpen, audioSrc]);
+
+  // Connect audio events and sync active turn + refresh expired ?mt= token once on error
+  useEffect(() => {
+    if (!isOpen) return;
     const el = audioRef.current;
     if (!el) return;
 
-    const onPlay = () => setIsPlaying(true);
+    const onPlay = () => {
+      useAudioStore.getState().setPlaying(false);
+      setIsPlaying(true);
+    };
     const onPause = () => setIsPlaying(false);
     const onEnded = () => {
       setIsPlaying(false);
@@ -199,9 +236,45 @@ export function PodcastModal({
     };
 
     const onLoadedMetadata = () => {
+      retriedAudioErrRef.current = false;
       if (el.duration && !Number.isNaN(el.duration)) {
         setDuration(el.duration);
       }
+    };
+
+    const onError = () => {
+      if (retriedAudioErrRef.current || !data?.has_audio) return;
+      retriedAudioErrRef.current = true;
+      const resumeTime = el.currentTime || currentTime;
+      const wasPlaying = !el.paused;
+      void mediaTokenStore
+        .ensure(true)
+        .then((freshMt) => {
+          const rawUrl = studyApi.podcastAudioUrl(fileId, freshMt);
+          const refreshed = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}v=${Date.now()}`;
+          setAudioSrc(refreshed);
+          const target = audioRef.current;
+          if (!target) return;
+          target.src = refreshed;
+          target.load();
+          const restore = () => {
+            target.removeEventListener('loadedmetadata', restore);
+            if (resumeTime > 0 && Number.isFinite(resumeTime)) {
+              try {
+                target.currentTime = resumeTime;
+              } catch {
+                /* ignore seek error before ready */
+              }
+            }
+            if (wasPlaying) {
+              void target.play().catch(() => undefined);
+            }
+          };
+          target.addEventListener('loadedmetadata', restore);
+        })
+        .catch(() => {
+          toast.error('Podcast audio stream expired. Click Regenerate or try again.');
+        });
     };
 
     const onTimeUpdate = () => {
@@ -232,6 +305,7 @@ export function PodcastModal({
     el.addEventListener('ended', onEnded);
     el.addEventListener('loadedmetadata', onLoadedMetadata);
     el.addEventListener('timeupdate', onTimeUpdate);
+    el.addEventListener('error', onError);
 
     return () => {
       el.removeEventListener('play', onPlay);
@@ -239,8 +313,9 @@ export function PodcastModal({
       el.removeEventListener('ended', onEnded);
       el.removeEventListener('loadedmetadata', onLoadedMetadata);
       el.removeEventListener('timeupdate', onTimeUpdate);
+      el.removeEventListener('error', onError);
     };
-  }, [data, activeTurnIdx]);
+  }, [isOpen, fileId, data, activeTurnIdx, currentTime]);
 
   // Generate Podcast Script & Kokoro Audio
   const handleGenerate = async () => {
@@ -265,11 +340,14 @@ export function PodcastModal({
         setDuration(res.duration_seconds);
       }
 
-      // If backend synthesized audio, connect audio element (cache-busted on regeneration)
+      // If backend synthesized audio, store URL in state so it binds even if the modal
+      // was closed during synthesis and reopened later.
       if (res.has_audio) {
+        retriedAudioErrRef.current = false;
         const freshMt = await mediaTokenStore.ensure(true);
         const rawUrl = studyApi.podcastAudioUrl(fileId, freshMt);
         const audioUrl = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}v=${Date.now()}`;
+        setAudioSrc(audioUrl);
         if (audioRef.current) {
           audioRef.current.src = audioUrl;
           audioRef.current.load();
@@ -300,6 +378,7 @@ export function PodcastModal({
     if (isPlaying) {
       audioRef.current.pause();
     } else {
+      useAudioStore.getState().setPlaying(false);
       audioRef.current.play().catch(() => {
         toast.info('Click play again to start audio playback.');
       });
@@ -310,6 +389,7 @@ export function PodcastModal({
     if (!audioRef.current) return;
     setActiveTurnIdx(idx);
     if (turn.start_time !== undefined) {
+      useAudioStore.getState().setPlaying(false);
       audioRef.current.currentTime = turn.start_time;
       if (!isPlaying) {
         audioRef.current.play().catch(() => {});
@@ -337,10 +417,15 @@ export function PodcastModal({
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs animate-in fade-in duration-150">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Two-Host Study Podcast Studio"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs animate-in fade-in duration-150"
+    >
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl">
         {/* Hidden native audio element for Kokoro playback */}
-        <audio ref={audioRef} preload="metadata" />
+        <audio ref={audioRef} src={audioSrc ?? undefined} preload="metadata" />
 
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-line bg-paper-alt px-5 py-3.5">
@@ -361,6 +446,7 @@ export function PodcastModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close podcast studio"
             className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-ink transition-colors"
           >
             <X className="size-4" />
@@ -549,6 +635,12 @@ export function PodcastModal({
                     key={idx}
                     id={`podcast-turn-${idx}`}
                     onClick={() => seekTurn(turn, idx)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        seekTurn(turn, idx);
+                      }
+                    }}
                     role="button"
                     tabIndex={0}
                     className={cn(

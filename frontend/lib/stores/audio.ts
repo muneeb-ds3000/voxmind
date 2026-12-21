@@ -148,6 +148,7 @@ interface AudioState {
     forceReload?: boolean;
   }) => Promise<void>;
   clear: () => void;
+  removeFiles: (fileIds: number[]) => void;
   setPlaying: (playing: boolean) => void;
   setProgress: (currentTime: number, duration: number) => void;
   setPlaybackRate: (rate: number) => void;
@@ -291,6 +292,46 @@ export const useAudioStore = create<AudioState>((set, get) => ({
       activeSentence: null,
       jumpRequest: null,
     });
+  },
+
+  removeFiles(fileIds) {
+    if (fileIds.length === 0) return;
+    const idSet = new Set(fileIds);
+    const { track, queue, resumePositions } = get();
+    const nextQueue = queue.filter((q) => !idSet.has(q.fileId));
+    const nextResume: Record<string, number> = {};
+    let resumeChanged = false;
+    for (const [k, v] of Object.entries(resumePositions)) {
+      const fid = Number(k.split(':')[0]);
+      if (idSet.has(fid)) {
+        resumeChanged = true;
+      } else {
+        nextResume[k] = v;
+      }
+    }
+    if (resumeChanged) writeJsonMap(RESUME_KEY, nextResume);
+
+    if (track && idSet.has(track.fileId)) {
+      revokeUrlIfBlob(track.objectUrl);
+      set({
+        track: null,
+        isPlaying: false,
+        isLoading: false,
+        currentTime: 0,
+        duration: 0,
+        seekTarget: null,
+        error: null,
+        activeSentence: null,
+        jumpRequest: null,
+        queue: nextQueue,
+        ...(resumeChanged ? { resumePositions: nextResume } : {}),
+      });
+    } else if (nextQueue.length !== queue.length || resumeChanged) {
+      set({
+        queue: nextQueue,
+        ...(resumeChanged ? { resumePositions: nextResume } : {}),
+      });
+    }
   },
 
   setPlaying: (isPlaying) => {

@@ -22,6 +22,7 @@ import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
 import { usePrefs } from '@/lib/stores/prefs';
+import { cn } from '@/lib/utils/cn';
 import type { FileDetail, FileStatus } from '@/types/api';
 
 /**
@@ -46,6 +47,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, ready, isAuthenticated } = useAuthStore();
   const locked = useLockStore((s) => s.locked);
   const lockWorkspace = useLockStore((s) => s.lock);
+  const hasAudioDock = useAudioStore((s) =>
+    Boolean(s.track || s.isLoading || s.error || s.queue.length > 0),
+  );
   const { autoLockMinutes, autoSignOutHours } = usePrefs();
   const lastActivityRef = useRef<number>(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -56,9 +60,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (useLockStore.getState().locked) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         useAudioStore.getState().setPlaying(false);
+        setCommandOpen(false);
+        setShortcutsOpen(false);
+        setDrawerOpen(false);
         lockWorkspace();
         return;
       }
@@ -278,7 +286,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         <FirstRunModelsModal />
 
-        <main id="main" className="relative flex-1 overflow-x-clip">
+        <main
+          id="main"
+          className={cn(
+            'relative flex-1 overflow-x-clip',
+            hasAudioDock && 'pb-28',
+          )}
+        >
           <WorkspaceIconBackdrop />
 
           {/* Only the content area animates — the sidebar, navbar, and dock

@@ -196,6 +196,10 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
             embedded_dir,
         )
 
+    if job_progress.is_cancelled(pc.id) or db.get(ProcessedContent, pc.id) is None:
+        logger.info("Skipping post-extraction write for cancelled/deleted pc_id=%s", pc.id)
+        return
+
     file_crud.set_extracted_text(
         db,
         pc,
@@ -203,6 +207,8 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         embedded_image_count=result.embedded_image_count,
         page_count=result.page_count,
     )
+    if job_progress.is_cancelled(pc.id):
+        return
     try:
         from app.services import rag
 

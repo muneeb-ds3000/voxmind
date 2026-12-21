@@ -125,6 +125,21 @@ def _restore_version_turn(
         raise _not_found()
 
     refinement_crud.restore_turn(db, pc, mode, turn)
+    if mode is OutputMode.FULL_TEXT:
+        try:
+            from app.services import rag
+
+            db.refresh(pc)
+            rag.index_document(
+                db,
+                file_id=uf.id,
+                user_id=uf.user_id,
+                text=pc.extracted_text or "",
+                page_count=pc.page_count,
+                commit=True,
+            )
+        except Exception:
+            pass
     return _build_version_thread(db, uf, file_id, mode)
 
 

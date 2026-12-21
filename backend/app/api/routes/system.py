@@ -28,6 +28,9 @@ def get_tier(current_user: CurrentUser) -> TierInfo:
     return TierInfo.from_decision(get_active_tier())
 
 
+MAX_TRANSCRIBE_BYTES = 25 * 1024 * 1024
+
+
 @router.post(
     "/transcribe",
     summary="Offline local voice-to-text transcription for Copilot Voice Q&A",
@@ -39,7 +42,12 @@ def transcribe_voice_query(
     """Transcribe a locally recorded WAV clip completely offline (runs in threadpool)."""
     from app.services.speech_to_text import SpeechToTextUnavailableError, transcribe_wav_bytes
 
-    data = file.file.read()
+    data = file.file.read(MAX_TRANSCRIBE_BYTES + 1)
+    if len(data) > MAX_TRANSCRIBE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Audio clip exceeds the 25 MB limit.",
+        )
     try:
         text, engine = transcribe_wav_bytes(data)
     except SpeechToTextUnavailableError as exc:

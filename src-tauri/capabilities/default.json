@@ -4,7 +4,7 @@
   "description": "VoxMind desktop capabilities for local static UI and splash windows",
   "windows": ["main", "splash"],
   "remote": {
-    "urls": ["http://127.0.0.1:*/*", "http://localhost:*/*"]
+    "urls": ["http://127.0.0.1:*/*"]
   },
   "permissions": [
     "core:default",

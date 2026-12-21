@@ -3,7 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Lock, LogOut } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Avatar } from '@/components/layout/Avatar';
 import { Button } from '@/components/ui/Button';
@@ -12,6 +12,7 @@ import { PasswordField } from '@/components/ui/Input';
 import { ApiError } from '@/lib/api/client';
 import { authApi } from '@/lib/api/endpoints';
 import { useAvatarUrl } from '@/lib/hooks/queries';
+import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
 
@@ -29,6 +30,51 @@ export function WorkspaceLockOverlay() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!locked || !user) return;
+    useAudioStore.getState().setPlaying(false);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = window.requestAnimationFrame(() => {
+      passwordInputRef.current?.focus();
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const focusable = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !dialogRef.current.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !dialogRef.current.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.cancelAnimationFrame(focusTimer);
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [locked, user]);
 
   if (!locked || !user) return null;
 
@@ -71,10 +117,11 @@ export function WorkspaceLockOverlay() {
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Workspace locked"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-paper/90 p-4 backdrop-blur-md"
+      className="fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] z-[130] flex items-center justify-center bg-paper/95 p-4 backdrop-blur-md"
     >
       <Card className="w-full max-w-sm p-6 sm:p-7">
         <div className="flex flex-col items-center text-center">

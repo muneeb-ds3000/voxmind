@@ -106,6 +106,7 @@ let tray = null;
 let manager = null;
 let updater = null;
 let desktopPrefsPath = null;
+const recordedDownloads = new Set();
 
 if (!cli.smokeTest) {
   const gotLock = app.requestSingleInstanceLock();
@@ -423,7 +424,7 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('desktop:openFile', async (_event, filePath) => {
-    const check = validateOpenFileTarget(filePath);
+    const check = validateOpenFileTarget(filePath, recordedDownloads);
     if (!check.ok) return { ok: false, error: check.error };
     const err = await shell.openPath(check.resolvedPath);
     return err ? { ok: false, error: err } : { ok: true };
@@ -589,7 +590,7 @@ app.whenReady().then(async () => {
     }
   });
   if (!cli.smokeTest) {
-    attachDownloadTracking(session.defaultSession, () => mainWindow);
+    attachDownloadTracking(session.defaultSession, () => mainWindow, recordedDownloads);
     const splashPalette = resolveThemeSplashPalette(
       initialPrefs.theme,
       nativeTheme.shouldUseDarkColors,

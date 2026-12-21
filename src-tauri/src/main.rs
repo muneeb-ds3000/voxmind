@@ -13,6 +13,7 @@ mod static_server;
 mod updater;
 
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,7 +34,7 @@ use crate::desktop_prefs::{
     sanitize_window_bounds, update_desktop_prefs, DisplayRect,
 };
 use crate::downloads::{
-    build_download_payload, validate_open_file_target, validate_reveal_target, FileActionResult,
+    build_download_payload, validate_recorded_open_target, validate_reveal_target, FileActionResult,
     RevealTarget,
 };
 use crate::external_url::{is_allowed_external_url, open_external_url, open_local_path, show_item_in_folder};
@@ -124,6 +125,7 @@ struct AppState {
     updater: Arc<AutoUpdateController>,
     desktop_prefs_path: PathBuf,
     smoke_tx: Mutex<Option<oneshot::Sender<Value>>>,
+    recorded_downloads: Mutex<HashSet<PathBuf>>,
 }
 
 fn dispatch_to_main(app: &AppHandle, channel: &str, payload: &Value) {
@@ -214,8 +216,12 @@ fn desktop_open_logs_folder(state: tauri::State<'_, Arc<AppState>>) -> Result<()
 }
 
 #[tauri::command]
-fn desktop_open_file(file_path: String) -> FileActionResult {
-    match validate_open_file_target(&file_path) {
+fn desktop_open_file(state: tauri::State<'_, Arc<AppState>>, file_path: String) -> FileActionResult {
+    let check = match state.recorded_downloads.lock() {
+        Ok(recorded) => validate_recorded_open_target(&file_path, &recorded),
+        Err(_) => Err("Download registry unavailable.".into()),
+    };
+    match check {
         Ok(resolved) => match open_local_path(&resolved) {
             Ok(()) => FileActionResult {
                 ok: true,
@@ -620,6 +626,7 @@ fn create_main_window(
     let ui_origin_nav = runtime.ui_origin.clone();
     let api_origin_nav = runtime.api_origin.clone();
     let app_for_dl = app.clone();
+    let state_for_dl = Arc::clone(state);
 
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start_url))
         .title("VoxMind")
@@ -654,6 +661,11 @@ fn create_main_window(
                 ..
             } = event
             {
+                if let Ok(canon) = fs::canonicalize(&saved_path) {
+                    if let Ok(mut guard) = state_for_dl.recorded_downloads.lock() {
+                        guard.insert(canon);
+                    }
+                }
                 let payload = build_download_payload(&saved_path);
                 if let Ok(val) = serde_json::to_value(payload) {
                     dispatch_to_main(&app_for_dl, "desktop:downloadComplete", &val);
@@ -958,6 +970,7 @@ fn main() {
         updater: Arc::clone(&updater),
         desktop_prefs_path: desktop_prefs_path.clone(),
         smoke_tx: Mutex::new(None),
+        recorded_downloads: Mutex::new(HashSet::new()),
     });
 
     let state_for_setup = Arc::clone(&state);

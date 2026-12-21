@@ -30,6 +30,7 @@ from pathlib import Path
 
 from app.services.extraction import image_positions, tables
 from app.services.extraction.extractors import ExtractionResult
+from app.services.extraction.media_safety import ALLOWED_MEDIA_EXTS, sanitize_svg_bytes
 from app.services.extraction.typography import emphasise
 
 # Markdown nesting for a slide's outline level. Decks rarely go past three, and
@@ -248,10 +249,14 @@ def _extract_media(file_path: Path, embedded_dir: Path, presentation=None) -> in
 
         for name in ordered_names:
             if name in namelist:
+                ext = Path(name).suffix.lower()
+                if ext not in ALLOWED_MEDIA_EXTS:
+                    continue
                 data = zf.read(name)
                 if not data:
                     continue
-                ext = Path(name).suffix or ".bin"
+                if ext == ".svg":
+                    data = sanitize_svg_bytes(data)
                 saved += 1
                 (embedded_dir / f"img_{saved}{ext}").write_bytes(data)
     return saved

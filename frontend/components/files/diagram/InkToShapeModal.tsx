@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
 import { diagramsApi, studyApi } from '@/lib/api/endpoints';
 import { saveCustomShape } from '@/lib/diagram/customShapesStore';
+import { sanitizeSvgMarkup } from '@/lib/diagram/svgSanitize';
 import {
   type InkPoint,
   type InkStroke,
@@ -713,7 +714,9 @@ export function InkToShapeModal({
                           viewBox={cand.viewBox}
                           className="h-full w-full overflow-visible"
                           aria-hidden="true"
-                          dangerouslySetInnerHTML={{ __html: cand.svgBody }}
+                          dangerouslySetInnerHTML={{
+                            __html: sanitizeSvgMarkup(cand.svgBody),
+                          }}
                         />
                       ) : null}
                     </div>
