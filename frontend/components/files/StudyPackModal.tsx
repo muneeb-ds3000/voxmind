@@ -20,7 +20,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
@@ -84,15 +84,25 @@ export function StudyPackModal({
     },
   });
 
+  const fetchAbortRef = useRef<AbortController | null>(null);
+
   const fetchStudyPack = useCallback(
     async (forceRegenerate = false) => {
+      fetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
       setLoading(true);
       setIsGeneratingPack(forceRegenerate);
       setErrorMsg(null);
       try {
         const res = forceRegenerate
-          ? await studyApi.generateStudyPack(fileId, { num_cards: numCards, num_quiz: numQuiz })
-          : await studyApi.getStudyPack(fileId);
+          ? await studyApi.generateStudyPack(
+              fileId,
+              { num_cards: numCards, num_quiz: numQuiz },
+              controller.signal,
+            )
+          : await studyApi.getStudyPack(fileId, controller.signal);
+        if (controller.signal.aborted) return;
         setData(res);
         setProgress(
           res.progress ?? {
@@ -119,27 +129,34 @@ export function StudyPackModal({
           }
         }
       } catch (err) {
+        if (controller.signal.aborted) return;
         const msg =
           err instanceof ApiError
             ? err.message
             : 'Could not generate Study Pack. Check your local model status and try again.';
         setErrorMsg(msg);
       } finally {
-        setLoading(false);
-        setIsGeneratingPack(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setIsGeneratingPack(false);
+        }
       }
     },
     [fileId, filename, numCards, numQuiz],
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      fetchAbortRef.current?.abort();
+      return;
+    }
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) void fetchStudyPack(false);
     });
     return () => {
       cancelled = true;
+      fetchAbortRef.current?.abort();
     };
   }, [isOpen, fileId, fetchStudyPack]);
 

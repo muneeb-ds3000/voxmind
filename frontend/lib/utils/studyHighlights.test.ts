@@ -7,6 +7,7 @@ import {
   findHighlightSpans,
   formatBookmarkSeconds,
   isSavedStudyNote,
+  resolveAnchoredHighlightLines,
   selectHighlightsForBlock,
   splitTextByHighlights,
   type HighlightableNote,
@@ -131,6 +132,30 @@ describe('isSavedStudyNote & block anchoring', () => {
     const block5 = selectHighlightsForBlock([anchoredNote, shiftedNote], anchoredIds, 5, 5);
     expect(block3.map((n) => n.id)).toEqual(['anchored', 'shifted']);
     expect(block5.map((n) => n.id)).toEqual(['shifted']);
+  });
+
+  it('re-anchors highlights shifted >30 lines to the single nearest matching block without polluting duplicates', () => {
+    const padding = Array.from({ length: 45 }, (_, i) => `Padding line ${i + 1}.`);
+    const lines = [
+      ...padding,
+      'Repeated phrase appears here first.',
+      'Middle filler line.',
+      'Repeated phrase appears here later.',
+    ];
+    const source = lines.join('\n');
+    const shifted = makeNote({
+      id: 'moved',
+      quote: 'Repeated phrase',
+      block_line: 4, // originally near top, shifted down 42 lines after an edit
+      color: 'sunny',
+    });
+
+    const resolved = resolveAnchoredHighlightLines(source, [shifted]);
+    // Nearest match is line 46 (first occurrence), NOT line 48.
+    expect(resolved.get('moved')).toBe(46);
+
+    expect(selectHighlightsForBlock([shifted], resolved, 46, 46).map((n) => n.id)).toEqual(['moved']);
+    expect(selectHighlightsForBlock([shifted], resolved, 48, 48)).toEqual([]);
   });
 });
 

@@ -22,6 +22,7 @@ import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
 import { usePrefs } from '@/lib/stores/prefs';
+import { hasActiveSyncJobs, hasUnsavedChanges } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
 import type { FileDetail, FileStatus } from '@/types/api';
 
@@ -131,6 +132,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
     const hasActiveJob = (): boolean => {
       if (useAudioStore.getState().isPlaying) return true;
+      if (hasActiveSyncJobs() || hasUnsavedChanges()) return true;
       const busyStatuses = new Set([
         'UPLOADED',
         'EXTRACTING',

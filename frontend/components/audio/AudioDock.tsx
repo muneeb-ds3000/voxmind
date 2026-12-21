@@ -36,6 +36,7 @@ import {
 } from '@/lib/audio/analyserBridge';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useLockStore } from '@/lib/stores/lock';
+import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import {
   READ_ALONG_HIGHLIGHT_COLORS,
   setPref,
@@ -83,7 +84,10 @@ export function AudioDock() {
     seekTo,
     clearSeekTarget,
     setError,
+    load,
+    syncLiveStatus,
     advanceLiveChunk,
+    upgradeLiveToFinal,
     requestJumpToActive,
     removeFromQueue,
     clearQueue,
@@ -178,33 +182,94 @@ export function AudioDock() {
     return bookmarksByTrack[`${track.fileId}:${track.mode}`] ?? [];
   }, [track, bookmarksByTrack]);
 
+  // Global progressive live audio poller (survives route navigation away from FileDetailView).
+  const liveFileId = track?.live ? track.fileId : null;
+  const liveMode = track?.live ? track.mode : null;
+  const liveFilename = track?.live ? track.filename : '';
+
+  useEffect(() => {
+    if (liveFileId === null || liveMode === null) return;
+    let cancelled = false;
+    let upgrading = false;
+
+    const tryUpgradeFinal = async () => {
+      if (cancelled || upgrading) return;
+      upgrading = true;
+      try {
+        const info = await audioApi.info(liveFileId, liveMode).catch(() => null);
+        if (cancelled) return;
+        if (info?.available) {
+          await upgradeLiveToFinal({
+            fileId: liveFileId,
+            filename: liveFilename,
+            mode: liveMode,
+            durationSeconds: info.duration_seconds,
+          });
+        }
+      } finally {
+        upgrading = false;
+      }
+    };
+
+    const pollLive = async () => {
+      try {
+        const res = await audioApi.liveStatus(liveFileId, liveMode);
+        if (cancelled) return;
+        if (res.chunks.length > 0) {
+          syncLiveStatus(liveFileId, liveMode, res);
+        }
+        if (res.done || !res.active) {
+          await tryUpgradeFinal();
+        }
+      } catch {
+        // If live dir was already purged after synthesis finished, upgrade to final file.
+        await tryUpgradeFinal();
+      }
+    };
+
+    void pollLive();
+    const timer = window.setInterval(() => {
+      void pollLive();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [liveFileId, liveMode, liveFilename, syncLiveStatus, upgradeLiveToFinal]);
+
   // Seed playback speed from user preferences on mount.
   useEffect(() => {
     setPlaybackRate(prefs.playbackSpeed);
   }, [prefs.playbackSpeed, setPlaybackRate]);
 
   // Sync object URL + playbackRate + volume into the DOM <audio> element and wire Web Audio analyser.
+  // Depend on primitive trackUrl (not the whole `track` object) so 1.5s live status polls
+  // never re-trigger `el.play()` mid-load and cause spurious AbortError pauses.
+  const trackUrl = track?.objectUrl ?? null;
   useEffect(() => {
     const el = audioRef.current;
-    if (!el || !track) return;
+    if (!el || !trackUrl) return;
     if (el.crossOrigin !== 'anonymous') {
       el.crossOrigin = 'anonymous';
     }
     el.playbackRate = playbackRate;
     el.volume = prefs.audioVolume;
-    if (el.src !== track.objectUrl) {
-      el.src = track.objectUrl;
+    if (el.src !== trackUrl) {
+      el.src = trackUrl;
       el.load();
     }
     ensureAudioAnalyser(el);
     if (isPlaying) {
       notifyAudioPlaybackState(el, true);
-      el.play().catch(() => setPlaying(false));
+      el.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setPlaying(false);
+      });
     } else {
       notifyAudioPlaybackState(el, false);
       el.pause();
     }
-  }, [track, isPlaying, playbackRate, prefs.audioVolume, setPlaying]);
+  }, [trackUrl, isPlaying, playbackRate, prefs.audioVolume, setPlaying]);
 
   // Apply external seek requests (bookmark jump, read-along block click, resume).
   useEffect(() => {
@@ -345,10 +410,14 @@ export function AudioDock() {
                 const savedGlobalTime = (live?.chunkStartOffset ?? 0) + savedLocalTime;
                 const wasPlaying = isPlaying;
                 try {
+                  const prevUrl = track.objectUrl;
                   await mediaTokenStore.ensure(true);
                   const freshUrl = live
                     ? await audioApi.liveChunkUrl(track.fileId, live.activeChunkIndex, track.mode)
                     : await audioApi.streamUrl(track.fileId, track.mode);
+                  if (!freshUrl || freshUrl === prevUrl) {
+                    throw new Error('Unable to refresh audio stream URL');
+                  }
                   useAudioStore.getState().updateTrackUrl(track.fileId, track.mode, freshUrl);
                   if (savedGlobalTime > 0) useAudioStore.getState().seekTo(savedGlobalTime, wasPlaying);
                   useAudioStore.getState().setPlaying(wasPlaying);
@@ -507,11 +576,37 @@ export function AudioDock() {
               <span>Loading audio…</span>
             </div>
           ) : error ? (
-            <div className="flex flex-1 items-center justify-between text-xs text-coral">
+            <div className="flex flex-1 items-center justify-between gap-2 text-xs text-coral">
               <span>{error}</span>
-              <button type="button" onClick={clear} className="rounded p-1 hover:bg-paper-alt">
-                <X className="size-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {track && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      retriedStreamKeyRef.current = null;
+                      void load({
+                        fileId: track.fileId,
+                        filename: track.filename,
+                        mode: track.mode,
+                        durationSeconds: track.durationSeconds,
+                        forceReload: true,
+                        autoPlay: true,
+                      });
+                    }}
+                    className="rounded-md border border-coral/35 bg-coral-wash/60 px-2.5 py-1 text-[11px] font-semibold text-coral-ink hover:bg-coral-wash"
+                  >
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={clear}
+                  aria-label="Dismiss audio error"
+                  className="rounded p-1 hover:bg-paper-alt"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
             </div>
           ) : track ? (
             <>
@@ -599,7 +694,9 @@ export function AudioDock() {
                         const currentSearch =
                           typeof window !== 'undefined' ? window.location.search : '';
                         if (!isViewingFileDetail(pathname, track.fileId, currentSearch)) {
-                          router.push(fileDetailHref(track.fileId));
+                          requestGuardedNavigate(() =>
+                            router.push(fileDetailHref(track.fileId)),
+                          );
                         }
                       }}
                       title="Scroll directly to the active sentence in this document"
@@ -831,6 +928,8 @@ export function useAudioKeyboard() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (useLockStore.getState().locked) return;
+      // Do not hijack Space / [ / ] while a modal dialog (e.g. Podcast Studio) is open.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -838,7 +937,8 @@ export function useAudioKeyboard() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.tagName === 'BUTTON' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          Boolean(target.closest('[role="button"], [role="dialog"], [aria-modal="true"]')))
       ) {
         return;
       }

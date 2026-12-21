@@ -211,8 +211,14 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     forceReload = false,
   }) {
     const previous = get().track;
-    if (!forceReload && !previous?.live && previous?.fileId === fileId && previous.mode === mode) {
-      set({ isPlaying: autoPlay });
+    if (
+      !forceReload &&
+      !get().error &&
+      !previous?.live &&
+      previous?.fileId === fileId &&
+      previous.mode === mode
+    ) {
+      set({ isPlaying: autoPlay, error: null });
       return;
     }
 

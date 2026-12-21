@@ -23,6 +23,7 @@ export interface ExplainOptions {
 import { api, getApiBaseUrl, type RequestOptions } from '@/lib/api/client';
 import { mediaTokenStore } from '@/lib/api/mediaToken';
 import { buildPodcastAudioUrl } from '@/lib/utils/apiBaseUrl';
+import { trackSyncJob } from '../stores/unsavedGuard';
 import type {
   AudioInfo,
   AudioJobResponse,
@@ -518,6 +519,25 @@ export const audioApi = {
       `/api/files/${id}/audio/live/seek-priority`,
       payload,
     ),
+
+  liveSegmentUrl: async (
+    id: number,
+    segmentIndex: number,
+    mode: OutputMode,
+  ) => {
+    const mt = await mediaTokenStore.ensure();
+    if (!mt) {
+      return api.blobUrl(
+        `/api/files/${id}/audio/live/segment/${segmentIndex}?mode=${mode}`,
+      );
+    }
+    const params = new URLSearchParams();
+    params.set('mode', mode);
+    params.set('mt', mt);
+    return api.url(
+      `/api/files/${id}/audio/live/segment/${segmentIndex}?${params.toString()}`,
+    );
+  },
 };
 
 /* ==========================================================================
@@ -1154,20 +1174,47 @@ export interface FileSearchResult {
 }
 
 export const studyApi = {
-  chat: (fileId: number, message: string, history: Array<{ role: string; content: string }> = []) =>
-    api.post<DocumentChatResponse>(`/api/files/${fileId}/chat`, { message, history }),
+  chat: (
+    fileId: number,
+    message: string,
+    history: Array<{ role: string; content: string }> = [],
+    signal?: AbortSignal,
+  ) =>
+    trackSyncJob(
+      api.post<DocumentChatResponse>(
+        `/api/files/${fileId}/chat`,
+        { message, history },
+        { signal },
+      ),
+    ),
 
-  extractiveChat: (fileId: number, message: string) =>
-    api.post<DocumentChatResponse>(`/api/files/${fileId}/chat/extractive`, {
-      message,
-      history: [],
-    }),
+  extractiveChat: (fileId: number, message: string, signal?: AbortSignal) =>
+    api.post<DocumentChatResponse>(
+      `/api/files/${fileId}/chat/extractive`,
+      {
+        message,
+        history: [],
+      },
+      { signal },
+    ),
 
-  getStudyPack: (fileId: number) =>
-    api.get<StudyPackResponse>(`/api/files/${fileId}/study-pack`),
+  getStudyPack: (fileId: number, signal?: AbortSignal) =>
+    trackSyncJob(
+      api.get<StudyPackResponse>(`/api/files/${fileId}/study-pack`, { signal }),
+    ),
 
-  generateStudyPack: (fileId: number, options?: StudyPackRequest) =>
-    api.post<StudyPackResponse>(`/api/files/${fileId}/study-pack`, options ?? { num_cards: 5, num_quiz: 5 }),
+  generateStudyPack: (
+    fileId: number,
+    options?: StudyPackRequest,
+    signal?: AbortSignal,
+  ) =>
+    trackSyncJob(
+      api.post<StudyPackResponse>(
+        `/api/files/${fileId}/study-pack`,
+        options ?? { num_cards: 5, num_quiz: 5 },
+        { signal },
+      ),
+    ),
 
   saveStudyPackProgress: (fileId: number, payload: StudyPackProgressUpdate) =>
     api.put<StudyPackProgress>(`/api/files/${fileId}/study-pack/progress`, payload),
@@ -1175,8 +1222,18 @@ export const studyApi = {
   studyPackExportUrl: (fileId: number) =>
     api.blobUrl(`/api/files/${fileId}/study-pack/export?format=docx`),
 
-  generatePodcast: (fileId: number, options?: PodcastRequest) =>
-    api.post<PodcastResponse>(`/api/files/${fileId}/podcast`, options ?? { depth: 'quick', duo: 'bella_michael' }),
+  generatePodcast: (
+    fileId: number,
+    options?: PodcastRequest,
+    signal?: AbortSignal,
+  ) =>
+    trackSyncJob(
+      api.post<PodcastResponse>(
+        `/api/files/${fileId}/podcast`,
+        options ?? { depth: 'quick', duo: 'bella_michael' },
+        { signal },
+      ),
+    ),
 
   getHeadings: (fileId: number, source: 'auto' | 'extracted' | 'summary' = 'auto') =>
     api.get<{ headings: string[] }>(
@@ -1186,11 +1243,20 @@ export const studyApi = {
   podcastAudioUrl: (fileId: number, token?: string | null) =>
     buildPodcastAudioUrl(fileId, token ?? mediaTokenStore.getCached(), getApiBaseUrl()),
 
+  podcastAudioBlobUrl: (fileId: number) =>
+    api.blobUrl(`/api/files/${fileId}/podcast/audio`),
+
   getConceptMap: (fileId: number) =>
     api.get<ConceptMapResponse>(`/api/files/${fileId}/concept-map`),
 
-  generateConceptMap: (fileId: number, force = false) =>
-    api.post<ConceptMapResponse>(`/api/files/${fileId}/concept-map`, { force }),
+  generateConceptMap: (fileId: number, force = false, signal?: AbortSignal) =>
+    trackSyncJob(
+      api.post<ConceptMapResponse>(
+        `/api/files/${fileId}/concept-map`,
+        { force },
+        { signal },
+      ),
+    ),
 
   getDiagram: (fileId: number) =>
     api.get<DiagramStudioState>(`/api/files/${fileId}/diagram`),
@@ -1198,18 +1264,36 @@ export const studyApi = {
   saveDiagram: (fileId: number, state: DiagramStudioState) =>
     api.put<DiagramStudioState>(`/api/files/${fileId}/diagram`, state),
 
-  generateDiagram: (fileId: number, payload: DiagramGenerateRequest) =>
-    api.post<DiagramGenerateResponse>(`/api/files/${fileId}/diagram/generate`, payload),
+  generateDiagram: (
+    fileId: number,
+    payload: DiagramGenerateRequest,
+    signal?: AbortSignal,
+  ) =>
+    trackSyncJob(
+      api.post<DiagramGenerateResponse>(
+        `/api/files/${fileId}/diagram/generate`,
+        payload,
+        { signal },
+      ),
+    ),
 
   recognizeSketch: (fileId: number, imageBase64: string) =>
-    api.post<DiagramSketchRecognizeResponse>(`/api/files/${fileId}/diagram/recognize-sketch`, {
-      image_base64: imageBase64,
-    }),
+    trackSyncJob(
+      api.post<DiagramSketchRecognizeResponse>(
+        `/api/files/${fileId}/diagram/recognize-sketch`,
+        {
+          image_base64: imageBase64,
+        },
+      ),
+    ),
 
   codeStudy: (
     fileId: number,
     payload: { code: string; language?: string | null; action: 'explain' | 'flowchart' },
-  ) => api.post<CodeStudyResponse>(`/api/files/${fileId}/code-study`, payload),
+  ) =>
+    trackSyncJob(
+      api.post<CodeStudyResponse>(`/api/files/${fileId}/code-study`, payload),
+    ),
 };
 
 export const diagramsApi = {
@@ -1233,12 +1317,16 @@ export const diagramsApi = {
   duplicate: (id: number, title?: string) =>
     api.post<DiagramDetail>(`/api/diagrams/${id}/duplicate`, title ? { title } : {}),
   remove: (id: number) => api.delete<void>(`/api/diagrams/${id}`),
-  generate: (payload: DiagramGenerateRequest) =>
-    api.post<DiagramGenerateResponse>('/api/diagrams/generate', payload),
+  generate: (payload: DiagramGenerateRequest, signal?: AbortSignal) =>
+    trackSyncJob(
+      api.post<DiagramGenerateResponse>('/api/diagrams/generate', payload, { signal }),
+    ),
   recognizeSketch: (imageBase64: string) =>
-    api.post<DiagramSketchRecognizeResponse>('/api/diagrams/recognize-sketch', {
-      image_base64: imageBase64,
-    }),
+    trackSyncJob(
+      api.post<DiagramSketchRecognizeResponse>('/api/diagrams/recognize-sketch', {
+        image_base64: imageBase64,
+      }),
+    ),
 };
 
 export const collectionsApi = {
@@ -1257,11 +1345,18 @@ export const collectionsApi = {
     collectionId: number,
     question: string,
     history: Array<{ role: string; content: string }> = [],
+    signal?: AbortSignal,
   ) =>
-    api.post<CollectionChatResponse>(`/api/collections/${collectionId}/chat`, {
-      question,
-      history,
-    }),
+    trackSyncJob(
+      api.post<CollectionChatResponse>(
+        `/api/collections/${collectionId}/chat`,
+        {
+          question,
+          history,
+        },
+        { signal },
+      ),
+    ),
 };
 
 export const searchApi = {

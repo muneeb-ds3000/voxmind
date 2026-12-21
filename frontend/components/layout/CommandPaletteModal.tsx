@@ -26,6 +26,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
 import { useFiles } from '@/lib/hooks/queries';
 import { setPref, usePrefs, type AppTheme } from '@/lib/stores/prefs';
+import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
 import { formatFileType, formatRelative } from '@/lib/utils/format';
 import { fileDetailHref } from '@/lib/utils/routes';
@@ -114,7 +115,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         icon: FileText,
         run: () => {
           onClose();
-          router.push(fileDetailHref(file.id));
+          requestGuardedNavigate(() => router.push(fileDetailHref(file.id)));
         },
       });
     }
@@ -130,7 +131,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         icon: Sparkles,
         run: () => {
           onClose();
-          router.push(fileDetailHref(hit.file_id));
+          requestGuardedNavigate(() => router.push(fileDetailHref(hit.file_id)));
         },
       });
     }
@@ -145,7 +146,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         keywords: 'home workspace dashboard upload',
         run: () => {
           onClose();
-          router.push('/app');
+          requestGuardedNavigate(() => router.push('/app'));
         },
       },
       {
@@ -157,7 +158,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         keywords: 'library documents folders files',
         run: () => {
           onClose();
-          router.push('/app/files');
+          requestGuardedNavigate(() => router.push('/app/files'));
         },
       },
       {
@@ -169,7 +170,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         keywords: 'diagrams flowchart erd uml architecture studio voxdiagram',
         run: () => {
           onClose();
-          router.push('/app/diagrams');
+          requestGuardedNavigate(() => router.push('/app/diagrams'));
         },
       },
       {
@@ -181,7 +182,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         keywords: 'history activity logs',
         run: () => {
           onClose();
-          router.push('/app/history');
+          requestGuardedNavigate(() => router.push('/app/history'));
         },
       },
       {
@@ -193,7 +194,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         keywords: 'system hardware tier gpu cpu pipeline',
         run: () => {
           onClose();
-          router.push('/app/system');
+          requestGuardedNavigate(() => router.push('/app/system'));
         },
       },
       {
@@ -205,7 +206,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         keywords: 'settings about profile security reading audio',
         run: () => {
           onClose();
-          router.push('/app/settings');
+          requestGuardedNavigate(() => router.push('/app/settings'));
         },
       },
       {
@@ -217,7 +218,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
         keywords: 'performance speed gpu cuda openvino piper turbo fast mode voice acceleration boost',
         run: () => {
           onClose();
-          router.push('/app/settings?tab=performance');
+          requestGuardedNavigate(() => router.push('/app/settings?tab=performance'));
         },
       },
       {

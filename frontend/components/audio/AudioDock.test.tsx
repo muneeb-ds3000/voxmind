@@ -34,7 +34,10 @@ const { seekToSpy, setPlayingSpy, resumeAnalyserSpy, mockState } = vi.hoisted(()
     seekTo,
     clearSeekTarget: vi.fn(),
     setError: vi.fn(),
+    load: vi.fn(),
+    syncLiveStatus: vi.fn(),
     advanceLiveChunk: vi.fn(),
+    upgradeLiveToFinal: vi.fn(),
     requestJumpToActive: vi.fn(),
     removeFromQueue: vi.fn(),
     clearQueue: vi.fn(),
@@ -85,6 +88,12 @@ vi.mock('@/lib/stores/audio', () => {
 vi.mock('@/lib/stores/lock', () => ({
   useLockStore: {
     getState: () => ({ locked: false }),
+  },
+}));
+vi.mock('@/lib/stores/unsavedGuard', () => ({
+  requestGuardedNavigate: (fn: () => void) => {
+    fn();
+    return true;
   },
 }));
 vi.mock('@/lib/stores/prefs', () => ({

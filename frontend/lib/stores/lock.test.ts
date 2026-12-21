@@ -73,4 +73,33 @@ describe('v3.31 workspace lock persistence & audio deletion cleanup', () => {
       { fileId: 99, filename: 'keep.pdf', mode: 'full_text' },
     ]);
   });
+
+  it('reloads audio track when load() is called after a playback error on the same file', async () => {
+    const { audioApi } = await import('@/lib/api/endpoints');
+    vi.mocked(audioApi.streamUrl).mockResolvedValue('http://127.0.0.1:8000/api/files/7/audio?mt=fresh');
+
+    useAudioStore.setState({
+      track: {
+        fileId: 7,
+        filename: 'book.pdf',
+        mode: 'full_text',
+        objectUrl: 'http://127.0.0.1:8000/api/files/7/audio?mt=expired',
+        durationSeconds: 300,
+      },
+      isPlaying: false,
+      error: 'Audio stream interrupted. Try reloading playback.',
+    });
+
+    await useAudioStore.getState().load({
+      fileId: 7,
+      filename: 'book.pdf',
+      mode: 'full_text',
+      durationSeconds: 300,
+    });
+
+    const state = useAudioStore.getState();
+    expect(state.error).toBeNull();
+    expect(state.track?.objectUrl).toBe('http://127.0.0.1:8000/api/files/7/audio?mt=fresh');
+    expect(state.isPlaying).toBe(true);
+  });
 });

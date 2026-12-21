@@ -188,6 +188,10 @@ def chat_with_document(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     return DocumentChatResponse(**res)
 
 
@@ -240,11 +244,11 @@ def _merge_narration_labels(
     fresh.update(updates)
     narration_prefs.save_labels(pc, fresh)
     db.add(pc)
-    db.commit()
     try:
         db.commit()
     except Exception:
         db.rollback()
+        raise
 
 
 @router.post(
@@ -305,7 +309,9 @@ def generate_study_pack_endpoint(
             job_progress.advance(pc.id)
             job_progress.set_stage(pc.id, "Saving study pack")
 
+        next_progress = labels_dict.get("study_pack_progress")
         if not pack.get("is_fallback"):
+            next_progress = {"card_ratings": {}, "quiz_answers": {}}
             _merge_narration_labels(
                 db,
                 pc,
@@ -316,7 +322,7 @@ def generate_study_pack_endpoint(
                     },
                     "study_pack_hash": narration_prefs.compute_study_pack_hash(pc),
                     # Fresh card/quiz set invalidates prior answer indices cleanly.
-                    "study_pack_progress": {"card_ratings": {}, "quiz_answers": {}},
+                    "study_pack_progress": next_progress,
                 },
                 remove_keys=("study_pack_dirty",),
             )
@@ -327,6 +333,10 @@ def generate_study_pack_endpoint(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     finally:
         if tracking:
             job_progress.discard_if_unfinished(pc.id)
@@ -335,7 +345,7 @@ def generate_study_pack_endpoint(
         flashcards=pack["flashcards"],
         quiz=pack["quiz"],
         is_fallback=bool(pack.get("is_fallback", False)),
-        progress=labels_dict.get("study_pack_progress"),
+        progress=next_progress,
     )
 
 
@@ -622,6 +632,10 @@ def generate_podcast_script_endpoint(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     finally:
         if tracking:
             job_progress.discard_if_unfinished(pc.id)
@@ -738,6 +752,14 @@ def generate_concept_map_endpoint(
         if tracking:
             job_progress.finish(pc.id)
         return ConceptMapResponse(mermaid=mermaid_code)
+    except job_progress.JobCancelledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     finally:
         if tracking:
             job_progress.discard_if_unfinished(pc.id)
@@ -870,6 +892,10 @@ def recognize_diagram_sketch_endpoint(
     except job_progress.JobCancelledError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
     except ValueError as exc:
         raise HTTPException(
@@ -1023,6 +1049,10 @@ def code_study_endpoint(
     except job_progress.JobCancelledError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
     except ValueError as exc:
         raise HTTPException(

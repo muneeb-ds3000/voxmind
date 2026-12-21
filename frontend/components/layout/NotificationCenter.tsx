@@ -22,6 +22,7 @@ import {
   formatRelativeTime,
   useNotificationsStore,
 } from '@/lib/stores/notifications';
+import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import { getDesktopBridge } from '@/lib/utils/apiBaseUrl';
 import { cn } from '@/lib/utils/cn';
 
@@ -137,8 +138,9 @@ export function NotificationCenter() {
   const handleNavigate = (item: AppNotification) => {
     markRead(item.id);
     if (item.href) {
+      const targetHref = item.href;
       setOpen(false);
-      router.push(item.href);
+      requestGuardedNavigate(() => router.push(targetHref));
     }
   };
 

@@ -70,11 +70,11 @@ import { cn } from '@/lib/utils/cn';
 import { audioApi, filesApi } from '@/lib/api/endpoints';
 import { useMediaToken } from '@/lib/api/mediaToken';
 import {
-  computeAnchoredHighlightIds,
   findHighlightSpans,
   isSavedStudyNote,
   NOTE_COLOR_META,
   NOTE_COLORS,
+  resolveAnchoredHighlightLines,
   selectHighlightsForBlock,
   type HighlightSpan,
 } from '@/lib/utils/studyHighlights';
@@ -117,7 +117,7 @@ interface MuteState {
   mutedPhrases: Set<string>;
   selectedIds: Set<string>;
   highlights: StudyNote[];
-  anchoredHighlightIds: Set<string>;
+  anchoredHighlightIds: Set<string> | Map<string, number>;
   onSelectHighlightSpan?: (note: StudyNote, anchorEl: HTMLElement) => void;
   onToggle: (lines: string[], mute: boolean) => void;
   onTogglePhrase?: (phrase: string, mute: boolean) => void;
@@ -1237,7 +1237,7 @@ export function MutableMarkdown({
     [highlights, activeMode],
   );
   const anchoredHighlightIds = useMemo(
-    () => computeAnchoredHighlightIds(children, modeHighlights),
+    () => resolveAnchoredHighlightLines(children, modeHighlights),
     [children, modeHighlights],
   );
   const track = useAudioStore((s) => s.track);
@@ -1345,17 +1345,34 @@ export function MutableMarkdown({
         (fileId === undefined || track.fileId === fileId) &&
         (!activeMode || track.mode === activeMode)
       ) {
-        // Seek-First (A2): if progressive live generation is still running, prioritize this paragraph's segment
-        if (track.live && !track.live.done && fileId !== undefined) {
-          const totalLines = Math.max(1, children.split('\n').length);
-          const charRatio = Math.max(0, Math.min(1, (range.startLine - 1) / totalLines));
-          void audioApi
-            .seekPriority(fileId, { mode: track.mode, char_ratio: charRatio })
-            .catch(() => undefined);
-        }
         const target = spokenSentences.find(
           (s) => s.startLine >= range.startLine || s.endLine >= range.startLine,
         );
+        // Seek-First (A2): if progressive live generation is still running and this
+        // paragraph lies beyond ready chunks, request priority synthesis without
+        // erroneously clamping the playhead onto an earlier chunk.
+        if (track.live && !track.live.done && fileId !== undefined) {
+          const readyEnd = track.live.chunks.reduce(
+            (acc, c) => Math.max(acc, c.start_offset + c.duration_seconds),
+            0,
+          );
+          if (!target || target.startTime > readyEnd) {
+            const totalLines = Math.max(1, children.split('\n').length);
+            const charRatio = Math.max(0, Math.min(1, (range.startLine - 1) / totalLines));
+            void audioApi
+              .seekPriority(fileId, { mode: track.mode, char_ratio: charRatio })
+              .then((res) => {
+                if (res?.accepted) {
+                  toast.info(
+                    'Prioritizing this section — it will be ready next in live narration.',
+                    { duration: 3000 },
+                  );
+                }
+              })
+              .catch(() => undefined);
+            return;
+          }
+        }
         if (target) {
           seekTo(target.startTime);
           if (!isPlaying) setPlaying(true);

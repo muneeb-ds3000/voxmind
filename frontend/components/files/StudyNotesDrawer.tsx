@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
@@ -95,6 +95,10 @@ export function StudyNotesDrawer({
     () => (data?.notes ?? []).filter(isSavedStudyNote),
     [data?.notes],
   );
+  const quickHighlights = useMemo(
+    () => (data?.notes ?? []).filter((n) => !isSavedStudyNote(n)),
+    [data?.notes],
+  );
   const effectiveEditingId = editingId ?? initialEditNoteId ?? null;
 
   const filteredNotes = useMemo(() => {
@@ -105,6 +109,14 @@ export function StudyNotesDrawer({
     return [...base].reverse();
   }, [savedNotes, modeFilter]);
 
+  const filteredQuickHighlights = useMemo(() => {
+    const base =
+      modeFilter === 'all'
+        ? quickHighlights
+        : quickHighlights.filter((n) => n.mode === modeFilter);
+    return [...base].reverse();
+  }, [quickHighlights, modeFilter]);
+
   const fileBookmarks = useMemo(
     () => collectFileBookmarks(fileId, bookmarksByTrack),
     [fileId, bookmarksByTrack],
@@ -114,9 +126,22 @@ export function StudyNotesDrawer({
     [fileId, bookmarksByTrack],
   );
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen || typeof document === 'undefined') return null;
 
-  const hasAnyExportable = savedNotes.length > 0 || fileBookmarks.length > 0;
+  const hasAnyExportable =
+    savedNotes.length > 0 || quickHighlights.length > 0 || fileBookmarks.length > 0;
 
   const startEditing = (note: StudyNote) => {
     onClearInitialEdit?.();
@@ -179,7 +204,8 @@ export function StudyNotesDrawer({
 
   const handleCopyNotes = async () => {
     if (!hasAnyExportable) return;
-    const md = compileStudyNotesMarkdown(filename, savedNotes, bookmarkExportItems);
+    const notesForCopy = savedNotes.length > 0 ? savedNotes : quickHighlights;
+    const md = compileStudyNotesMarkdown(filename, notesForCopy, bookmarkExportItems);
     try {
       await copyFormattedForWord(md);
       setCopied(true);
@@ -196,6 +222,7 @@ export function StudyNotesDrawer({
     try {
       const url = await notesApi.exportDocxUrl(fileId, {
         include_bookmarks: true,
+        include_highlights_only: quickHighlights.length > 0,
         bookmarks: bookmarkExportItems,
       });
       try {
@@ -233,7 +260,12 @@ export function StudyNotesDrawer({
   };
 
   return createPortal(
-    <div className="fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] z-50 flex justify-end" role="dialog" aria-label="Study Notes">
+    <div
+      className="fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] z-50 flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Study Notes"
+    >
       <div
         className="fixed inset-x-0 bottom-0 top-[var(--desktop-tb-h,0px)] bg-ink/25 backdrop-blur-[1px]"
         onClick={onClose}
@@ -249,7 +281,7 @@ export function StudyNotesDrawer({
                 Study Notes
               </h2>
               <span className="rounded-full bg-paper-alt px-2 py-0.5 text-[11px] font-semibold text-muted ring-1 ring-line">
-                {savedNotes.length + fileBookmarks.length}
+                {savedNotes.length + quickHighlights.length + fileBookmarks.length}
               </span>
             </div>
             <p className="mt-0.5 truncate text-caption text-muted">{filename}</p>
@@ -543,6 +575,61 @@ export function StudyNotesDrawer({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Quick Highlights section (also surfaces color-only & edited/orphaned highlights for cleanup) */}
+          {filteredQuickHighlights.length > 0 && (
+            <div className="border-t border-line pt-4">
+              <div className="mb-2.5 flex items-center justify-between">
+                <h3 className="text-caption font-semibold uppercase tracking-wide text-muted">
+                  Quick Highlights ({filteredQuickHighlights.length})
+                </h3>
+                <span className="text-[11px] text-muted">Included in .docx export</span>
+              </div>
+              <div className="space-y-2">
+                {filteredQuickHighlights.map((hl) => {
+                  const meta =
+                    NOTE_COLOR_META[(hl.color as NoteColorKey) ?? 'sunny'] ??
+                    NOTE_COLOR_META.sunny;
+                  return (
+                    <div
+                      key={hl.id}
+                      className={cn(
+                        'flex items-start justify-between gap-2 rounded-lg border border-line border-l-4 bg-card px-3 py-2',
+                        meta.borderClass,
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-2 text-caption text-ink">
+                          “{hl.quote || 'Highlighted passage'}”
+                        </p>
+                        <div className="mt-1 flex items-center gap-2 text-[11px]">
+                          <span className="text-muted">
+                            {MODE_LABELS[hl.mode] ?? hl.mode}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => startEditing(hl)}
+                            className="font-medium text-blue-ink hover:underline"
+                          >
+                            + Add note
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteNote(hl.id)}
+                        aria-label="Delete highlight"
+                        title="Delete highlight"
+                        className="shrink-0 rounded p-1 text-muted hover:bg-coral-wash/50 hover:text-coral-ink"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

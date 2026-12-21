@@ -396,6 +396,9 @@ export const api = {
     if (token) headers.set('Authorization', `Bearer ${token}`);
 
     const response = await fetch(`${getApiBaseUrl()}${path}`, { headers, signal });
+    if (response.status === 401) {
+      triggerUnauthorized();
+    }
     if (!response.ok || !response.body) throw await toApiError(response);
 
     const reader = response.body.getReader();
@@ -444,6 +447,9 @@ export const api = {
       response = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
     } catch {
       throw new ApiError({ status: 0, message: NETWORK_MESSAGE, isNetworkError: true });
+    }
+    if (response.status === 401) {
+      triggerUnauthorized();
     }
     if (!response.ok) throw await toApiError(response);
     return URL.createObjectURL(await response.blob());

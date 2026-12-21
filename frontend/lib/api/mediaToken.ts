@@ -14,6 +14,7 @@ import type { MediaToken } from '../../types/api';
 import { api, tokenStore } from './client';
 
 const REFRESH_BEFORE_MS = 210_000; // 3.5 minutes (tokens live 5 minutes)
+const HARD_EXPIRE_MS = 295_000; // Treat token as expired before 300s backend TTL
 const AUTO_REFRESH_MS = 210_000;
 
 let cachedToken: string | null = null;
@@ -28,7 +29,7 @@ function notify(): void {
   }
 }
 
-async function fetchFreshMediaToken(): Promise<string | null> {
+async function fetchFreshMediaToken(force = false): Promise<string | null> {
   if (typeof window === 'undefined' || !tokenStore.get()) {
     return null;
   }
@@ -43,13 +44,24 @@ async function fetchFreshMediaToken(): Promise<string | null> {
       return cachedToken;
     }
   } catch {
-    /* ignore transient failure; callers handle null cleanly */
+    /* ignore transient failure; never hand back an expired token */
+  }
+  const expired = !cachedToken || Date.now() - issuedAtMs >= HARD_EXPIRE_MS;
+  if (force || expired) {
+    const hadToken = cachedToken !== null;
+    cachedToken = null;
+    issuedAtMs = 0;
+    if (hadToken) notify();
+    return null;
   }
   return cachedToken;
 }
 
 export const mediaTokenStore = {
   getCached(): string | null {
+    if (cachedToken && Date.now() - issuedAtMs >= HARD_EXPIRE_MS) {
+      return null;
+    }
     return cachedToken;
   },
 
@@ -62,7 +74,7 @@ export const mediaTokenStore = {
       return cachedToken;
     }
     if (!inflight) {
-      inflight = fetchFreshMediaToken().finally(() => {
+      inflight = fetchFreshMediaToken(force).finally(() => {
         inflight = null;
       });
     }

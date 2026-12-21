@@ -468,9 +468,20 @@ export function DocumentChatDrawer({
   };
 
   // --- Q&A Handlers ---
+  const chatAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
+
   const handleChatSend = async (questionText?: string) => {
     const q = (questionText || chatInput).trim();
     if (!q || isChatLoading) return;
+
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
 
     const userMsg: ChatMessage = {
       id: `msg-${nextMsgIdRef.current++}`,
@@ -490,8 +501,9 @@ export function DocumentChatDrawer({
 
       // Tier D uses instant (<20ms) LLM-free Extractive Passage Q&A (A8)
       const res = chatAvailable
-        ? await studyApi.chat(fileId, q, history)
-        : await studyApi.extractiveChat(fileId, q);
+        ? await studyApi.chat(fileId, q, history, controller.signal)
+        : await studyApi.extractiveChat(fileId, q, controller.signal);
+      if (controller.signal.aborted) return;
 
       const assistantMsg: ChatMessage = {
         id: `msg-${nextMsgIdRef.current++}`,
@@ -502,6 +514,7 @@ export function DocumentChatDrawer({
 
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const msg =
         err instanceof ApiError
           ? err.message
@@ -515,7 +528,9 @@ export function DocumentChatDrawer({
         },
       ]);
     } finally {
-      setIsChatLoading(false);
+      if (!controller.signal.aborted) {
+        setIsChatLoading(false);
+      }
     }
   };
 

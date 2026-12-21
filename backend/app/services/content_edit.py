@@ -103,4 +103,44 @@ def edit_content(
                 "Edit orphaned %d muted passage(s) on content %s", orphaned, pc.id
             )
 
+    # Prune color-only quick highlights (empty note) in the edited mode whose
+    # quoted text no longer exists anywhere in the edited document, while
+    # preserving highlights in other modes and any highlight carrying a note.
+    try:
+        labels = narration_prefs.load_labels(pc)
+        notes = labels.get("study_notes")
+        if isinstance(notes, list) and notes:
+            lowered_text = " ".join(cleaned.lower().split())
+            mode_val = mode.value
+            kept_notes = []
+            pruned = 0
+            for n in notes:
+                if not isinstance(n, dict):
+                    continue
+                n_mode = str(n.get("mode") or OutputMode.FULL_TEXT.value)
+                if n_mode != mode_val:
+                    kept_notes.append(n)
+                    continue
+                has_written_note = bool(str(n.get("note") or "").strip())
+                hl_text = " ".join(
+                    str(n.get("quote") or n.get("highlight_text") or "").lower().split()
+                )
+                if has_written_note or not hl_text or hl_text in lowered_text:
+                    kept_notes.append(n)
+                else:
+                    pruned += 1
+            if pruned > 0:
+                labels["study_notes"] = kept_notes
+                narration_prefs.save_labels(pc, labels)
+                db.add(pc)
+                db.commit()
+                logger.info(
+                    "Pruned %d orphaned color-only highlight(s) on content %s (%s)",
+                    pruned,
+                    pc.id,
+                    mode_val,
+                )
+    except Exception as exc:
+        logger.debug("Highlight cleanup skipped on content %s: %s", pc.id, exc)
+
     return pc

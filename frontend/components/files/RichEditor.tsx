@@ -362,6 +362,9 @@ export function RichEditor({
       },
     },
     onUpdate: ({ editor: ed }) => {
+      // Mark dirty synchronously on edit so immediate Ctrl+S or tab switches
+      // within the 150ms metrics debounce window never silently drop edits.
+      setDirty(true);
       if (dirtyTimerRef.current) clearTimeout(dirtyTimerRef.current);
       dirtyTimerRef.current = setTimeout(() => {
         const currentMd = htmlToMarkdown(stripDiagramPlaceholders(ed.getHTML()));
@@ -480,9 +483,10 @@ export function RichEditor({
     const liveImages = editor
       ? syncImagesFromDoc(editor.state.doc, imagesState)
       : imagesState;
-    const isActuallyDirty = dirty || imagesHaveChanges(liveImages);
-    if (saving || !isActuallyDirty) return;
     const md = currentMarkdown();
+    const isActuallyDirty =
+      dirty || md !== baselineRef.current || imagesHaveChanges(liveImages);
+    if (saving || !isActuallyDirty) return;
     const shouldIncludeImages = Boolean(
       embeddedImages && embeddedImages.length > 0 && imagesHaveChanges(liveImages),
     );
@@ -551,11 +555,22 @@ export function RichEditor({
   // --------------------------------------------------------------------------
   // Inline Selection AI Rewrite
   // --------------------------------------------------------------------------
+  const aiRewriteMountedRef = useRef(true);
+  useEffect(() => {
+    aiRewriteMountedRef.current = true;
+    return () => {
+      aiRewriteMountedRef.current = false;
+    };
+  }, []);
+
   const runAiRewrite = async (instruction: string) => {
     if (!selection || !onAiRewrite || !instruction.trim()) return;
     setAiLoading(true);
     setAiError(null);
     setLastInstruction(instruction.trim());
+    // Freeze editor while local AI rewrite is in flight so concurrent typing
+    // cannot shift ProseMirror `{ from, to }` selection offsets before Apply.
+    editor?.setEditable(false);
     try {
       const rewritten = await onAiRewrite({
         selection: selection.text,
@@ -563,16 +578,33 @@ export function RichEditor({
         contextBefore: selection.contextBefore,
         contextAfter: selection.contextAfter,
       });
-      setAiResult(rewritten);
+      if (aiRewriteMountedRef.current) {
+        setAiResult(rewritten);
+      }
     } catch (e) {
-      setAiError(e instanceof Error ? e.message : 'AI rewrite failed.');
+      if (aiRewriteMountedRef.current) {
+        setAiError(e instanceof Error ? e.message : 'AI rewrite failed.');
+      }
     } finally {
-      setAiLoading(false);
+      editor?.setEditable(true);
+      if (aiRewriteMountedRef.current) {
+        setAiLoading(false);
+      }
     }
   };
 
   const applyAiResult = () => {
     if (!selection || aiResult === null || !editor) return;
+
+    const maxPos = editor.state.doc.content.size;
+    const currentSlice =
+      selection.from >= 0 && selection.to <= maxPos
+        ? editor.state.doc.textBetween(selection.from, selection.to, '\n').trim()
+        : '';
+    if (currentSlice !== selection.text) {
+      setAiError('The selected text changed before Apply. Re-select and try again.');
+      return;
+    }
 
     let htmlToInsert = markdownToHtml(aiResult).trim();
     const singleParagraphMatch = /^<p>([\s\S]*)<\/p>$/i.exec(htmlToInsert);

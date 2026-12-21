@@ -36,11 +36,18 @@ export interface AudioLiveChunkPush {
   ready_duration: number;
 }
 
+export interface AudioPrioritySegmentPush {
+  processed_content_id: number;
+  mode: string;
+  segment_index: number;
+}
+
 export interface AppEventsHandlers {
   enabled?: boolean;
   onJobProgress?: (event: JobProgressPush) => void;
   onAudioChunk?: (event: AudioLiveChunkPush) => void;
   onAudioDone?: (event: { processed_content_id: number; mode: string }) => void;
+  onAudioPrioritySegment?: (event: AudioPrioritySegmentPush) => void;
 }
 
 export function useAppEvents({
@@ -48,10 +55,21 @@ export function useAppEvents({
   onJobProgress,
   onAudioChunk,
   onAudioDone,
+  onAudioPrioritySegment,
 }: AppEventsHandlers) {
-  const handlersRef = useRef({ onJobProgress, onAudioChunk, onAudioDone });
+  const handlersRef = useRef({
+    onJobProgress,
+    onAudioChunk,
+    onAudioDone,
+    onAudioPrioritySegment,
+  });
   useEffect(() => {
-    handlersRef.current = { onJobProgress, onAudioChunk, onAudioDone };
+    handlersRef.current = {
+      onJobProgress,
+      onAudioChunk,
+      onAudioDone,
+      onAudioPrioritySegment,
+    };
   });
 
   useEffect(() => {
@@ -90,6 +108,16 @@ export function useAppEvents({
             mode: string;
           };
           handlersRef.current.onAudioDone?.(parsed);
+        } catch {
+          /* ignore malformed event */
+        }
+      });
+      es.addEventListener('audio_priority_segment', (ev) => {
+        try {
+          const parsed = JSON.parse(
+            (ev as MessageEvent).data,
+          ) as AudioPrioritySegmentPush;
+          handlersRef.current.onAudioPrioritySegment?.(parsed);
         } catch {
           /* ignore malformed event */
         }

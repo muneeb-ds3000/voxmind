@@ -59,7 +59,9 @@ import {
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useDocumentOutlineStore, type OutlineItem } from '@/lib/stores/documentOutline';
+import { useLockStore } from '@/lib/stores/lock';
 import { useNotificationsStore } from '@/lib/stores/notifications';
+import { registerUnsavedGuard } from '@/lib/stores/unsavedGuard';
 import {
   collectDocumentHeadings,
   normalizeHeadingText,
@@ -476,7 +478,14 @@ function FileDetailView({ fileId }: { fileId: number }) {
     };
 
     document.addEventListener('click', intercept, true);
-    return () => document.removeEventListener('click', intercept, true);
+    const unregisterNavGuard = registerUnsavedGuard((proceed) => {
+      setDiscardThen(() => proceed);
+      return true;
+    });
+    return () => {
+      document.removeEventListener('click', intercept, true);
+      unregisterNavGuard();
+    };
   }, [isEditingAny, unsavedEdits, router]);
   const previousStatus = useRef<ProcessingStatus | null>(null);
 
@@ -1344,6 +1353,7 @@ function FileDetailView({ fileId }: { fileId: number }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (useLockStore.getState().locked) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase();
         if (key === 'f' || key === 'h') {
@@ -1498,6 +1508,7 @@ function FileDetailView({ fileId }: { fileId: number }) {
     const targetY = getSavedScrollY(fileId, mode);
     if (targetY <= 0) {
       restoredScrollKeyRef.current = key;
+      window.scrollTo({ top: 0, behavior: 'auto' });
       scrollRestoreDoneRef.current = true;
       return;
     }
@@ -2131,6 +2142,12 @@ function FileDetailView({ fileId }: { fileId: number }) {
               isAnalyzing={job.isRunning}
               onAnalyze={handleOpenImagePicker}
             />
+            {mode === 'full_text' && file.math_notation_warning && (
+              <div className="rounded-xl border border-sunny/45 bg-sunny-wash/60 px-4 py-2.5 text-caption text-amber-ink">
+                <span className="font-semibold">Math notation note: </span>
+                {file.math_notation_warning}
+              </div>
+            )}
             {showStaleBanner && staleReason && (
               <StaleWarning
                 kind={mode === 'summarize' ? 'summary' : 'explanation'}

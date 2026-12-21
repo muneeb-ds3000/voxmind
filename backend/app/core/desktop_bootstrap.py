@@ -115,6 +115,9 @@ def configure_desktop_environment(
     _assign("HF_HOME", str((models_dir / "hf").resolve()))
     _assign("AUTH_OTP_ENABLED", "false")
     _assign("OTP_DELIVERY", "console")
+    # Desktop sessions align with the 7-day persistent cookie and Settings'
+    # Auto Sign-Out options ("Never" / 1h / 8h / 24h / 7d).
+    _assign("ACCESS_TOKEN_EXPIRE_MINUTES", "10080")
 
     if frontend_origin is not None or not os.environ.get("BACKEND_CORS_ORIGINS", "").strip():
         os.environ["BACKEND_CORS_ORIGINS"] = build_desktop_cors_origins(frontend_origin)

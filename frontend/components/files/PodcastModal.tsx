@@ -19,7 +19,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
 import { ApiError } from '@/lib/api/client';
-import { mediaTokenStore, useMediaToken } from '@/lib/api/mediaToken';
+import { mediaTokenStore } from '@/lib/api/mediaToken';
 import {
   studyApi,
   type PodcastDialogueItem,
@@ -98,12 +98,10 @@ export function PodcastModal({
   initialTopics,
   onClearInitialTopics,
 }: PodcastModalProps) {
-  // Short-lived media token for audio streaming
-  const token = useMediaToken();
-
   // Configuration options
   const [depth, setDepth] = useState<DepthMode>('quick');
   const [duo, setDuo] = useState<DuoMode>('bella_michael');
+  const [downloadingWav, setDownloadingWav] = useState(false);
 
   // Custom topic selection
   const [availableHeadings, setAvailableHeadings] = useState<string[]>([]);
@@ -113,6 +111,13 @@ export function PodcastModal({
   // Generation and response state
   const [data, setData] = useState<PodcastResponse | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const genAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      genAbortRef.current?.abort();
+    };
+  }, []);
 
   // Studio Audio Player states
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -249,9 +254,13 @@ export function PodcastModal({
       const wasPlaying = !el.paused;
       void mediaTokenStore
         .ensure(true)
-        .then((freshMt) => {
-          const rawUrl = studyApi.podcastAudioUrl(fileId, freshMt);
-          const refreshed = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}v=${Date.now()}`;
+        .then(async (freshMt) => {
+          const refreshed = freshMt
+            ? (() => {
+                const rawUrl = studyApi.podcastAudioUrl(fileId, freshMt);
+                return `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}v=${Date.now()}`;
+              })()
+            : await studyApi.podcastAudioBlobUrl(fileId);
           setAudioSrc(refreshed);
           const target = audioRef.current;
           if (!target) return;
@@ -319,6 +328,9 @@ export function PodcastModal({
 
   // Generate Podcast Script & Kokoro Audio
   const handleGenerate = async () => {
+    genAbortRef.current?.abort();
+    const controller = new AbortController();
+    genAbortRef.current = controller;
     if (audioRef.current) {
       audioRef.current.pause();
     }
@@ -333,7 +345,8 @@ export function PodcastModal({
         selected_topics: depth === 'custom' ? selectedTopics : undefined,
       };
 
-      const res = await studyApi.generatePodcast(fileId, req);
+      const res = await studyApi.generatePodcast(fileId, req, controller.signal);
+      if (controller.signal.aborted) return;
       setData(res);
 
       if (res.duration_seconds) {
@@ -363,13 +376,16 @@ export function PodcastModal({
         toast.info('Podcast script generated.');
       }
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(
         err instanceof ApiError
           ? err.message
           : 'Failed to generate study podcast. Please try again.',
       );
     } finally {
-      setIsGenerating(false);
+      if (!controller.signal.aborted) {
+        setIsGenerating(false);
+      }
     }
   };
 
@@ -739,13 +755,26 @@ export function PodcastModal({
                   <Button
                     variant="ghost"
                     size="sm"
+                    loading={downloadingWav}
                     leadingIcon={<Download className="size-3.5" />}
-                    onClick={() => {
-                      const url = studyApi.podcastAudioUrl(fileId, token);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `podcast_${filename}.wav`;
-                      a.click();
+                    onClick={async () => {
+                      if (downloadingWav) return;
+                      setDownloadingWav(true);
+                      try {
+                        const blobUrl = await studyApi.podcastAudioBlobUrl(fileId);
+                        const a = document.createElement('a');
+                        a.href = blobUrl;
+                        const stem = filename.replace(/\.[^.]+$/, '') || 'study';
+                        a.download = `podcast_${stem}.wav`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+                      } catch {
+                        toast.error('Could not download podcast audio.');
+                      } finally {
+                        setDownloadingWav(false);
+                      }
                     }}
                     title="Download Kokoro podcast audio (.wav)"
                   >

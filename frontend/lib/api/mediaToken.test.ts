@@ -45,4 +45,32 @@ describe('mediaTokenStore', () => {
     tokenStore.clear();
     expect(mediaTokenStore.getCached()).toBeNull();
   });
+
+  it('evicts cached token and returns null when forced refresh fails instead of returning an expired token', async () => {
+    tokenStore.set('session-jwt');
+
+    let fail = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      if (fail) {
+        return new Response(JSON.stringify({ detail: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          media_token: 'scoped-media-initial',
+          token_type: 'bearer',
+          expires_in: 300,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    expect(await mediaTokenStore.ensure()).toBe('scoped-media-initial');
+
+    fail = true;
+    expect(await mediaTokenStore.ensure(true)).toBeNull();
+    expect(mediaTokenStore.getCached()).toBeNull();
+  });
 });

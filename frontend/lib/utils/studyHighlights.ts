@@ -251,23 +251,85 @@ export function computeAnchoredHighlightIds(
   return anchored;
 }
 
+/**
+ * Resolve each highlight's effective 1-based anchor line in ``source``.
+ *
+ * Checks near the recorded ``block_line`` first, and when edits shift text beyond
+ * the local window, re-anchors to the single nearest matching line instead of
+ * letting a repeated phrase pollute every paragraph across the document.
+ */
+export function resolveAnchoredHighlightLines(
+  source: string,
+  highlights: HighlightableNote[],
+): Map<string, number> {
+  const anchored = new Map<string, number>();
+  if (!source || highlights.length === 0) return anchored;
+
+  const lines = source.split('\n');
+  const normalizedLines = lines.map((l) => stripInlineMarkdownForAnchor(l));
+
+  for (const hl of highlights) {
+    if (hl.block_line === null || hl.block_line === undefined || hl.block_line < 1) {
+      continue;
+    }
+    const firstPart = hl.quote
+      .split('\n')
+      .map((p) => normalizeHighlightText(p))
+      .find((p) => p.length >= 2);
+    if (!firstPart) continue;
+
+    const startIdx = Math.max(0, hl.block_line - 1);
+    const endIdx = Math.min(lines.length, startIdx + 30);
+    const windowText = stripInlineMarkdownForAnchor(lines.slice(startIdx, endIdx).join(' '));
+    if (windowText.includes(firstPart)) {
+      anchored.set(hl.id, hl.block_line);
+      continue;
+    }
+
+    // Fallback: locate the single nearest matching line so insertions >30 lines
+    // earlier never de-anchor a repeated phrase across the whole document.
+    let bestLine: number | null = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < normalizedLines.length; i += 1) {
+      if (normalizedLines[i]?.includes(firstPart)) {
+        const lineNum = i + 1;
+        const dist = Math.abs(lineNum - hl.block_line);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestLine = lineNum;
+        }
+      }
+    }
+    if (bestLine !== null) {
+      anchored.set(hl.id, bestLine);
+    }
+  }
+  return anchored;
+}
+
 /** Narrow block-level highlights when line anchoring succeeded, falling back globally otherwise. */
 export function selectHighlightsForBlock<T extends HighlightableNote>(
   highlights: T[],
-  anchoredIds: Set<string>,
+  anchoredIds: Set<string> | Map<string, number>,
   startLine: number,
   endLine: number,
 ): T[] {
   return highlights.filter((hl) => {
-    if (hl.block_line === null || hl.block_line === undefined || !anchoredIds.has(hl.id)) {
+    const resolvedLine =
+      anchoredIds instanceof Map
+        ? anchoredIds.get(hl.id)
+        : anchoredIds.has(hl.id)
+          ? hl.block_line
+          : undefined;
+    if (resolvedLine === null || resolvedLine === undefined) {
       return true;
     }
     if (hl.quote.includes('\n')) {
       const lineCount = hl.quote.split('\n').filter((l) => l.trim().length > 0).length;
-      const spanLimit = hl.block_line + Math.max(12, lineCount * 6);
-      return startLine >= hl.block_line && startLine <= spanLimit;
+      const spanLimit = resolvedLine + Math.max(12, lineCount * 6);
+      return startLine >= resolvedLine && startLine <= spanLimit;
     }
-    return startLine <= hl.block_line && hl.block_line <= endLine;
+    return startLine <= resolvedLine && resolvedLine <= endLine;
   });
 }
 

@@ -47,6 +47,17 @@ export function WorkspaceLockOverlay() {
         e.stopPropagation();
         return;
       }
+      // Block background workspace shortcuts (Ctrl+F, Ctrl+H, Ctrl+K, etc.) while locked
+      // while allowing standard clipboard/select-all inside the password input.
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase();
+        const allowedEditKey = k === 'a' || k === 'c' || k === 'v' || k === 'x' || k === 'z';
+        if (!allowedEditKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
       if (e.key !== 'Tab' || !dialogRef.current) return;
       const focusable = Array.from(
         dialogRef.current.querySelectorAll<HTMLElement>(

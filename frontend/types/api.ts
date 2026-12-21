@@ -217,6 +217,7 @@ export interface FileDetail extends FileRead {
   explanation_generated_at: string | null;
   audio_stale_modes: OutputMode[];
   study_pack_stale: boolean;
+  math_notation_warning?: string | null;
   error_message: string | null;
   updated_at: string | null;
 }
@@ -378,6 +379,7 @@ export interface HistoryDetail {
   summary: string | null;
   explanation: string | null;
   extraction_method: ExtractionMethod | null;
+  math_notation_warning?: string | null;
   audio: HistoryDetailAudio | null;
 }
 
@@ -983,5 +985,6 @@ export interface AudioBookmarkExportItem {
 
 export interface StudyNotesExportRequest {
   include_bookmarks?: boolean;
+  include_highlights_only?: boolean;
   bookmarks?: AudioBookmarkExportItem[];
 }
