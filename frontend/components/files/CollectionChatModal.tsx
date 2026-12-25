@@ -11,7 +11,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
@@ -49,12 +49,49 @@ export function CollectionChatModal({
   collection,
   canUseAi,
 }: CollectionChatModalProps) {
+  if (!isOpen || !collection || typeof document === 'undefined') return null;
+  return (
+    <CollectionChatModalInner
+      key={collection.id}
+      collection={collection}
+      canUseAi={canUseAi}
+      onClose={onClose}
+    />
+  );
+}
+
+function CollectionChatModalInner({
+  collection,
+  canUseAi,
+  onClose,
+}: {
+  collection: DocumentCollection;
+  canUseAi: boolean;
+  onClose: () => void;
+}) {
   const [messages, setMessages] = useState<FolderMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const nextIdRef = useRef(1);
+  const chatAbortRef = useRef<AbortController | null>(null);
 
-  if (!isOpen || !collection || typeof document === 'undefined') return null;
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      chatAbortRef.current?.abort();
+      chatAbortRef.current = null;
+    };
+  }, [onClose]);
 
   const sendQuestion = async (override?: string) => {
     const q = (override ?? input).trim();
@@ -73,9 +110,19 @@ export function CollectionChatModal({
     if (!override) setInput('');
     setSending(true);
 
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
     try {
       const history = messages.map((m) => ({ role: m.role, content: m.content }));
-      const res = await collectionsApi.chat(collection.id, q, history);
+      const res = await collectionsApi.chat(
+        collection.id,
+        q,
+        history,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -86,6 +133,7 @@ export function CollectionChatModal({
         },
       ]);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const msg =
         err instanceof ApiError ? err.message : 'Folder Q&A failed. Try again in a moment.';
       setMessages((prev) => [
@@ -97,7 +145,9 @@ export function CollectionChatModal({
         },
       ]);
     } finally {
-      setSending(false);
+      if (!controller.signal.aborted) {
+        setSending(false);
+      }
     }
   };
 

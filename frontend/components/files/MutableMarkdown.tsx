@@ -1362,9 +1362,19 @@ export function MutableMarkdown({
             void audioApi
               .seekPriority(fileId, { mode: track.mode, char_ratio: charRatio })
               .then((res) => {
-                if (res?.accepted) {
+                if (!res?.accepted) return;
+                if (res.ready) {
+                  void useAudioStore
+                    .getState()
+                    .playPrioritySegment(fileId, track.mode, res.target_segment);
+                } else {
+                  useAudioStore.getState().setPendingPrioritySegment({
+                    fileId,
+                    mode: track.mode,
+                    segmentIndex: res.target_segment,
+                  });
                   toast.info(
-                    'Prioritizing this section — it will be ready next in live narration.',
+                    'Prioritizing this section — playback will jump in as soon as it is ready.',
                     { duration: 3000 },
                   );
                 }

@@ -20,6 +20,7 @@ import { useAvatarUrl } from '@/lib/hooks/queries';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
+import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
 
 export function ProfileMenu() {
@@ -138,16 +139,15 @@ export function ProfileMenu() {
                 type="button"
                 role="menuitem"
                 data-menu-item
-                onClick={async () => {
+                onClick={() => {
                   close();
-                  await signOut();
-                  // Drop the previous user's documents, history and audio from
-                  // the cache. The 401 path already does this; an intentional
-                  // sign-out has the same requirement and was missing it.
-                  queryClient.clear();
-                  // Route signed-out desktop sessions straight to the profile
-                  // switcher / login studio.
-                  router.replace('/login');
+                  requestGuardedNavigate(() => {
+                    void signOut().finally(() => {
+                      useAudioStore.getState().clear();
+                      queryClient.clear();
+                      router.replace('/login');
+                    });
+                  });
                 }}
                 className={cn(
                   'flex w-full items-center gap-3 px-4 py-2.5 text-body',

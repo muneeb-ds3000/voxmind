@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
 import { useSetup, useTier } from '@/lib/hooks/queries';
+import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import {
   formatTransferSize,
   getMissingDownloadableSummary,
@@ -81,7 +82,7 @@ export function FirstRunModelsModal() {
   function handleDownloadNow() {
     writeDismissedForSession();
     setDismissed(true);
-    router.push('/app/setup?step=2');
+    requestGuardedNavigate(() => router.push('/app/setup?step=2'));
   }
 
   return (

@@ -89,8 +89,6 @@ export function OriginalDocumentViewer({
   const [showZoomIndicator, setShowZoomIndicator] = useState<boolean>(false);
   const zoomTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Raw blob fallback URL
-  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
   // View modes: 'pages' (clean native reader, zero external AI), 'notes' (slide notes)
@@ -138,30 +136,12 @@ export function OriginalDocumentViewer({
         .finally(() => {
           if (active) setLoadingPages(false);
         });
-
-      // Also fetch raw blob in case needed
-      filesApi
-        .rawBlobUrl(fileId)
-        .then((url) => {
-          if (active) setPreviewBlobUrl(url);
-        })
-        .catch(() => {
-          if (active) setPreviewBlobUrl(null);
-        });
     });
 
     return () => {
       active = false;
     };
   }, [fileId]);
-
-  useEffect(() => {
-    return () => {
-      if (previewBlobUrl) {
-        URL.revokeObjectURL(previewBlobUrl);
-      }
-    };
-  }, [previewBlobUrl]);
 
   // Helper to load blob on demand if direct URL fails
   const loadBlobForPage = useCallback(
@@ -251,7 +231,7 @@ export function OriginalDocumentViewer({
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
       toast.success(`Downloaded ${filename}`);
     } catch {
       toast.error('Could not download original file.');

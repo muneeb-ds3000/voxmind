@@ -123,6 +123,20 @@ export function PodcastModal({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
   const retriedAudioErrRef = useRef(false);
+
+  // Revoke any fallback blob: audioSrc URL when replaced or unmounted.
+  useEffect(() => {
+    const current = audioSrc;
+    return () => {
+      if (current && current.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(current);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, [audioSrc]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);

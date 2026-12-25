@@ -82,7 +82,7 @@ export function Navbar({
         {title}
       </h1>
 
-      <div className="flex items-center gap-2 sm:gap-2.5">
+      <div className="flex items-center gap-2 sm:gap-2.5" data-tour="topbar-actions">
         <div className="relative" ref={themeWrapRef}>
           <button
             type="button"

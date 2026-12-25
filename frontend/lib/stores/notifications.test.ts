@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { tokenStore } from '../api/client';
 import {
   extractFolderName,
   formatNotificationBytes,
@@ -15,6 +16,7 @@ describe('notifications store & helpers', () => {
     useNotificationsStore.setState({
       items: [],
       hydrated: false,
+      scopeUserId: null,
       activeDownloadPopup: null,
     });
   });
@@ -96,5 +98,31 @@ describe('notifications store & helpers', () => {
 
     store.clearAll();
     expect(useNotificationsStore.getState().items).toHaveLength(0);
+  });
+
+  it('isolates notifications strictly per user profile and clears on sign-out', () => {
+    const store = useNotificationsStore.getState();
+
+    // User 1 logs in and receives private document notifications
+    store.setScopeUser(1);
+    store.pushNotification({ kind: 'ai', title: 'Private Tax Return Ready' });
+    expect(useNotificationsStore.getState().items).toHaveLength(1);
+
+    // User 1 signs out -> in-memory notifications clear immediately
+    tokenStore.clear();
+    expect(useNotificationsStore.getState().items).toHaveLength(0);
+    expect(useNotificationsStore.getState().scopeUserId).toBeNull();
+
+    // User 2 logs in on the same PC -> zero leakage from User 1
+    store.setScopeUser(2);
+    expect(useNotificationsStore.getState().items).toHaveLength(0);
+    store.pushNotification({ kind: 'audio', title: 'User 2 Lecture Audio' });
+    expect(useNotificationsStore.getState().items).toHaveLength(1);
+    expect(useNotificationsStore.getState().items[0]?.title).toBe('User 2 Lecture Audio');
+
+    // Switching back to User 1 restores only User 1's own notifications
+    store.setScopeUser(1);
+    expect(useNotificationsStore.getState().items).toHaveLength(1);
+    expect(useNotificationsStore.getState().items[0]?.title).toBe('Private Tax Return Ready');
   });
 });

@@ -38,6 +38,7 @@ const { seekToSpy, setPlayingSpy, resumeAnalyserSpy, mockState } = vi.hoisted(()
     syncLiveStatus: vi.fn(),
     advanceLiveChunk: vi.fn(),
     upgradeLiveToFinal: vi.fn(),
+    playPrioritySegment: vi.fn(),
     requestJumpToActive: vi.fn(),
     removeFromQueue: vi.fn(),
     clearQueue: vi.fn(),
@@ -78,6 +79,9 @@ vi.mock('@/lib/api/endpoints', () => ({
     liveChunkUrl: vi.fn().mockResolvedValue('http://127.0.0.1:8000/api/files/2/audio/live/0?mode=full_text&mt=tok'),
     downloadUrl: vi.fn().mockResolvedValue('blob:mock'),
   },
+}));
+vi.mock('@/lib/hooks/useAppEvents', () => ({
+  useAppEvents: vi.fn(),
 }));
 vi.mock('@/lib/stores/audio', () => {
   const hook = Object.assign(() => mockState, {

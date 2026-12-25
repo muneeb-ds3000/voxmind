@@ -1,7 +1,11 @@
 'use client';
 
 import { useEffect } from 'react';
-import { Keyboard, X } from 'lucide-react';
+import { Compass, Keyboard, X } from 'lucide-react';
+
+import { Button } from '@/components/ui/Button';
+import { useAuthStore } from '@/lib/stores/auth';
+import { useTourStore } from '@/lib/stores/tour';
 
 interface ShortcutHelpModalProps {
   open: boolean;
@@ -42,6 +46,8 @@ const SHORTCUT_GROUPS: Array<{
 ];
 
 export function ShortcutHelpModal({ open, onClose }: ShortcutHelpModalProps) {
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -121,6 +127,25 @@ export function ShortcutHelpModal({ open, onClose }: ShortcutHelpModalProps) {
             </section>
           ))}
         </div>
+
+        {userId !== null && (
+          <div className="flex items-center justify-between gap-3 border-t border-line bg-paper-alt/70 px-5 py-3">
+            <span className="text-caption text-muted">
+              Want a quick refresher on where everything lives?
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<Compass className="size-3.5" aria-hidden="true" />}
+              onClick={() => {
+                onClose();
+                useTourStore.getState().replay(userId);
+              }}
+            >
+              Replay workspace tour
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

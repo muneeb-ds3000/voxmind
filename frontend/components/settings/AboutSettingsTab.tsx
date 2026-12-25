@@ -1,14 +1,20 @@
 'use client';
 
+import { Compass } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Toggle } from '@/components/ui/Toggle';
+import { useAuthStore } from '@/lib/stores/auth';
+import { useTourStore } from '@/lib/stores/tour';
 import type { DesktopUpdateState, VoxMindDesktopBridge } from '@/lib/utils/apiBaseUrl';
 import { cn } from '@/lib/utils/cn';
 
 /* -------------------------------------------------------------------- About */
 export function AboutSettingsTab() {
+  const router = useRouter();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
 
@@ -74,9 +80,26 @@ export function AboutSettingsTab() {
           notes and natural spoken audio. Extraction, OCR, reasoning, and speech
           synthesis all run locally on your machine — nothing you upload leaves your device.
         </p>
-        <p className="mt-3 text-caption font-semibold text-mint-ink">
-          ✦ 100% local-first · Multi-profile desktop architecture
-        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-caption font-semibold text-mint-ink">
+            ✦ 100% local-first · Multi-profile desktop architecture
+          </p>
+          {userId !== null && (
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<Compass className="size-3.5" aria-hidden="true" />}
+              onClick={() => {
+                router.push('/app');
+                window.setTimeout(() => {
+                  useTourStore.getState().replay(userId);
+                }, 150);
+              }}
+            >
+              Replay workspace tour
+            </Button>
+          )}
+        </div>
       </Card>
 
       {desktopVersion && (

@@ -58,6 +58,7 @@ import {
 } from '@/lib/hooks/queries';
 import { useGenerationStream } from '@/lib/hooks/useGenerationStream';
 import { useAudioStore } from '@/lib/stores/audio';
+import { useDocumentActionsStore } from '@/lib/stores/documentActions';
 import { useDocumentOutlineStore, type OutlineItem } from '@/lib/stores/documentOutline';
 import { useLockStore } from '@/lib/stores/lock';
 import { useNotificationsStore } from '@/lib/stores/notifications';
@@ -599,8 +600,20 @@ function FileDetailView({ fileId }: { fileId: number }) {
   const liveFileStatus = file?.status ?? null;
   const liveFileOriginalName = file?.original_filename ?? '';
 
+  const dockOwnsLivePoll = Boolean(
+    track?.live &&
+      activeLiveMode !== null &&
+      track.fileId === fileId &&
+      track.mode === activeLiveMode,
+  );
+
   useEffect(() => {
-    if (liveFileStatus !== 'GENERATING_AUDIO' || !activeLiveMode || !liveFileOriginalName) {
+    if (
+      liveFileStatus !== 'GENERATING_AUDIO' ||
+      !activeLiveMode ||
+      !liveFileOriginalName ||
+      dockOwnsLivePoll
+    ) {
       return;
     }
     let cancelled = false;
@@ -640,11 +653,29 @@ function FileDetailView({ fileId }: { fileId: number }) {
     liveFileOriginalName,
     fileId,
     activeLiveMode,
+    dockOwnsLivePoll,
     startLiveAudio,
     syncLiveAudio,
   ]);
 
-  const visibleLiveStatus = file?.status === 'GENERATING_AUDIO' ? liveStatus : null;
+  const visibleLiveStatus: AudioLiveStatus | null = useMemo(() => {
+    if (file?.status !== 'GENERATING_AUDIO') return null;
+    if (dockOwnsLivePoll && track?.live) {
+      return {
+        active: !track.live.done,
+        job_id: null,
+        mode: track.mode,
+        total_segments: track.live.totalSegments,
+        completed_segments: track.live.completedSegments,
+        ready_duration_seconds: track.durationSeconds ?? 0,
+        done: track.live.done,
+        final_available: false,
+        chunks: track.live.chunks,
+        timings: track.live.timings,
+      };
+    }
+    return liveStatus;
+  }, [file?.status, dockOwnsLivePoll, track, liveStatus]);
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.file(fileId) });
@@ -1354,6 +1385,14 @@ function FileDetailView({ fileId }: { fileId: number }) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (useLockStore.getState().locked) return;
+      // Never hijack shortcuts when any modal dialog (Diagram Studio, Study Pack,
+      // Podcast, Version History, Study Notes, Command Palette, Shortcuts, Tour) is open.
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase();
         if (key === 'f' || key === 'h') {
@@ -1447,6 +1486,48 @@ function FileDetailView({ fileId }: { fileId: number }) {
       clearDocumentOutline();
     };
   }, [file, docStats, clearDocumentOutline, setDocumentOutline, scrollToHeading]);
+
+  // Register context-aware document actions for Ctrl+K (`CommandPaletteModal`).
+  const activeFilename = file?.original_filename ?? '';
+  const hasActiveText = Boolean(preContent && preContent.trim().length > 0);
+  const canUseStudyAi = tier !== 'D' && tier !== 'BELOW_MIN';
+  useEffect(() => {
+    if (!file) {
+      useDocumentActionsStore.getState().setActive(null);
+      return;
+    }
+    useDocumentActionsStore.getState().setActive({
+      fileId,
+      filename: activeFilename,
+      mode,
+      isSplitView,
+      canUseAi: canUseStudyAi,
+      canExport: hasActiveText,
+      toggleSplitView: () => setIsSplitView((v) => !v),
+      toggleCopilot: () => setIsChatOpen((v) => !v),
+      openDiagramStudio: () => setIsConceptMapOpen(true),
+      openStudyPack: () => setIsStudyPackOpen(true),
+      openPodcast: () => setIsPodcastOpen(true),
+      openStudyNotes: () => setIsNotesOpen(true),
+      openVersionHistory: () => setIsHistoryOpen(true),
+      exportDocx: () => {
+        void downloadDocx(fileId, activeFilename, mode).catch((err) => {
+          toast.error(err instanceof ApiError ? err.message : 'Word export failed.');
+        });
+      },
+    });
+    return () => {
+      useDocumentActionsStore.getState().setActive(null);
+    };
+  }, [
+    file,
+    fileId,
+    activeFilename,
+    mode,
+    isSplitView,
+    canUseStudyAi,
+    hasActiveText,
+  ]);
 
   useEffect(() => {
     if (!docStats || docStats.items.length === 0 || isEditingAny) return;

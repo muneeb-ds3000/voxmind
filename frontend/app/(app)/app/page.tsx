@@ -219,7 +219,9 @@ export default function AppHomePage() {
       </FadeInView>
 
       <FadeInView delay={0.04} className="mt-4">
-        <DropZone onFiles={handleFiles} />
+        <div data-tour="upload-zone">
+          <DropZone onFiles={handleFiles} />
+        </div>
       </FadeInView>
 
       {queue.length > 0 && (

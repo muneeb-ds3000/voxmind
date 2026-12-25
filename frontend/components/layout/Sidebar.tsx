@@ -39,12 +39,12 @@ import { useDocumentOutlineStore } from '@/lib/stores/documentOutline';
 import { cn } from '@/lib/utils/cn';
 
 const DESTINATIONS = [
-  { href: '/app', label: 'Home', icon: Home, exact: true },
-  { href: '/app/files', label: 'My Documents', icon: FileText, exact: false },
-  { href: '/app/diagrams', label: 'Diagrams', icon: Network, exact: false },
-  { href: '/app/history', label: 'History', icon: Clock, exact: false },
-  { href: '/app/system', label: 'System & Tier', icon: Zap, exact: false },
-  { href: '/app/settings', label: 'Settings', icon: Settings, exact: false },
+  { href: '/app', label: 'Home', icon: Home, exact: true, tourId: 'nav-home' },
+  { href: '/app/files', label: 'My Documents', icon: FileText, exact: false, tourId: 'nav-files' },
+  { href: '/app/diagrams', label: 'Diagrams', icon: Network, exact: false, tourId: 'nav-diagrams' },
+  { href: '/app/history', label: 'History', icon: Clock, exact: false, tourId: 'nav-history' },
+  { href: '/app/system', label: 'System & Tier', icon: Zap, exact: false, tourId: 'nav-system' },
+  { href: '/app/settings', label: 'Settings', icon: Settings, exact: false, tourId: 'nav-settings' },
 ] as const;
 
 export function Sidebar({
@@ -112,13 +112,14 @@ export function Sidebar({
       <SidebarUpload collapsed={collapsed} onNavigate={onNavigate} />
 
       <ul className="flex shrink-0 flex-col gap-1">
-        {DESTINATIONS.map(({ href, label, icon: Icon, exact }) => {
+        {DESTINATIONS.map(({ href, label, icon: Icon, exact, tourId }) => {
           const active = isActive(href, exact);
           return (
             <li key={href}>
               <Link
                 href={href}
                 onClick={onNavigate}
+                data-tour={tourId}
                 title={collapsed ? label : undefined}
                 aria-current={active ? 'page' : undefined}
                 className={cn(

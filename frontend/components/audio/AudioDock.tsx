@@ -34,6 +34,7 @@ import {
   notifyAudioPlaybackState,
   resumeAudioAnalyser,
 } from '@/lib/audio/analyserBridge';
+import { useAppEvents } from '@/lib/hooks/useAppEvents';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useLockStore } from '@/lib/stores/lock';
 import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
@@ -88,6 +89,7 @@ export function AudioDock() {
     syncLiveStatus,
     advanceLiveChunk,
     upgradeLiveToFinal,
+    playPrioritySegment,
     requestJumpToActive,
     removeFromQueue,
     clearQueue,
@@ -186,6 +188,23 @@ export function AudioDock() {
   const liveFileId = track?.live ? track.fileId : null;
   const liveMode = track?.live ? track.mode : null;
   const liveFilename = track?.live ? track.filename : '';
+
+  // Jump straight into seek-prioritized segments the instant the backend emits `audio_priority_segment`.
+  useAppEvents({
+    enabled: liveFileId !== null && liveMode !== null,
+    onAudioPrioritySegment: (ev) => {
+      if (liveFileId === null || liveMode === null) return;
+      const pending = useAudioStore.getState().pendingPrioritySegment;
+      if (
+        pending &&
+        pending.fileId === liveFileId &&
+        pending.mode === liveMode &&
+        pending.segmentIndex === ev.segment_index
+      ) {
+        void playPrioritySegment(liveFileId, liveMode, ev.segment_index);
+      }
+    },
+  });
 
   useEffect(() => {
     if (liveFileId === null || liveMode === null) return;

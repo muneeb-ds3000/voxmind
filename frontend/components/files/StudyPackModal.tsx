@@ -64,6 +64,7 @@ export function StudyPackModal({
   // Flashcards state & SM-2 persistence
   const [cardIndex, setCardIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [cardsWeakOnly, setCardsWeakOnly] = useState(false);
   const [progress, setProgress] = useState<StudyPackProgress>({
     card_ratings: {},
     quiz_answers: {},
@@ -112,6 +113,7 @@ export function StudyPackModal({
         );
         setCardIndex(0);
         setIsFlipped(false);
+        setCardsWeakOnly(false);
         setWeakOnly(false);
         if (forceRegenerate) {
           toast.success(
@@ -160,14 +162,39 @@ export function StudyPackModal({
     };
   }, [isOpen, fileId, fetchStudyPack]);
 
+  const cards = useMemo(() => data?.flashcards ?? [], [data?.flashcards]);
+  const weakCardIndices = useMemo(() => {
+    const out: number[] = [];
+    cards.forEach((_, idx) => {
+      const rec = progress.card_ratings[String(idx)];
+      if (rec && (rec.rating === 'again' || rec.rating === 'hard')) {
+        out.push(idx);
+      }
+    });
+    return out;
+  }, [cards, progress.card_ratings]);
+
+  const visibleCardEntries = useMemo(() => {
+    const all = cards.map((card, origIdx) => ({ card, origIdx }));
+    if (!cardsWeakOnly) return all;
+    const weakSet = new Set(weakCardIndices);
+    return all.filter((entry) => weakSet.has(entry.origIdx));
+  }, [cards, cardsWeakOnly, weakCardIndices]);
+
+  const safeCardPos =
+    visibleCardEntries.length > 0
+      ? Math.min(cardIndex, visibleCardEntries.length - 1)
+      : 0;
+  const activeCardEntry = visibleCardEntries[safeCardPos] ?? null;
+
   // Flashcard keyboard shortcuts inside flashcards tab
   useEffect(() => {
-    if (!isOpen || activeTab !== 'flashcards' || !data?.flashcards?.length) return;
+    if (!isOpen || activeTab !== 'flashcards' || visibleCardEntries.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === 'ArrowRight') {
         setIsFlipped(false);
-        setCardIndex((prev) => Math.min(data.flashcards.length - 1, prev + 1));
+        setCardIndex((prev) => Math.min(visibleCardEntries.length - 1, prev + 1));
       } else if (e.key === 'ArrowLeft') {
         setIsFlipped(false);
         setCardIndex((prev) => Math.max(0, prev - 1));
@@ -178,14 +205,15 @@ export function StudyPackModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, activeTab, data]);
+  }, [isOpen, activeTab, visibleCardEntries.length]);
 
   const handleRateCard = async (rating: Rating) => {
-    if (!data?.flashcards?.length) return;
-    const key = String(cardIndex);
+    if (!activeCardEntry) return;
+    const origIdx = activeCardEntry.origIdx;
+    const key = String(origIdx);
     try {
       const updated = await studyApi.saveStudyPackProgress(fileId, {
-        card_index: cardIndex,
+        card_index: origIdx,
         rating,
       });
       setProgress(updated);
@@ -195,7 +223,10 @@ export function StudyPackModal({
           ? 'Marked for immediate repeat'
           : `Scheduled review in ${next?.interval_days ?? 1}d`,
       );
-      if (cardIndex < data.flashcards.length - 1) {
+      if (cardsWeakOnly && (rating === 'good' || rating === 'easy')) {
+        setIsFlipped(false);
+        setCardIndex((prev) => Math.max(0, Math.min(prev, visibleCardEntries.length - 2)));
+      } else if (safeCardPos < visibleCardEntries.length - 1) {
         setIsFlipped(false);
         setCardIndex((prev) => prev + 1);
       }
@@ -234,6 +265,7 @@ export function StudyPackModal({
     try {
       const updated = await studyApi.saveStudyPackProgress(fileId, { reset_progress: true });
       setProgress(updated);
+      setCardsWeakOnly(false);
       setWeakOnly(false);
       toast.success('Progress cleared — ready for a fresh round.');
     } catch {
@@ -344,9 +376,9 @@ export function StudyPackModal({
 
   if (!isOpen || typeof document === 'undefined') return null;
 
-  const cards = data?.flashcards ?? [];
-  const currentCard = cards[cardIndex];
-  const currentRating = progress.card_ratings[String(cardIndex)];
+  const currentCard = activeCardEntry?.card ?? null;
+  const currentOrigIdx = activeCardEntry?.origIdx ?? 0;
+  const currentRating = activeCardEntry ? progress.card_ratings[String(currentOrigIdx)] : undefined;
   const reviewedCount = Object.keys(progress.card_ratings).length;
 
   const visibleQuizEntries = (data?.quiz ?? [])
@@ -503,6 +535,44 @@ export function StudyPackModal({
             </button>
           </div>
 
+          {activeTab === 'flashcards' && cards.length > 0 && (weakCardIndices.length > 0 || cardsWeakOnly) && (
+            <div className="flex items-center gap-1.5 pb-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setCardsWeakOnly(false);
+                  setCardIndex(0);
+                  setIsFlipped(false);
+                }}
+                className={cn(
+                  'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                  !cardsWeakOnly
+                    ? 'border-blue bg-blue-wash text-blue-ink'
+                    : 'border-line bg-card text-muted hover:text-ink',
+                )}
+              >
+                All cards ({cards.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCardsWeakOnly(true);
+                  setCardIndex(0);
+                  setIsFlipped(false);
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                  cardsWeakOnly
+                    ? 'border-amber-ink bg-amber-wash text-amber-ink'
+                    : 'border-line bg-card text-muted hover:text-ink',
+                )}
+              >
+                <Filter className="size-3" />
+                <span>Needs review ({weakCardIndices.length})</span>
+              </button>
+            </div>
+          )}
+
           {activeTab === 'quiz' && quizStats.answered > 0 && (
             <div className="flex items-center gap-2 pb-2 text-xs">
               <span className="font-semibold text-ink">
@@ -579,7 +649,30 @@ export function StudyPackModal({
               </Button>
             </div>
           ) : data && activeTab === 'flashcards' ? (
-            cards.length > 0 && currentCard ? (
+            cards.length > 0 && cardsWeakOnly && visibleCardEntries.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-mint/35 bg-mint-wash/35 p-8 text-center">
+                <CheckCircle2 className="size-8 text-mint-ink" />
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-ink">
+                    All flagged cards reviewed!
+                  </p>
+                  <p className="text-xs text-muted max-w-md">
+                    Every card previously marked Again or Hard has been upgraded. Switch back to review the full deck anytime.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setCardsWeakOnly(false);
+                    setCardIndex(0);
+                    setIsFlipped(false);
+                  }}
+                >
+                  Show all {cards.length} cards
+                </Button>
+              </div>
+            ) : cards.length > 0 && currentCard ? (
               <div className="flex flex-col items-center">
                 <div className="mb-3 flex w-full max-w-lg items-center justify-between text-xs text-muted">
                   <span className="rounded-full bg-paper-alt px-2.5 py-0.5 font-medium text-ink border border-line">
@@ -592,7 +685,8 @@ export function StudyPackModal({
                       </span>
                     )}
                     <span>
-                      Card {cardIndex + 1} of {cards.length}
+                      Card {safeCardPos + 1} of {visibleCardEntries.length}
+                      {cardsWeakOnly ? ' (Needs review)' : ''}
                     </span>
                   </div>
                 </div>
@@ -669,7 +763,7 @@ export function StudyPackModal({
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={cardIndex === 0}
+                    disabled={safeCardPos === 0}
                     onClick={() => {
                       setIsFlipped(false);
                       setCardIndex((prev) => Math.max(0, prev - 1));
@@ -681,10 +775,10 @@ export function StudyPackModal({
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={cardIndex === cards.length - 1}
+                    disabled={safeCardPos >= visibleCardEntries.length - 1}
                     onClick={() => {
                       setIsFlipped(false);
-                      setCardIndex((prev) => Math.min(cards.length - 1, prev + 1));
+                      setCardIndex((prev) => Math.min(visibleCardEntries.length - 1, prev + 1));
                     }}
                     trailingIcon={<ChevronRight className="size-4" />}
                   >

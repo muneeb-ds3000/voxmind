@@ -15,12 +15,14 @@ import { ShortcutHelpModal } from '@/components/layout/ShortcutHelpModal';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { UpdateBanner } from '@/components/layout/UpdateBanner';
 import { WorkspaceLockOverlay } from '@/components/layout/WorkspaceLockOverlay';
+import { WorkspaceTour } from '@/components/layout/WorkspaceTour';
 import { WorkspaceIconBackdrop } from '@/components/visuals/WorkspaceIconBackdrop';
 import { authApi } from '@/lib/api/endpoints';
 import { mediaTokenStore } from '@/lib/api/mediaToken';
 import { useAudioStore } from '@/lib/stores/audio';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
+import { useNotificationsStore } from '@/lib/stores/notifications';
 import { usePrefs } from '@/lib/stores/prefs';
 import { hasActiveSyncJobs, hasUnsavedChanges } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
@@ -123,6 +125,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     if (!isAuthenticated) return;
     return mediaTokenStore.startAutoRefresh();
   }, [isAuthenticated]);
+
+  // Scope persistent notification history strictly to the signed-in user ID
+  // so separate local profiles on a shared PC never see each other's notifications.
+  useEffect(() => {
+    useNotificationsStore.getState().setScopeUser(user?.id ?? null);
+  }, [user?.id]);
 
   // Sliding session refresh + idle auto sign-out (never kicks mid-job).
   useEffect(() => {
@@ -338,6 +346,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
         />
+        <WorkspaceTour />
         <WorkspaceLockOverlay />
       </div>
     </div>

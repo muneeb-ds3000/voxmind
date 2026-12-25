@@ -9,15 +9,23 @@
  */
 
 import {
+  BookOpen,
   Clock,
+  Columns2,
+  Compass,
   Cpu,
+  Download,
   FileText,
+  Headphones,
+  History,
   Home,
+  MessageSquare,
   Network,
   Palette,
   Search,
   Settings,
   Sparkles,
+  StickyNote,
   X,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -25,7 +33,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
 import { useFiles } from '@/lib/hooks/queries';
+import { useDocumentActionsStore } from '@/lib/stores/documentActions';
+import { useAuthStore } from '@/lib/stores/auth';
 import { setPref, usePrefs, type AppTheme } from '@/lib/stores/prefs';
+import { useTourStore } from '@/lib/stores/tour';
 import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
 import { formatFileType, formatRelative } from '@/lib/utils/format';
@@ -54,6 +65,7 @@ export function CommandPaletteModal({
 function CommandPaletteInner({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const { data: files } = useFiles();
+  const activeDoc = useDocumentActionsStore((s) => s.active);
   const prefs = usePrefs();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -99,6 +111,128 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
   const items = useMemo<CommandItem[]>(() => {
     const q = trimmed.toLowerCase();
     const list: CommandItem[] = [];
+
+    if (activeDoc) {
+      const docActions: Array<
+        Omit<CommandItem, 'run'> & { keywords: string; show?: boolean; run: () => void }
+      > = [
+        {
+          id: 'doc-split-view',
+          title: activeDoc.isSplitView
+            ? 'Close Split View (Original vs AI)'
+            : 'Open Split View (Original vs AI)',
+          subtitle: `${activeDoc.filename} · Shortcut S`,
+          badge: 'This doc',
+          icon: Columns2,
+          keywords: 'split view original source side by side pdf preview s',
+          run: () => {
+            onClose();
+            activeDoc.toggleSplitView();
+          },
+        },
+        {
+          id: 'doc-copilot',
+          title: 'Toggle AI Copilot Q&A Drawer',
+          subtitle: `${activeDoc.filename} · Shortcut C`,
+          badge: 'This doc',
+          icon: MessageSquare,
+          keywords: 'copilot chat ask question qa drawer refine c',
+          run: () => {
+            onClose();
+            activeDoc.toggleCopilot();
+          },
+        },
+        {
+          id: 'doc-diagram',
+          title: 'Open Diagram Studio',
+          subtitle: `Build or AI-generate diagrams for ${activeDoc.filename}`,
+          badge: 'This doc',
+          icon: Network,
+          keywords: 'diagram studio flowchart concept map uml erd architecture',
+          run: () => {
+            onClose();
+            activeDoc.openDiagramStudio();
+          },
+        },
+        {
+          id: 'doc-study-pack',
+          title: 'Open Study Pack (Flashcards & Quiz)',
+          subtitle: `Review cards and self-test quiz for ${activeDoc.filename}`,
+          badge: 'This doc',
+          icon: BookOpen,
+          keywords: 'study pack flashcards quiz sm2 exam cards review',
+          show: activeDoc.canUseAi,
+          run: () => {
+            onClose();
+            activeDoc.openStudyPack();
+          },
+        },
+        {
+          id: 'doc-podcast',
+          title: 'Open Two-Host Study Podcast',
+          subtitle: `Synthesize or play Alex & Jordan podcast for ${activeDoc.filename}`,
+          badge: 'This doc',
+          icon: Headphones,
+          keywords: 'podcast two host audio dialogue alex jordan listen',
+          show: activeDoc.canUseAi,
+          run: () => {
+            onClose();
+            activeDoc.openPodcast();
+          },
+        },
+        {
+          id: 'doc-notes',
+          title: 'Open Study Notes & Highlights',
+          subtitle: `Inspect highlights, margin notes, and bookmarks for ${activeDoc.filename}`,
+          badge: 'This doc',
+          icon: StickyNote,
+          keywords: 'study notes highlights margin bookmarks export',
+          run: () => {
+            onClose();
+            activeDoc.openStudyNotes();
+          },
+        },
+        {
+          id: 'doc-history',
+          title: 'Open Version History',
+          subtitle: `Compare word diffs and restore earlier edits`,
+          badge: 'This doc',
+          icon: History,
+          keywords: 'version history restore diff edits rollback',
+          run: () => {
+            onClose();
+            activeDoc.openVersionHistory();
+          },
+        },
+        {
+          id: 'doc-export-docx',
+          title: 'Export Active View to Word (.docx)',
+          subtitle: `Download formatted Word document for ${activeDoc.filename}`,
+          badge: 'This doc',
+          icon: Download,
+          keywords: 'export download word docx save document',
+          show: activeDoc.canExport,
+          run: () => {
+            onClose();
+            activeDoc.exportDocx();
+          },
+        },
+      ];
+
+      for (const act of docActions) {
+        if (act.show === false) continue;
+        if (!q || act.title.toLowerCase().includes(q) || act.keywords.includes(q)) {
+          list.push({
+            id: act.id,
+            title: act.title,
+            subtitle: act.subtitle,
+            badge: act.badge,
+            icon: act.icon,
+            run: act.run,
+          });
+        }
+      }
+    }
 
     const matchedFiles = (files ?? [])
       .filter((f) => !q || f.original_filename.toLowerCase().includes(q))
@@ -235,6 +369,21 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
           onClose();
         },
       },
+      {
+        id: 'act-tour',
+        title: 'Replay Workspace Guided Tour',
+        subtitle: 'Walk through Home, Library, Diagrams, Shortcuts, and Performance',
+        badge: 'Action',
+        icon: Compass,
+        keywords: 'tour guide onboarding walkthrough help tutorial',
+        run: () => {
+          onClose();
+          const uid = useAuthStore.getState().user?.id;
+          if (uid !== undefined) {
+            useTourStore.getState().replay(uid);
+          }
+        },
+      },
     ];
 
     for (const act of staticActions) {
@@ -255,7 +404,7 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
     }
 
     return list;
-  }, [files, snippetHits, trimmed, prefs.theme, onClose, router]);
+  }, [activeDoc, files, snippetHits, trimmed, prefs.theme, onClose, router]);
 
   const safeIndex = Math.min(activeIndex, Math.max(0, items.length - 1));
 

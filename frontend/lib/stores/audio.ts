@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 
+import { tokenStore } from '../api/client';
 import { audioApi } from '@/lib/api/endpoints';
 import type {
   AudioLiveStatus,
@@ -137,6 +138,11 @@ interface AudioState {
   resumePositions: Record<string, number>;
   activeSentence: ActiveSentenceSnapshot | null;
   jumpRequest: ActiveSentenceJumpRequest | null;
+  pendingPrioritySegment: {
+    fileId: number;
+    mode: OutputMode;
+    segmentIndex: number;
+  } | null;
 
   load: (args: {
     fileId: number;
@@ -178,6 +184,14 @@ interface AudioState {
   setActiveSentence: (sentence: ActiveSentenceSnapshot | null) => void;
   requestJumpToActive: () => void;
   clearJumpRequest: () => void;
+  setPendingPrioritySegment: (
+    target: { fileId: number; mode: OutputMode; segmentIndex: number } | null,
+  ) => void;
+  playPrioritySegment: (
+    fileId: number,
+    mode: OutputMode,
+    segmentIndex: number,
+  ) => Promise<boolean>;
   enqueue: (item: QueuedAudioTrack) => boolean;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
@@ -200,6 +214,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
   resumePositions: readJsonMap<number>(RESUME_KEY),
   activeSentence: null,
   jumpRequest: null,
+  pendingPrioritySegment: null,
 
   async load({
     fileId,
@@ -297,6 +312,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
       error: null,
       activeSentence: null,
       jumpRequest: null,
+      pendingPrioritySegment: null,
     });
   },
 
@@ -329,6 +345,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
         error: null,
         activeSentence: null,
         jumpRequest: null,
+        pendingPrioritySegment: null,
         queue: nextQueue,
         ...(resumeChanged ? { resumePositions: nextResume } : {}),
       });
@@ -627,6 +644,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
         currentTime: keepTimestamp ? resumeAt : 0,
         duration: resolvedDuration ?? 0,
         seekTarget: keepTimestamp ? resumeAt : null,
+        pendingPrioritySegment: null,
         error: null,
       });
     } catch {
@@ -660,6 +678,48 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     });
   },
   clearJumpRequest: () => set({ jumpRequest: null }),
+  setPendingPrioritySegment: (target) => set({ pendingPrioritySegment: target }),
+  async playPrioritySegment(fileId, mode, segmentIndex) {
+    const cur = get().track;
+    if (!cur || !cur.live || cur.fileId !== fileId || cur.mode !== mode) {
+      return false;
+    }
+    const seq = ++loadSeq;
+    try {
+      const segUrl = await audioApi.liveSegmentUrl(fileId, segmentIndex, mode);
+      if (seq !== loadSeq) {
+        revokeUrlIfBlob(segUrl);
+        return false;
+      }
+      const latest = get().track;
+      if (
+        !latest ||
+        !latest.live ||
+        latest.fileId !== fileId ||
+        latest.mode !== mode
+      ) {
+        revokeUrlIfBlob(segUrl);
+        return false;
+      }
+      if (latest.objectUrl !== segUrl) revokeUrlIfBlob(latest.objectUrl);
+      set({
+        track: {
+          ...latest,
+          objectUrl: segUrl,
+          live: {
+            ...latest.live,
+            waitingForChunk: false,
+          },
+        },
+        pendingPrioritySegment: null,
+        isPlaying: true,
+        error: null,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
 
   enqueue: (item) => {
     const { track, queue } = get();
@@ -732,3 +792,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
     set({ bookmarksByTrack: next });
   },
 }));
+
+tokenStore.onClear?.(() => {
+  useAudioStore.getState().clear();
+});

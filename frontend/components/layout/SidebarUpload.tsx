@@ -32,6 +32,7 @@ import { fileDetailHref } from '@/lib/utils/routes';
 import { useDuplicateUpload } from '@/components/files/DuplicateFileModal';
 import { ApiError } from '@/lib/api/client';
 import { queryKeys } from '@/lib/hooks/queries';
+import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
 
 export function SidebarUpload({
@@ -90,9 +91,10 @@ export function SidebarUpload({
       );
       onNavigate?.();
       if (files.length === 1 && lastId) {
-        router.push(fileDetailHref(lastId));
+        const targetId = lastId;
+        requestGuardedNavigate(() => router.push(fileDetailHref(targetId)));
       } else {
-        router.push('/app/files');
+        requestGuardedNavigate(() => router.push('/app/files'));
       }
     }
   };

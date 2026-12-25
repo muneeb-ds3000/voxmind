@@ -2,7 +2,8 @@
 
 import { create } from 'zustand';
 
-import type { DesktopDownloadEvent } from '@/lib/utils/apiBaseUrl';
+import { tokenStore } from '../api/client';
+import type { DesktopDownloadEvent } from '../utils/apiBaseUrl';
 
 export type NotificationKind = 'download' | 'ai' | 'audio' | 'system';
 
@@ -41,8 +42,13 @@ export interface PushNotificationInput {
   createdAt?: string;
 }
 
-const STORAGE_KEY = 'voxmind.notifications.v1';
+const LEGACY_STORAGE_KEY = 'voxmind.notifications.v1';
+const USER_STORAGE_PREFIX = 'voxmind.notifications.v2:user:';
 const MAX_NOTIFICATIONS = 50;
+
+function storageKeyForUser(userId: number | null): string {
+  return userId !== null ? `${USER_STORAGE_PREFIX}${userId}` : LEGACY_STORAGE_KEY;
+}
 
 function makeId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -88,10 +94,10 @@ export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
   return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function readStoredNotifications(): AppNotification[] {
+function readStoredNotifications(userId: number | null): AppNotification[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKeyForUser(userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -111,11 +117,11 @@ function readStoredNotifications(): AppNotification[] {
   }
 }
 
-function persistNotifications(items: AppNotification[]): void {
+function persistNotifications(userId: number | null, items: AppNotification[]): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
-      STORAGE_KEY,
+      storageKeyForUser(userId),
       JSON.stringify(items.slice(0, MAX_NOTIFICATIONS)),
     );
   } catch {
@@ -126,7 +132,10 @@ function persistNotifications(items: AppNotification[]): void {
 interface NotificationsState {
   items: AppNotification[];
   hydrated: boolean;
+  scopeUserId: number | null;
   activeDownloadPopup: ActiveDownloadPopup | null;
+  setScopeUser: (userId: number | null) => void;
+  resetForSignOut: () => void;
   hydrate: () => void;
   pushNotification: (input: PushNotificationInput) => AppNotification;
   recordDownload: (payload: DesktopDownloadEvent) => AppNotification;
@@ -140,16 +149,42 @@ interface NotificationsState {
 export const useNotificationsStore = create<NotificationsState>()((set, get) => ({
   items: [],
   hydrated: false,
+  scopeUserId: null,
   activeDownloadPopup: null,
+
+  setScopeUser: (userId) => {
+    if (get().scopeUserId === userId && get().hydrated) return;
+    if (userId === null) {
+      set({ items: [], hydrated: false, scopeUserId: null, activeDownloadPopup: null });
+      return;
+    }
+    const stored = readStoredNotifications(userId);
+    set({
+      items: stored,
+      hydrated: true,
+      scopeUserId: userId,
+      activeDownloadPopup: null,
+    });
+  },
+
+  resetForSignOut: () => {
+    set({
+      items: [],
+      hydrated: false,
+      scopeUserId: null,
+      activeDownloadPopup: null,
+    });
+  },
 
   hydrate: () => {
     if (get().hydrated) return;
-    const stored = readStoredNotifications();
+    const stored = readStoredNotifications(get().scopeUserId);
     set({ items: stored, hydrated: true });
   },
 
   pushNotification: (input) => {
-    const current = get().hydrated ? get().items : readStoredNotifications();
+    const uid = get().scopeUserId;
+    const current = get().hydrated ? get().items : readStoredNotifications(uid);
     if (input.dedupeKey) {
       const existing = current.find((item) => item.dedupeKey === input.dedupeKey);
       if (existing) {
@@ -173,7 +208,7 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
     };
 
     const next = [created, ...current].slice(0, MAX_NOTIFICATIONS);
-    persistNotifications(next);
+    persistNotifications(uid, next);
     set({ items: next, hydrated: true });
     return created;
   },
@@ -213,7 +248,7 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
     const next = get().items.map((item) =>
       item.id === id && !item.read ? { ...item, read: true } : item,
     );
-    persistNotifications(next);
+    persistNotifications(get().scopeUserId, next);
     set({ items: next });
   },
 
@@ -221,13 +256,13 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
     const next = get().items.map((item) =>
       item.read ? item : { ...item, read: true },
     );
-    persistNotifications(next);
+    persistNotifications(get().scopeUserId, next);
     set({ items: next });
   },
 
   removeNotification: (id) => {
     const next = get().items.filter((item) => item.id !== id);
-    persistNotifications(next);
+    persistNotifications(get().scopeUserId, next);
     set((state) => ({
       items: next,
       activeDownloadPopup:
@@ -238,7 +273,11 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
   },
 
   clearAll: () => {
-    persistNotifications([]);
+    persistNotifications(get().scopeUserId, []);
     set({ items: [], activeDownloadPopup: null });
   },
 }));
+
+tokenStore.onClear?.(() => {
+  useNotificationsStore.getState().resetForSignOut();
+});

@@ -52,6 +52,7 @@ import { createPortal } from 'react-dom';
 
 import { EmbeddedDiagramExtension } from '@/components/files/EmbeddedDiagramExtension';
 import { Button } from '@/components/ui/Button';
+import { useAuthStore } from '@/lib/stores/auth';
 import { cn } from '@/lib/utils/cn';
 import {
   buildEditorHtmlWithDiagrams,
@@ -273,7 +274,54 @@ export function RichEditor({
   canAiRewrite = false,
   onAiRewrite,
 }: RichEditorProps) {
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const draftStorageKey = useMemo(
+    () =>
+      fileId !== undefined
+        ? `voxmind.draft.v1:${userId ?? 'anon'}:${fileId}:${mode}:${sectionLabel ?? 'full'}`
+        : null,
+    [userId, fileId, mode, sectionLabel],
+  );
+  const [recoveredDraft, setRecoveredDraft] = useState<string | null>(() => {
+    if (typeof window === 'undefined' || fileId === undefined) return null;
+    try {
+      const key = `voxmind.draft.v1:${useAuthStore.getState().user?.id ?? 'anon'}:${fileId}:${mode}:${sectionLabel ?? 'full'}`;
+      const saved = window.sessionStorage.getItem(key);
+      if (saved && saved.trim() && isMeaningfullyDifferent(initialText, saved)) {
+        return saved;
+      }
+    } catch {
+      /* ignore sessionStorage access errors */
+    }
+    return null;
+  });
+
+  const clearDraftBackup = useCallback(() => {
+    if (!draftStorageKey || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      /* ignore */
+    }
+  }, [draftStorageKey]);
+
   const baselineRef = useRef(initialText);
+
+  const saveDraftBackup = useCallback(
+    (mdText: string, baselineText: string) => {
+      if (!draftStorageKey || typeof window === 'undefined') return;
+      try {
+        if (mdText.trim() && isMeaningfullyDifferent(baselineText, mdText)) {
+          window.sessionStorage.setItem(draftStorageKey, mdText);
+        } else {
+          window.sessionStorage.removeItem(draftStorageKey);
+        }
+      } catch {
+        /* ignore quota / privacy mode */
+      }
+    },
+    [draftStorageKey],
+  );
   const [initialWords, setInitialWords] = useState(() => countWords(initialText));
   const initialImages = useMemo(
     () => embeddedImages?.map((img) => ({ ...img })) ?? [],
@@ -374,6 +422,7 @@ export function RichEditor({
           setImagesState(nextImages);
         }
         evaluateMetrics(currentMd, nextImages);
+        saveDraftBackup(currentMd, baselineRef.current);
       }, 150);
     },
     onSelectionUpdate: ({ editor: ed }) => {
@@ -490,8 +539,11 @@ export function RichEditor({
     const shouldIncludeImages = Boolean(
       embeddedImages && embeddedImages.length > 0 && imagesHaveChanges(liveImages),
     );
+    clearDraftBackup();
+    setRecoveredDraft(null);
     onSave(md, shouldIncludeImages ? liveImages : undefined);
   }, [
+    clearDraftBackup,
     currentMarkdown,
     dirty,
     editor,
@@ -501,6 +553,36 @@ export function RichEditor({
     onSave,
     saving,
   ]);
+
+  const handleRestoreDraft = () => {
+    if (!recoveredDraft || !editor) return;
+    const draftHtml = buildEditorHtmlWithDiagrams(
+      recoveredDraft,
+      imagesState,
+      fileId,
+      imagesState,
+      imageAnchors,
+      pageCount,
+    );
+    editor.commands.setContent(draftHtml, {
+      emitUpdate: false,
+      parseOptions: EDITOR_PARSE_OPTIONS,
+    });
+    const canonical = htmlToMarkdown(stripDiagramPlaceholders(editor.getHTML()));
+    evaluateMetrics(canonical, imagesState);
+    setRecoveredDraft(null);
+  };
+
+  const handleDismissDraft = () => {
+    clearDraftBackup();
+    setRecoveredDraft(null);
+  };
+
+  const handleCancelEdit = () => {
+    clearDraftBackup();
+    setRecoveredDraft(null);
+    onCancel();
+  };
 
   // --------------------------------------------------------------------------
   // Find & Replace Logic (Visual ProseMirror)
@@ -756,7 +838,7 @@ export function RichEditor({
           </div>
 
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
+            <Button size="sm" variant="ghost" disabled={saving} onClick={handleCancelEdit}>
               Cancel
             </Button>
             <Button
@@ -769,6 +851,22 @@ export function RichEditor({
             </Button>
           </div>
         </div>
+
+        {recoveredDraft && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-ink/25 bg-amber-wash/45 px-4 py-2 text-caption text-ink">
+            <span>
+              <strong className="font-semibold">Unsaved draft found</strong> from earlier in this session.
+            </span>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={handleRestoreDraft}>
+                Restore draft
+              </Button>
+              <Button size="sm" variant="ghost" onClick={handleDismissDraft}>
+                Discard
+              </Button>
+            </div>
+          </div>
+        )}
 
         <Toolbar
           editor={editor}
