@@ -6,6 +6,8 @@ import {
   computeKaraokeWordIndex,
   expandMultiSentenceTimings,
   findActiveTimingSpan,
+  splitIntoSentences,
+  splitSentenceChunksLossless,
 } from './readAlongSync';
 
 describe('readAlongSync', () => {
@@ -102,5 +104,24 @@ describe('readAlongSync', () => {
     expect(findActiveTimingSpan(spans, 12.2)?.text).toBe('Third sentence.');
     expect(findActiveTimingSpan(spans, 20)?.text).toBe('Third sentence.');
     expect(findActiveTimingSpan([], 1)).toBeNull();
+  });
+
+  it('losslessly splits curly-quoted dialogue sentences without dropping a single character', () => {
+    const kafkaPassage =
+      '“Gregor”, somebody called—it was his mother—“it’s quarter to seven. ' +
+      'Didn’t you want to go somewhere?” That gentle voice! ' +
+      'He contented himself with saying: “Yes, mother, yes, thank you, I’m getting up now.” ' +
+      'At the side door his sister came plaintively: “Gregor? Aren’t you well? Do you need anything?”';
+
+    const chunks = splitSentenceChunksLossless(kafkaPassage);
+    expect(chunks.map((c) => c.sentence + c.space).join('')).toBe(kafkaPassage);
+
+    const sents = splitIntoSentences(kafkaPassage);
+    expect(sents).toContain('Didn’t you want to go somewhere?”');
+    expect(sents).toContain('That gentle voice!');
+    expect(sents).toContain(
+      'He contented himself with saying: “Yes, mother, yes, thank you, I’m getting up now.”',
+    );
+    expect(sents).toContain('Do you need anything?”');
   });
 });

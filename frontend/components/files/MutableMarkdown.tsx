@@ -95,6 +95,7 @@ import {
   alignSentencesWithTimings,
   buildSpokenSentenceIndex,
   narrationKey,
+  splitSentenceChunksLossless,
   type SpokenSentence,
 } from '@/lib/utils/readAlongSync';
 
@@ -192,6 +193,10 @@ class ReadAlongHighlightBus {
 
   getStartLine(): number | null {
     return this.snap?.startLine ?? null;
+  }
+
+  getSnapshot(): ActiveSentenceSnapshot | null {
+    return this.snap;
   }
 }
 
@@ -566,15 +571,9 @@ function renderWithMutedPhrasesAndHighlight(
   if (typeof children === 'string') {
     const text = children;
     if (isBlockActive && activeSentenceClean) {
-      const regex = /([^.!?]+(?:[.!?]+["')\]]?(?=\s+|$)|$))(\s*)/g;
-      const chunks: { sentence: string; space: string }[] = [];
-      let m: RegExpExecArray | null;
-      while ((m = regex.exec(text)) !== null) {
-        if (!m[1] && !m[2]) break;
-        if (m[1]) {
-          chunks.push({ sentence: m[1], space: m[2] || '' });
-        }
-      }
+      // Lossless sentence splitting preserving curly/straight quotes (`”`, `’`, `"`, `'`)
+      // so highlighting never drops or hides any substring of the paragraph.
+      const chunks = splitSentenceChunksLossless(text);
 
       if (chunks.length > 0) {
         let hasActiveMatch = false;
@@ -1374,7 +1373,49 @@ export function MutableMarkdown({
     return alignSentencesWithTimings(base, serverTimings);
   }, [children, muted, activeDuration, images, canUseAi, serverTimings]);
 
-  // Honor explicit "Jump to line" requests triggered from the floating AudioDock.
+  // Smart yield-on-scroll auto-follow refs:
+  // - Follows playback automatically when the user hits Play or Jump to line.
+  // - Yields IMMEDIATELY if the user scrolls manually (wheel, touch, scrollbar,
+  //   or PageUp/PageDown/Arrow keys) so VoxMind never fights manual reading.
+  const autoFollowRef = useRef(true);
+  const pendingInitialJumpRef = useRef(false);
+  const programmaticScrollUntilRef = useRef(0);
+  const lastFollowedKeyRef = useRef<string | null>(null);
+  const wasPlayingCurrentTrackRef = useRef(false);
+
+  const scrollActiveIntoView = useCallback(
+    (forceCenter: boolean, fallbackLine?: number | null): boolean => {
+      const container = containerRef.current;
+      if (!container || typeof window === 'undefined') return false;
+      const mark = container.querySelector<HTMLElement>(
+        '[data-active-sentence="true"]',
+      );
+      const targetLine = fallbackLine ?? readAlongBus.getStartLine();
+      const blockEl = targetLine
+        ? container.querySelector<HTMLElement>(
+            `[data-start-line="${targetLine}"]`,
+          )
+        : null;
+      const targetEl = mark ?? blockEl;
+      if (!targetEl) return false;
+
+      if (!forceCenter) {
+        const rect = targetEl.getBoundingClientRect();
+        const topComfort = 112;
+        const bottomComfort = Math.max(topComfort + 120, window.innerHeight - 168);
+        if (rect.top >= topComfort && rect.bottom <= bottomComfort) {
+          return true;
+        }
+      }
+      programmaticScrollUntilRef.current = performance.now() + 950;
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return true;
+    },
+    [readAlongBus],
+  );
+
+  // Honor explicit "Jump to line" requests triggered from the floating AudioDock
+  // and re-engage gentle auto-follow until the user scrolls manually again.
   useEffect(() => {
     if (
       !jumpRequest ||
@@ -1384,21 +1425,10 @@ export function MutableMarkdown({
     ) {
       return;
     }
-    const container = containerRef.current;
-    if (!container) return;
+    autoFollowRef.current = true;
+    pendingInitialJumpRef.current = false;
     const rafId = requestAnimationFrame(() => {
-      const mark = container.querySelector<HTMLElement>(
-        '[data-active-sentence="true"]',
-      );
-      const targetLine = jumpRequest.line ?? readAlongBus.getStartLine();
-      const blockEl = targetLine
-        ? container.querySelector<HTMLElement>(
-            `[data-start-line="${targetLine}"]`,
-          )
-        : null;
-      const targetEl = mark ?? blockEl;
-      if (targetEl) {
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (scrollActiveIntoView(true, jumpRequest.line)) {
         clearJumpRequest();
       }
     });
@@ -1407,14 +1437,110 @@ export function MutableMarkdown({
     jumpRequest,
     fileId,
     activeMode,
-    readAlongBus,
+    scrollActiveIntoView,
     clearJumpRequest,
   ]);
 
-  // Scrolling is intentionally user-driven via the explicit "Jump to line" button above.
+  // When playback starts or resumes on this document, jump to the active passage
+  // and follow it gently until the user manually scrolls away.
+  useEffect(() => {
+    const playingNow = Boolean(isPlaying && isCurrentTrack);
+    const justStarted = playingNow && !wasPlayingCurrentTrackRef.current;
+    wasPlayingCurrentTrackRef.current = playingNow;
+
+    if (!playingNow) {
+      pendingInitialJumpRef.current = false;
+      return;
+    }
+
+    let rafId: number | null = null;
+    if (justStarted) {
+      autoFollowRef.current = true;
+      pendingInitialJumpRef.current = true;
+      lastFollowedKeyRef.current = null;
+      rafId = requestAnimationFrame(() => {
+        if (!autoFollowRef.current) return;
+        const snap = readAlongBus.getSnapshot();
+        if (snap && scrollActiveIntoView(true, snap.startLine)) {
+          lastFollowedKeyRef.current = `${snap.startLine}:${snap.cleanText}`;
+          pendingInitialJumpRef.current = false;
+        }
+      });
+    }
+
+    const yieldToUserScroll = () => {
+      autoFollowRef.current = false;
+      pendingInitialJumpRef.current = false;
+    };
+
+    const onWheel = () => yieldToUserScroll();
+    const onTouchMove = () => yieldToUserScroll();
+    const onWindowScroll = () => {
+      if (performance.now() > programmaticScrollUntilRef.current) {
+        yieldToUserScroll();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== 'PageDown' &&
+        e.key !== 'PageUp' &&
+        e.key !== 'Home' &&
+        e.key !== 'End' &&
+        e.key !== 'ArrowDown' &&
+        e.key !== 'ArrowUp'
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      yieldToUserScroll();
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
+    window.addEventListener('keydown', onKeyDown, { passive: true });
+
+    let followRafId: number | null = null;
+    const unsubscribe = readAlongBus.subscribe(() => {
+      if (!autoFollowRef.current) return;
+      const snap = readAlongBus.getSnapshot();
+      if (!snap) return;
+      const key = `${snap.startLine}:${snap.cleanText}`;
+      const forceCenter = pendingInitialJumpRef.current;
+      if (!forceCenter && key === lastFollowedKeyRef.current) return;
+      if (followRafId !== null) cancelAnimationFrame(followRafId);
+      followRafId = requestAnimationFrame(() => {
+        followRafId = null;
+        if (!autoFollowRef.current) return;
+        if (scrollActiveIntoView(forceCenter, snap.startLine)) {
+          lastFollowedKeyRef.current = key;
+          pendingInitialJumpRef.current = false;
+        }
+      });
+    });
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (followRafId !== null) cancelAnimationFrame(followRafId);
+      unsubscribe();
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('scroll', onWindowScroll);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isPlaying, isCurrentTrack, readAlongBus, scrollActiveIntoView]);
 
   const onSeekToBlock = useCallback(
     (range: BlockRange) => {
+      autoFollowRef.current = true;
       if (
         track &&
         (fileId === undefined || track.fileId === fileId) &&

@@ -37,7 +37,7 @@ from app.services.audio.tts.base import AudioData, TTSEngine
 # Sentence-ending punctuation (optionally a closing quote/bracket) + whitespace —
 # the natural place to break speech between calls. Matched forward (not a
 # lookbehind) so the optional closing quote is allowed (variable width).
-_SENTENCE_END = re.compile(r"[.!?][\"')\]]?\s+")
+_SENTENCE_END = re.compile(r'[.!?]+["\'\u201d\u2019\u00bb)\]]*\s+')
 
 
 # --------------------------------------------------------------------------- #

@@ -29,7 +29,7 @@ from app.services.audio.tts.base import ChunkTiming, pcm16_from_float
 logger = logging.getLogger(__name__)
 
 _SAMPLE_RATE = 24000
-_SENTENCE_SPLIT_RE = re.compile(r'[^.!?]+(?:[.!?]+["\')\]]?(?=\s+|$)|$)')
+_SENTENCE_BOUNDARY_RE = re.compile(r'[.!?]+["\'\u201d\u2019\u00bb)\]]*(?=\s+|$)')
 _MAX_SENTENCE_CHARS = 350
 
 _TTS_ARTIFACT_NAMES = frozenset(
@@ -294,7 +294,19 @@ def _split_long_sentence(sentence: str, max_chars: int = _MAX_SENTENCE_CHARS) ->
 
 
 def _split_sentences(text: str) -> list[str]:
-    raw_matches = [m.strip() for m in _SENTENCE_SPLIT_RE.findall(text or "") if m and m.strip()]
+    if not text:
+        return []
+    raw_matches: list[str] = []
+    cursor = 0
+    for m in _SENTENCE_BOUNDARY_RE.finditer(text):
+        end = m.end()
+        piece = text[cursor:end].strip()
+        if piece:
+            raw_matches.append(piece)
+        cursor = end
+    tail = text[cursor:].strip()
+    if tail:
+        raw_matches.append(tail)
     out: list[str] = []
     for item in raw_matches:
         out.extend(_split_long_sentence(item))

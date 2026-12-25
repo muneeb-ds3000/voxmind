@@ -6,12 +6,47 @@ export function narrationKey(line: string): string {
   return line.trim().split(/\s+/).join(' ').toLowerCase();
 }
 
+const SENTENCE_BOUNDARY_RE = /[.!?]+["'”’»)\]]*(?=\s+|$)/g;
+
+/**
+ * Losslessly split a text block into `{ sentence, space }` chunks while
+ * supporting straight and curly quotes (`"`, `'`, `”`, `’`, `»`).
+ * Invariant: `chunks.map((c) => c.sentence + c.space).join('') === text`.
+ */
+export function splitSentenceChunksLossless(
+  text: string,
+): Array<{ sentence: string; space: string }> {
+  if (!text) return [];
+  const chunks: Array<{ sentence: string; space: string }> = [];
+  let cursor = 0;
+  SENTENCE_BOUNDARY_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SENTENCE_BOUNDARY_RE.exec(text)) !== null) {
+    const end = m.index + m[0].length;
+    const sentence = text.slice(cursor, end);
+    let spaceEnd = end;
+    while (spaceEnd < text.length && /\s/.test(text[spaceEnd])) {
+      spaceEnd += 1;
+    }
+    const space = text.slice(end, spaceEnd);
+    if (sentence || space) {
+      chunks.push({ sentence, space });
+    }
+    cursor = spaceEnd;
+    SENTENCE_BOUNDARY_RE.lastIndex = spaceEnd;
+  }
+  if (cursor < text.length) {
+    chunks.push({ sentence: text.slice(cursor), space: '' });
+  }
+  return chunks;
+}
+
 /** Split a text block into sentences ending with punctuation [.!?] while keeping punctuation. */
 export function splitIntoSentences(text: string): string[] {
   if (!text) return [];
-  const matches = text.match(/[^.!?]+(?:[.!?]+["')\]]?(?=\s+|$)|$)/g);
-  if (!matches) return [text];
-  return matches.map((s) => s.trim()).filter(Boolean);
+  return splitSentenceChunksLossless(text)
+    .map((c) => c.sentence.trim())
+    .filter(Boolean);
 }
 
 export interface SpokenSentence {

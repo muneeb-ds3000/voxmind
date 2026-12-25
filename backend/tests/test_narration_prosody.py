@@ -242,3 +242,23 @@ def test_user_profile_persists_tts_narration_style_and_rejects_invalid(
         json={"name": "Story Reader", "tts_narration_style": "theatrical"},
     )
     assert bad.status_code == 422
+
+
+def test_story_em_dash_dialogue_intro_and_curly_quote_lossless_splitting():
+    passage = (
+        '“Gregor”, somebody called—it was his mother—“it’s quarter to seven. '
+        'Didn’t you want to go somewhere?” That gentle voice!'
+    )
+    mode, segs = narration_prosody.build_prosody_segments(
+        passage, raw_markdown=passage, style="story", base_voice="af_heart"
+    )
+    assert mode == "story"
+    units = [u for s in segs for u in s.units]
+    joined = " ".join(u.text for u in units)
+    assert "Didn’t you want to go somewhere?”" in joined
+    assert "That gentle voice!" in joined
+    intro = next(u for u in units if "it was his mother—" in u.text)
+    assert intro.pause_after_ms <= 200
+    follow = next(u for u in units if "quarter to seven." in u.text)
+    assert follow.pause_before_ms == 0
+    assert follow.voice_blend_with is not None

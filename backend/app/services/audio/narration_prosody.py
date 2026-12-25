@@ -89,7 +89,7 @@ _DIALOGUE_VERB_RE = re.compile(
     r"answered|exclaimed|murmured|called|yelled|gasped|stared|laughed|wept)\b",
     re.IGNORECASE,
 )
-_SENTENCE_SPLIT_RE = re.compile(r'[^.!?]+(?:[.!?]+["”\')\]]?(?=\s+|$)|$)')
+_SENTENCE_BOUNDARY_RE = re.compile(r'[.!?]+["\'\u201d\u2019\u00bb)\]]*(?=\s+|$)')
 _MAX_UNIT_CHARS = 340
 
 
@@ -377,7 +377,20 @@ def _split_long_piece(text: str, max_chars: int = _MAX_UNIT_CHARS) -> list[str]:
 
 
 def _split_sentences(text: str) -> list[str]:
-    raw = [m.strip() for m in _SENTENCE_SPLIT_RE.findall(text or "") if m and m.strip()]
+    """Losslessly split text on sentence boundaries including curly quotes."""
+    if not text:
+        return []
+    raw: list[str] = []
+    cursor = 0
+    for m in _SENTENCE_BOUNDARY_RE.finditer(text):
+        end = m.end()
+        piece = text[cursor:end].strip()
+        if piece:
+            raw.append(piece)
+        cursor = end
+    tail = text[cursor:].strip()
+    if tail:
+        raw.append(tail)
     out: list[str] = []
     for item in raw:
         out.extend(_split_long_piece(item))
@@ -572,14 +585,34 @@ def _build_units_for_paragraphs(
             spans = _split_dialogue_spans(joined_para)
             for sp_idx, (span_text, is_dialogue) in enumerate(spans):
                 is_last_span = sp_idx == len(spans) - 1
+                next_is_dialogue = (
+                    sp_idx + 1 < len(spans) and bool(spans[sp_idx + 1][1])
+                )
+                prev_ended_with_dash_intro = (
+                    is_dialogue
+                    and sp_idx > 0
+                    and not spans[sp_idx - 1][1]
+                    and spans[sp_idx - 1][0].rstrip().endswith(("—", "--"))
+                )
                 sents = _split_sentences(span_text)
                 for s_idx, sent in enumerate(sents):
-                    is_para_end = is_last_span and s_idx == len(sents) - 1
-                    spd, cp, pa, kind = _classify_story_sentence(
-                        sent, is_dialogue=is_dialogue, is_paragraph_end=is_para_end
-                    )
+                    is_span_end = s_idx == len(sents) - 1
+                    is_para_end = is_last_span and is_span_end
+                    if (
+                        not is_dialogue
+                        and is_span_end
+                        and next_is_dialogue
+                        and sent.rstrip().endswith(("—", "--"))
+                    ):
+                        # Mid-sentence em-dash intro directly before quoted speech
+                        # (e.g. `somebody called—it was his mother—“it's quarter to seven.`)
+                        spd, cp, pa, kind = 0.98, 0.16, 140, "narration"
+                    else:
+                        spd, cp, pa, kind = _classify_story_sentence(
+                            sent, is_dialogue=is_dialogue, is_paragraph_end=is_para_end
+                        )
                     pb = pending_scene_pause_ms
-                    if is_dialogue and s_idx == 0 and units:
+                    if is_dialogue and s_idx == 0 and units and not prev_ended_with_dash_intro:
                         pb = max(pb, 130)
                     pending_scene_pause_ms = 0
                     blend_voice = (

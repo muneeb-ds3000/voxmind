@@ -26,7 +26,7 @@ from app.services.models.errors import ModelUnavailableError
 
 logger = logging.getLogger(__name__)
 
-_SENTENCE_SPLIT_RE = re.compile(r'[^.!?]+(?:[.!?]+["\')\]]?(?=\s+|$)|$)')
+_SENTENCE_BOUNDARY_RE = re.compile(r'[.!?]+["\'\u201d\u2019\u00bb)\]]*(?=\s+|$)')
 _PIPER_ARTIFACT_NAMES = frozenset({"piper-turbo-onnx", "piper-turbo-config"})
 _PIPER_APPROX_MB = 63
 
@@ -272,11 +272,18 @@ class PiperTurboEngine:
         id_map: dict[str, list[int]] = cfg.get("phoneme_id_map") or {}
         espeak_voice = str((cfg.get("espeak") or {}).get("voice") or "en-us")
 
-        sentences = [
-            m.strip()
-            for m in _SENTENCE_SPLIT_RE.findall(text or "")
-            if m and m.strip()
-        ]
+        sentences: list[str] = []
+        raw_text = text or ""
+        cursor_split = 0
+        for m in _SENTENCE_BOUNDARY_RE.finditer(raw_text):
+            end = m.end()
+            piece = raw_text[cursor_split:end].strip()
+            if piece:
+                sentences.append(piece)
+            cursor_split = end
+        tail = raw_text[cursor_split:].strip()
+        if tail:
+            sentences.append(tail)
         if not sentences:
             return AudioData(pcm=b"", sample_rate=sr)
 
