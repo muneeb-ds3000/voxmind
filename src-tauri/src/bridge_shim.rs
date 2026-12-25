@@ -81,6 +81,12 @@ pub fn build_bridge_init_script(
     showInFolder: function (filePath) {{
       return invoke('desktop_show_in_folder', {{ filePath: String(filePath || '') }});
     }},
+    getDownloadPrefs: function () {{
+      return invoke('desktop_get_download_prefs');
+    }},
+    setAskDownloadLocation: function (enabled) {{
+      return invoke('desktop_set_ask_download_location', {{ enabled: Boolean(enabled) }});
+    }},
     getOllamaAccelState: function () {{
       return invoke('desktop_get_ollama_accel_state');
     }},

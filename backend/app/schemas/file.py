@@ -81,6 +81,7 @@ class FileDetail(FileRead):
     """Detail view: adds the extracted text and processing outcome fields."""
 
     extracted_text: str | None
+    raw_extracted_text: str | None = None
     # Text Understanding outputs — two DISTINCT features, each in its own column.
     # NULL until the user requests that operation (§12.3): Summarize (all tiers),
     # Explain (Tiers A/B only). This is a response-shape addition, not a DB change.
@@ -127,6 +128,13 @@ class FileDetail(FileRead):
         audio_rows: Iterable[object] | None = None,
     ) -> "FileDetail":
         pc = uf.processed_content
+        from app.services import storage
+
+        raw_sidecar = (
+            storage.read_raw_extracted_text(uf.user_id, uf.id)
+            if pc is not None and pc.extracted_text
+            else None
+        )
         return cls(
             id=uf.id,
             original_filename=uf.original_filename,
@@ -140,6 +148,7 @@ class FileDetail(FileRead):
             embedded_image_count=pc.embedded_image_count if pc is not None else 0,
             created_at=uf.created_at,
             extracted_text=pc.extracted_text if pc is not None else None,
+            raw_extracted_text=raw_sidecar,
             summary=pc.summary if pc is not None else None,
             explanation=pc.explanation if pc is not None else None,
             extraction_method=pc.extraction_method if pc is not None else None,

@@ -12,6 +12,7 @@ mod runtime_paths;
 mod static_server;
 mod updater;
 
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::fs;
@@ -37,7 +38,10 @@ use crate::downloads::{
     build_download_payload, validate_recorded_open_target, validate_reveal_target, FileActionResult,
     RevealTarget,
 };
-use crate::external_url::{is_allowed_external_url, open_external_url, open_local_path, show_item_in_folder};
+use crate::external_url::{
+    is_allowed_external_url, open_external_url, open_local_path, prompt_save_as_dialog,
+    show_item_in_folder,
+};
 use crate::process_manager::{
     CudaDownloadResult, OllamaAccelState, ProcessManager, ProcessManagerOptions, RuntimeOrigins,
 };
@@ -237,6 +241,46 @@ fn desktop_open_file(state: tauri::State<'_, Arc<AppState>>, file_path: String) 
             error: Some(e),
         },
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopDownloadPrefs {
+    ask_download_location: bool,
+    last_download_dir: Option<String>,
+}
+
+fn read_download_prefs(prefs_path: &Path) -> DesktopDownloadPrefs {
+    let prefs = read_desktop_prefs(prefs_path);
+    let ask_download_location = prefs
+        .get("askDownloadLocation")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let last_download_dir = prefs
+        .get("lastDownloadDir")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    DesktopDownloadPrefs {
+        ask_download_location,
+        last_download_dir,
+    }
+}
+
+#[tauri::command]
+fn desktop_get_download_prefs(state: tauri::State<'_, Arc<AppState>>) -> DesktopDownloadPrefs {
+    read_download_prefs(&state.desktop_prefs_path)
+}
+
+#[tauri::command]
+fn desktop_set_ask_download_location(
+    state: tauri::State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> DesktopDownloadPrefs {
+    let mut patch = Map::new();
+    patch.insert("askDownloadLocation".into(), Value::Bool(enabled));
+    let _ = update_desktop_prefs(&state.desktop_prefs_path, patch);
+    read_download_prefs(&state.desktop_prefs_path)
 }
 
 #[tauri::command]
@@ -654,24 +698,78 @@ fn create_main_window(
             }
             false
         })
-        .on_download(move |_webview, event| {
-            if let DownloadEvent::Finished {
-                path: Some(saved_path),
-                success: true,
-                ..
-            } = event
-            {
-                if let Ok(canon) = fs::canonicalize(&saved_path) {
-                    if let Ok(mut guard) = state_for_dl.recorded_downloads.lock() {
-                        guard.insert(canon);
+        .on_download(move |webview, event| {
+            match event {
+                DownloadEvent::Requested { destination, .. } => {
+                    let dl_prefs = read_download_prefs(&state_for_dl.desktop_prefs_path);
+                    if dl_prefs.ask_download_location {
+                        let suggested_name = destination
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("download")
+                            .to_string();
+                        let initial_dir = dl_prefs
+                            .last_download_dir
+                            .as_deref()
+                            .map(PathBuf::from)
+                            .filter(|p| p.is_dir())
+                            .or_else(|| destination.parent().map(Path::to_path_buf));
+                        #[cfg(windows)]
+                        let owner_hwnd: isize = webview
+                            .window()
+                            .hwnd()
+                            .map(|h| h.0 as isize)
+                            .unwrap_or(0);
+                        #[cfg(not(windows))]
+                        let owner_hwnd: isize = {
+                            let _ = webview;
+                            0
+                        };
+                        match prompt_save_as_dialog(
+                            &suggested_name,
+                            initial_dir.as_deref(),
+                            owner_hwnd,
+                        ) {
+                            Some(chosen) => {
+                                if let Some(parent) = chosen.parent() {
+                                    let mut patch = Map::new();
+                                    patch.insert(
+                                        "lastDownloadDir".into(),
+                                        Value::String(parent.to_string_lossy().to_string()),
+                                    );
+                                    let _ = update_desktop_prefs(
+                                        &state_for_dl.desktop_prefs_path,
+                                        patch,
+                                    );
+                                }
+                                *destination = chosen;
+                                return true;
+                            }
+                            None => {
+                                return false;
+                            }
+                        }
                     }
+                    true
                 }
-                let payload = build_download_payload(&saved_path);
-                if let Ok(val) = serde_json::to_value(payload) {
-                    dispatch_to_main(&app_for_dl, "desktop:downloadComplete", &val);
+                DownloadEvent::Finished {
+                    path: Some(saved_path),
+                    success: true,
+                    ..
+                } => {
+                    if let Ok(canon) = fs::canonicalize(&saved_path) {
+                        if let Ok(mut guard) = state_for_dl.recorded_downloads.lock() {
+                            guard.insert(canon);
+                        }
+                    }
+                    let payload = build_download_payload(&saved_path);
+                    if let Ok(val) = serde_json::to_value(payload) {
+                        dispatch_to_main(&app_for_dl, "desktop:downloadComplete", &val);
+                    }
+                    true
                 }
+                _ => true,
             }
-            true
         })
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Finished) {
@@ -994,6 +1092,8 @@ fn main() {
             desktop_open_logs_folder,
             desktop_open_file,
             desktop_show_in_folder,
+            desktop_get_download_prefs,
+            desktop_set_ask_download_location,
             desktop_get_ollama_accel_state,
             desktop_set_igpu_acceleration,
             desktop_set_cuda_runner_enabled,

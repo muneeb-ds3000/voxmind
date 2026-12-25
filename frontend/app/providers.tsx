@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 
 import { ApiError, setUnauthorizedHandler } from '@/lib/api/client';
+import { AppContextMenu } from '@/components/layout/AppContextMenu';
 import { DesktopTitleBar } from '@/components/layout/DesktopTitleBar';
 import { OverlayScrollbar } from '@/components/layout/OverlayScrollbar';
 import { useAudioStore } from '@/lib/stores/audio';
@@ -73,6 +74,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <QueryClientProvider client={queryClient}>
         <DesktopTitleBar />
         {children}
+        <AppContextMenu />
         <OverlayScrollbar />
         <Toaster
         position="bottom-right"

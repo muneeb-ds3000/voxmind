@@ -158,6 +158,34 @@ def _role_of(shape) -> str | None:
         return None
 
 
+_SOFT_LIST_SPLIT_RE = re.compile(r"(?:^|\n)(?=(?:\d+\.\s+|[•●○◦▪▫\-*]\s+))")
+
+
+def _clean_paragraph_lines(text: str, *, is_title: bool) -> list[str]:
+    """Preserve PowerPoint soft line breaks when they begin distinct list items.
+
+    Titles stay on one line, while body text with ``\\v`` / ``\\x0b`` separating
+    numbered or bulleted items splits cleanly instead of smashing items together.
+    """
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\v", "\n").replace("\x0b", "\n")
+    if is_title or "\n" not in normalized:
+        single = " ".join(normalized.split())
+        return [single] if single else []
+
+    raw_parts = [" ".join(part.split()) for part in normalized.split("\n")]
+    raw_parts = [p for p in raw_parts if p]
+    if len(raw_parts) <= 1:
+        return raw_parts
+
+    # Keep separate lines when soft breaks introduce numbered or bulleted items.
+    has_list_breaks = any(
+        re.match(r"^(?:\d+[\.\)]\s+|[•●○◦▪▫\-*]\s+)", p) for p in raw_parts
+    )
+    if has_list_breaks:
+        return raw_parts
+    return [" ".join(raw_parts)]
+
+
 def _text_frame(shape) -> list[str]:
     """One shape's paragraphs as Markdown lines."""
     role = _role_of(shape)
@@ -168,11 +196,12 @@ def _text_frame(shape) -> list[str]:
     # Content placeholders hold the slide's outline; a loose text box does not.
     is_outline = role is not None and not is_title and role != "SUBTITLE"
 
-    paragraphs = [
-        (p, _clean(p.text if is_title else _with_emphasis(p)))
-        for p in shape.text_frame.paragraphs
-    ]
-    paragraphs = [(p, line) for p, line in paragraphs if line]
+    paragraphs: list[tuple[object, list[str]]] = []
+    for p in shape.text_frame.paragraphs:
+        raw_str = p.text if is_title else _with_emphasis(p)
+        split_lines = _clean_paragraph_lines(raw_str, is_title=is_title)
+        if split_lines:
+            paragraphs.append((p, split_lines))
 
     # Outline levels are relative to the shape, not absolute. A slide whose
     # bullets all sit at level 2 with nothing above them is common, and writing
@@ -183,19 +212,25 @@ def _text_frame(shape) -> list[str]:
     base = min(levels) if levels else 0
 
     out: list[str] = []
-    for paragraph, line in paragraphs:
-        if _LONE_PUNCT.match(line) and out:
-            out[-1] = out[-1].rstrip() + line
-            continue
-        if is_title:
-            # One heading per slide; further lines in the title shape are its
-            # continuation, not more headings.
-            out.append(f"## {line}" if not out else line)
-        elif is_outline:
-            level = min(_level_of(paragraph) - base, _MAX_LEVEL)
-            out.append(f"{'  ' * level}- {line}")
-        else:
-            out.append(line)
+    for paragraph, split_lines in paragraphs:
+        for line_idx, line in enumerate(split_lines):
+            if _LONE_PUNCT.match(line) and out:
+                out[-1] = out[-1].rstrip() + line
+                continue
+            if is_title:
+                # One heading per slide; further lines in the title shape are its
+                # continuation, not more headings.
+                out.append(f"## {line}" if not out else line)
+            elif re.match(r"^\d+\.\s+", line):
+                # Preserve explicit numbered lists directly as Markdown ordered lists.
+                out.append(line)
+            elif is_outline:
+                level = min(_level_of(paragraph) - base, _MAX_LEVEL)
+                if line_idx > 0 and re.match(r"^[•●○◦▪▫\-*]\s+", line):
+                    line = re.sub(r"^[•●○◦▪▫\-*]\s+", "", line)
+                out.append(f"{'  ' * level}- {line}")
+            else:
+                out.append(line)
     return out
 
 
@@ -220,7 +255,7 @@ def _with_emphasis(paragraph) -> str:
     """
     return emphasise(
         [
-            (r.text.replace("\v", " ").replace("\x0b", " "), bool(r.font.bold), bool(r.font.italic))
+            (r.text, bool(r.font.bold), bool(r.font.italic))
             for r in paragraph.runs
         ]
     )

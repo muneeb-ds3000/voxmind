@@ -201,6 +201,7 @@ export interface FileRead {
 export interface FileDetail extends FileRead {
   /** May contain `[Embedded image N: …]` blocks — see lib/utils/parseExtractedText. */
   extracted_text: string | null;
+  raw_extracted_text?: string | null;
   summary: string | null;
   explanation: string | null;
   extraction_method: ExtractionMethod | null;
@@ -376,6 +377,7 @@ export interface HistoryDetail {
   file_type: FileType;
   category: FileCategory;
   extracted_text: string | null;
+  raw_extracted_text?: string | null;
   summary: string | null;
   explanation: string | null;
   extraction_method: ExtractionMethod | null;

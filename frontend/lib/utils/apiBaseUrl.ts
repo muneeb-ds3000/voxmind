@@ -46,6 +46,11 @@ export interface DesktopFileActionResult {
   error?: string;
 }
 
+export interface DesktopDownloadPrefs {
+  askDownloadLocation: boolean;
+  lastDownloadDir: string | null;
+}
+
 export interface CudaDownloadState {
   status: 'idle' | 'downloading' | 'extracting' | 'installed' | 'error' | 'cancelled';
   backend: 'cuda_v12' | 'cuda_v13' | null;
@@ -118,6 +123,8 @@ export interface VoxMindDesktopBridge {
   openLogsFolder?: () => Promise<void> | void;
   openFile?: (filePath: string) => Promise<DesktopFileActionResult>;
   showInFolder?: (filePath: string) => Promise<DesktopFileActionResult>;
+  getDownloadPrefs?: () => Promise<DesktopDownloadPrefs>;
+  setAskDownloadLocation?: (enabled: boolean) => Promise<DesktopDownloadPrefs>;
   onDownloadComplete?: (
     callback: (payload: DesktopDownloadEvent) => void,
   ) => () => void;

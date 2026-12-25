@@ -41,6 +41,7 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     # same test applies. Measured first, because in a document that is mostly
     # bold, bold means nothing.
     use_bold = _bold_ratio(document) < headings.MAX_BOLD_RATIO
+    ordered_nums = _ordered_num_formats(document)
 
     # Blocks, not lines. Word paragraphs are separate blocks and Markdown joins
     # consecutive lines into one paragraph, so writing them out with a single
@@ -69,18 +70,20 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
         if not paragraph.text.strip():
             continue
         level = _heading_level(paragraph)
-        indent = _list_level(paragraph)
-        if not level and indent is None and use_bold and _is_bold_heading(paragraph):
+        list_info = _list_info(paragraph, ordered_nums)
+        if not level and list_info is None and use_bold and _is_bold_heading(paragraph):
             level = 2
 
         if level:
             blocks.append(f"{'#' * level} {paragraph.text.strip()}")
-        elif indent is not None:
-            bullet_line = f"{'  ' * indent}- {_with_emphasis(paragraph).strip()}"
-            if blocks and blocks[-1].lstrip().startswith("- "):
-                blocks[-1] += f"\n{bullet_line}"
+        elif list_info is not None:
+            indent, is_ordered = list_info
+            marker = "1." if is_ordered else "-"
+            item_line = f"{'  ' * indent}{marker} {_with_emphasis(paragraph).strip()}"
+            if blocks and _is_list_block(blocks[-1]):
+                blocks[-1] += f"\n{item_line}"
             else:
-                blocks.append(bullet_line)
+                blocks.append(item_line)
         else:
             blocks.append(_with_emphasis(paragraph).strip())
 
@@ -126,23 +129,122 @@ def _is_bold_heading(paragraph) -> bool:
     return headings.could_be_heading(paragraph.text.strip())
 
 
-def _list_level(paragraph) -> int | None:
-    """Nesting level if this paragraph is a list item, else ``None``.
+_ORDERED_NUM_FMTS = {
+    "decimal",
+    "decimalZero",
+    "lowerLetter",
+    "upperLetter",
+    "lowerRoman",
+    "upperRoman",
+}
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
-    Word stores the fact in the paragraph's numbering properties (``w:numPr``),
-    which is what both bulleted and numbered lists carry — the "List Paragraph"
-    style name is only a convention and plenty of documents bullet without it.
-    Reading the XML is the reliable test, and it is where the indent level lives
-    anyway.
+
+def _is_list_block(block: str) -> bool:
+    first = block.lstrip()
+    return first.startswith("- ") or bool(re.match(r"^\d+\.\s+", first))
+
+
+def _ordered_num_formats(document) -> dict[tuple[int, int], bool]:
+    """Map ``(numId, ilvl) -> is_ordered`` by reading ``word/numbering.xml``."""
+    out: dict[tuple[int, int], bool] = {}
+    try:
+        numbering_part = getattr(document.part, "numbering_part", None)
+        if numbering_part is None:
+            return out
+        root = numbering_part._element
+        abstract_fmts: dict[int, dict[int, bool]] = {}
+        for ab in root.findall(f"{_W_NS}abstractNum"):
+            ab_id_raw = ab.get(f"{_W_NS}abstractNumId")
+            if ab_id_raw is None:
+                continue
+            ab_id = int(ab_id_raw)
+            lvl_map: dict[int, bool] = {}
+            for lvl in ab.findall(f"{_W_NS}lvl"):
+                ilvl_raw = lvl.get(f"{_W_NS}ilvl")
+                if ilvl_raw is None:
+                    continue
+                fmt_el = lvl.find(f"{_W_NS}numFmt")
+                fmt_val = fmt_el.get(f"{_W_NS}val") if fmt_el is not None else ""
+                lvl_map[int(ilvl_raw)] = fmt_val in _ORDERED_NUM_FMTS
+            abstract_fmts[ab_id] = lvl_map
+
+        for num in root.findall(f"{_W_NS}num"):
+            num_id_raw = num.get(f"{_W_NS}numId")
+            ab_ref = num.find(f"{_W_NS}abstractNumId")
+            if num_id_raw is None or ab_ref is None:
+                continue
+            ab_ref_val = ab_ref.get(f"{_W_NS}val")
+            if ab_ref_val is None:
+                continue
+            num_id = int(num_id_raw)
+            ab_id = int(ab_ref_val)
+            for ilvl, is_ord in abstract_fmts.get(ab_id, {}).items():
+                out[(num_id, ilvl)] = is_ord
+    except Exception:  # noqa: BLE001 - missing or malformed numbering.xml
+        return {}
+    return out
+
+
+def _list_info(
+    paragraph, ordered_nums: dict[tuple[int, int], bool]
+) -> tuple[int, bool] | None:
+    """Return ``(indent_level, is_ordered)`` if this paragraph is a list item.
+
+    Checks direct paragraph ``w:numPr`` first, then inherits from ``paragraph.style``
+    (Word's built-in ``List Number`` / ``List Bullet`` styles carry numbering on
+    the style definition rather than inline on each paragraph).
     """
     try:
-        properties = paragraph._p.pPr
-        if properties is None or properties.numPr is None:
-            return None
-        level = properties.numPr.ilvl
-        return min(int(level.val) if level is not None and level.val is not None else 0, 2)
+        num_pr = None
+        properties = getattr(paragraph._p, "pPr", None)
+        if properties is not None and properties.numPr is not None:
+            num_pr = properties.numPr
+        else:
+            style = getattr(paragraph, "style", None)
+            seen = set()
+            while style is not None and id(style) not in seen:
+                seen.add(id(style))
+                st_ppr = getattr(getattr(style, "element", None), "pPr", None)
+                if st_ppr is not None and st_ppr.numPr is not None:
+                    num_pr = st_ppr.numPr
+                    break
+                style = getattr(style, "base_style", None)
+
+        if num_pr is not None:
+            level_el = num_pr.ilvl
+            num_el = num_pr.numId
+            ilvl = int(level_el.val) if level_el is not None and level_el.val is not None else 0
+            num_id = int(num_el.val) if num_el is not None and num_el.val is not None else None
+            is_ordered = (
+                bool(ordered_nums.get((num_id, ilvl), False))
+                if num_id is not None
+                else False
+            )
+            style_name = str(getattr(getattr(paragraph, "style", None), "name", "") or "")
+            if not is_ordered and style_name.startswith("List Number"):
+                is_ordered = True
+            return min(max(ilvl, 0), 2), is_ordered
+
+        # Final fallback for built-in Word list style names without embedded numbering.xml
+        style_name = str(getattr(getattr(paragraph, "style", None), "name", "") or "")
+        m_num = re.match(r"^List Number(?:\s+(\d+))?$", style_name)
+        if m_num:
+            depth = min(max(int(m_num.group(1) or 1) - 1, 0), 2)
+            return depth, True
+        m_bul = re.match(r"^List Bullet(?:\s+(\d+))?$", style_name)
+        if m_bul:
+            depth = min(max(int(m_bul.group(1) or 1) - 1, 0), 2)
+            return depth, False
+        return None
     except Exception:  # noqa: BLE001 - an unusual or malformed paragraph
         return None
+
+
+def _list_level(paragraph) -> int | None:
+    """Nesting level if this paragraph is a list item, else ``None``."""
+    info = _list_info(paragraph, {})
+    return info[0] if info is not None else None
 
 
 def _with_emphasis(paragraph) -> str:

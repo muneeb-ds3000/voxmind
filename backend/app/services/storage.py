@@ -36,6 +36,31 @@ def embedded_dir(user_id: int, file_id: int) -> Path:
     return file_dir(user_id, file_id) / "embedded"
 
 
+def raw_extracted_path(user_id: int, file_id: int) -> Path:
+    """Sidecar path holding the untouched pre-normalized extracted text."""
+    return file_dir(user_id, file_id) / "raw_extracted.md"
+
+
+def save_raw_extracted_text(user_id: int, file_id: int, text: str) -> None:
+    """Write untouched extracted text to a lightweight sidecar file (zero DB bloat)."""
+    if not text or not text.strip():
+        return
+    path = raw_extracted_path(user_id, file_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def read_raw_extracted_text(user_id: int, file_id: int) -> str | None:
+    """Read untouched pre-normalized extracted text if recorded for this upload."""
+    path = raw_extracted_path(user_id, file_id)
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
 def relative_original_path(user_id: int, file_id: int, ext: str) -> str:
     """Path to the original file, RELATIVE to STORAGE_DIR (forward slashes)."""
     ext = _normalize_ext(ext)

@@ -106,6 +106,7 @@ import {
   parseExtractedText,
   type ParsedImage,
 } from '@/lib/utils/parseExtractedText';
+import { normalizeExtractedStructure } from '@/lib/utils/structureNormalizer';
 import {
   isSavedStudyNote,
   normalizeHighlightText,
@@ -243,6 +244,7 @@ function FileDetailView({ fileId }: { fileId: number }) {
     [studyNotes],
   );
   const [isSplitView, setIsSplitView] = useState(false);
+  const [fullTextStyle, setFullTextStyle] = useState<'unified' | 'original'>('unified');
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const displayPopoverRef = useRef<HTMLDivElement>(null);
   const [copilotPrompt, setCopilotPrompt] = useState<string | null>(null);
@@ -341,6 +343,41 @@ function FileDetailView({ fileId }: { fileId: number }) {
     `audio:${mode}`,
     audioStaleSig,
   );
+
+  const { unifiedFullText, originalFullText, hasRawDiff } = useMemo(() => {
+    const stored = file?.extracted_text ?? null;
+    if (!stored) {
+      return { unifiedFullText: null, originalFullText: null, hasRawDiff: false };
+    }
+    const rawSidecar = file?.raw_extracted_text ?? null;
+    if (rawSidecar && rawSidecar.trim()) {
+      return {
+        unifiedFullText: stored,
+        originalFullText: rawSidecar,
+        hasRawDiff: rawSidecar.trim() !== stored.trim(),
+      };
+    }
+    // Existing pre-v3.34 uploads have no raw_extracted.md sidecar yet: compute
+    // the clean unified structure deterministically on the fly while preserving
+    // any embedded-image descriptions section intact.
+    const parsed = parseExtractedText(stored);
+    const cleaned = parsed.parseOk
+      ? formatExtractedTextWithImages(
+          normalizeExtractedStructure(parsed.body),
+          parsed.images,
+        )
+      : normalizeExtractedStructure(stored);
+    return {
+      unifiedFullText: cleaned,
+      originalFullText: stored,
+      hasRawDiff: cleaned.trim() !== stored.trim(),
+    };
+  }, [file?.extracted_text, file?.raw_extracted_text]);
+
+  const activeFullText =
+    fullTextStyle === 'original' && originalFullText !== null
+      ? originalFullText
+      : (unifiedFullText ?? file?.extracted_text ?? null);
 
   const isEditingAny = editing || editingSection !== null;
   const rewriteSelectionMutation = useRewriteSelection(fileId);
@@ -2106,7 +2143,41 @@ function FileDetailView({ fileId }: { fileId: number }) {
 
                   <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
-                  {/* Group 4: Find, Edit, History & Export */}
+                  {/* Group 4: Find, Full-Text Structure Toggle, Edit, History & Export */}
+                  {mode === 'full_text' && hasRawDiff && !isEditingAny && (
+                    <div
+                      role="group"
+                      aria-label="Full text formatting view"
+                      className="inline-flex items-center rounded-lg border border-line bg-paper-alt p-0.5 text-[11px] font-semibold"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setFullTextStyle('unified')}
+                        title="Clean unified headings, lists, and spacing (decorative symbols removed)"
+                        className={cn(
+                          'rounded-md px-2 py-1 transition-colors',
+                          fullTextStyle === 'unified'
+                            ? 'bg-card text-blue-ink shadow-2xs'
+                            : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        Unified
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFullTextStyle('original')}
+                        title="Exact text & symbols as extracted from the source file"
+                        className={cn(
+                          'rounded-md px-2 py-1 transition-colors',
+                          fullTextStyle === 'original'
+                            ? 'bg-card text-ink shadow-2xs'
+                            : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        Original
+                      </button>
+                    </div>
+                  )}
                   <Button
                     variant={findOpen ? 'secondary' : 'ghost'}
                     size="sm"
@@ -2406,7 +2477,7 @@ function FileDetailView({ fileId }: { fileId: number }) {
             ) : mode === 'full_text' ? (
               <ExtractedTextView
                 fileId={file.id}
-                text={file.extracted_text}
+                text={activeFullText}
                 embeddedImageCount={file.embedded_image_count}
                 imagesSectionId={IMAGES_SECTION_ID}
                 renderBody={(body, images) => (

@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Check, Copy, Download, KeyRound, Lock } from 'lucide-react';
 import { AboutSettingsTab } from '@/components/settings/AboutSettingsTab';
@@ -18,6 +18,7 @@ import { Modal } from '@/components/ui/Modal';
 import { useMotionDisabled } from '@/components/ui/Motion';
 import { Segmented } from '@/components/ui/Segmented';
 import { Skeleton } from '@/components/ui/States';
+import { Toggle } from '@/components/ui/Toggle';
 import { ApiError } from '@/lib/api/client';
 import { authApi, filesApi, systemApi, userApi } from '@/lib/api/endpoints';
 import { queryKeys, useFiles } from '@/lib/hooks/queries';
@@ -453,6 +454,27 @@ function DataTab() {
   const [typed, setTyped] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [askDownloadLocation, setAskDownloadLocation] = useState(true);
+  const [lastDownloadDir, setLastDownloadDir] = useState<string | null>(null);
+  const [hasDesktopDownloads, setHasDesktopDownloads] = useState(false);
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.getDownloadPrefs) return;
+    let active = true;
+    void bridge
+      .getDownloadPrefs()
+      .then((res) => {
+        if (!active || !res) return;
+        setHasDesktopDownloads(true);
+        setAskDownloadLocation(Boolean(res.askDownloadLocation));
+        setLastDownloadDir(res.lastDownloadDir ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const cacheQuery = useQuery({
     queryKey: ['system', 'cache'],
@@ -523,6 +545,37 @@ function DataTab() {
           — your files are already local.
         </p>
       </Card>
+
+      {hasDesktopDownloads && (
+        <Card className="p-6">
+          <h3 className="font-display text-h3 font-bold text-ink">Downloads</h3>
+          <div className="mt-3">
+            <Toggle
+              label="Ask where to save each download"
+              description="Opens Windows Save As whenever you export Word documents, audio, or diagrams so you can pick the folder. Turn off to save straight to Downloads."
+              checked={askDownloadLocation}
+              onChange={(next) => {
+                setAskDownloadLocation(next);
+                const bridge = getDesktopBridge();
+                void bridge
+                  ?.setAskDownloadLocation?.(next)
+                  .then((updated) => {
+                    if (updated) {
+                      setAskDownloadLocation(Boolean(updated.askDownloadLocation));
+                      setLastDownloadDir(updated.lastDownloadDir ?? null);
+                    }
+                  })
+                  .catch(() => undefined);
+              }}
+            />
+          </div>
+          {lastDownloadDir && (
+            <p className="mt-3 truncate text-caption text-muted" title={lastDownloadDir}>
+              Last chosen folder: <span className="font-mono text-ink">{lastDownloadDir}</span>
+            </p>
+          )}
+        </Card>
+      )}
 
       <Card className="p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">

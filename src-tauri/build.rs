@@ -8,6 +8,8 @@ fn main() {
             "desktop_open_logs_folder",
             "desktop_open_file",
             "desktop_show_in_folder",
+            "desktop_get_download_prefs",
+            "desktop_set_ask_download_location",
             "desktop_get_ollama_accel_state",
             "desktop_set_igpu_acceleration",
             "desktop_set_cuda_runner_enabled",

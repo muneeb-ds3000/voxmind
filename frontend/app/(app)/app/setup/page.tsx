@@ -75,6 +75,13 @@ function SetupWizardInner() {
   const [pickedTier, setPickedTier] = useState<Tier | null>(null);
   const [downloadStarted, setDownloadStarted] = useState(false);
 
+  // Always start Setup scrolled cleanly to the top below the desktop titlebar.
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [step]);
+
   const setup = useSetup();
   const tier = useTier();
 
@@ -119,7 +126,7 @@ function SetupWizardInner() {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-paper">
+    <div className="flex min-h-[calc(100dvh-var(--desktop-tb-h,0px))] flex-col bg-paper">
       {/* Minimal top bar with progress dots and an escape hatch. */}
       <header className="flex items-center justify-between px-5 py-4 sm:px-8">
         <div className="flex items-center gap-2">

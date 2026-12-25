@@ -34,7 +34,7 @@ from app.models.enums import FileCategory, FileType, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.models.uploaded_file import UploadedFile
 from app.services import job_progress, storage
-from app.services.extraction import artifact_cache
+from app.services.extraction import artifact_cache, structure_normalizer
 from app.services.extraction.extractors import (
     ExtractionResult,
     docx as docx_extractor,
@@ -200,10 +200,20 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
         logger.info("Skipping post-extraction write for cancelled/deleted pc_id=%s", pc.id)
         return
 
+    raw_text = result.text
+    unified_text = structure_normalizer.normalize_structure(
+        raw_text, file_type=file_type.value
+    )
+    if raw_text.strip():
+        try:
+            storage.save_raw_extracted_text(uf.user_id, uf.id, raw_text)
+        except Exception as exc:
+            logger.debug("Raw extraction sidecar skipped for file %s: %s", uf.id, exc)
+
     file_crud.set_extracted_text(
         db,
         pc,
-        result.text,
+        unified_text,
         embedded_image_count=result.embedded_image_count,
         page_count=result.page_count,
     )
@@ -216,7 +226,7 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
             db,
             file_id=uf.id,
             user_id=uf.user_id,
-            text=result.text,
+            text=unified_text,
             page_count=result.page_count,
             commit=True,
         )
