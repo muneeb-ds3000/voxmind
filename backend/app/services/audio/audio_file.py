@@ -31,7 +31,7 @@ from pathlib import Path
 from app.core.config import settings
 from app.models.enums import OutputMode
 from app.services import job_progress
-from app.services.audio import segment_cache
+from app.services.audio import narration_prosody, segment_cache
 from app.services.audio.tts.base import AudioData, TTSEngine
 
 # Sentence-ending punctuation (optionally a closing quote/bracket) + whitespace —
@@ -149,19 +149,39 @@ def _engine_workers(engine: TTSEngine, total_segments: int) -> int:
         return 1
 
 
-def _synthesize_one_segment(engine: TTSEngine, segment: str) -> AudioData:
+def _synthesize_one_segment(
+    engine: TTSEngine, segment: str | narration_prosody.ProsodySegment
+) -> AudioData:
     """Synthesize one segment with content-addressed per-segment disk caching (A2)."""
-    cached = segment_cache.load_cached_segment(engine, segment)
+    if isinstance(segment, narration_prosody.ProsodySegment):
+        synth_units = getattr(engine, "synthesize_units", None)
+        if callable(synth_units):
+            cache_key = segment.cache_key_material()
+            cached = segment_cache.load_cached_segment(
+                engine, segment.text, key_override=cache_key
+            )
+            if cached is not None:
+                return cached
+            block = synth_units(segment.units)
+            segment_cache.save_cached_segment(
+                engine, segment.text, block, key_override=cache_key
+            )
+            return block
+        seg_text = segment.text
+    else:
+        seg_text = segment
+
+    cached = segment_cache.load_cached_segment(engine, seg_text)
     if cached is not None:
         return cached
-    block = engine.synthesize(segment)
-    segment_cache.save_cached_segment(engine, segment, block)
+    block = engine.synthesize(seg_text)
+    segment_cache.save_cached_segment(engine, seg_text, block)
     return block
 
 
 def _iter_synthesized_segments(
     engine: TTSEngine,
-    segments: list[str],
+    segments: list[str] | list[narration_prosody.ProsodySegment],
     progress_id: int | None,
     *,
     pop_priority_index: Callable[[], int | None] | None = None,
@@ -390,9 +410,12 @@ def render_with_timings(
     on_segment: Callable[[AudioData, list[dict[str, object]], int, int], None] | None = None,
     pop_priority_index: Callable[[], int | None] | None = None,
     on_priority_segment: Callable[[int, AudioData], None] | None = None,
+    prosody_segments: list[narration_prosody.ProsodySegment] | None = None,
 ) -> tuple[str, float, list[dict[str, object]]]:
     """Synthesize ``text`` streaming PCM frames directly to disk, return ``(engine_name, duration, timings)``."""
-    segments = segment_text(text)
+    segments: list[str] | list[narration_prosody.ProsodySegment] = (
+        prosody_segments if prosody_segments is not None else segment_text(text)
+    )
     if not segments:
         raise ValueError("No text to synthesize.")
 
@@ -426,7 +449,12 @@ def render_with_timings(
             if block.pcm:
                 wav_handle.writeframes(block.pcm)
 
-            added_timings = _collect_segment_timings(block, segment, cursor)
+            seg_label = (
+                segment.text
+                if isinstance(segment, narration_prosody.ProsodySegment)
+                else segment
+            )
+            added_timings = _collect_segment_timings(block, seg_label, cursor)
             timings.extend(added_timings)
             cursor += block.duration_seconds
             if progress_id is not None:

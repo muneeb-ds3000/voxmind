@@ -2483,6 +2483,7 @@ function FileDetailView({ fileId }: { fileId: number }) {
                 renderBody={(body, images) => (
                   <MutableMarkdown
                     fileId={file.id}
+                    fileType={file.file_type}
                     activeMode={mode}
                     hasAudio={Boolean(
                       existingAudio ||
@@ -2513,6 +2514,7 @@ function FileDetailView({ fileId }: { fileId: number }) {
               // headings and bullets; render that structure with narration muting.
               <MutableMarkdown
                 fileId={file.id}
+                fileType={file.file_type}
                 activeMode={mode}
                 hasAudio={Boolean(
                   existingAudio ||

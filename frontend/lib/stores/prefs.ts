@@ -16,7 +16,16 @@ export type ViewMode = 'grid' | 'list';
 export type LibraryCardStyle = 'minimal' | 'preview';
 export type MotionPref = 'system' | 'reduced';
 export type ReadingMode = 'standard' | 'bionic' | 'dyslexic';
+export type ReadingLayoutPreset = 'auto' | 'study' | 'academic' | 'book' | 'slides';
 export type ReadAlongHighlightColor = 'blue' | 'mint' | 'violet' | 'amber' | 'rose';
+
+const VALID_LAYOUT_PRESETS: ReadonlySet<string> = new Set([
+  'auto',
+  'study',
+  'academic',
+  'book',
+  'slides',
+]);
 export type AppTheme = 'paper' | 'sepia' | 'sage' | 'dark' | 'midnight' | 'nord' | 'system';
 
 export interface ReadAlongHighlightMeta {
@@ -143,6 +152,7 @@ export interface Prefs {
   libraryView: ViewMode;
   libraryCardStyle: LibraryCardStyle;
   readingMode: ReadingMode;
+  readingLayoutPreset: ReadingLayoutPreset;
   readAlongHighlightColor: ReadAlongHighlightColor;
   theme: AppTheme;
   autoLockMinutes: AutoLockMinutes;
@@ -162,6 +172,7 @@ const DEFAULTS: Prefs = {
   libraryView: 'grid',
   libraryCardStyle: 'minimal',
   readingMode: 'standard',
+  readingLayoutPreset: 'auto',
   readAlongHighlightColor: 'blue',
   theme: 'paper',
   autoLockMinutes: 0,
@@ -217,6 +228,12 @@ function read(): Prefs {
       merged.libraryCardStyle !== 'preview'
     ) {
       merged.libraryCardStyle = 'minimal';
+    }
+    if (
+      typeof merged.readingLayoutPreset !== 'string' ||
+      !VALID_LAYOUT_PRESETS.has(merged.readingLayoutPreset)
+    ) {
+      merged.readingLayoutPreset = 'auto';
     }
     return merged;
   } catch {

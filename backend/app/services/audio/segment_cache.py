@@ -22,7 +22,7 @@ from app.services.audio.tts.base import AudioData, ChunkTiming
 
 logger = logging.getLogger(__name__)
 
-_CACHE_VERSION = "v1"
+_CACHE_VERSION = "v2"
 _MAX_CACHE_ENTRIES = 2000
 _MAX_CACHE_BYTES = 500 * 1024 * 1024  # 500 MB automatic LRU disk ceiling
 _PRUNE_LOCK = threading.Lock()
@@ -45,12 +45,15 @@ def _is_cacheable_engine(engine: object) -> bool:
 def segment_cache_key(
     engine: object,
     text: str,
+    *,
+    key_override: str | None = None,
 ) -> str:
     name = str(getattr(engine, "name", "tts") or "tts").strip().lower()
     voice = str(getattr(engine, "_voice", getattr(engine, "voice", "default")) or "default").strip().lower()
     lang = str(getattr(engine, "_lang_code", getattr(engine, "lang_code", "a")) or "a").strip().lower()
     rate = int(getattr(engine, "sample_rate", 24000) or 24000)
-    raw = f"{_CACHE_VERSION}|{name}|{voice}|{lang}|{rate}|{text.strip()}"
+    payload = key_override if key_override is not None else text.strip()
+    raw = f"{_CACHE_VERSION}|{name}|{voice}|{lang}|{rate}|{payload}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -59,11 +62,13 @@ def _paths_for(key: str) -> tuple[Path, Path]:
     return bucket / f"{key}.pcm", bucket / f"{key}.json"
 
 
-def load_cached_segment(engine: object, text: str) -> AudioData | None:
+def load_cached_segment(
+    engine: object, text: str, *, key_override: str | None = None
+) -> AudioData | None:
     """Return cached ``AudioData`` (PCM16 + timings) if present and valid."""
     if not _is_cacheable_engine(engine):
         return None
-    key = segment_cache_key(engine, text)
+    key = segment_cache_key(engine, text, key_override=key_override)
     pcm_path, meta_path = _paths_for(key)
     if not (pcm_path.is_file() and meta_path.is_file()):
         return None
@@ -159,11 +164,17 @@ def cache_stats() -> dict[str, int]:
     return {"bytes": total_bytes, "entries": entries}
 
 
-def save_cached_segment(engine: object, text: str, audio: AudioData) -> None:
+def save_cached_segment(
+    engine: object,
+    text: str,
+    audio: AudioData,
+    *,
+    key_override: str | None = None,
+) -> None:
     """Atomically store one synthesized segment's PCM + timings on disk."""
     if not _is_cacheable_engine(engine) or not audio.pcm:
         return
-    key = segment_cache_key(engine, text)
+    key = segment_cache_key(engine, text, key_override=key_override)
     pcm_path, meta_path = _paths_for(key)
     nonce = f"{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}"
     tmp_pcm = pcm_path.with_name(f".{key}.{nonce}.tmp.pcm")

@@ -180,6 +180,70 @@ class KokoroEngine:
         pcm = _concat_float_to_pcm(chunks)
         return AudioData(pcm=pcm, sample_rate=self.sample_rate, timings=tuple(timings))
 
+    def synthesize_units(self, units: list[Any] | tuple[Any, ...]) -> AudioData:
+        """Synthesize expressive ``ProsodyUnit`` directives (pauses, pacing & voice depth)."""
+        from app.services.audio.narration_prosody import pcm_silence_bytes
+        from app.services.audio.tts import kokoro_onnx_backend
+        from app.services.audio.tts.base import ChunkTiming
+
+        active = [u for u in units if getattr(u, "text", "").strip()]
+        if not active:
+            return AudioData(pcm=b"", sample_rate=self.sample_rate, timings=())
+
+        if kokoro_onnx_backend.should_use_onnx(requested_device=self._device):
+            try:
+                use_gpu = None if self._device is None else (self._device != "cpu")
+                pcm, timings, engine_label = kokoro_onnx_backend.synthesize_prosody_units(
+                    active,
+                    self._voice,
+                    self._lang_code,
+                    use_gpu=use_gpu,
+                    workers_hint=self.parallel_workers(),
+                )
+                self.name = engine_label
+                return AudioData(
+                    pcm=pcm, sample_rate=self.sample_rate, timings=timings
+                )
+            except Exception as exc:  # noqa: BLE001 - safe PyTorch fallback
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "Kokoro ONNX prosody synthesis failed (%s); falling back to PyTorch pipeline.",
+                    exc,
+                )
+                self.name = "kokoro"
+
+        pcm_parts: list[bytes] = []
+        timings_out: list[ChunkTiming] = []
+        cursor = 0.0
+        for u in active:
+            u_voice = getattr(u, "voice_override", None) or self._voice
+            blk = self.synthesize_with_voice(str(u.text), u_voice)
+            rate = blk.sample_rate or self.sample_rate
+            pb = pcm_silence_bytes(int(getattr(u, "pause_before_ms", 0) or 0), rate)
+            pa = pcm_silence_bytes(int(getattr(u, "pause_after_ms", 0) or 0), rate)
+            pb_dur = float(len(pb) // 2) / float(rate)
+            pa_dur = float(len(pa) // 2) / float(rate)
+            if pb:
+                pcm_parts.append(pb)
+            pcm_parts.append(blk.pcm)
+            if pa:
+                pcm_parts.append(pa)
+            start_t = cursor + pb_dur
+            timings_out.append(
+                ChunkTiming(
+                    text=str(u.text).strip(),
+                    start_time=round(start_t, 3),
+                    end_time=round(start_t + blk.duration_seconds, 3),
+                )
+            )
+            cursor += pb_dur + blk.duration_seconds + pa_dur
+        return AudioData(
+            pcm=b"".join(pcm_parts),
+            sample_rate=self.sample_rate,
+            timings=tuple(timings_out),
+        )
+
     def set_voice(self, voice: str | None) -> None:
         """Switch voice (and reload pipeline automatically if accent switches a <-> b)."""
         resolved = voices.resolve(voice)

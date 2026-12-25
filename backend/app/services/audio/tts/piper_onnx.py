@@ -321,5 +321,78 @@ class PiperTurboEngine:
             timings=tuple(timings),
         )
 
+    def synthesize_units(self, units: list[Any] | tuple[Any, ...]) -> AudioData:
+        """Synthesize structured ``ProsodyUnit`` directives using per-unit pacing & exact pauses."""
+        import numpy as np
+        from app.services.audio.narration_prosody import pcm_silence_bytes
+
+        active = [u for u in units if getattr(u, "text", "").strip()]
+        if not active:
+            return AudioData(pcm=b"", sample_rate=self.sample_rate)
+
+        sess, cfg, has_sid = _load_session(workers_hint=self.parallel_workers())
+        audio_cfg = cfg.get("audio") or {}
+        sr = int(audio_cfg.get("sample_rate") or 22050)
+        self.sample_rate = sr
+        inf_cfg = cfg.get("inference") or {}
+        noise_scale = float(inf_cfg.get("noise_scale", 0.667))
+        base_length_scale = float(inf_cfg.get("length_scale", 1.0))
+        noise_w = float(inf_cfg.get("noise_w", 0.8))
+        id_map: dict[str, list[int]] = cfg.get("phoneme_id_map") or {}
+        espeak_voice = str((cfg.get("espeak") or {}).get("voice") or "en-us")
+
+        texts = [str(u.text).strip() for u in active]
+        phoneme_batch = _phonemize_batch(texts, espeak_voice=espeak_voice)
+        sid_arr = np.array([0], dtype=np.int64) if has_sid else None
+
+        pcm_parts: list[bytes] = []
+        timings: list[ChunkTiming] = []
+        cursor = 0.0
+        for unit, sentence, phonemes in zip(active, texts, phoneme_batch):
+            ids = _phonemes_to_ids(phonemes, id_map)
+            if len(ids) <= 2:
+                continue
+            speed = max(0.75, min(1.35, float(getattr(unit, "speed", 1.0) or 1.0)))
+            unit_len_scale = max(0.75, min(1.35, base_length_scale / speed))
+            scales = np.array([noise_scale, unit_len_scale, noise_w], dtype=np.float32)
+            inp = np.array([ids], dtype=np.int64)
+            inp_len = np.array([len(ids)], dtype=np.int64)
+            feed: dict[str, Any] = {
+                "input": inp,
+                "input_lengths": inp_len,
+                "scales": scales,
+            }
+            if sid_arr is not None:
+                feed["sid"] = sid_arr
+            outputs = sess.run(None, feed)
+            wav = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
+            if wav.size == 0:
+                continue
+            pb_bytes = pcm_silence_bytes(int(getattr(unit, "pause_before_ms", 0) or 0), sr)
+            pa_bytes = pcm_silence_bytes(int(getattr(unit, "pause_after_ms", 0) or 0), sr)
+            pb_dur = float(len(pb_bytes) // 2) / float(sr)
+            pa_dur = float(len(pa_bytes) // 2) / float(sr)
+            dur = float(wav.size) / float(sr)
+            if pb_bytes:
+                pcm_parts.append(pb_bytes)
+            pcm_parts.append(pcm16_from_float(wav))
+            if pa_bytes:
+                pcm_parts.append(pa_bytes)
+            start_t = cursor + pb_dur
+            timings.append(
+                ChunkTiming(
+                    text=sentence,
+                    start_time=round(start_t, 3),
+                    end_time=round(start_t + dur, 3),
+                )
+            )
+            cursor += pb_dur + dur + pa_dur
+
+        return AudioData(
+            pcm=b"".join(pcm_parts),
+            sample_rate=sr,
+            timings=tuple(timings),
+        )
+
     def close(self) -> None:
         pass

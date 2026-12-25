@@ -54,7 +54,16 @@ _SLIDE_STUB_RE = re.compile(r"^##\s+Slide\s+\d+\s*$", re.IGNORECASE)
 _WHOLE_BOLD_LINE_RE = re.compile(r"^\*\*([^*\n]{4,140})\*\*$")
 _ORDERED_ITEM_RE = re.compile(r"^([ \t]*)(\d+)\.\s+(.*)$")
 _UNORDERED_ITEM_RE = re.compile(r"^([ \t]*)[-*+]\s+(.*)$")
+_HORIZONTAL_RULE_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_CALLOUT_ICON_LEAD_RE = re.compile(
+    r"^[ \t]*[\U0001F449\U0001F4CC\U0001F4A1\u26A0\u2757\U0001F511\U0001F4DD\U0001F3AF\u2139]\ufe0f?\s+"
+)
+_CALLOUT_LABEL_RE = re.compile(
+    r"^(?:\*\*)?(?:Important(?:\s+\w+){0,3}|Exam\s+(?:line|phrase|tip|note|point)|"
+    r"Key\s+(?:takeaway|point|note)|Note|Tip|Warning|Remember)\s*:(?:\*\*)?\s+\S",
+    re.IGNORECASE,
+)
 
 _VISUAL_SLIDE_NOTE = (
     "*Visual slide — run Analyze images to extract text and descriptions from this slide.*"
@@ -62,14 +71,20 @@ _VISUAL_SLIDE_NOTE = (
 
 
 def _strip_decorative_glyphs(line: str) -> str:
-    cleaned = _DECORATIVE_GLYPH_RE.sub("", line)
-    # Clean leftover double spaces where an inline emoji used to sit
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    # Fix leading space after bullet/heading markers caused by removed prefix emoji
-    cleaned = re.sub(r"^(#{1,6})\s+", r"\1 ", cleaned)
-    cleaned = re.sub(r"^([ \t]*[-*+])\s+", r"\1 ", cleaned)
-    cleaned = re.sub(r"^([ \t]*\d+\.)\s+", r"\1 ", cleaned)
-    return cleaned.rstrip()
+    # Preserve leading indentation (critical for nested 4-space Markdown lists!).
+    indent_m = re.match(r"^([ \t]*)", line)
+    leading = indent_m.group(1) if indent_m else ""
+    body = line[len(leading) :]
+    body = _DECORATIVE_GLYPH_RE.sub("", body)
+    # Clean leftover double spaces inside text where an inline emoji used to sit
+    body = re.sub(r"[ \t]{2,}", " ", body)
+    # Fix extra space after bullet/heading markers caused by removed prefix emoji
+    body = re.sub(r"^(#{1,6})\s+", r"\1 ", body)
+    body = re.sub(r"^([-*+])\s+", r"\1 ", body)
+    body = re.sub(r"^(\d+\.)\s+", r"\1 ", body)
+    if not body.strip():
+        return ""
+    return (leading + body.lstrip(" \t")).rstrip() if not leading else (leading + body.lstrip(" \t")).rstrip()
 
 
 def _merge_adjacent_emphasis(line: str) -> str:
@@ -160,13 +175,25 @@ def normalize_structure(text: str, *, file_type: str | None = None) -> str:
             continue
 
         line = raw_line.replace("\u00a0", " ").replace("\u200b", "")
+        if _HORIZONTAL_RULE_RE.match(line):
+            cleaned_lines.append("---")
+            continue
+
+        had_callout_icon = bool(_CALLOUT_ICON_LEAD_RE.match(line))
+
         # Normalize leading decorative bullet ornaments into real Markdown bullets
         m_bul = _LEADING_BULLET_RE.match(line)
         if m_bul:
-            indent_spaces = len(m_bul.group("indent").replace("\t", "  "))
-            depth = min(indent_spaces // 2, 2)
+            indent_spaces = len(m_bul.group("indent").replace("\t", "    "))
+            depth = min(max(1 if indent_spaces >= 2 else 0, indent_spaces // 4), 2)
             rest = line[m_bul.end() :]
-            line = f"{'  ' * depth}- {rest}"
+            line = f"{'    ' * depth}- {rest}"
+        else:
+            # Upgrade legacy 2-space nested list indents (`  - sub`) to CommonMark 4-space
+            # indents so sub-bullets stay nested cleanly beneath 3-char ordered markers (`1. `).
+            m_ind = re.match(r"^( {2,3})([-*+]|\d+\.)\s+(.*)$", line)
+            if m_ind:
+                line = f"    {m_ind.group(2)} {m_ind.group(3)}"
 
         line = _strip_decorative_glyphs(line)
         line = _merge_adjacent_emphasis(line)
@@ -174,6 +201,25 @@ def normalize_structure(text: str, *, file_type: str | None = None) -> str:
         # Skip lines that became empty after removing standalone decorative icons
         if raw_line.strip() and not line.strip():
             continue
+
+        # Convert callout / exam-note paragraphs into subtle Markdown blockquotes
+        # so removing emoji markers never flattens their visual emphasis.
+        stripped_cur = line.strip()
+        if (
+            not stripped_cur.startswith((">", "#", "-", "*", "+"))
+            and not _ORDERED_ITEM_RE.match(line)
+            and (
+                (had_callout_icon and len(stripped_cur) >= 12)
+                or _CALLOUT_LABEL_RE.match(stripped_cur)
+            )
+        ):
+            line = f"> {stripped_cur}"
+        elif (
+            stripped_cur.startswith("**")
+            and not _WHOLE_BOLD_LINE_RE.match(stripped_cur)
+            and (had_callout_icon or _CALLOUT_LABEL_RE.match(stripped_cur))
+        ):
+            line = f"> {stripped_cur}"
 
         expanded = _split_inline_numbered_run(line)
         if len(expanded) > 1:
@@ -318,6 +364,14 @@ def normalize_structure(text: str, *, file_type: str | None = None) -> str:
             continue
         if re.match(r"^#{1,6}\s*$", line):
             continue
+        if line.strip() == "---":
+            # Avoid leading orphan rule or consecutive duplicate rules
+            prev_non_blank = next((x for x in reversed(compact) if x.strip()), None)
+            if prev_non_blank is None or prev_non_blank == "---":
+                continue
+            blank_run = 0
+            compact.append("---")
+            continue
         if not line.strip():
             blank_run += 1
             if blank_run <= 1 and compact:
@@ -325,6 +379,9 @@ def normalize_structure(text: str, *, file_type: str | None = None) -> str:
         else:
             blank_run = 0
             compact.append(line)
+
+    while compact and (not compact[-1].strip() or compact[-1].strip() == "---"):
+        compact.pop()
 
     normalized = "\n".join(compact).strip()
     if normalized and text.endswith("\n") and f"{normalized}\n" == text:

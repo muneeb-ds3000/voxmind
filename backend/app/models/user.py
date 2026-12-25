@@ -114,6 +114,11 @@ class User(Base):
         String(24), nullable=False, default="kokoro", server_default="kokoro"
     )
 
+    # Narration prosody style: "auto" (story/play auto-detect), "standard", or "story".
+    tts_narration_style: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="auto", server_default="auto"
+    )
+
     # Opt-in Fast Mode for Tiers A/B: routes LLM tasks to lighter local weights
     # (Tier B Qwen 3.5 4B or Tier C Qwen 3.5 2B on Tier A; Tier C on Tier B).
     ai_fast_mode: Mapped[bool] = mapped_column(

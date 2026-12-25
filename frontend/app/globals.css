@@ -387,10 +387,105 @@ input[type='password']::-ms-clear {
     margin-top: 1em;
   }
 
-  /* Virtualize layout & paint of offscreen paragraphs in 100+ page documents (A4) */
-  [data-mutable-block] {
+  /* Virtualize layout & paint of offscreen top-level blocks in 100+ page documents (A4).
+     Scoped to `div[data-mutable-block]` only (never `li[data-mutable-block]`):
+     `content-visibility: auto` implies `contain: paint style`, which would clip
+     outside `::marker` bullets/numbers and reset `<ol>` list-item counters. */
+  div[data-mutable-block] {
     content-visibility: auto;
     contain-intrinsic-size: auto 72px;
+  }
+
+  /* Multi-level list hierarchy & markers inside MutableMarkdown */
+  .reading-column ul.vm-md-ul {
+    list-style-type: disc;
+  }
+  .reading-column ul.vm-md-ul ul.vm-md-ul,
+  .reading-column ol.vm-md-ol ul.vm-md-ul {
+    list-style-type: circle;
+    margin-top: 0.4rem;
+    margin-bottom: 0.25rem;
+  }
+  .reading-column ul.vm-md-ul ul.vm-md-ul ul.vm-md-ul,
+  .reading-column ol.vm-md-ol ul.vm-md-ul ul.vm-md-ul {
+    list-style-type: square;
+  }
+  .reading-column ol.vm-md-ol {
+    list-style-type: decimal;
+  }
+  .reading-column ol.vm-md-ol > li::marker {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .reading-column ul.vm-md-ul > li::marker {
+    color: var(--muted);
+  }
+  .reading-column ol.vm-md-ol ol.vm-md-ol {
+    list-style-type: lower-alpha;
+    margin-top: 0.4rem;
+    margin-bottom: 0.25rem;
+  }
+  .reading-column ol.vm-md-ol ol.vm-md-ol ol.vm-md-ol {
+    list-style-type: lower-roman;
+  }
+  .reading-column li[data-mutable-block] > div > .vm-block-p:first-child {
+    margin-top: 0;
+  }
+  .reading-column li[data-mutable-block] .vm-block-p {
+    margin-top: 0.35rem;
+  }
+
+  /* Adaptive document archetype rhythm (Auto / Study / Academic / Book / Slides) */
+  .reading-column[data-doc-archetype='study'] .vm-block-h2:not(:first-child) {
+    margin-top: 2rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  }
+  .reading-column[data-doc-archetype='study'] hr.vm-md-hr + .vm-block-h2 {
+    margin-top: 0.65rem;
+    padding-top: 0;
+    border-top: none;
+  }
+  .reading-column[data-doc-archetype='academic'] .vm-block-h2 {
+    margin-top: 1.85rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  }
+  .reading-column[data-doc-archetype='academic'] .vm-block-p {
+    margin-top: 0.8rem;
+  }
+  .reading-column[data-doc-archetype='book'] .vm-block-h1,
+  .reading-column[data-doc-archetype='book'] .vm-block-h2 {
+    margin-top: 2.35rem;
+    margin-bottom: 1rem;
+    text-align: center;
+    letter-spacing: 0.015em;
+  }
+  .reading-column[data-doc-archetype='book'] .vm-block-p {
+    margin-top: 1rem;
+  }
+  .reading-column[data-doc-archetype='book'] hr.vm-md-hr {
+    margin-top: 2rem;
+    margin-bottom: 2rem;
+    border: none;
+    height: auto;
+    text-align: center;
+  }
+  .reading-column[data-doc-archetype='book'] hr.vm-md-hr::after {
+    content: '· · ·';
+    display: block;
+    letter-spacing: 0.6em;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .reading-column[data-doc-archetype='slides'] .vm-block-h2:not(:first-child) {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+  }
+  .reading-column[data-doc-archetype='slides'] .vm-block-h2 h2 {
+    border-left: 3px solid var(--blue);
+    padding-left: 0.65rem;
   }
 }
 

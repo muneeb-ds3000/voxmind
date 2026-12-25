@@ -511,11 +511,12 @@ class HardwareTtsWorkerClient:
         text: str,
         voice: str,
         lang: str,
+        units: list[dict[str, object]] | None = None,
     ) -> tuple[bytes, tuple[ChunkTiming, ...], str]:
         with self._lock:
             proc = self._ensure_started()
             assert proc.stdin is not None and proc.stdout is not None
-            payload = {
+            payload: dict[str, object] = {
                 "cmd": "synth",
                 "model_file": str(model_file),
                 "voices_file": str(voices_file),
@@ -523,6 +524,8 @@ class HardwareTtsWorkerClient:
                 "voice": voice,
                 "lang": lang,
             }
+            if units:
+                payload["units"] = units
             proc.stdin.write(json.dumps(payload) + "\n")
             proc.stdin.flush()
             resp_line = ""

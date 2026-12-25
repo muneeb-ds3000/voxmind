@@ -30,6 +30,8 @@ def test_normalizer_cleans_docx_emojis_promotes_title_and_nests_subsections():
     assert "### Verification" in out
     assert "### Validation" in out
     assert "- Ensures software is built **correctly**" in out
+    assert "> **Important exam line:** Testing finds errors" in out
+    assert '> **Exam phrase:** *"Are we building the product right?"*' in out
 
 
 def test_normalizer_splits_smashed_pptx_lists_merges_bold_and_notes_visual_slides():
@@ -76,19 +78,52 @@ def test_normalizer_repairs_broken_numbered_continuations_and_preserves_code_and
 
 def test_docx_extractor_distinguishes_ordered_vs_bulleted_lists(tmp_path: Path):
     import docx
+    from docx.oxml import parse_xml
 
     doc = docx.Document()
     doc.add_heading("Testing Strategy", level=1)
     doc.add_paragraph("First ordered step", style="List Number")
     doc.add_paragraph("Second ordered step", style="List Number")
     doc.add_paragraph("Bullet detail", style="List Bullet")
+
+    # Word VML horizontal topic rule (<v:rect o:hr="t"/>)
+    hr_para = doc.add_paragraph("")
+    hr_para._p.append(
+        parse_xml(
+            '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+            ' xmlns:v="urn:schemas-microsoft-com:vml"'
+            ' xmlns:o="urn:schemas-microsoft-com:office:office">'
+            '<w:pict><v:rect style="width:0;height:1.5pt" o:hr="t"/></w:pict></w:r>'
+        )
+    )
+    doc.add_heading("Next Topic", level=2)
+    doc.add_paragraph("Final paragraph")
+
     p = tmp_path / "lists.docx"
     doc.save(str(p))
 
     res = docx_extractor.extract(p)
     assert "1. First ordered step" in res.text
-    assert "1. Second ordered step" in res.text
+    assert "2. Second ordered step" in res.text
     assert "- Bullet detail" in res.text
+    assert "\n---\n" in res.text
+
+
+def test_normalizer_preserves_four_space_nested_list_indentation_and_rules():
+    raw = (
+        "## 3. Strategic Approach\n\n"
+        "1. **Technical reviews before testing**\n"
+        "    - Many errors are removed early\n"
+        "2. **Testing starts small**\n"
+        "  - Legacy 2-space nested bullet upgraded cleanly\n\n"
+        "---\n\n"
+        "---\n\n"
+        "## 4. Verification\n"
+    )
+    out = structure_normalizer.normalize_structure(raw, file_type="docx")
+    assert "1. **Technical reviews before testing**\n    - Many errors are removed early" in out
+    assert "2. **Testing starts small**\n    - Legacy 2-space nested bullet upgraded cleanly" in out
+    assert out.count("\n---\n") == 1
 
 
 def test_pptx_extractor_splits_soft_break_numbered_items(tmp_path: Path):

@@ -12,6 +12,7 @@ import { userApi } from '@/lib/api/endpoints';
 import { useVoices } from '@/lib/hooks/queries';
 import { useAuthStore } from '@/lib/stores/auth';
 import { CURATED_THEMES, READ_ALONG_HIGHLIGHT_COLORS, setPref, usePrefs } from '@/lib/stores/prefs';
+import { READING_LAYOUT_PRESETS } from '@/lib/utils/documentArchetype';
 import { cn } from '@/lib/utils/cn';
 
 /* ------------------------------------------------------------- Reading/audio */
@@ -134,6 +135,24 @@ export function ReadingSettingsTab() {
           />
         </Row>
 
+        <Row
+          label="Document layout"
+          hint={
+            READING_LAYOUT_PRESETS.find((p) => p.id === prefs.readingLayoutPreset)?.hint ??
+            'Matches spacing & hierarchy automatically to study notes, papers, books, or slides.'
+          }
+        >
+          <Segmented
+            label="Document layout"
+            value={prefs.readingLayoutPreset}
+            onChange={(v) => setPref('readingLayoutPreset', v)}
+            options={READING_LAYOUT_PRESETS.map((p) => ({
+              value: p.id,
+              label: p.shortLabel,
+            }))}
+          />
+        </Row>
+
         <Row label="Line spacing">
           <Segmented
             label="Line spacing"
@@ -151,6 +170,7 @@ export function ReadingSettingsTab() {
       <div className="space-y-6">
         <Card className="space-y-6 p-6">
           <VoiceRow />
+          <NarrationStyleRow />
           <ReadAlongHighlightRow />
           <CodeNarrationRow />
 
@@ -244,6 +264,60 @@ function ReadAlongHighlightRow() {
           );
         })}
       </div>
+    </Row>
+  );
+}
+
+function NarrationStyleRow() {
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const [saving, setSaving] = useState(false);
+
+  if (!user) return null;
+
+  const current = (user.tts_narration_style ?? 'auto') as 'auto' | 'standard' | 'story';
+
+  const hints: Record<'auto' | 'standard' | 'story', string> = {
+    auto: 'Automatically adds dramatic pauses, dynamic pacing, dialogue warmth, and multi-voice casts for novels and plays; keeps crisp pacing for study notes.',
+    standard: 'Clean, steady studio pacing with natural breath pauses for textbooks, slides, and technical documents.',
+    story: 'Expressive audiobook pauses, chapter beats, dialogue tone contrast, and multi-character voices for plays.',
+  };
+
+  const choose = async (nextStyle: 'auto' | 'standard' | 'story') => {
+    if (nextStyle === current || saving) return;
+    setSaving(true);
+    const previous = user.tts_narration_style;
+    setUser({ ...user, tts_narration_style: nextStyle });
+    try {
+      const updated = await userApi.updateNarrationStyle(user.name, nextStyle);
+      setUser(updated);
+      toast.success(
+        nextStyle === 'story'
+          ? 'Narration style set to Story & Play.'
+          : nextStyle === 'standard'
+            ? 'Narration style set to Standard.'
+            : 'Narration style set to Auto.',
+      );
+    } catch {
+      setUser({ ...user, tts_narration_style: previous });
+      toast.error('Couldn’t update narration style. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Row label="Narration style" hint={hints[current]}>
+      <Segmented<'auto' | 'standard' | 'story'>
+        label="Narration style"
+        value={current}
+        onChange={choose}
+        options={[
+          { value: 'auto', label: 'Auto' },
+          { value: 'standard', label: 'Standard' },
+          { value: 'story', label: 'Story & Play' },
+        ]}
+      />
     </Row>
   );
 }

@@ -42,7 +42,7 @@ from app.crud import user as user_crud
 from app.models.enums import OutputMode, ProcessingStatus
 from app.models.processed_content import ProcessedContent
 from app.services import ai_queue, job_progress
-from app.services.audio import audio_file, live_stream, narration_prefs
+from app.services.audio import audio_file, live_stream, narration_prefs, narration_prosody
 from app.services.audio.tts.base import AudioData
 from app.services.audio.output_mode import (
     EXPLAIN_UNAVAILABLE_MESSAGE,
@@ -142,17 +142,24 @@ def run_audio_generation(
                 new_relpath = audio_file.audio_relpath(uf.user_id, pc.id, mode)
                 out_path = audio_file.absolute_audio_path(new_relpath)
 
-                planned_segments = audio_file.segment_text(text)
-                live_active = len(planned_segments) >= 1
+                raw_mode_markdown = (
+                    pc.extracted_text
+                    if mode is OutputMode.FULL_TEXT
+                    else pc.summary
+                    if mode is OutputMode.SUMMARIZE
+                    else pc.explanation
+                )
+                narration_style = (
+                    getattr(uf.user, "tts_narration_style", "auto") or "auto"
+                )
+                voice = uf.user.tts_voice
+                effective_narration_mode = "standard"
+                planned_segments: list = []
+                live_active = False
                 pending_pcm: list[bytes] = []
                 pending_timings: list[dict[str, object]] = []
                 pending_dur = 0.0
                 audio_meta: dict[str, int] = {}
-
-                if live_active:
-                    live_stream.begin_session(
-                        uf.user_id, pc.id, mode, len(planned_segments)
-                    )
 
                 def _flush_live(completed_segments: int) -> None:
                     nonlocal pending_dur
@@ -202,7 +209,6 @@ def run_audio_generation(
                 # rather than passed in by the caller so every entry point into
                 # audio generation honours it without having to remember to.
                 t_tts = time.perf_counter()
-                voice = uf.user.tts_voice
                 engine_mode = getattr(uf.user, "tts_engine_mode", "kokoro") or "kokoro"
                 spec = registry.resolve_tts(tier, decision.usable_gpu)
 
@@ -238,6 +244,28 @@ def run_audio_generation(
                 with runtime.load_model(spec, loader=_load_tts_engine) as tts_engine:
                     if hasattr(tts_engine, "set_voice"):
                         tts_engine.set_voice(voice)
+                    planned_prosody = None
+                    if callable(getattr(tts_engine, "synthesize_units", None)):
+                        effective_narration_mode, planned_prosody = (
+                            narration_prosody.build_prosody_segments(
+                                text,
+                                raw_markdown=raw_mode_markdown,
+                                style=narration_style,
+                                base_voice=voice,
+                            )
+                        )
+                        planned_segments = (
+                            planned_prosody
+                            if planned_prosody
+                            else audio_file.segment_text(text)
+                        )
+                    else:
+                        planned_segments = audio_file.segment_text(text)
+                    live_active = len(planned_segments) >= 1
+                    if live_active:
+                        live_stream.begin_session(
+                            uf.user_id, pc.id, mode, len(planned_segments)
+                        )
                     engine_name, duration, timings = audio_file.render_with_timings(
                         tts_engine,
                         text,
@@ -250,6 +278,7 @@ def run_audio_generation(
                             else None
                         ),
                         on_priority_segment=_on_priority_segment if live_active else None,
+                        prosody_segments=planned_prosody or None,
                     )
 
                 # Optional OGG/Opus compression (~8x smaller storage for long audiobooks, A2)
@@ -269,6 +298,7 @@ def run_audio_generation(
                     "tts",
                     file_id=uf.id,
                     mode=mode.value,
+                    narration_mode=effective_narration_mode,
                     tier=tier.value,
                     engine=engine_name,
                     segments=len(timings),

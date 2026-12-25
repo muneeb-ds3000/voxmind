@@ -193,6 +193,12 @@ export const userApi = {
       tts_engine_mode: mode,
     }),
 
+  updateNarrationStyle: (name: string, style: 'auto' | 'standard' | 'story') =>
+    api.patch<UserRead>('/api/users/me', {
+      name,
+      tts_narration_style: style,
+    }),
+
   updateFastMode: (name: string, enabled: boolean, tier?: 'B' | 'C') =>
     api.patch<UserRead>('/api/users/me', {
       name,

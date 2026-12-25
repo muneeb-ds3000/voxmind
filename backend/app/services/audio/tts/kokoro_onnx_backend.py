@@ -376,6 +376,143 @@ def synthesize_sentences(
     return b"".join(pcm_parts), tuple(timings), "kokoro-onnx-cpu"
 
 
+def _resolve_kokoro_voice(inst: Any, np_mod: Any, base_voice: str, unit: Any) -> tuple[Any, str]:
+    target = str(getattr(unit, "voice_override", None) or base_voice).strip() or base_voice
+    blend_with = getattr(unit, "voice_blend_with", None)
+    blend_weight = float(getattr(unit, "voice_blend_weight", 0.0) or 0.0)
+    if blend_with and 0.0 < blend_weight < 1.0 and hasattr(inst, "get_voice_style"):
+        try:
+            v_base = np_mod.asarray(inst.get_voice_style(target), dtype=np_mod.float32)
+            v_alt = np_mod.asarray(inst.get_voice_style(str(blend_with)), dtype=np_mod.float32)
+            if v_base.shape == v_alt.shape:
+                return (1.0 - blend_weight) * v_base + blend_weight * v_alt, target
+        except Exception:  # noqa: BLE001
+            pass
+    return target, target
+
+
+def _create_with_prosody(
+    inst: Any,
+    text: str,
+    voice_arg: Any,
+    *,
+    speed: float,
+    lang: str,
+    clause_pause: float,
+):
+    try:
+        return inst.create(
+            text,
+            voice=voice_arg,
+            speed=speed,
+            lang=lang,
+            clause_pause=clause_pause,
+        )
+    except TypeError:
+        return inst.create(text, voice=voice_arg, speed=speed, lang=lang)
+
+
+def synthesize_prosody_units(
+    units: list[Any] | tuple[Any, ...],
+    base_voice: str,
+    lang_code: str,
+    *,
+    use_gpu: bool | None = None,
+    workers_hint: int | None = None,
+) -> tuple[bytes, tuple[ChunkTiming, ...], str]:
+    """Synthesize structured ``ProsodyUnit`` directives with dynamic pauses, pacing & voices."""
+    global _hw_runtime_failed, _hw_runtime_reason
+    import numpy as np
+    from app.services.audio.narration_prosody import pcm_silence_bytes
+
+    active_units = [u for u in units if getattr(u, "text", "").strip()]
+    if not active_units:
+        return b"", (), "kokoro-onnx-cpu"
+
+    cfg = read_config()
+    eff_gpu = cfg["use_gpu"] if use_gpu is None else bool(use_gpu)
+    _prec, model_file = _resolved_model_for_config(cfg)
+    vfile = voices_path()
+    if model_file is None or not vfile.is_file():
+        raise FileNotFoundError("Kokoro ONNX weights are not installed.")
+
+    lang = "en-gb" if (lang_code or "a").lower().startswith("b") else "en-us"
+    hw_kind = _active_hw_runtime_kind({**cfg, "use_gpu": eff_gpu}) if eff_gpu else None
+    if hw_kind is not None:
+        try:
+            client = accel_runtime.get_worker_client(hw_kind)
+            pcm, timings, _prov = client.synthesize(
+                model_file=model_file,
+                voices_file=vfile,
+                text=" ".join(u.text for u in active_units),
+                voice=base_voice,
+                lang=lang,
+                units=[u.to_dict() for u in active_units],
+            )
+            return pcm, timings, f"kokoro-onnx-{hw_kind}"
+        except Exception as exc:  # noqa: BLE001
+            _hw_runtime_failed = True
+            _hw_runtime_reason = str(exc).strip()[:200] or exc.__class__.__name__
+            logger.warning(
+                "Hardware speech runtime (%s) failed (%s); falling back to parallel CPU.",
+                hw_kind,
+                _hw_runtime_reason,
+            )
+            accel_runtime.stop_active_worker()
+
+    eff_workers = max(1, workers_hint or recommended_cpu_workers())
+    if eff_workers > 1:
+        inst = _get_or_create_cpu_worker_instance(model_file, vfile, workers_hint=eff_workers)
+    else:
+        inst, _prov = load_session(model_file, vfile, use_gpu=False)
+
+    pcm_parts: list[bytes] = []
+    timings: list[ChunkTiming] = []
+    cursor = 0.0
+    for unit in active_units:
+        sentence = str(unit.text).strip()
+        speed = max(0.75, min(1.35, float(getattr(unit, "speed", 1.0) or 1.0)))
+        clause_pause = max(0.05, min(0.45, float(getattr(unit, "clause_pause", 0.12) or 0.12)))
+        pb_ms = max(0, min(2500, int(getattr(unit, "pause_before_ms", 0) or 0)))
+        pa_ms = max(0, min(2500, int(getattr(unit, "pause_after_ms", 0) or 0)))
+        voice_arg, resolved_id = _resolve_kokoro_voice(inst, np, base_voice, unit)
+        unit_lang = "en-gb" if resolved_id.lower().startswith("b") else "en-us"
+
+        samples, sr = _create_with_prosody(
+            inst,
+            sentence,
+            voice_arg,
+            speed=speed,
+            lang=unit_lang,
+            clause_pause=clause_pause,
+        )
+        arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+        if arr.size == 0:
+            continue
+        rate = int(sr or _SAMPLE_RATE)
+        pb_bytes = pcm_silence_bytes(pb_ms, rate)
+        pa_bytes = pcm_silence_bytes(pa_ms, rate)
+        pb_dur = float(len(pb_bytes) // 2) / float(rate)
+        pa_dur = float(len(pa_bytes) // 2) / float(rate)
+        dur = float(arr.size) / float(rate)
+        if pb_bytes:
+            pcm_parts.append(pb_bytes)
+        pcm_parts.append(pcm16_from_float(arr))
+        if pa_bytes:
+            pcm_parts.append(pa_bytes)
+        start_t = cursor + pb_dur
+        timings.append(
+            ChunkTiming(
+                text=sentence,
+                start_time=round(start_t, 3),
+                end_time=round(start_t + dur, 3),
+            )
+        )
+        cursor += pb_dur + dur + pa_dur
+
+    return b"".join(pcm_parts), tuple(timings), "kokoro-onnx-cpu"
+
+
 def evict_onnx_sessions(*, gpu_only: bool = False) -> int:
     """Release cached ONNX sessions / GPU worker subprocesses from memory/VRAM."""
     removed = accel_runtime.stop_active_worker(gpu_only=gpu_only)

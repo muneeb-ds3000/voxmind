@@ -15,10 +15,13 @@ can point it at a temp directory via monkeypatch.
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
 from app.core.config import settings
+
+EXTRACTION_FORMAT_VERSION = 2
 
 
 def _root() -> Path:
@@ -59,6 +62,35 @@ def read_raw_extracted_text(user_id: int, file_id: int) -> str | None:
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
+
+
+def extraction_meta_path(user_id: int, file_id: int) -> Path:
+    """Sidecar path recording deterministic extractor format version."""
+    return file_dir(user_id, file_id) / "extraction_meta.json"
+
+
+def get_extraction_version(user_id: int, file_id: int) -> int:
+    """Return stored extractor version for this upload (0 for legacy pre-v3.35 files)."""
+    path = extraction_meta_path(user_id, file_id)
+    if not path.is_file():
+        return 0
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return int(data.get("version") or 0) if isinstance(data, dict) else 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def set_extraction_version(
+    user_id: int, file_id: int, version: int = EXTRACTION_FORMAT_VERSION
+) -> None:
+    """Persist extractor format version in lightweight sidecar JSON."""
+    path = extraction_meta_path(user_id, file_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": int(version)}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def relative_original_path(user_id: int, file_id: int, ext: str) -> str:

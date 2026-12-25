@@ -106,6 +106,7 @@ export interface UserRead {
   tts_skip_redundant_headings: boolean;
   tts_code_narration_mode?: 'ai' | 'fast';
   tts_engine_mode?: 'kokoro' | 'piper_turbo';
+  tts_narration_style?: 'auto' | 'standard' | 'story';
   ai_fast_mode?: boolean;
   ai_fast_mode_tier?: 'B' | 'C' | null;
   created_at: string;

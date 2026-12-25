@@ -55,6 +55,7 @@ const MermaidDiagram = dynamic(
   { ssr: false }
 );
 import { applyBionicReading } from '@/lib/utils/bionicReading';
+import { resolveDocumentArchetype } from '@/lib/utils/documentArchetype';
 import {
   formatLinkTooltip,
   linkifyDocumentMarkdown,
@@ -121,7 +122,7 @@ interface MuteState {
   onSelectHighlightSpan?: (note: StudyNote, anchorEl: HTMLElement) => void;
   onToggle: (lines: string[], mute: boolean) => void;
   onTogglePhrase?: (phrase: string, mute: boolean) => void;
-  onBlockClick: (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => void;
+  onBlockClick: (e: ReactMouseEvent<HTMLElement>, range: BlockRange) => void;
   source: string;
   inlineImagesByEndLine: Map<number, ParsedImage[]>;
   imageNameByIndex?: Map<number, string>;
@@ -697,6 +698,12 @@ function linesFromBlockId(blockId: string, source: string): string[] {
     .filter((l) => l.trim());
 }
 
+interface MutableBlockOptions {
+  allowInlineImages?: boolean;
+  blockClassName?: string;
+  asListItem?: boolean;
+}
+
 /**
  * Wrap a block so it can be muted (via hover speaker icon or multi-select),
  * keeping its own element and styling.
@@ -704,7 +711,16 @@ function linesFromBlockId(blockId: string, source: string): string[] {
  * Notice: We deliberately do NOT put border boxes around blocks during audio playback.
  * Audio read-along highlighting is performed at the sentence level inline.
  */
-function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = false) {
+function mutable(
+  render: (kids: ReactNode) => ReactNode,
+  options: boolean | MutableBlockOptions = false,
+) {
+  const opts: MutableBlockOptions =
+    typeof options === 'boolean' ? { allowInlineImages: options } : options;
+  const allowInlineImages = Boolean(opts.allowInlineImages);
+  const blockClassName = opts.blockClassName ?? '';
+  const asListItem = Boolean(opts.asListItem);
+
   function Block({ children, node }: { children?: ReactNode; node?: unknown }) {
     const {
       muted,
@@ -775,6 +791,123 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
       true,
     );
 
+    const actionButtons = (
+      <div className={cn('absolute right-1.5 z-10 flex items-center gap-1', asListItem ? 'top-1' : 'top-1.5')}>
+        {hasAudio && onSeekToBlock && !isMuted && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSeekToBlock(range);
+            }}
+            aria-label="Listen from here"
+            title="Listen from here (Click to seek audio)"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
+              'border-line/70 bg-paper shadow-2xs hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 hover:scale-105',
+              isBlockActive
+                ? 'opacity-100 border-amber-500/50 bg-amber-100/70 text-amber-700 font-bold'
+                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+            )}
+          >
+            <Play className="size-3 fill-current" aria-hidden="true" />
+          </button>
+        )}
+        {onEditSectionAtLine && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onEditSectionAtLine(startLine);
+            }}
+            aria-label="Quick edit this section"
+            title="Quick edit this section in place"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
+              'border-line/70 bg-paper shadow-2xs hover:border-blue hover:bg-blue-wash hover:text-blue-ink hover:scale-105',
+              'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+            )}
+          >
+            <Pencil className="size-3" aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle(lines, !isMuted);
+          }}
+          aria-pressed={isMuted}
+          aria-label={
+            isMuted ? 'Include this when reading aloud' : 'Skip this when reading aloud'
+          }
+          title={
+            isMuted
+              ? 'Muted for audio — click to include (or Ctrl+Click to multi-select)'
+              : 'Click to skip when reading aloud (or Ctrl+Click to multi-select)'
+          }
+          className={cn(
+            'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
+            'border-line/70 bg-paper shadow-2xs hover:border-line hover:bg-paper-alt hover:text-ink hover:scale-105',
+            'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+            (isMuted || isSelected) &&
+              'opacity-100 border-blue/40 bg-blue-wash text-blue-ink font-semibold',
+          )}
+        >
+          {isMuted ? (
+            <VolumeX className="size-3.5" aria-hidden="true" />
+          ) : (
+            <Volume2 className="size-3.5" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+    );
+
+    const inlineImageTray = attachedImages && (
+      <div className="my-5 flex flex-col gap-4">
+        {attachedImages.map((img) => (
+          <InlineDiagramCard
+            key={img.index}
+            image={img}
+            fileId={fileId}
+            imageName={imageNameByIndex?.get(img.index)}
+          />
+        ))}
+      </div>
+    );
+
+    if (asListItem) {
+      return (
+        <li
+          data-mutable-block={id}
+          data-start-line={startLine}
+          onClick={(e) => {
+            e.stopPropagation();
+            onBlockClick(e, range);
+          }}
+          className={cn(
+            'vm-mutable-li group relative rounded-md py-1 pl-1.5 transition-all duration-200',
+            isSelected && 'bg-blue-wash/55 ring-2 ring-blue/45',
+            !isSelected && 'hover:bg-paper-alt/40',
+            blockClassName,
+          )}
+        >
+          <div
+            className={cn(
+              'transition-opacity duration-150 pr-14',
+              isMuted && 'opacity-45 line-through decoration-muted/60',
+            )}
+          >
+            <CurrentBlockRangeContext.Provider value={{ startLine, endLine }}>
+              {renderedContent}
+            </CurrentBlockRangeContext.Provider>
+          </div>
+          {actionButtons}
+          {inlineImageTray}
+        </li>
+      );
+    }
+
     return (
       <>
         <div
@@ -785,6 +918,7 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
             'group relative -mx-2 rounded-md px-2 py-0.5 transition-all duration-200',
             isSelected && 'bg-blue-wash/55 ring-2 ring-blue/45',
             !isSelected && 'hover:bg-paper-alt/40',
+            blockClassName,
           )}
         >
           <div
@@ -797,88 +931,9 @@ function mutable(render: (kids: ReactNode) => ReactNode, allowInlineImages = fal
               {render(renderedContent)}
             </CurrentBlockRangeContext.Provider>
           </div>
-          <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
-            {hasAudio && onSeekToBlock && !isMuted && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSeekToBlock(range);
-                }}
-                aria-label="Listen from here"
-                title="Listen from here (Click to seek audio)"
-                className={cn(
-                  'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
-                  'border-line/70 bg-paper shadow-2xs hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 hover:scale-105',
-                  isBlockActive
-                    ? 'opacity-100 border-amber-500/50 bg-amber-100/70 text-amber-700 font-bold'
-                    : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
-                )}
-              >
-                <Play className="size-3 fill-current" aria-hidden="true" />
-              </button>
-            )}
-            {onEditSectionAtLine && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEditSectionAtLine(startLine);
-                }}
-                aria-label="Quick edit this section"
-                title="Quick edit this section in place"
-                className={cn(
-                  'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
-                  'border-line/70 bg-paper shadow-2xs hover:border-blue hover:bg-blue-wash hover:text-blue-ink hover:scale-105',
-                  'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
-                )}
-              >
-                <Pencil className="size-3" aria-hidden="true" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggle(lines, !isMuted);
-              }}
-              aria-pressed={isMuted}
-              aria-label={
-                isMuted ? 'Include this when reading aloud' : 'Skip this when reading aloud'
-              }
-              title={
-                isMuted
-                  ? 'Muted for audio — click to include (or Ctrl+Click to multi-select)'
-                  : 'Click to skip when reading aloud (or Ctrl+Click to multi-select)'
-              }
-              className={cn(
-                'flex size-7 items-center justify-center rounded-md border text-muted transition-all duration-150',
-                'border-line/70 bg-paper shadow-2xs hover:border-line hover:bg-paper-alt hover:text-ink hover:scale-105',
-                'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
-                (isMuted || isSelected) &&
-                  'opacity-100 border-blue/40 bg-blue-wash text-blue-ink font-semibold',
-              )}
-            >
-              {isMuted ? (
-                <VolumeX className="size-3.5" aria-hidden="true" />
-              ) : (
-                <Volume2 className="size-3.5" aria-hidden="true" />
-              )}
-            </button>
-          </div>
+          {actionButtons}
         </div>
-        {attachedImages && (
-          <div className="my-5 flex flex-col gap-4">
-            {attachedImages.map((img) => (
-              <InlineDiagramCard
-                key={img.index}
-                image={img}
-                fileId={fileId}
-                imageName={imageNameByIndex?.get(img.index)}
-              />
-            ))}
-          </div>
-        )}
+        {inlineImageTray}
       </>
     );
   }
@@ -1036,60 +1091,74 @@ function HighlightedTableCell({ children }: { children?: ReactNode }) {
 const COMPONENTS = {
   h1: mutable(
     (k) => (
-      <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">{k}</h2>
+      <h1 className="text-[1.35rem] font-bold leading-snug tracking-tight text-ink">{k}</h1>
     ),
-    true,
+    { allowInlineImages: true, blockClassName: 'vm-block-h1 mt-2 mb-3 first:mt-0' },
   ),
   h2: mutable(
     (k) => (
-      <h2 className="mt-6 mb-2 text-lg font-semibold text-ink first:mt-0">{k}</h2>
+      <h2 className="text-lg font-semibold leading-snug tracking-tight text-ink">{k}</h2>
     ),
-    true,
+    { allowInlineImages: true, blockClassName: 'vm-block-h2 mt-7 mb-2 first:mt-0' },
   ),
   h3: mutable(
     (k) => (
-      <h3 className="mt-5 mb-2 text-base font-semibold text-ink first:mt-0">{k}</h3>
+      <h3 className="text-[1.03rem] font-semibold leading-snug text-ink">{k}</h3>
     ),
-    true,
+    { allowInlineImages: true, blockClassName: 'vm-block-h3 mt-5 mb-1.5 first:mt-0' },
   ),
   h4: mutable(
     (k) => (
-      <h4 className="mt-4 mb-1 text-base font-medium text-ink first:mt-0">{k}</h4>
+      <h4 className="text-[0.98rem] font-semibold text-ink/90">{k}</h4>
     ),
-    true,
+    { allowInlineImages: true, blockClassName: 'vm-block-h4 mt-4 mb-1 first:mt-0' },
   ),
   h5: mutable(
     (k) => (
-      <h5 className="mt-3 mb-1 text-sm font-semibold text-ink first:mt-0">{k}</h5>
+      <h5 className="text-sm font-semibold text-ink">{k}</h5>
     ),
-    true,
+    { allowInlineImages: true, blockClassName: 'vm-block-h5 mt-3.5 mb-1 first:mt-0' },
   ),
   h6: mutable(
     (k) => (
-      <h6 className="mt-3 mb-1 text-sm font-medium text-muted first:mt-0">{k}</h6>
+      <h6 className="text-sm font-medium text-muted">{k}</h6>
     ),
-    true,
+    { allowInlineImages: true, blockClassName: 'vm-block-h6 mt-3 mb-1 first:mt-0' },
   ),
-  p: mutable((k) => <p className="mt-3 first:mt-0">{k}</p>, true),
+  p: mutable((k) => <p className="m-0">{k}</p>, {
+    allowInlineImages: true,
+    blockClassName: 'vm-block-p mt-3.5 first:mt-0',
+  }),
   ul: ({ children }: { children?: ReactNode }) => (
-    <ul className="mt-3 list-disc space-y-1.5 pl-5 first:mt-0">{children}</ul>
+    <ul className="vm-md-ul mt-3 space-y-1.5 pl-6 first:mt-0">{children}</ul>
   ),
   ol: ({ children }: { children?: ReactNode }) => (
-    <ol className="mt-3 list-decimal space-y-1.5 pl-5 first:mt-0">{children}</ol>
+    <ol className="vm-md-ol mt-3.5 space-y-2.5 pl-6 first:mt-0">{children}</ol>
   ),
-  li: mutable((k) => <li className="pl-1">{k}</li>, true),
-  blockquote: mutable((k) => (
-    <blockquote className="mt-3 border-l-2 border-line pl-4 text-muted">{k}</blockquote>
-  )),
+  li: mutable((k) => <li className="pl-1.5">{k}</li>, {
+    allowInlineImages: true,
+    asListItem: true,
+  }),
+  blockquote: mutable(
+    (k) => (
+      <blockquote className="rounded-r-lg border-l-[3px] border-blue/55 bg-blue-wash/25 px-4 py-2.5 text-ink/95">
+        {k}
+      </blockquote>
+    ),
+    { blockClassName: 'vm-block-quote my-4 first:mt-0' },
+  ),
   strong: ({ children }: { children?: ReactNode }) => (
     <strong className="font-semibold text-ink">{children}</strong>
   ),
   em: ({ children }: { children?: ReactNode }) => <em className="italic">{children}</em>,
-  pre: mutable((k) => (
-    <div className="mt-3 rounded-lg border border-line bg-paper-alt/80 p-3.5 text-xs leading-relaxed text-ink shadow-sm whitespace-normal">
-      {k}
-    </div>
-  )),
+  pre: mutable(
+    (k) => (
+      <div className="rounded-lg border border-line bg-paper-alt/80 p-3.5 text-xs leading-relaxed text-ink shadow-sm whitespace-normal">
+        {k}
+      </div>
+    ),
+    { blockClassName: 'vm-block-pre mt-3.5 first:mt-0' },
+  ),
   code: ({ className, children }: { className?: string; children?: ReactNode }) => {
     const isBlock = Boolean(className) || (typeof children === 'string' && children.includes('\n'));
     const isMermaid = className === 'language-mermaid' || (typeof children === 'string' && children.trim().startsWith('graph ') || children?.toString().trim().startsWith('flowchart '));
@@ -1111,7 +1180,7 @@ const COMPONENTS = {
       </code>
     );
   },
-  hr: () => <hr className="my-6 border-line" />,
+  hr: () => <hr className="vm-md-hr my-6 border-line/85" />,
   a: ({ href, children }: { href?: string; children?: ReactNode }) => {
     const safeHref = normalizeExternalHref(href);
     if (!safeHref) return <span>{children}</span>;
@@ -1177,6 +1246,7 @@ export function MutableMarkdown({
   onTogglePhrase,
   images,
   fileId,
+  fileType,
   activeMode,
   hasAudio = false,
   canUseAi = true,
@@ -1202,6 +1272,7 @@ export function MutableMarkdown({
   imageAnchors?: ImagePlacementAnchor[];
   pageCount?: number | null;
   fileId?: number;
+  fileType?: string | null;
   /** Current document tab mode, used to scope audio read-along highlighting. */
   activeMode?: OutputMode;
   hasAudio?: boolean;
@@ -1231,7 +1302,11 @@ export function MutableMarkdown({
   const containerRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const highlightPopoverRef = useRef<HTMLDivElement>(null);
-  const { readingMode } = usePrefs();
+  const { readingMode, readingLayoutPreset } = usePrefs();
+  const { archetype: docArchetype } = useMemo(
+    () => resolveDocumentArchetype(readingLayoutPreset, children, fileType),
+    [readingLayoutPreset, children, fileType],
+  );
   const modeHighlights = useMemo(
     () => (highlights ?? []).filter((h) => !activeMode || h.mode === activeMode),
     [highlights, activeMode],
@@ -1446,7 +1521,7 @@ export function MutableMarkdown({
   }, [selectedIds.size]);
 
   const onBlockClick = useCallback(
-    (e: ReactMouseEvent<HTMLDivElement>, range: BlockRange) => {
+    (e: ReactMouseEvent<HTMLElement>, range: BlockRange) => {
       // Ctrl+Click or Cmd+Click toggles non-contiguous block selection
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -1854,6 +1929,7 @@ export function MutableMarkdown({
 
       <div
         ref={containerRef}
+        data-doc-archetype={docArchetype}
         onMouseUp={handleMouseUp}
         className="relative reading-column w-full pl-2"
       >

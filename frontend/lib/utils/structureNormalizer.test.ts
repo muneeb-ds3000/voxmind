@@ -32,6 +32,30 @@ describe('normalizeExtractedStructure', () => {
     expect(out).toContain('### Verification');
     expect(out).toContain('### Validation');
     expect(out).toContain('- Ensures software is built **correctly**');
+    expect(out).toContain('> **Important exam line:** α ≤ 0.05');
+    expect(out).toContain('> **Exam phrase:** *"Are we building the product right?"*');
+  });
+
+  it('preserves 4-space nested list indentation and deduplicates horizontal dividers', () => {
+    const raw = [
+      '## 3. Strategic Approach',
+      '',
+      '1. **Technical reviews before testing**',
+      '    - Many errors are removed early',
+      '2. **Testing starts small**',
+      '  - Legacy 2-space nested bullet upgraded cleanly',
+      '',
+      '---',
+      '',
+      '---',
+      '',
+      '## 4. Verification',
+    ].join('\n');
+
+    const out = normalizeExtractedStructure(raw);
+    expect(out).toContain('1. **Technical reviews before testing**\n    - Many errors are removed early');
+    expect(out).toContain('2. **Testing starts small**\n    - Legacy 2-space nested bullet upgraded cleanly');
+    expect(out.split('\n---\n')).toHaveLength(2);
   });
 
   it('splits smashed inline PowerPoint numbered lists, merges bold runs, and annotates visual slides', () => {

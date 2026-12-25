@@ -59,6 +59,7 @@ class UserRead(UserBase):
     tts_skip_redundant_headings: bool = True
     tts_code_narration_mode: Literal["ai", "fast"] = "ai"
     tts_engine_mode: Literal["kokoro", "piper_turbo"] = "kokoro"
+    tts_narration_style: Literal["auto", "standard", "story"] = "auto"
     ai_fast_mode: bool = False
     ai_fast_mode_tier: Literal["B", "C"] | None = None
     created_at: datetime
@@ -91,6 +92,7 @@ class UserUpdate(BaseModel):
     tts_skip_redundant_headings: bool | None = None
     tts_code_narration_mode: Literal["ai", "fast"] | None = None
     tts_engine_mode: Literal["kokoro", "piper_turbo"] | None = None
+    tts_narration_style: Literal["auto", "standard", "story"] | None = None
     ai_fast_mode: bool | None = None
     ai_fast_mode_tier: Literal["B", "C"] | None = None
 

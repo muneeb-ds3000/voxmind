@@ -19,7 +19,12 @@ const SLIDE_STUB_RE = /^##\s+Slide\s+\d+\s*$/i;
 const WHOLE_BOLD_LINE_RE = /^\*\*([^*\n]{4,140})\*\*$/;
 const ORDERED_ITEM_RE = /^([ \t]*)(\d+)\.\s+(.*)$/;
 const UNORDERED_ITEM_RE = /^([ \t]*)[-*+]\s+(.*)$/;
+const HORIZONTAL_RULE_RE = /^\s*(?:[-*_]\s*){3,}$/;
 const FENCE_RE = /^\s*(```|~~~)/;
+const CALLOUT_ICON_LEAD_RE =
+  /^[ \t]*[\u{1F449}\u{1F4CC}\u{1F4A1}\u26A0\u2757\u{1F511}\u{1F4DD}\u{1F3AF}\u2139]\uFE0F?\s+/u;
+const CALLOUT_LABEL_RE =
+  /^(?:\*\*)?(?:Important(?:\s+\w+){0,3}|Exam\s+(?:line|phrase|tip|note|point)|Key\s+(?:takeaway|point|note)|Note|Tip|Warning|Remember)\s*:(?:\*\*)?\s+\S/i;
 
 const VISUAL_SLIDE_NOTE =
   '*Visual slide — run Analyze images to extract text and descriptions from this slide.*';
@@ -30,12 +35,15 @@ function isTableLine(line: string): boolean {
 }
 
 function stripDecorativeGlyphs(line: string): string {
-  let out = line.replace(DECORATIVE_GLYPH_RE, '');
-  out = out.replace(/[ \t]{2,}/g, ' ');
-  out = out.replace(/^(#{1,6})\s+/, '$1 ');
-  out = out.replace(/^([ \t]*[-*+])\s+/, '$1 ');
-  out = out.replace(/^([ \t]*\d+\.)\s+/, '$1 ');
-  return out.trimEnd();
+  const indentMatch = /^([ \t]*)/.exec(line);
+  const leading = indentMatch ? indentMatch[1] : '';
+  let body = line.slice(leading.length).replace(DECORATIVE_GLYPH_RE, '');
+  body = body.replace(/[ \t]{2,}/g, ' ');
+  body = body.replace(/^(#{1,6})\s+/, '$1 ');
+  body = body.replace(/^([-*+])\s+/, '$1 ');
+  body = body.replace(/^(\d+\.)\s+/, '$1 ');
+  if (!body.trim()) return '';
+  return (leading + body.replace(/^[ \t]+/, '')).trimEnd();
 }
 
 function mergeAdjacentEmphasis(line: string): string {
@@ -111,17 +119,47 @@ export function normalizeExtractedStructure(text: string): string {
     }
 
     let line = rawLine.replace(/\u00a0/g, ' ').replace(/\u200b/g, '');
+    if (HORIZONTAL_RULE_RE.test(line)) {
+      cleanedLines.push('---');
+      continue;
+    }
+
+    const hadCalloutIcon = CALLOUT_ICON_LEAD_RE.test(line);
     const mBul = LEADING_BULLET_RE.exec(line);
     if (mBul) {
-      const indentSpaces = mBul[1].replace(/\t/g, '  ').length;
-      const depth = Math.min(Math.floor(indentSpaces / 2), 2);
-      line = `${'  '.repeat(depth)}- ${line.slice(mBul[0].length)}`;
+      const indentSpaces = mBul[1].replace(/\t/g, '    ').length;
+      const depth = Math.min(Math.max(indentSpaces >= 2 ? 1 : 0, Math.floor(indentSpaces / 4)), 2);
+      line = `${'    '.repeat(depth)}- ${line.slice(mBul[0].length)}`;
+    } else {
+      const mInd = /^( {2,3})([-*+]|\d+\.)\s+(.*)$/.exec(line);
+      if (mInd) {
+        line = `    ${mInd[2]} ${mInd[3]}`;
+      }
     }
 
     line = stripDecorativeGlyphs(line);
     line = mergeAdjacentEmphasis(line);
 
     if (rawLine.trim() && !line.trim()) continue;
+
+    const strippedCur = line.trim();
+    if (
+      !strippedCur.startsWith('>') &&
+      !strippedCur.startsWith('#') &&
+      !strippedCur.startsWith('-') &&
+      !strippedCur.startsWith('*') &&
+      !strippedCur.startsWith('+') &&
+      !ORDERED_ITEM_RE.test(line) &&
+      ((hadCalloutIcon && strippedCur.length >= 12) || CALLOUT_LABEL_RE.test(strippedCur))
+    ) {
+      line = `> ${strippedCur}`;
+    } else if (
+      strippedCur.startsWith('**') &&
+      !WHOLE_BOLD_LINE_RE.test(strippedCur) &&
+      (hadCalloutIcon || CALLOUT_LABEL_RE.test(strippedCur))
+    ) {
+      line = `> ${strippedCur}`;
+    }
 
     const expanded = splitInlineNumberedRun(line);
     if (expanded.length > 1) {
@@ -280,6 +318,19 @@ export function normalizeExtractedStructure(text: string): string {
       continue;
     }
     if (/^#{1,6}\s*$/.test(line)) continue;
+    if (line.trim() === '---') {
+      let prevNonBlank: string | null = null;
+      for (let k = compact.length - 1; k >= 0; k -= 1) {
+        if (compact[k].trim()) {
+          prevNonBlank = compact[k].trim();
+          break;
+        }
+      }
+      if (prevNonBlank === null || prevNonBlank === '---') continue;
+      blankRun = 0;
+      compact.push('---');
+      continue;
+    }
     if (!line.trim()) {
       blankRun += 1;
       if (blankRun <= 1 && compact.length > 0) {
@@ -289,6 +340,10 @@ export function normalizeExtractedStructure(text: string): string {
       blankRun = 0;
       compact.push(line);
     }
+  }
+
+  while (compact.length > 0 && (!compact[compact.length - 1].trim() || compact[compact.length - 1].trim() === '---')) {
+    compact.pop();
   }
 
   return compact.join('\n').trim();

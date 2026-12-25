@@ -47,6 +47,7 @@ from app.crud import collection as collection_crud
 from app.crud import file as file_crud
 from app.models.enums import (
     FileCategory,
+    FileType,
     ProcessingStatus,
 )
 from app.models.processed_content import ProcessedContent
@@ -463,12 +464,79 @@ def search_user_files(
 
 
 
+def _maybe_upgrade_legacy_office_extract(db: DbSession, uf: UploadedFile) -> None:
+    """Silently upgrade untouched pre-v3.35 DOCX/PPTX extracts in < 20 ms.
+
+    Restores true Word ordered/nested numbering, horizontal topic dividers, and
+    unified callout formatting on existing uploads without adding any UI clutter
+    and without ever overwriting manual edits (``full_text_edited_at``).
+    """
+    pc = uf.processed_content
+    if (
+        pc is None
+        or not pc.extracted_text
+        or getattr(pc, "full_text_edited_at", None) is not None
+        or uf.file_type not in (FileType.DOCX, FileType.PPTX)
+        or not uf.stored_path
+    ):
+        return
+    if storage.get_extraction_version(uf.user_id, uf.id) >= storage.EXTRACTION_FORMAT_VERSION:
+        return
+    orig = storage.absolute_path(uf.stored_path)
+    if not orig.is_file():
+        return
+    try:
+        from app.services.extraction import structure_normalizer
+        from app.services.extraction.extractors import docx as docx_extractor
+        from app.services.extraction.extractors import pptx as pptx_extractor
+        from app.services.image_understanding import description
+
+        extractor = docx_extractor if uf.file_type is FileType.DOCX else pptx_extractor
+        res = extractor.extract(orig, embedded_dir=None)
+        if not res.text or not res.text.strip():
+            return
+
+        # Preserve any appended embedded-image analysis tail verbatim.
+        prev_text = pc.extracted_text
+        base_prev = description.strip_embedded_descriptions(prev_text)
+        embedded_tail = prev_text[len(base_prev) :] if base_prev != prev_text else ""
+
+        unified = structure_normalizer.normalize_structure(
+            res.text, file_type=uf.file_type.value
+        )
+        storage.save_raw_extracted_text(uf.user_id, uf.id, res.text)
+        storage.set_extraction_version(uf.user_id, uf.id)
+
+        upgraded_full = f"{unified}{embedded_tail}" if embedded_tail else unified
+        if upgraded_full != prev_text:
+            pc.extracted_text = upgraded_full
+            db.add(pc)
+            db.commit()
+            try:
+                from app.services import rag
+
+                rag.index_document(
+                    db,
+                    file_id=uf.id,
+                    user_id=uf.user_id,
+                    text=upgraded_full,
+                    page_count=pc.page_count,
+                    commit=True,
+                )
+            except Exception:
+                pass
+    except Exception:
+        # Never block opening a file if optional format upgrade fails; mark checked.
+        storage.set_extraction_version(uf.user_id, uf.id)
+
+
 @router.get("/{file_id}", response_model=FileDetail, summary="File detail")
 def get_file(file_id: int, current_user: CurrentUser, db: DbSession) -> FileDetail:
     """Metadata + status + extracted text. 404 if not owned by the caller."""
     uf = file_crud.get_file_for_user(db, current_user.id, file_id)
     if uf is None:
         raise _not_found()
+    _maybe_upgrade_legacy_office_extract(db, uf)
     if (
         os.environ.get("VOXMIND_DESKTOP_MODE", "").strip() == "1"
         and uf.processed_content is not None

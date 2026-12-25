@@ -50,6 +50,7 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     # Iterating `iter_inner_content()` keeps tables where they appear in the
     # document flow rather than pushing all tables to the end.
     blocks: list[str] = []
+    ord_counters: dict[int, int] = {}
     items = (
         list(document.iter_inner_content())
         if hasattr(document, "iter_inner_content")
@@ -57,6 +58,7 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
     )
     for item in items:
         if isinstance(item, Table):
+            ord_counters.clear()
             markdown = tables.rows_to_markdown(
                 [[cell.text for cell in row.cells] for row in item.rows]
             )
@@ -68,6 +70,10 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
             continue
         paragraph = item
         if not paragraph.text.strip():
+            if _is_horizontal_rule(paragraph):
+                ord_counters.clear()
+                if blocks and blocks[-1] != "---":
+                    blocks.append("---")
             continue
         level = _heading_level(paragraph)
         list_info = _list_info(paragraph, ordered_nums)
@@ -75,18 +81,32 @@ def extract(file_path: Path, embedded_dir: Path | None = None) -> ExtractionResu
             level = 2
 
         if level:
+            ord_counters.clear()
             blocks.append(f"{'#' * level} {paragraph.text.strip()}")
         elif list_info is not None:
             indent, is_ordered = list_info
-            marker = "1." if is_ordered else "-"
-            item_line = f"{'  ' * indent}{marker} {_with_emphasis(paragraph).strip()}"
+            if is_ordered:
+                ord_counters[indent] = ord_counters.get(indent, 0) + 1
+                for deeper in [k for k in ord_counters if k > indent]:
+                    del ord_counters[deeper]
+                marker = f"{ord_counters[indent]}."
+            else:
+                marker = "-"
+            # CommonMark requires 4 spaces (at least len("1. ") = 3) so nested
+            # sub-bullets stay inside numbered parent items without breaking <ol>.
+            item_line = f"{'    ' * indent}{marker} {_with_emphasis(paragraph).strip()}"
             if blocks and _is_list_block(blocks[-1]):
                 blocks[-1] += f"\n{item_line}"
             else:
                 blocks.append(item_line)
         else:
+            ord_counters.clear()
             blocks.append(_with_emphasis(paragraph).strip())
+            if _has_bottom_rule_border(paragraph) and blocks[-1] != "---":
+                blocks.append("---")
 
+    while blocks and blocks[-1] == "---":
+        blocks.pop()
     text = "\n\n".join(b for b in blocks if b.strip()).strip()
     embedded_count = (
         _extract_media(file_path, embedded_dir) if embedded_dir is not None else 0
@@ -143,6 +163,39 @@ _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 def _is_list_block(block: str) -> bool:
     first = block.lstrip()
     return first.startswith("- ") or bool(re.match(r"^\d+\.\s+", first))
+
+
+def _has_bottom_rule_border(paragraph) -> bool:
+    """True when the paragraph carries a visible bottom border acting as a topic rule."""
+    try:
+        ppr = getattr(paragraph._p, "pPr", None)
+        if ppr is None:
+            return False
+        pbdr = ppr.find(f"{_W_NS}pBdr")
+        if pbdr is None:
+            return False
+        bottom = pbdr.find(f"{_W_NS}bottom")
+        if bottom is None:
+            return False
+        val = (bottom.get(f"{_W_NS}val") or "").lower()
+        return val not in ("", "none", "nil")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _is_horizontal_rule(paragraph) -> bool:
+    """True when an empty-text Word paragraph renders a horizontal divider bar.
+
+    Word stores inserted horizontal rules either as a VML ``<v:rect o:hr="t"/>``
+    inside ``<w:pict>`` or as an empty paragraph with a bottom ``<w:pBdr>``.
+    """
+    if _has_bottom_rule_border(paragraph):
+        return True
+    try:
+        xml = paragraph._p.xml or ""
+        return 'o:hr="t"' in xml or "o:hr='t'" in xml
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _ordered_num_formats(document) -> dict[tuple[int, int], bool]:

@@ -149,6 +149,44 @@ def _pcm16_bytes(np_mod, samples) -> bytes:
     return (clipped * 32767.0).astype("<i2").tobytes()
 
 
+def _silence_bytes(duration_ms: int, sample_rate: int) -> bytes:
+    if duration_ms <= 0 or sample_rate <= 0:
+        return b""
+    frames = int(round(sample_rate * (duration_ms / 1000.0)))
+    return b"\x00" * (frames * 2) if frames > 0 else b""
+
+
+def _resolve_voice_arg(inst, np_mod, base_voice: str, unit: dict[str, object]):
+    """Resolve explicit character voice or linear style-vector blend for Kokoro."""
+    override = unit.get("voice_override")
+    target = str(override).strip() if override else base_voice
+    blend_with = unit.get("voice_blend_with")
+    blend_weight = float(unit.get("voice_blend_weight") or 0.0)
+    if blend_with and 0.0 < blend_weight < 1.0 and hasattr(inst, "get_voice_style"):
+        try:
+            v_base = np_mod.asarray(inst.get_voice_style(target), dtype=np_mod.float32)
+            v_alt = np_mod.asarray(inst.get_voice_style(str(blend_with)), dtype=np_mod.float32)
+            if v_base.shape == v_alt.shape:
+                blended = (1.0 - blend_weight) * v_base + blend_weight * v_alt
+                return blended, target
+        except Exception:
+            pass
+    return target, target
+
+
+def _create_kokoro_audio(inst, text: str, voice_arg, speed: float, lang: str, clause_pause: float):
+    try:
+        return inst.create(
+            text,
+            voice=voice_arg,
+            speed=speed,
+            lang=lang,
+            clause_pause=clause_pause,
+        )
+    except TypeError:
+        return inst.create(text, voice=voice_arg, speed=speed, lang=lang)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="VoxMind isolated ONNX TTS worker")
     parser.add_argument("--backend", required=True, choices=["cuda", "openvino"])
@@ -203,26 +241,68 @@ def main(argv: list[str] | None = None) -> int:
 
             voice = str(req["voice"])
             lang = str(req["lang"])
-            sentences = _split_sentences(str(req["text"]))
+            raw_units = req.get("units")
             pcm_parts: list[bytes] = []
             timings: list[dict[str, object]] = []
             cursor = 0.0
-            for sentence in sentences:
-                samples, sr = cached_inst.create(sentence, voice=voice, speed=1.0, lang=lang)
-                arr = np_mod.asarray(samples, dtype=np_mod.float32).reshape(-1)
-                if arr.size == 0:
-                    continue
-                rate = int(sr or _SAMPLE_RATE)
-                dur = float(arr.size) / float(rate)
-                pcm_parts.append(_pcm16_bytes(np_mod, arr))
-                timings.append(
-                    {
-                        "text": sentence,
-                        "start_time": round(cursor, 3),
-                        "end_time": round(cursor + dur, 3),
-                    }
-                )
-                cursor += dur
+
+            if isinstance(raw_units, list) and raw_units:
+                for unit in raw_units:
+                    if not isinstance(unit, dict):
+                        continue
+                    sentence = str(unit.get("text") or "").strip()
+                    if not sentence:
+                        continue
+                    speed = max(0.75, min(1.35, float(unit.get("speed") or 1.0)))
+                    clause_pause = max(0.05, min(0.45, float(unit.get("clause_pause") or 0.12)))
+                    pb_ms = max(0, min(2500, int(unit.get("pause_before_ms") or 0)))
+                    pa_ms = max(0, min(2500, int(unit.get("pause_after_ms") or 0)))
+                    voice_arg, resolved_id = _resolve_voice_arg(cached_inst, np_mod, voice, unit)
+                    unit_lang = "en-gb" if resolved_id.lower().startswith("b") else "en-us"
+                    samples, sr = _create_kokoro_audio(
+                        cached_inst, sentence, voice_arg, speed, unit_lang, clause_pause
+                    )
+                    arr = np_mod.asarray(samples, dtype=np_mod.float32).reshape(-1)
+                    if arr.size == 0:
+                        continue
+                    rate = int(sr or _SAMPLE_RATE)
+                    pb_bytes = _silence_bytes(pb_ms, rate)
+                    pa_bytes = _silence_bytes(pa_ms, rate)
+                    pb_dur = float(len(pb_bytes) // 2) / float(rate)
+                    pa_dur = float(len(pa_bytes) // 2) / float(rate)
+                    dur = float(arr.size) / float(rate)
+                    if pb_bytes:
+                        pcm_parts.append(pb_bytes)
+                    pcm_parts.append(_pcm16_bytes(np_mod, arr))
+                    if pa_bytes:
+                        pcm_parts.append(pa_bytes)
+                    start_t = cursor + pb_dur
+                    timings.append(
+                        {
+                            "text": sentence,
+                            "start_time": round(start_t, 3),
+                            "end_time": round(start_t + dur, 3),
+                        }
+                    )
+                    cursor += pb_dur + dur + pa_dur
+            else:
+                sentences = _split_sentences(str(req["text"]))
+                for sentence in sentences:
+                    samples, sr = cached_inst.create(sentence, voice=voice, speed=1.0, lang=lang)
+                    arr = np_mod.asarray(samples, dtype=np_mod.float32).reshape(-1)
+                    if arr.size == 0:
+                        continue
+                    rate = int(sr or _SAMPLE_RATE)
+                    dur = float(arr.size) / float(rate)
+                    pcm_parts.append(_pcm16_bytes(np_mod, arr))
+                    timings.append(
+                        {
+                            "text": sentence,
+                            "start_time": round(cursor, 3),
+                            "end_time": round(cursor + dur, 3),
+                        }
+                    )
+                    cursor += dur
 
             pcm_b64 = base64.b64encode(b"".join(pcm_parts)).decode("ascii")
             _emit(

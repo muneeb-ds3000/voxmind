@@ -207,6 +207,7 @@ def _route(db: Session, uf: UploadedFile, pc: ProcessedContent) -> None:
     if raw_text.strip():
         try:
             storage.save_raw_extracted_text(uf.user_id, uf.id, raw_text)
+            storage.set_extraction_version(uf.user_id, uf.id)
         except Exception as exc:
             logger.debug("Raw extraction sidecar skipped for file %s: %s", uf.id, exc)
 
