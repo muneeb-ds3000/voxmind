@@ -5,9 +5,11 @@ import {
   buildSpokenSentenceIndex,
   computeKaraokeWordIndex,
   expandMultiSentenceTimings,
+  findActiveSpokenSentence,
   findActiveTimingSpan,
   splitIntoSentences,
   splitSentenceChunksLossless,
+  type SpokenSentence,
 } from './readAlongSync';
 
 describe('readAlongSync', () => {
@@ -123,5 +125,65 @@ describe('readAlongSync', () => {
       'He contented himself with saying: “Yes, mother, yes, thank you, I’m getting up now.”',
     );
     expect(sents).toContain('Do you need anything?”');
+  });
+
+  it('holds the previous sentence during inter-sentence/paragraph silence pauses without snapping to line 1', () => {
+    const sentences: SpokenSentence[] = [
+      {
+        id: 'h0',
+        type: 'heading',
+        startLine: 1,
+        endLine: 1,
+        text: 'Chapter 1.',
+        cleanText: 'chapter 1.',
+        weight: 10,
+        startTime: 0.3,
+        endTime: 1.2,
+      },
+      {
+        id: 's1',
+        type: 'sentence',
+        startLine: 3,
+        endLine: 3,
+        text: 'First sentence.',
+        cleanText: 'first sentence.',
+        weight: 15,
+        startTime: 2.25,
+        endTime: 4.5,
+      },
+      {
+        id: 'muted-or-skipped',
+        type: 'heading',
+        startLine: 4,
+        endLine: 4,
+        text: 'Skipped label',
+        cleanText: 'skipped label',
+        weight: 0,
+        startTime: 0,
+        endTime: 0,
+      },
+      {
+        id: 's2',
+        type: 'sentence',
+        startLine: 6,
+        endLine: 6,
+        text: 'Second sentence.',
+        cleanText: 'second sentence.',
+        weight: 16,
+        startTime: 5.12,
+        endTime: 7.4,
+      },
+    ];
+
+    // Before first heading's pause_before_ms -> stays on first timed sentence
+    expect(findActiveSpokenSentence(sentences, 0.1)?.id).toBe('h0');
+    // Inside 1.05s chapter pause gap (1.2 -> 2.25) -> stays on Chapter 1
+    expect(findActiveSpokenSentence(sentences, 1.7)?.id).toBe('h0');
+    // Inside 620ms paragraph pause gap (4.5 -> 5.12) -> holds s1, NEVER snaps to h0 or 0..0 skipped entry!
+    expect(findActiveSpokenSentence(sentences, 4.85)?.id).toBe('s1');
+    // Once s2 starts -> advances to s2
+    expect(findActiveSpokenSentence(sentences, 5.2)?.id).toBe('s2');
+    // Trailing silence after end -> holds last timed sentence
+    expect(findActiveSpokenSentence(sentences, 7.55)?.id).toBe('s2');
   });
 });

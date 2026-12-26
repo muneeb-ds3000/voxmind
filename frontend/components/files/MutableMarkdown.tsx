@@ -94,6 +94,7 @@ import {
 import {
   alignSentencesWithTimings,
   buildSpokenSentenceIndex,
+  findActiveSpokenSentence,
   narrationKey,
   splitSentenceChunksLossless,
   type SpokenSentence,
@@ -229,14 +230,7 @@ function ReadAlongTracker({
     if (!isCurrentTrack || activeDuration <= 0 || spokenSentences.length === 0) {
       return null;
     }
-    return (
-      spokenSentences.find(
-        (s) => currentTime >= s.startTime && currentTime < s.endTime,
-      ) ??
-      (currentTime >= activeDuration
-        ? spokenSentences[spokenSentences.length - 1]
-        : (spokenSentences[0] ?? null))
-    );
+    return findActiveSpokenSentence(spokenSentences, currentTime);
   }, [isCurrentTrack, activeDuration, spokenSentences, currentTime]);
 
   useEffect(() => {

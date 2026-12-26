@@ -304,10 +304,7 @@ export function expandMultiSentenceTimings(timings: AudioTimingSpan[]): AudioTim
   for (const span of timings) {
     const raw = (span.text || '').trim();
     if (!raw) continue;
-    const parts = raw
-      .split(/(?<=[.!?]["')\]]?)\s+/)
-      .map((p) => p.trim())
-      .filter(Boolean);
+    const parts = splitIntoSentences(raw);
     if (parts.length <= 1) {
       expanded.push(span);
       continue;
@@ -457,6 +454,39 @@ export function computeKaraokeWordIndex(
   const dur = Math.max(0.05, endTime - startTime);
   const progress = Math.max(0, Math.min(0.9999, (currentTime - startTime) / dur));
   return Math.min(words.length - 1, Math.max(0, Math.floor(progress * words.length)));
+}
+
+/**
+ * Finds the active `SpokenSentence` for `currentTime` without ever snapping back
+ * to sentence 0 during inter-sentence / paragraph / chapter silence pauses.
+ * Ignores unmatched/muted zero-duration entries (`endTime <= startTime`).
+ */
+export function findActiveSpokenSentence(
+  sentences: SpokenSentence[],
+  currentTime: number,
+): SpokenSentence | null {
+  if (!sentences.length) return null;
+
+  let firstTimed: SpokenSentence | null = null;
+  let lastTimed: SpokenSentence | null = null;
+  let lastStarted: SpokenSentence | null = null;
+
+  for (let i = 0; i < sentences.length; i += 1) {
+    const s = sentences[i]!;
+    if (s.endTime <= s.startTime) continue;
+    if (!firstTimed) firstTimed = s;
+    lastTimed = s;
+    if (currentTime >= s.startTime && currentTime < s.endTime) {
+      return s;
+    }
+    if (currentTime >= s.startTime) {
+      lastStarted = s;
+    }
+  }
+
+  if (lastStarted) return lastStarted;
+  if (lastTimed && currentTime >= lastTimed.endTime) return lastTimed;
+  return firstTimed ?? sentences[0] ?? null;
 }
 
 /**
