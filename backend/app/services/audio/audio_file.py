@@ -82,15 +82,8 @@ def segment_text(text: str, max_chars: int | None = None) -> list[str]:
 
 
 def _split_sentences(text: str) -> list[str]:
-    """Split into sentences, keeping each sentence's terminating punctuation."""
-    sentences: list[str] = []
-    start = 0
-    for match in _SENTENCE_END.finditer(text):
-        sentences.append(text[start:match.end()].strip())
-        start = match.end()
-    if start < len(text):
-        sentences.append(text[start:].strip())
-    return [s for s in sentences if s]
+    """Split into sentences, keeping punctuation while guarding abbreviations."""
+    return narration_prosody.split_sentences_lossless(text or "", split_long_semicolons=False)
 
 
 def _hard_split(chunk: str, max_chars: int) -> list[str]:

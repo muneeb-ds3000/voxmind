@@ -8,20 +8,94 @@ export function narrationKey(line: string): string {
 
 const SENTENCE_BOUNDARY_RE = /[.!?]+["'”’»)\]]*(?=\s+|$)/g;
 
+const NON_TERMINAL_ABBREVS = new Set([
+  'mr', 'mrs', 'ms', 'mx', 'dr', 'prof', 'rev', 'fr', 'sr', 'jr', 'st', 'mt', 'ft',
+  'gen', 'col', 'maj', 'capt', 'lt', 'sgt', 'cpl', 'pvt', 'gov', 'sen', 'rep', 'hon', 'pres',
+  'vs', 'etc', 'al', 'fig', 'eq', 'no', 'vol', 'ch', 'sec', 'ref', 'p', 'pp', 'ed', 'eds',
+  'inc', 'ltd', 'corp', 'co', 'bros',
+  'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
+]);
+
+function isAbbreviationDot(text: string, dotIndex: number, matchText: string): boolean {
+  // Ellipses (...), ?/!, or closing quotes after a period are real sentence ends.
+  if (matchText !== '.') return false;
+  const before = text.slice(Math.max(0, dotIndex - 16), dotIndex + 1);
+  // Dotted multi-letter abbreviations like e.g., i.e., U.S., U.S.A., Ph.D., a.m.
+  if (/(?:^|[\s(["“‘])(?:[A-Za-z]{1,2}\.){2,}$/.test(before)) {
+    return true;
+  }
+  const wordMatch = /(?:^|[\s(["“‘—–-])([A-Za-z]{1,6})\.$/.exec(before);
+  if (!wordMatch) return false;
+  const token = wordMatch[1];
+  if (NON_TERMINAL_ABBREVS.has(token.toLowerCase())) {
+    return true;
+  }
+  // Single-letter middle/first initial followed by another capitalized name (`F. Kafka`, `J. K.`)
+  if (token.length === 1 && token >= 'A' && token <= 'Z') {
+    const after = text.slice(dotIndex + 1).replace(/^\s+/, '');
+    if (after.length > 0 && after[0] >= 'A' && after[0] <= 'Z') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function splitLongSemicolonChunk(
+  sentence: string,
+  trailingSpace: string,
+): Array<{ sentence: string; space: string }> {
+  // Only break on `;` inside long compound sentences where both clauses are substantial,
+  // preserving short inline semicolon lists (`apples; oranges; pears`) untouched.
+  if (sentence.length < 120 || !sentence.includes(';')) {
+    return [{ sentence, space: trailingSpace }];
+  }
+  const parts: Array<{ sentence: string; space: string }> = [];
+  let cursor = 0;
+  const semiRe = /;["'”’»)\]]*(?=\s+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = semiRe.exec(sentence)) !== null) {
+    const end = m.index + m[0].length;
+    let spaceEnd = end;
+    while (spaceEnd < sentence.length && /\s/.test(sentence[spaceEnd])) {
+      spaceEnd += 1;
+    }
+    const leftLen = sentence.slice(cursor, end).trim().length;
+    const rightLen = sentence.slice(spaceEnd).trim().length;
+    if (leftLen >= 35 && rightLen >= 35) {
+      parts.push({
+        sentence: sentence.slice(cursor, end),
+        space: sentence.slice(end, spaceEnd),
+      });
+      cursor = spaceEnd;
+      semiRe.lastIndex = spaceEnd;
+    }
+  }
+  if (parts.length === 0) {
+    return [{ sentence, space: trailingSpace }];
+  }
+  parts.push({ sentence: sentence.slice(cursor), space: trailingSpace });
+  return parts;
+}
+
 /**
  * Losslessly split a text block into `{ sentence, space }` chunks while
- * supporting straight and curly quotes (`"`, `'`, `”`, `’`, `»`).
+ * supporting straight & curly quotes (`"`, `'`, `”`, `’`, `»`), preserving
+ * abbreviations (`Mr.`, `Mrs.`, `Dr.`, `e.g.`, `Fig.`), and cleanly dividing
+ * long compound semicolon clauses.
  * Invariant: `chunks.map((c) => c.sentence + c.space).join('') === text`.
  */
 export function splitSentenceChunksLossless(
   text: string,
 ): Array<{ sentence: string; space: string }> {
   if (!text) return [];
-  const chunks: Array<{ sentence: string; space: string }> = [];
+  const rawChunks: Array<{ sentence: string; space: string }> = [];
   let cursor = 0;
   SENTENCE_BOUNDARY_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = SENTENCE_BOUNDARY_RE.exec(text)) !== null) {
+    if (isAbbreviationDot(text, m.index, m[0])) {
+      continue;
+    }
     const end = m.index + m[0].length;
     const sentence = text.slice(cursor, end);
     let spaceEnd = end;
@@ -30,15 +104,20 @@ export function splitSentenceChunksLossless(
     }
     const space = text.slice(end, spaceEnd);
     if (sentence || space) {
-      chunks.push({ sentence, space });
+      rawChunks.push({ sentence, space });
     }
     cursor = spaceEnd;
     SENTENCE_BOUNDARY_RE.lastIndex = spaceEnd;
   }
   if (cursor < text.length) {
-    chunks.push({ sentence: text.slice(cursor), space: '' });
+    rawChunks.push({ sentence: text.slice(cursor), space: '' });
   }
-  return chunks;
+
+  const out: Array<{ sentence: string; space: string }> = [];
+  for (const ch of rawChunks) {
+    out.push(...splitLongSemicolonChunk(ch.sentence, ch.space));
+  }
+  return out;
 }
 
 /** Split a text block into sentences ending with punctuation [.!?] while keeping punctuation. */

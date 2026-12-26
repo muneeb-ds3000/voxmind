@@ -44,12 +44,46 @@ def _split_long_sentence(sentence: str, max_chars: int = _MAX_SENTENCE_CHARS) ->
     return parts
 
 
+_NON_TERMINAL_ABBREVS = frozenset(
+    {
+        "mr", "mrs", "ms", "mx", "dr", "prof", "rev", "fr", "sr", "jr", "st", "mt", "ft",
+        "gen", "col", "maj", "capt", "lt", "sgt", "cpl", "pvt", "gov", "sen", "rep", "hon", "pres",
+        "vs", "etc", "al", "fig", "eq", "no", "vol", "ch", "sec", "ref", "p", "pp", "ed", "eds",
+        "inc", "ltd", "corp", "co", "bros",
+        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    }
+)
+_DOTTED_ABBREV_TAIL_RE = re.compile(r'(?:^|[\s(\["\u201c\u2018])(?:[A-Za-z]{1,2}\.){2,}$')
+_SINGLE_ABBREV_TAIL_RE = re.compile(r'(?:^|[\s(\["\u201c\u2018\u2014\u2013\-])([A-Za-z]{1,6})\.$')
+
+
+def _is_abbrev_dot(text: str, dot_index: int, match_text: str) -> bool:
+    if match_text != ".":
+        return False
+    before = text[max(0, dot_index - 16) : dot_index + 1]
+    if _DOTTED_ABBREV_TAIL_RE.search(before):
+        return True
+    m_w = _SINGLE_ABBREV_TAIL_RE.search(before)
+    if not m_w:
+        return False
+    tok = m_w.group(1)
+    if tok.lower() in _NON_TERMINAL_ABBREVS:
+        return True
+    if len(tok) == 1 and "A" <= tok <= "Z":
+        after = text[dot_index + 1 :].lstrip()
+        if after and "A" <= after[0] <= "Z":
+            return True
+    return False
+
+
 def _split_sentences(text: str) -> list[str]:
     if not text:
         return []
     raw_matches: list[str] = []
     cursor = 0
     for m in _SENTENCE_BOUNDARY_RE.finditer(text):
+        if _is_abbrev_dot(text, m.start(), m.group(0)):
+            continue
         end = m.end()
         piece = text[cursor:end].strip()
         if piece:

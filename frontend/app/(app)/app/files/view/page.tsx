@@ -39,6 +39,7 @@ import { StatusChip } from '@/components/files/StatusChip';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
+import { ScrollToTopButton } from '@/components/ui/ScrollToTopButton';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/States';
 import { ApiError } from '@/lib/api/client';
 import { audioApi, exportApi, filesApi } from '@/lib/api/endpoints';
@@ -2572,6 +2573,18 @@ function FileDetailView({ fileId }: { fileId: number }) {
           </>
         }
       />
+
+        {/* Floating Back-to-top pill on scrolled documents */}
+        <ScrollToTopButton
+          hidden={
+            isChatOpen ||
+            isStudyPackOpen ||
+            isConceptMapOpen ||
+            isPodcastOpen ||
+            isHistoryOpen ||
+            isNotesOpen
+          }
+        />
 
         {/* Interactive Floating Companion Copilot Widget (§12.26) */}
         <FloatingCompanionCopilot

@@ -294,19 +294,9 @@ def _split_long_sentence(sentence: str, max_chars: int = _MAX_SENTENCE_CHARS) ->
 
 
 def _split_sentences(text: str) -> list[str]:
-    if not text:
-        return []
-    raw_matches: list[str] = []
-    cursor = 0
-    for m in _SENTENCE_BOUNDARY_RE.finditer(text):
-        end = m.end()
-        piece = text[cursor:end].strip()
-        if piece:
-            raw_matches.append(piece)
-        cursor = end
-    tail = text[cursor:].strip()
-    if tail:
-        raw_matches.append(tail)
+    from app.services.audio.narration_prosody import split_sentences_lossless
+
+    raw_matches = split_sentences_lossless(text or "", split_long_semicolons=True)
     out: list[str] = []
     for item in raw_matches:
         out.extend(_split_long_sentence(item))

@@ -262,3 +262,26 @@ def test_story_em_dash_dialogue_intro_and_curly_quote_lossless_splitting():
     follow = next(u for u in units if "quarter to seven." in u.text)
     assert follow.pause_before_ms == 0
     assert follow.voice_blend_with is not None
+
+
+def test_abbreviations_never_split_and_long_semicolons_get_clause_pause():
+    passage = (
+        'That’s all been sorted out.” Mrs. Samsa and Grete bent down over their letters as if intent '
+        'on continuing with what they were writing; Mr. Samsa saw that the cleaner wanted to start '
+        'describing everything in detail but, with outstretched hand, he made it quite clear that she was not to.'
+    )
+    sents = narration_prosody.split_sentences_lossless(passage)
+    assert sents == [
+        'That’s all been sorted out.”',
+        'Mrs. Samsa and Grete bent down over their letters as if intent on continuing with what they were writing;',
+        'Mr. Samsa saw that the cleaner wanted to start describing everything in detail but, with outstretched hand, he made it quite clear that she was not to.',
+    ]
+    _, segs = narration_prosody.build_prosody_segments(
+        passage, raw_markdown=passage, style="story", base_voice="af_heart"
+    )
+    units = [u for s in segs for u in s.units]
+    semi_u = next(u for u in units if u.text.endswith("writing;"))
+    assert semi_u.text.startswith("Mrs. Samsa")
+    assert semi_u.pause_after_ms == 175
+    mr_u = next(u for u in units if u.text.startswith("Mr. Samsa"))
+    assert "outstretched hand" in mr_u.text

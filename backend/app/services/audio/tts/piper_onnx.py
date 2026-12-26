@@ -272,18 +272,9 @@ class PiperTurboEngine:
         id_map: dict[str, list[int]] = cfg.get("phoneme_id_map") or {}
         espeak_voice = str((cfg.get("espeak") or {}).get("voice") or "en-us")
 
-        sentences: list[str] = []
-        raw_text = text or ""
-        cursor_split = 0
-        for m in _SENTENCE_BOUNDARY_RE.finditer(raw_text):
-            end = m.end()
-            piece = raw_text[cursor_split:end].strip()
-            if piece:
-                sentences.append(piece)
-            cursor_split = end
-        tail = raw_text[cursor_split:].strip()
-        if tail:
-            sentences.append(tail)
+        from app.services.audio.narration_prosody import split_sentences_lossless
+
+        sentences = split_sentences_lossless(text or "", split_long_semicolons=True)
         if not sentences:
             return AudioData(pcm=b"", sample_rate=sr)
 

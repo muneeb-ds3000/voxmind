@@ -186,4 +186,27 @@ describe('readAlongSync', () => {
     // Trailing silence after end -> holds last timed sentence
     expect(findActiveSpokenSentence(sentences, 7.55)?.id).toBe('s2');
   });
+
+  it('guards abbreviations (Mrs., Mr., Dr., e.g.) and splits long compound semicolon clauses cleanly', () => {
+    const passage =
+      'That’s all been sorted out.” Mrs. Samsa and Grete bent down over their letters as if intent ' +
+      'on continuing with what they were writing; Mr. Samsa saw that the cleaner wanted to start ' +
+      'describing everything in detail but, with outstretched hand, he made it quite clear that she was not to. ' +
+      'See Fig. 3 (e.g. latency vs. RAM) for Dr. J. K. Smith’s notes.';
+
+    const chunks = splitSentenceChunksLossless(passage);
+    expect(chunks.map((c) => c.sentence + c.space).join('')).toBe(passage);
+
+    const sents = splitIntoSentences(passage);
+    expect(sents).toEqual([
+      'That’s all been sorted out.”',
+      'Mrs. Samsa and Grete bent down over their letters as if intent on continuing with what they were writing;',
+      'Mr. Samsa saw that the cleaner wanted to start describing everything in detail but, with outstretched hand, he made it quite clear that she was not to.',
+      'See Fig. 3 (e.g. latency vs. RAM) for Dr. J. K. Smith’s notes.',
+    ]);
+
+    // Short inline semicolon lists remain intact as one sentence
+    const shortList = 'We packed apples; oranges; and pears.';
+    expect(splitIntoSentences(shortList)).toEqual([shortList]);
+  });
 });
