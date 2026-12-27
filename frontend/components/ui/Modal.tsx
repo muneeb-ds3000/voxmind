@@ -18,7 +18,7 @@ import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
-import { cn } from '@/lib/utils/cn';
+import { cn } from '../../lib/utils/cn';
 
 interface ModalProps {
   open: boolean;
@@ -50,22 +50,29 @@ export function Modal({
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
   const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
 
     previouslyFocused.current = document.activeElement as HTMLElement | null;
 
-    // Focus the first control, or the panel itself, so keyboard nav starts
-    // inside the dialog rather than back on the page behind it.
-    const focusables = panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE);
-    (focusables?.[0] ?? panelRef.current)?.focus();
+    // Focus the first control, or the panel itself, ONLY when opening — never
+    // steal focus on subsequent re-renders (e.g. while typing in a form field).
+    if (!panelRef.current?.contains(document.activeElement)) {
+      const focusables = panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE);
+      (focusables?.[0] ?? panelRef.current)?.focus();
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -96,7 +103,7 @@ export function Modal({
       document.body.style.overflow = prevOverflow;
       previouslyFocused.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (typeof document === 'undefined') return null;
 

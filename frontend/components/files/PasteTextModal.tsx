@@ -140,8 +140,8 @@ export function PasteTextModal() {
           // Keep the modal mounted while uploadFile (or DuplicateFileModal) is active.
           if (!submitting) close();
         }}
-        title="Paste text as a document"
-        description="Paste notes, articles, lecture transcripts, or Markdown. VoxMind will format, index, and unlock Summarize, Explain, Read-Along Audio, Study Pack, and Diagram Studio."
+        title="Write or paste text"
+        description="Type or paste notes, articles, lecture transcripts, or Markdown. VoxMind will format, index, and unlock Summarize, Explain, Read-Along Audio, Study Pack, and Diagram Studio."
         size="lg"
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
