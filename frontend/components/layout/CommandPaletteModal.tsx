@@ -10,6 +10,7 @@
 
 import {
   BookOpen,
+  ClipboardPaste,
   Clock,
   Columns2,
   Compass,
@@ -35,6 +36,7 @@ import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
 import { useFiles } from '@/lib/hooks/queries';
 import { useDocumentActionsStore } from '@/lib/stores/documentActions';
 import { useAuthStore } from '@/lib/stores/auth';
+import { usePasteTextModalStore } from '@/lib/stores/pasteTextModal';
 import { setPref, usePrefs, type AppTheme } from '@/lib/stores/prefs';
 import { useTourStore } from '@/lib/stores/tour';
 import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
@@ -271,6 +273,18 @@ function CommandPaletteInner({ onClose }: { onClose: () => void }) {
     }
 
     const staticActions: Array<Omit<CommandItem, 'run'> & { keywords: string; run: () => void }> = [
+      {
+        id: 'act-paste-text',
+        title: 'Paste text as new document',
+        subtitle: 'Create a formatted VoxMind document directly from pasted text or clipboard',
+        badge: 'Action',
+        icon: ClipboardPaste,
+        keywords: 'paste text note clipboard markdown create new document upload',
+        run: () => {
+          onClose();
+          usePasteTextModalStore.getState().open();
+        },
+      },
       {
         id: 'nav-home',
         title: 'Go to Home Workspace',

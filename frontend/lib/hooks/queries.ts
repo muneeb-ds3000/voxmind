@@ -36,6 +36,7 @@ import {
   userApi,
 } from '@/lib/api/endpoints';
 import { useAudioStore } from '@/lib/stores/audio';
+import { clearSkippedImages } from '@/lib/stores/skippedImages';
 import { useAppEvents } from '@/lib/hooks/useAppEvents';
 import {
   isTerminalStatus,
@@ -372,6 +373,7 @@ export function useDeleteFile() {
     mutationFn: (id: number) => filesApi.remove(id),
     onSuccess: (_data, id) => {
       useAudioStore.getState().removeFiles([id]);
+      clearSkippedImages([id]);
       void queryClient.invalidateQueries({ queryKey: queryKeys.files });
       void queryClient.invalidateQueries({ queryKey: ['history'] });
     },
@@ -416,6 +418,7 @@ export function useUndoableFileDelete() {
         void queryClient.invalidateQueries({ queryKey: ['history'] });
         void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
         useAudioStore.getState().removeFiles(ids);
+        clearSkippedImages(ids);
         if (results.some((r) => r.status === 'rejected')) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.files });
           return false;

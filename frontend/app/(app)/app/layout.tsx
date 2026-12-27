@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { AudioDock, useAudioKeyboard } from '@/components/audio/AudioDock';
+import { PasteTextModal } from '@/components/files/PasteTextModal';
 import { BootSplash } from '@/components/layout/BootSplash';
 import { CommandPaletteModal } from '@/components/layout/CommandPaletteModal';
 import { DownloadPopup } from '@/components/layout/DownloadPopup';
@@ -24,6 +25,7 @@ import { useAuthStore } from '@/lib/stores/auth';
 import { useLockStore } from '@/lib/stores/lock';
 import { useNotificationsStore } from '@/lib/stores/notifications';
 import { usePrefs } from '@/lib/stores/prefs';
+import { setSkippedImagesUser } from '@/lib/stores/skippedImages';
 import { hasActiveSyncJobs, hasUnsavedChanges } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
 import type { FileDetail, FileStatus } from '@/types/api';
@@ -126,10 +128,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     return mediaTokenStore.startAutoRefresh();
   }, [isAuthenticated]);
 
-  // Scope persistent notification history strictly to the signed-in user ID
-  // so separate local profiles on a shared PC never see each other's notifications.
+  // Scope persistent notification history and skipped-image dismissals strictly
+  // to the signed-in user ID so separate local profiles on a shared PC never
+  // leak state across accounts.
   useEffect(() => {
-    useNotificationsStore.getState().setScopeUser(user?.id ?? null);
+    const uid = user?.id ?? null;
+    useNotificationsStore.getState().setScopeUser(uid);
+    setSkippedImagesUser(uid);
   }, [user?.id]);
 
   // Sliding session refresh + idle auto sign-out (never kicks mid-job).
@@ -342,6 +347,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           open={commandOpen}
           onClose={() => setCommandOpen(false)}
         />
+        <PasteTextModal />
         <ShortcutHelpModal
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}

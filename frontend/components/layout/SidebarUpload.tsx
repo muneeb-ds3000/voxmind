@@ -23,7 +23,7 @@
  */
 
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { ClipboardPaste, Plus } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -32,6 +32,7 @@ import { fileDetailHref } from '@/lib/utils/routes';
 import { useDuplicateUpload } from '@/components/files/DuplicateFileModal';
 import { ApiError } from '@/lib/api/client';
 import { queryKeys } from '@/lib/hooks/queries';
+import { usePasteTextModalStore } from '@/lib/stores/pasteTextModal';
 import { requestGuardedNavigate } from '@/lib/stores/unsavedGuard';
 import { cn } from '@/lib/utils/cn';
 
@@ -47,6 +48,7 @@ export function SidebarUpload({
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const openPasteText = usePasteTextModalStore((s) => s.open);
   const { uploadFile, duplicateModal } = useDuplicateUpload({
     onOpenExisting: () => onNavigate?.(),
   });
@@ -114,22 +116,42 @@ export function SidebarUpload({
           if (files.length > 0) void handleFiles(files);
         }}
       />
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => inputRef.current?.click()}
-        title={collapsed ? 'Upload' : undefined}
-        className={cn(
-          'mb-6 inline-flex items-center justify-center gap-2 rounded-md bg-blue',
-          'font-display font-bold text-white transition-all duration-[140ms]',
-          'ease-[var(--ease-spring)] hover:bg-blue-ink active:scale-[0.97]',
-          'disabled:cursor-not-allowed disabled:opacity-60',
-          collapsed ? 'h-11 w-full' : 'h-11 w-full px-4',
-        )}
-      >
-        <Plus className="size-4" aria-hidden="true" />
-        {!collapsed && (busy ? 'Uploading…' : 'Upload')}
-      </button>
+      <div className={cn('mb-6 flex gap-1.5', collapsed ? 'flex-col' : 'items-center')}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => inputRef.current?.click()}
+          title={collapsed ? 'Upload file' : undefined}
+          className={cn(
+            'inline-flex items-center justify-center gap-2 rounded-md bg-blue',
+            'font-display font-bold text-white transition-all duration-[140ms]',
+            'ease-[var(--ease-spring)] hover:bg-blue-ink active:scale-[0.97]',
+            'disabled:cursor-not-allowed disabled:opacity-60',
+            collapsed ? 'h-11 w-full' : 'h-11 flex-1 px-3.5',
+          )}
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          {!collapsed && (busy ? 'Uploading…' : 'Upload')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            onNavigate?.();
+            openPasteText();
+          }}
+          title="Paste text as new document"
+          aria-label="Paste text as new document"
+          className={cn(
+            'inline-flex items-center justify-center rounded-md border-[1.5px] border-line bg-paper-alt text-ink',
+            'transition-all duration-[140ms] ease-[var(--ease-spring)] hover:border-blue/50 hover:bg-blue-wash hover:text-blue-ink active:scale-[0.97]',
+            'disabled:cursor-not-allowed disabled:opacity-60',
+            collapsed ? 'h-10 w-full' : 'h-11 w-11 shrink-0',
+          )}
+        >
+          <ClipboardPaste className="size-4" aria-hidden="true" />
+        </button>
+      </div>
       {duplicateModal}
     </>
   );

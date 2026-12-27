@@ -27,6 +27,7 @@ import { ApiError } from '@/lib/api/client';
 import { filesApi } from '@/lib/api/endpoints';
 import { queryKeys, useFiles, useTier } from '@/lib/hooks/queries';
 import { useAuthStore } from '@/lib/stores/auth';
+import { usePasteTextModalStore } from '@/lib/stores/pasteTextModal';
 import { fileDetailHref } from '@/lib/utils/routes';
 import {
   formatBytes,
@@ -48,6 +49,7 @@ export default function AppHomePage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const openPasteText = usePasteTextModalStore((s) => s.open);
   const { data: files, isPending } = useFiles();
   const { data: tierInfo } = useTier();
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -220,7 +222,7 @@ export default function AppHomePage() {
 
       <FadeInView delay={0.04} className="mt-4">
         <div data-tour="upload-zone">
-          <DropZone onFiles={handleFiles} />
+          <DropZone onFiles={handleFiles} onPasteText={() => openPasteText()} />
         </div>
       </FadeInView>
 

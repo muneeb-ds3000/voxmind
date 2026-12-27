@@ -31,6 +31,8 @@ interface ModalProps {
   footer?: React.ReactNode;
   /** Danger modals tint the title coral (delete confirmations). */
   tone?: 'default' | 'danger';
+  /** Modal width preset (`md` default for compact dialogs, `lg` for editors/forms). */
+  size?: 'md' | 'lg';
 }
 
 const FOCUSABLE =
@@ -44,6 +46,7 @@ export function Modal({
   children,
   footer,
   tone = 'default',
+  size = 'md',
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
@@ -124,7 +127,10 @@ export function Modal({
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 6 }}
             transition={{ duration: reduceMotion ? 0.1 : 0.24, ease: [0.34, 1.56, 0.64, 1] }}
             style={{ boxShadow: 'var(--shadow-float)' }}
-            className="relative w-full max-w-md rounded-xl border-[1.5px] border-line bg-card p-6 outline-none"
+            className={cn(
+              'relative w-full rounded-xl border-[1.5px] border-line bg-card p-6 outline-none',
+              size === 'lg' ? 'max-w-2xl' : 'max-w-md',
+            )}
           >
             <button
               type="button"

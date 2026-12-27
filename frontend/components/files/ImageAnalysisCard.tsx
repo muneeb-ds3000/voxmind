@@ -288,7 +288,13 @@ export function ImageAnalysisCard({
             : `${isReanalyzing ? 'Re-analyze' : 'Analyze'} ${selectedCount} selected`;
 
     return (
-      <div id="image-analysis-section" className={shell('border-line bg-card')}>
+      <div
+        id="image-analysis-section"
+        className={cn(
+          shell('border-line bg-card'),
+          'scroll-mt-[calc(4.5rem+var(--desktop-tb-h,0px))]',
+        )}
+      >
         <Row mood="idle">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
@@ -349,7 +355,7 @@ export function ImageAnalysisCard({
             ) : (
               onSkip && (
                 <Button variant="ghost" onClick={onSkip}>
-                  Skip for now
+                  Skip
                 </Button>
               )
             )}
@@ -360,7 +366,7 @@ export function ImageAnalysisCard({
               Select at least one image in the preview grid below
               {isReanalyzing ? '.' : (
                 <>
-                  , or click <span className="font-medium text-ink">Skip for now</span>.
+                  , or click <span className="font-medium text-ink">Skip</span>.
                 </>
               )}
             </p>

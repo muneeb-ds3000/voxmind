@@ -779,8 +779,8 @@ export function RichEditor({
           expanded
             ? 'shrink-0'
             : seamless
-            ? 'sticky top-14 z-20 -mx-5 sm:-mx-8 -mt-5 sm:-mt-8 mb-6 rounded-t-xl'
-            : 'sticky top-14 z-20 rounded-t-lg',
+            ? 'sticky top-[calc(3.5rem+var(--desktop-tb-h,0px))] z-20 -mx-5 sm:-mx-8 -mt-5 sm:-mt-8 mb-6 rounded-t-xl'
+            : 'sticky top-[calc(3.5rem+var(--desktop-tb-h,0px))] z-20 rounded-t-lg',
         )}
       >
         {/* Top Action & Telemetry Bar (Cancel / Save pinned at top) */}

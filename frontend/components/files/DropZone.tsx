@@ -13,6 +13,7 @@
  * does not.
  */
 
+import { ClipboardPaste } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { useCallback, useRef, useState } from 'react';
 
@@ -197,9 +198,11 @@ export function detectDraggedFormat(dt: DataTransfer | null): DraggedFormat {
 
 export function DropZone({
   onFiles,
+  onPasteText,
   disabled = false,
 }: {
   onFiles: (files: File[]) => void;
+  onPasteText?: () => void;
   disabled?: boolean;
 }) {
   const [state, setState] = useState<ZoneState>('idle');
@@ -402,16 +405,32 @@ export function DropZone({
             </>
           )}
 
-          <MagneticWrap className="mt-5" strength={0.22} maxOffset={8}>
-            <button
-              type="button"
-              onClick={() => inputRef.current?.click()}
-              disabled={disabled}
-              className="inline-flex h-11 items-center rounded-md bg-blue px-5 font-display font-bold text-white transition-all duration-[140ms] ease-[var(--ease-spring)] hover:bg-blue-ink active:scale-[0.97] disabled:opacity-60"
-            >
-              Browse files
-            </button>
-          </MagneticWrap>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <MagneticWrap strength={0.22} maxOffset={8}>
+              <button
+                type="button"
+                onClick={() => inputRef.current?.click()}
+                disabled={disabled}
+                className="inline-flex h-11 items-center rounded-md bg-blue px-5 font-display font-bold text-white transition-all duration-[140ms] ease-[var(--ease-spring)] hover:bg-blue-ink active:scale-[0.97] disabled:opacity-60"
+              >
+                Browse files
+              </button>
+            </MagneticWrap>
+            {onPasteText && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPasteText();
+                }}
+                disabled={disabled}
+                className="inline-flex h-11 items-center gap-2 rounded-md border-[1.5px] border-line bg-card px-4 font-display font-bold text-ink transition-all duration-[140ms] ease-[var(--ease-spring)] hover:border-blue/50 hover:bg-blue-wash/60 hover:text-blue-ink active:scale-[0.97] disabled:opacity-60"
+              >
+                <ClipboardPaste className="size-4 text-blue-ink" aria-hidden="true" />
+                Paste text
+              </button>
+            )}
+          </div>
         </div>
 
         <input

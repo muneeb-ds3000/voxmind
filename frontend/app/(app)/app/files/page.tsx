@@ -2,6 +2,7 @@
 
 import {
   Bot,
+  ClipboardPaste,
   FileImage,
   Folder,
   FolderPlus,
@@ -35,6 +36,7 @@ import {
   useUndoableFileDelete,
 } from '@/lib/hooks/queries';
 import { useDebounce } from '@/lib/hooks/useDebounce';
+import { usePasteTextModalStore } from '@/lib/stores/pasteTextModal';
 import { setPref, usePrefs } from '@/lib/stores/prefs';
 import { searchApi, type FileSearchResult } from '@/lib/api/endpoints';
 import { useMediaToken } from '@/lib/api/mediaToken';
@@ -351,6 +353,20 @@ export default function DocumentsPage() {
           className="h-8 rounded-full px-3 text-xs"
         >
           New Folder
+        </Button>
+
+        <Button
+          size="sm"
+          variant="secondary"
+          leadingIcon={<ClipboardPaste className="size-3.5 text-blue-ink" />}
+          onClick={() =>
+            usePasteTextModalStore
+              .getState()
+              .open({ collectionId: typeof collectionFilter === 'number' ? collectionFilter : null })
+          }
+          className="h-8 rounded-full px-3 text-xs"
+        >
+          Paste text
         </Button>
 
         {activeCollection && (

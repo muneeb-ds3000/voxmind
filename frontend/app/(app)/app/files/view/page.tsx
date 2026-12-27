@@ -1791,7 +1791,7 @@ function FileDetailView({ fileId }: { fileId: number }) {
         )}
       </header>
 
-      <div className="mt-7">
+      <div className="mt-7 empty:mt-0">
         <ImageAnalysisCard
           file={file}
           tier={tier}
@@ -1847,13 +1847,15 @@ function FileDetailView({ fileId }: { fileId: number }) {
               long document "Listen to this" was a full scroll away from the text
               you had just decided to listen to.
 
-              `top-16` clears the navbar (h-16, sticky top-0); the negative margin
-              plus matching padding lets the background bleed to the container
-              edges so text does not slide visibly under a half-width strip. */}
+              `top-[calc(3.5rem+var(--desktop-tb-h,0px))]` clears both the
+              desktop custom titlebar (`--desktop-tb-h`, 32px in Tauri) and the
+              sticky Navbar (`h-14` = 3.5rem); the negative margin plus matching
+              padding lets the background bleed to the container edges so text
+              does not slide visibly under a half-width strip. */}
           <div
             className={cn(
               '-mx-4 mt-8 border-b-[1.5px] border-line bg-paper/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6',
-              !isEditingAny && 'sticky top-14 z-10',
+              !isEditingAny && 'sticky top-[calc(3.5rem+var(--desktop-tb-h,0px))] z-10',
             )}
           >
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
